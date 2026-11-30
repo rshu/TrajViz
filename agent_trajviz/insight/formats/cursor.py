@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
+from ..native_evidence import capture_step_fields, capture_tool_fields
 from .common import safe_get
 
 # JSONL / Composer names → TrajViz shared vocabulary.
@@ -52,7 +53,8 @@ def _normalize_tool_input(name: str, payload: Any) -> dict:
     return args
 
 
-def _normalize_parts(parts: list, *, session_id: str, message_id: str) -> list[dict]:
+def _normalize_parts(parts: list, *, session_id: str, message_id: str,
+                     preserve_field_evidence: bool = False) -> list[dict]:
     normalized: list[dict] = []
     for part in parts:
         if not isinstance(part, dict):
@@ -95,6 +97,21 @@ def _normalize_parts(parts: list, *, session_id: str, message_id: str) -> list[d
         status = state.get("status") or part.get("status") or "unknown"
         output = state.get("output", part.get("output", ""))
         metadata = dict(state["metadata"]) if isinstance(state.get("metadata"), dict) else {}
+        given = {}
+        for key in ("input", "output", "status", "error"):
+            for candidate in (state, part):
+                if key in candidate:
+                    given[key] = candidate[key]
+                    break
+        clock = state.get("time") if isinstance(state.get("time"), dict) else {}
+        given.update({f"time_{key}": clock[key] for key in ("start", "end") if key in clock})
+        if "totalDurationMs" in metadata:
+            given["duration_ms"] = metadata["totalDurationMs"]
+        given["metadata"] = metadata
+        fields = capture_tool_fields(given, format_id="cursor")
+        if preserve_field_evidence and isinstance(metadata.get("field_evidence"), dict):
+            fields.update(metadata["field_evidence"])
+        metadata["field_evidence"] = fields
         if str(status).lower() in {"unknown", "pending", "running", ""}:
             metadata["_outcome_observed"] = False
         new_state = dict(state)
@@ -120,7 +137,7 @@ def _normalize_parts(parts: list, *, session_id: str, message_id: str) -> list[d
     return normalized
 
 
-def _convert_cursor_to_internal(raw: dict) -> dict:
+def _convert_cursor_to_internal(raw: dict, *, preserve_field_evidence: bool = False) -> dict:
     """Normalize a cursor_consolidator export into the shared step-model dict.
 
     Per-request billed tokens are **not** synthesized. Cursor stores a
@@ -148,6 +165,19 @@ def _convert_cursor_to_internal(raw: dict) -> dict:
             continue
         msg_info = message.get("info") if isinstance(message.get("info"), dict) else {}
         msg_info = dict(msg_info)
+        raw_parts = message.get("parts") if isinstance(message.get("parts"), list) else []
+        source_tokens = msg_info.get("tokens") if isinstance(msg_info.get("tokens"), dict) else {}
+        flat = {key: source_tokens[key] for key in ("total", "input", "output", "reasoning", "context_window")
+                if key in source_tokens}
+        cache = source_tokens.get("cache") if isinstance(source_tokens.get("cache"), dict) else {}
+        flat.update({f"cache_{key}": cache[key] for key in ("read", "write") if key in cache})
+        clock = msg_info.get("time") if isinstance(msg_info.get("time"), dict) else {}
+        given = {"tokens": flat, "parts": raw_parts}
+        given.update({f"time_{key}_ms": clock[key] for key in ("created", "completed") if key in clock})
+        fields = capture_step_fields(given, format_id="cursor", tokens_estimated=True)
+        if preserve_field_evidence and isinstance(msg_info.get("field_evidence"), dict):
+            fields.update(msg_info["field_evidence"])
+        msg_info["field_evidence"] = fields
         role = msg_info.get("role") or message.get("role") or ""
         if role == "user":
             user_count += 1
@@ -166,9 +196,10 @@ def _convert_cursor_to_internal(raw: dict) -> dict:
         if _cursor_int(time_info.get("created")) or _cursor_int(time_info.get("completed")):
             has_step_timing = True
         parts = _normalize_parts(
-            message.get("parts") if isinstance(message.get("parts"), list) else [],
+            raw_parts,
             session_id=str(session_id),
             message_id=str(message_id),
+            preserve_field_evidence=preserve_field_evidence,
         )
         for part in parts:
             if part.get("type") != "tool":

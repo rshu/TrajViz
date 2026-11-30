@@ -16,6 +16,7 @@ from ...errors import LoadError
 from .common import as_text, decode_session_text
 from .parse import _JSONL_LINE_RE, _normalize_payload, _parse_trajectory_text
 from ..import_report import manifest_member
+from ..native_evidence import capture_step_fields, capture_tool_fields, field_evidence
 
 # DeepSeek Harness tools are lowercase with JSON-string arguments. Map them
 # onto the Claude Code / OpenCode vocabulary so file-interaction charts,
@@ -167,6 +168,17 @@ def _dsh_tool_part(name: Any, arguments: Any, call_id: str) -> dict:
         name if isinstance(name, str) and name else "?",
         arguments,
     )
+    recorded_args = arguments
+    if isinstance(arguments, str):
+        try:
+            recorded_args = json.loads(arguments)
+        except (ValueError, RecursionError):
+            recorded_args = None
+    fields = capture_tool_fields({"input": tool_input} if isinstance(recorded_args, dict) else {}, format_id="dsh")
+    if arguments is not None and not isinstance(recorded_args, dict):
+        fields["tool_inputs"] = field_evidence(
+            "unavailable", basis="dsh_tool_arguments", reason="tool_arguments_invalid_or_unsupported",
+        )
     return {
         "type": "tool_call",
         "tool_name": tool_name,
@@ -178,7 +190,7 @@ def _dsh_tool_part(name: Any, arguments: Any, call_id: str) -> dict:
             "status": "pending",
             "input": tool_input,
             "output": "",
-            "metadata": {},
+            "metadata": {"field_evidence": fields},
         },
         "metadata": {},
     }
@@ -202,6 +214,7 @@ def _dsh_apply_tool_result(
     ts: int | None,
     *,
     session_id: str,
+    source_result: dict | None = None,
 ) -> None:
     status = "error" if is_error else "success"
     part["output"] = output
@@ -219,6 +232,7 @@ def _dsh_apply_tool_result(
                 start = time_info.get("start")
                 if isinstance(start, (int, float)) and not isinstance(start, bool) and start <= ts:
                     state.setdefault("metadata", {})["totalDurationMs"] = ts - start
+        _dsh_capture_tool_result(state, output, source_result)
     child_id = _dsh_child_session_id_from_output(output)
     if not child_id:
         return
@@ -230,6 +244,34 @@ def _dsh_apply_tool_result(
             meta["sessionId"] = child_id
             if session_id:
                 meta["parentSessionId"] = session_id
+
+
+def _dsh_capture_tool_result(state: dict, output: str, source_result: dict | None) -> None:
+    """Capture result presence without inventing invocation clocks or ancestry."""
+    metadata = state.setdefault("metadata", {})
+    fields = metadata.setdefault("field_evidence", capture_tool_fields({}, format_id="dsh"))
+    result = source_result if isinstance(source_result, dict) else {}
+    message = result.get("message") if isinstance(result.get("message"), dict) else {}
+    content = message.get("content")
+    if _dsh_has_recorded_text(content):
+        fields["tool_outputs"] = capture_tool_fields({"output": output}, format_id="dsh")["tool_outputs"]
+    elif isinstance(result.get("error"), dict) and output:
+        fields["tool_outputs"] = field_evidence("derived", basis="dsh_recorded_error_summary")
+    else:
+        fields["tool_outputs"] = field_evidence(
+            "unavailable", basis="dsh_tool_result", reason="tool_output_not_recorded_or_unsupported",
+        )
+    explicit = type(message.get("isError")) is bool or bool(result.get("error"))
+    explicit = explicit or any(type(item.get("isError")) is bool for item in _dsh_iter_content(content)
+                               if item.get("type") in {"tool-result", "tool_result"})
+    fields["tool_outcomes"] = field_evidence(
+        "observed" if explicit else "derived", basis="dsh_recorded_error_flag" if explicit else "dsh_result_envelope",
+        reason=None if explicit else "legacy_outcome_inferred_from_result_without_error_flag",
+    )
+    clock = state.get("time") if isinstance(state.get("time"), dict) else {}
+    fields["duration"] = capture_tool_fields(
+        {f"time_{key}": clock[key] for key in ("start", "end") if key in clock}, format_id="dsh",
+    )["duration"]
 
 
 def _dsh_extract_usage(usage: Any) -> dict | None:
@@ -256,6 +298,55 @@ def _dsh_extract_usage(usage: Any) -> dict | None:
            and not isinstance(reasoning_raw, bool) and math.isfinite(reasoning_raw) else {}),
         "cache": {"read": cache_read, "write": cache_write},
     }
+
+
+def _dsh_has_recorded_text(value: Any) -> bool:
+    """Whether a result records text, including a deliberately empty result."""
+    if isinstance(value, str):
+        return True
+    if isinstance(value, list):
+        return not value or any(_dsh_has_recorded_text(item) for item in value)
+    if isinstance(value, dict):
+        if value.get("type") in {"text", "reasoning"}:
+            return isinstance(value.get("text"), str)
+        if value.get("type") in {"tool-result", "tool_result"} and "content" in value:
+            return _dsh_has_recorded_text(value["content"])
+    return False
+
+
+def _dsh_message_fields(usage: Any, content: Any, created: int | None, completed: int | None = None) -> dict:
+    """Capture source usage before absent components become numeric zeroes."""
+    usage = usage if isinstance(usage, dict) else {}
+    aliases = {
+        "total": ("totalTokens", "total"), "input": ("inputTokens", "input"),
+        "output": ("outputTokens", "output"), "reasoning": ("reasoningTokens", "reasoning"),
+        "cache_read": ("cacheReadTokens", "cacheRead"), "cache_write": ("cacheWriteTokens", "cacheWrite"),
+    }
+    flat = {}
+    for key, choices in aliases.items():
+        present = next((alias for alias in choices if alias in usage), None)
+        if present is not None:
+            flat[key] = usage[present]
+    given = {"tokens": flat, "parts": list(_dsh_iter_content(content))}
+    if created is not None:
+        given["time_created_ms"] = created
+    if completed is not None:
+        given["time_completed_ms"] = completed
+    fields = capture_step_fields(given, format_id="dsh")
+    required = ("input", "output", "cache_read", "cache_write")
+    valid = [key for key in required if isinstance(flat.get(key), (int, float))
+             and not isinstance(flat[key], bool) and math.isfinite(flat[key]) and flat[key] >= 0]
+    normalized_total = (_dsh_extract_usage(usage) or {}).get("total", 0)
+    raw_total = flat.get("total")
+    total_observed = (isinstance(raw_total, (int, float)) and not isinstance(raw_total, bool)
+                      and math.isfinite(raw_total) and raw_total >= 0 and _dsh_int(raw_total) == normalized_total)
+    if not total_observed and valid:
+        complete = len(valid) == len(required)
+        fields["tokens.total"] = field_evidence(
+            "derived" if complete else "partial", basis="dsh_disjoint_usage_components",
+            reason=None if complete else "usage_components_missing_or_invalid",
+        )
+    return fields
 
 
 def _dsh_child_session_id_from_output(output: str) -> str:
@@ -406,13 +497,17 @@ def _dsh_session_to_messages(
     request_starts: dict[tuple[Any, Any], int | None] = {}
     failed_turns: set[int | None] = set()
 
-    def _append(role: str, ts: int | None, parts: list, tokens: dict | None = None, extra: dict | None = None) -> None:
+    def _append(role: str, ts: int | None, parts: list, tokens: dict | None = None, extra: dict | None = None,
+                *, usage: Any = None, source_content: Any = None) -> None:
+        clock = extra.get("time") if isinstance(extra, dict) and isinstance(extra.get("time"), dict) else {}
+        fields = _dsh_message_fields(usage, source_content, clock.get("created", ts), clock.get("completed"))
         info: dict[str, Any] = {
             "role": role,
             "time": {"created": ts or 0},
             "sessionID": session_id,
             "isSubAgent": is_sub_agent,
             "agent": agent,
+            "field_evidence": fields,
         }
         if modern:
             info["eventTime"] = ts
@@ -427,11 +522,14 @@ def _dsh_session_to_messages(
         messages.append({"info": info, "parts": parts})
 
     def _append_failure(ts: int | None, turn: int | None, code: str,
-                        tokens: dict | None = None) -> None:
+                        tokens: dict | None = None, *, usage: Any = None) -> None:
         text, warning = _dsh_failure_texts(turn, code)
         _append("assistant", ts, [{"type": "text", "text": text}], tokens=tokens, extra={
             "modelID": current_model, "providerID": current_provider, "finish": "error",
-        })
+        }, usage=usage)
+        messages[-1]["info"]["field_evidence"]["text"] = field_evidence(
+            "derived", basis="dsh_recorded_failure_summary",
+        )
         # One warning per failure, even when two read the same: the text names
         # no session, so a parent and a sub-agent failing alike stay two lines.
         if warnings is not None:
@@ -493,6 +591,7 @@ def _dsh_session_to_messages(
                         is_error,
                         ts,
                         session_id=session_id,
+                        source_result=data,
                     )
                     _append("assistant", ts, [part])
                     continue
@@ -503,22 +602,21 @@ def _dsh_session_to_messages(
                     is_error,
                     ts,
                     session_id=session_id,
+                    source_result=data,
                 )
             else:
+                unmatched = {
+                    "type": "tool", "tool_name": "?", "tool_id": call_id,
+                    "status": "error" if is_error else "success", "input": {}, "output": output,
+                    **({"error": output} if is_error else {}),
+                    "state": {"status": "error" if is_error else "success", "output": output,
+                              "metadata": {"field_evidence": capture_tool_fields({}, format_id="dsh")}},
+                }
+                _dsh_capture_tool_result(unmatched["state"], output, data)
                 _append(
                     "assistant",
                     ts,
-                    [
-                        {
-                            "type": "tool",
-                            "tool_name": "?",
-                            "tool_id": call_id,
-                            "status": "error" if is_error else "success",
-                            "input": {},
-                            "output": output,
-                            **({"error": output} if is_error else {}),
-                        }
-                    ],
+                    [unmatched],
                 )
             continue
         if etype == "user/message":
@@ -532,7 +630,7 @@ def _dsh_session_to_messages(
                     parts.append({"type": "text", "text": item.get("text", "")})
             if parts:
                 extra = {"id": data.get("id") or ""}
-                _append("user", ts, parts, extra=extra)
+                _append("user", ts, parts, extra=extra, source_content=data.get("content"))
             continue
         if etype == "assistant/attempt":
             # A request that succeeded is persisted as ``assistant/message``;
@@ -541,7 +639,7 @@ def _dsh_session_to_messages(
             if code:
                 turn = _dsh_turn(data)
                 failed_turns.add(turn)
-                _append_failure(ts, turn, code, _dsh_extract_usage(data.get("usage")))
+                _append_failure(ts, turn, code, _dsh_extract_usage(data.get("usage")), usage=data.get("usage"))
             continue
         if etype == "turn/end":
             code = _dsh_failure_code(data.get("reason"))
@@ -589,7 +687,8 @@ def _dsh_session_to_messages(
                 extra["time"] = {"created": start, "completed": ts}
                 extra["timing_source"] = "model_request"
         if parts or tokens:
-            _append("assistant", ts, parts, tokens=tokens, extra=extra)
+            _append("assistant", ts, parts, tokens=tokens, extra=extra,
+                    usage=data.get("usage"), source_content=message.get("content"))
 
     for part in pending_tools.values():
         if part.get("status") == "pending":
@@ -597,6 +696,9 @@ def _dsh_session_to_messages(
             state = part.get("state")
             if isinstance(state, dict):
                 state["status"] = "error"
+                state.setdefault("metadata", {}).setdefault("field_evidence", {})["tool_outcomes"] = field_evidence(
+                    "unavailable", basis="dsh_unfinished_tool", reason="tool_result_not_recorded",
+                )
 
     return session, messages, current_model, current_provider, title
 
@@ -848,6 +950,12 @@ def _fill_message_completion_times(messages: list[dict]) -> None:
                 and nxt_t >= cur_t
             ):
                 cur_time["completed"] = nxt_t
+                cur_info.setdefault("field_evidence", {})["duration"] = field_evidence(
+                    "estimated" if cur_t > 0 and nxt_t > 0 else "unavailable",
+                    basis="dsh_next_message_interval",
+                    reason="legacy_duration_uses_next_message_not_model_request_clock"
+                    if cur_t > 0 and nxt_t > 0 else "message_clock_not_recorded",
+                )
 
 
 def _dsh_ms_to_iso(ms: int | None) -> str:

@@ -5,6 +5,7 @@ import json
 import re
 import shlex
 
+from ..native_evidence import capture_step_fields, capture_tool_fields, field_evidence
 from ..shell_cmd import _command_operands, _read_operands, _search_operands, _shell_segments
 from .common import _iso_to_epoch_ms
 from .codex_files import agent_path as _codex_agent_path
@@ -16,6 +17,79 @@ _CODEX_ATTACHMENTS = {
     "input_image": "image", "image": "image", "local_image": "image",
     "input_file": "file", "file": "file", "local_file": "file",
 }
+_CODEX_USAGE_ALIASES = {
+    "total_tokens": "total", "input_tokens": "input", "output_tokens": "output",
+    "reasoning_output_tokens": "reasoning", "cached_input_tokens": "cache_read",
+}
+
+
+def _codex_ref(index: int, session_id: object, call_id: object = None) -> dict:
+    return {key: value for key, value in {"raw_index": index, "session_id": session_id, "call_id": call_id}.items()
+            if type(value) is int and key == "raw_index" and 0 <= value <= 2**53 - 1
+            or key != "raw_index" and isinstance(value, str) and len(value) <= 4096}
+
+
+def _codex_refs(refs: list[dict]) -> list[dict]:
+    return list({tuple(sorted(ref.items())): ref for ref in refs}.values())
+
+
+def _codex_usage_evidence(usage: dict, *, source_refs: list[dict], derived: bool = False,
+                          baseline: dict | None = None) -> dict:
+    captured = capture_step_fields(
+        {"tokens": {target: usage[source] for source, target in _CODEX_USAGE_ALIASES.items() if source in usage}},
+        format_id="codex",
+    )
+    fields = {key: fact for key, fact in captured.items() if key.startswith("tokens.")}
+    for source, target in _CODEX_USAGE_ALIASES.items():
+        fact = fields[f"tokens.{target}"]
+        if fact["status"] != "unavailable":
+            fact["source_refs"] = source_refs
+            if derived:
+                baseline_fact = None if baseline is None else capture_step_fields(
+                    {"tokens": {target: baseline.get(source)}}, format_id="codex",
+                )[f"tokens.{target}"]
+                fields[f"tokens.{target}"] = field_evidence(
+                    "partial" if baseline_fact is not None and baseline_fact["status"] == "unavailable" else "derived",
+                    basis="codex.cumulative_usage_delta" if baseline is not None else "codex.initial_cumulative_usage",
+                    reason=("The previous cumulative counter was unavailable; the normalized delta uses its zero placeholder."
+                            if baseline_fact is not None and baseline_fact["status"] == "unavailable" else None),
+                    source_refs=source_refs,
+                )
+    return fields
+
+
+def _codex_outcome_evidence(output: object, *, source_refs: list[dict]) -> dict:
+    """Separate recorded exit/error facts from the legacy text-status heuristic."""
+    pending = [(output, 0)]
+    while pending:
+        value, depth = pending.pop()
+        if depth > 8:
+            continue
+        if isinstance(value, str):
+            if re.search(r"(?i)\b(?:process )?exited with code\s+-?\d+", value):
+                return field_evidence("derived", basis="codex.recorded_exit_code", source_refs=source_refs)
+            try:
+                decoded = json.loads(value)
+            except (ValueError, RecursionError):
+                continue
+            if isinstance(decoded, (dict, list)):
+                pending.append((decoded, depth + 1))
+        elif isinstance(value, list):
+            pending.extend((item, depth + 1) for item in value)
+        elif isinstance(value, dict):
+            metadata = value.get("metadata")
+            candidates = (value.get("exit_code"), metadata.get("exit_code") if isinstance(metadata, dict) else None)
+            if any(isinstance(item, int) and not isinstance(item, bool) for item in candidates) or isinstance(value.get("isError"), bool):
+                return field_evidence("derived", basis="codex.recorded_exit_or_error", source_refs=source_refs)
+            if value.get("type") in ("input_text", "output_text", "text"):
+                pending.append((value.get("text"), depth + 1))
+            if isinstance(value.get("content"), list):
+                pending.append((value["content"], depth + 1))
+    return field_evidence(
+        "estimated", basis="codex.output_status_heuristic",
+        reason="The normalized status is inferred from result text; no structured exit or error flag was recorded.",
+        source_refs=source_refs,
+    )
 
 
 def _codex_tool_status(output: object) -> str:
@@ -195,9 +269,13 @@ def _convert_codex_to_internal(events: list[dict], *, source_path: str = "",
     current_role = None
     current_timestamp = None
     current_tokens: dict | None = None
+    current_token_evidence: dict | None = None
+    current_text_refs: list[dict] = []
     current_raw_index: int | None = None
     current_model = model
     previous_cumulative_usage: dict | None = None
+    previous_cumulative_source: dict | None = None
+    previous_cumulative_ref: dict | None = None
     previous_usage_snapshot: tuple | None = None
 
     usage_fields = (
@@ -211,7 +289,9 @@ def _convert_codex_to_internal(events: list[dict], *, source_path: str = "",
 
     def _flush_message():
         nonlocal current_parts, current_role, current_timestamp, current_tokens, current_raw_index
+        nonlocal current_token_evidence, current_text_refs
         if current_parts and current_role:
+            current_text_refs = _codex_refs(current_text_refs)
             info_block = {
                 "role": current_role,
                 "time": {"created": current_timestamp or 0},
@@ -224,11 +304,24 @@ def _convert_codex_to_internal(events: list[dict], *, source_path: str = "",
             }
             if current_tokens:
                 info_block["tokens"] = current_tokens
+            facts = capture_step_fields({"parts": current_parts}, format_id="codex")
+            if current_token_evidence is not None:
+                facts.update(current_token_evidence)
+            facts["text"] = field_evidence(
+                "partial" if len(current_text_refs) > 256 else "observed" if current_text_refs else "unavailable",
+                basis="codex.response_content",
+                reason=("Source references are limited to the first 256 native records." if len(current_text_refs) > 256
+                        else None if current_text_refs else "No text or reasoning text was recorded for this message."),
+                source_refs=current_text_refs[:256],
+            )
+            info_block["field_evidence"] = facts
             messages.append({"info": info_block, "parts": current_parts})
         current_parts = []
         current_role = None
         current_timestamp = None
         current_tokens = None
+        current_token_evidence = None
+        current_text_refs = []
         current_raw_index = None
 
     for raw_index, event in enumerate(events):
@@ -241,6 +334,7 @@ def _convert_codex_to_internal(events: list[dict], *, source_path: str = "",
                 current_model = candidate_model
         ordinal = event.get("ordinal")
         event_index = ordinal if isinstance(ordinal, int) and not isinstance(ordinal, bool) else raw_index
+        source_ref = _codex_ref(event_index, owner_id)
         # Codex records timestamps as ISO-8601 strings; the internal contract is
         # epoch milliseconds, so convert here (parse_steps and every timing
         # consumer discard non-numeric timestamps).
@@ -265,6 +359,11 @@ def _convert_codex_to_internal(events: list[dict], *, source_path: str = "",
                 if not current_timestamp:
                     current_timestamp = ts
                 current_parts.extend(parts)
+                content = payload.get("content")
+                if isinstance(content, list) and any(
+                    isinstance(item, dict) and isinstance(item.get("text"), str) for item in content
+                ):
+                    current_text_refs.append(source_ref)
 
             elif item_type == "reasoning":
                 # If we already have tool call parts, this reasoning starts a new turn
@@ -281,6 +380,8 @@ def _convert_codex_to_internal(events: list[dict], *, source_path: str = "",
                     s.get("text", "") for s in summary if isinstance(s, dict)
                 ) if isinstance(summary, list) else ""
                 current_parts.append({"type": "reasoning", "text": summary_text})
+                if isinstance(summary, list) and any(isinstance(item, dict) and isinstance(item.get("text"), str) for item in summary):
+                    current_text_refs.append(source_ref)
 
             elif item_type in ("function_call", "custom_tool_call"):
                 if current_role != "assistant" and current_parts:
@@ -326,6 +427,8 @@ def _convert_codex_to_internal(events: list[dict], *, source_path: str = "",
                     "call_id": call_id,
                     "input": normalized_input,
                     "cmd": cmd,
+                    "input_present": "arguments" in payload or "input" in payload,
+                    "source_ref": _codex_ref(event_index, owner_id, call_id),
                 }
 
             elif item_type in ("function_call_output", "custom_tool_call_output"):
@@ -341,11 +444,20 @@ def _convert_codex_to_internal(events: list[dict], *, source_path: str = "",
                 tc = pending_tool_calls.pop(call_id, {})
 
                 status = _codex_tool_status(output)
+                facts = capture_tool_fields({"output": payload["output"]} if "output" in payload else {}, format_id="codex")
+                result_ref = _codex_ref(event_index, owner_id, call_id)
+                if tc.get("input_present"):
+                    facts["tool_inputs"] = field_evidence(
+                        "derived", basis="codex.normalized_tool_arguments", source_refs=[tc["source_ref"]],
+                    )
+                if "output" in payload:
+                    facts["tool_outputs"]["source_refs"] = [result_ref]
+                    facts["tool_outcomes"] = _codex_outcome_evidence(output, source_refs=[result_ref])
 
                 current_parts.append({
                     "type": "tool_call" if tc else "tool",
                     "tool_name": tc.get("tool_name", "Bash"),
-                    "state": {"metadata": {"native_tool_name": tc.get("name")}},
+                    "state": {"metadata": {"native_tool_name": tc.get("name"), "field_evidence": facts}},
                     "tool_id": call_id,
                     "status": status,
                     "input": tc.get("input", {}),
@@ -365,6 +477,8 @@ def _convert_codex_to_internal(events: list[dict], *, source_path: str = "",
                 last_usage = usage.get("last_token_usage")
                 cumulative = usage.get("total_token_usage")
                 tu = None
+                derived_usage = not isinstance(last_usage, dict)
+                baseline = None
                 cumulative_snapshot = (
                     tuple(_usage_value(cumulative, field) for field in usage_fields)
                     if isinstance(cumulative, dict) else None
@@ -376,6 +490,18 @@ def _convert_codex_to_internal(events: list[dict], *, source_path: str = "",
                 snapshot = (cumulative_snapshot, last_snapshot)
                 if snapshot != (None, None):
                     if snapshot == previous_usage_snapshot:
+                        # Equal numeric snapshots can differ in field presence:
+                        # an omitted counter and a recorded zero both normalize
+                        # to zero. Retain the stronger observation without
+                        # charging the repeated notification a second time.
+                        source_usage = last_usage if isinstance(last_usage, dict) else cumulative
+                        if current_token_evidence is not None and isinstance(source_usage, dict):
+                            repeated_facts = _codex_usage_evidence(
+                                source_usage, source_refs=[source_ref], derived=derived_usage,
+                            )
+                            for key, fact in repeated_facts.items():
+                                if current_token_evidence[key]["status"] == "unavailable" and fact["status"] != "unavailable":
+                                    current_token_evidence[key] = fact
                         continue
                     previous_usage_snapshot = snapshot
 
@@ -389,16 +515,26 @@ def _convert_codex_to_internal(events: list[dict], *, source_path: str = "",
                     ):
                         tu = cumulative
                     else:
+                        baseline = previous_cumulative_source
                         tu = {
                             field: _usage_value(cumulative, field)
                             - _usage_value(previous_cumulative_usage, field)
                             for field in usage_fields
                         }
 
+                refs = [source_ref]
+                if baseline is not None and previous_cumulative_ref is not None:
+                    refs.insert(0, previous_cumulative_ref)
+                evidence_usage = last_usage if isinstance(last_usage, dict) else cumulative
+                token_facts = (_codex_usage_evidence(evidence_usage, source_refs=refs, derived=derived_usage,
+                                                    baseline=baseline)
+                               if isinstance(evidence_usage, dict) else None)
                 if isinstance(cumulative, dict):
                     previous_cumulative_usage = {
                         field: _usage_value(cumulative, field) for field in usage_fields
                     }
+                    previous_cumulative_source = dict(cumulative)
+                    previous_cumulative_ref = source_ref
 
                 if isinstance(tu, dict):
                     token_delta = {
@@ -408,9 +544,6 @@ def _convert_codex_to_internal(events: list[dict], *, source_path: str = "",
                         "reasoning": _usage_value(tu, "reasoning_output_tokens"),
                         "cache": {"read": _usage_value(tu, "cached_input_tokens"), "write": 0},
                     }
-                    if not any(token_delta[field] for field in ("total", "input", "output", "reasoning")) \
-                            and not token_delta["cache"]["read"]:
-                        continue
                     # The prompt of THIS request (Codex input includes cached
                     # tokens). Occupancy needs the largest single request in the
                     # step, not the sum the usage totals rightly keep.
@@ -418,9 +551,26 @@ def _convert_codex_to_internal(events: list[dict], *, source_path: str = "",
                     request_cached = token_delta["cache"]["read"]
                     if current_tokens is None:
                         current_tokens = token_delta
+                        current_token_evidence = token_facts
                         current_tokens["prompt_peak"] = request_prompt
                         current_tokens["prompt_peak_cache_read"] = request_cached
                     else:
+                        if current_token_evidence is not None and token_facts is not None:
+                            for key, fact in token_facts.items():
+                                previous = current_token_evidence[key]
+                                known = {"observed", "derived"}
+                                status = ("derived" if previous["status"] in known and fact["status"] in known
+                                          else "unavailable" if previous["status"] == fact["status"] == "unavailable"
+                                          else "partial")
+                                refs = _codex_refs([*previous["source_refs"], *fact["source_refs"]])
+                                if len(refs) > 256:
+                                    status = "partial"
+                                current_token_evidence[key] = field_evidence(
+                                    status, basis="codex.message_usage_sum",
+                                    reason=("Source references are limited to the first 256 native records." if len(refs) > 256
+                                            else None if status == "derived" else "Not every response counter or source reference is available."),
+                                    source_refs=refs[:256],
+                                )
                         if request_prompt > current_tokens.get("prompt_peak", 0):
                             current_tokens["prompt_peak"] = request_prompt
                             current_tokens["prompt_peak_cache_read"] = request_cached
@@ -453,6 +603,10 @@ def _convert_codex_to_internal(events: list[dict], *, source_path: str = "",
                         if (isinstance(ts, int) and isinstance(created, (int, float))
                                 and ts >= created):
                             turn_time.setdefault("completed", ts)
+                            prior_info["field_evidence"]["duration"] = field_evidence(
+                                "derived", basis="codex.turn_completion_interval", source_refs=[source_ref],
+                                reason="Elapsed response-to-turn-completion timestamps are not a separately recorded model runtime.",
+                            )
                         break
 
     # Drain tool calls that never received a function_call_output (session
@@ -461,10 +615,15 @@ def _convert_codex_to_internal(events: list[dict], *, source_path: str = "",
     if pending_tool_calls:
         current_role = current_role or "assistant"
         for call_id, tc in pending_tool_calls.items():
+            facts = capture_tool_fields({}, format_id="codex")
+            if tc.get("input_present"):
+                facts["tool_inputs"] = field_evidence(
+                    "derived", basis="codex.normalized_tool_arguments", source_refs=[tc["source_ref"]],
+                )
             current_parts.append({
                 "type": "tool_call",
                 "tool_name": tc.get("tool_name", "Bash"),
-                "state": {"metadata": {"native_tool_name": tc.get("name")}},
+                "state": {"metadata": {"native_tool_name": tc.get("name"), "field_evidence": facts}},
                 "tool_id": call_id,
                 "status": "error",  # interrupted: call never produced an output
                 "input": tc.get("input", {}),
@@ -484,7 +643,12 @@ def _convert_codex_to_internal(events: list[dict], *, source_path: str = "",
         cur_t = messages[i]["info"]["time"].get("created")
         nxt_t = messages[i + 1]["info"]["time"].get("created")
         if isinstance(cur_t, (int, float)) and isinstance(nxt_t, (int, float)) and nxt_t >= cur_t:
-            messages[i]["info"]["time"].setdefault("completed", nxt_t)
+            if "completed" not in messages[i]["info"]["time"]:
+                messages[i]["info"]["time"]["completed"] = nxt_t
+                messages[i]["info"]["field_evidence"]["duration"] = field_evidence(
+                    "estimated", basis="codex.next_message_boundary",
+                    reason="The next message timestamp approximates completion and may include idle time.",
+                )
 
     first_ts_iso = events[0].get("timestamp") if events and isinstance(events[0], dict) else None
     last_ts_iso = events[-1].get("timestamp") if events and isinstance(events[-1], dict) else None

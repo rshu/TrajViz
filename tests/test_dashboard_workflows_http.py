@@ -152,7 +152,7 @@ def test_loaded_dashboard_populates_charts_raw_data_and_every_overview_section(d
     client = Client(dashboard.local_url, verbose=False)
     result = _loaded(dashboard, client)
     assert "Error loading" not in str(result)
-    assert json.loads(result["Full trajectory JSON"])
+    assert json.loads(result["Trajectory JSON preview"])
     for chart in [
         "Token Usage",
         "Step Duration",

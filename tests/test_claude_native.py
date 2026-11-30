@@ -241,9 +241,28 @@ def test_zip_merges_children_without_host_filesystem_access(tmp_path, prefix):
     parent, _ = make_tree(tmp_path / "tree")
     archive = zip_tree(parent.parent, tmp_path / "session.zip", prefix)
     loaded = tv.load(archive)
+    native = tv.load(parent)
+
+    def normalize_refs(value):
+        if isinstance(value, dict):
+            return {key: [{k: v for k, v in ref.items() if k != "member_id"} for ref in item]
+                    if key == "source_refs" else normalize_refs(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [normalize_refs(item) for item in value]
+        return value
+
     def semantic_steps(run):
-        return [{k: v for k, v in step.items() if k != "source_path"} for step in run.steps]
-    assert semantic_steps(loaded) == semantic_steps(tv.load(parent))
+        return normalize_refs([{k: v for k, v in step.items() if k != "source_path"}
+                               for step in run.steps])
+
+    assert semantic_steps(loaded) == semantic_steps(native)
+    for run in (loaded, native):
+        included = {member["id"] for member in run.import_report["members"] if member["status"] == "included"}
+        fields = [fact for step in run.steps for fact in step["field_evidence"].values()]
+        fields.extend(fact for step in run.steps for call in step["tool_calls"]
+                      for fact in call["metadata"]["field_evidence"].values())
+        assert all(ref.get("member_id") is None or ref["member_id"] in included
+                   for fact in fields for ref in fact["source_refs"])
     assert loaded.sha256 == hashlib.sha256(archive.read_bytes()).hexdigest()
     assert isinstance(load_session(str(archive)), LoadedSession)
     with pytest.raises(tv.LoadError) as caught:

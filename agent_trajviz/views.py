@@ -235,6 +235,12 @@ def _session_tasks(run: Trajectory, a: Analysis) -> dict[str, Any]:
     return analyze_session_tasks(run)
 
 
+def _field_evidence(run: Trajectory, a: Analysis, step_position: int = 0) -> dict[str, Any]:
+    from .insight.evidence import field_evidence_view
+
+    return field_evidence_view(_steps(run), step_position=step_position)
+
+
 def _failure_chains(run: Trajectory, a: Analysis) -> dict[str, Any]:
     return {"metrics": a.chain_metrics, "chains": a.failure_chains}
 
@@ -254,6 +260,10 @@ _SPECS: dict[str, _Spec] = {
         "summary", "Data quality",
         "Evidence coverage and missing-data reasons over captured operations; capture completeness is unknown.",
         lambda run, a: a.data_quality),
+    "field_evidence": _Spec(
+        "table", "Field evidence",
+        "One loaded step's observed, derived, estimated, partial, unavailable or unknown fields and source coordinates.",
+        _field_evidence, {"step_position": "Zero-based position in the loaded trajectory (default 0)."}),
     "import_report": _Spec(
         "summary", "Import report",
         "Adapter version, loaded source members, known omissions and inert declarations; source and mapping completeness remain unknown.",
@@ -581,6 +591,11 @@ def build_view(run: Trajectory, analysis: Analysis, view_id: str, options: Mappi
         }
     elif view_id == "import_report":
         availability = {"status": "partial", "basis": "loaded_import_provenance", "fields": {}}
+    elif view_id == "field_evidence":
+        states = {item["status"] for item in data.get("fields", {}).values()}
+        availability = {"status": "observed" if states == {"observed"} else "partial"
+                        if states & {"observed", "derived", "estimated", "partial"} else "unavailable",
+                        "basis": "recorded_field_provenance", "fields": {}}
     elif view_id == "session_tasks":
         availability = {
             "status": "partial" if data.get("tasks") else "unavailable",

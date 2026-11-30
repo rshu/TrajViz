@@ -294,6 +294,33 @@ def _apply_format(payload: Any, fmt: str, *, source_path: str | None = None) -> 
     return {"_error": f"Unknown trajectory format: {fmt}"}
 
 
+def _discard_native_evidence_claims(payload: object) -> None:
+    """Keep source-authored sidecars from replacing adapter-owned observations.
+
+    Only reserved provenance slots in native message records are affected.
+    Tool arguments, outputs, text and arbitrary user metadata remain inert
+    source content. Portable TrajViz exports bypass this native boundary.
+    """
+    if not isinstance(payload, dict):
+        return
+    for key in ("messages", "trajectory"):
+        messages = payload.get(key)
+        for message in messages if isinstance(messages, list) else []:
+            if not isinstance(message, dict):
+                continue
+            info = message.get("info")
+            if isinstance(info, dict):
+                info.pop("field_evidence", None)
+            for part_key in ("parts", "content"):
+                parts = message.get(part_key)
+                for part in parts if isinstance(parts, list) else []:
+                    if not isinstance(part, dict) or part.get("type") not in {"tool", "tool_call"}:
+                        continue
+                    state = part.get("state")
+                    if isinstance(state, dict) and isinstance(state.get("metadata"), dict):
+                        state["metadata"].pop("field_evidence", None)
+
+
 def _load_zip_trajectory(file_path: str, format_hint: str | None, source_sha: str,
                          source_data: bytes | None = None) -> dict:
     """Load a native Claude Code or DSH session bundle."""
@@ -546,6 +573,8 @@ def _load_trajectory_unguarded(file_path: str, format_hint: str | None = None) -
     if reason == "mismatch":
         return _format_mismatch_error(hint or "", detected)
 
+    if fmt in {"opencode", "codearts", "icode"}:
+        _discard_native_evidence_claims(payload)
     result = _apply_format(payload, fmt, source_path=file_path)
     merged_sources = result.pop("_dsh_merged_sources", None)
     dsh_child_hashes = result.pop("_dsh_child_hashes", None)

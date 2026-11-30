@@ -75,6 +75,35 @@ def _with_opencode_token_total(tokens: dict) -> dict:
     return copied
 
 
+def _opencode_field_evidence(tokens: dict, *, include_reasoning: bool = False) -> dict:
+    """Capture original usage presence before derived totals fill the layout."""
+    from ..native_evidence import capture_step_fields, field_evidence
+
+    flat = {key: tokens[key] for key in ("total", "input", "output", "reasoning", "context_window") if key in tokens}
+    cache = tokens.get("cache") if isinstance(tokens.get("cache"), dict) else {}
+    flat.update({f"cache_{key}": cache[key] for key in ("read", "write") if key in cache})
+    fields = capture_step_fields({"tokens": flat}, format_id="opencode")
+    required = ("input", "output", "cache_read", "cache_write") + (("reasoning",) if include_reasoning else ())
+    def finite(key):
+        value = flat.get(key)
+        try:
+            return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+        except OverflowError:
+            return False
+
+    valid = [key for key in required if finite(key) and flat[key] >= 0]
+    # Native v2 recomputes total from all five components. Desktop v1 only
+    # fills an absent total and omits reasoning from its disjoint sum.
+    recomputed = include_reasoning and all(finite(key) for key in required)
+    if recomputed or not include_reasoning and "total" not in tokens and valid:
+        fields["tokens.total"] = field_evidence(
+            "derived" if len(valid) == len(required) else "unavailable" if recomputed else "partial",
+            basis="opencode_disjoint_usage_components",
+            reason=None if len(valid) == len(required) else "usage_components_missing_or_invalid",
+        )
+    return {key: value for key, value in fields.items() if key.startswith("tokens.") or key == "context"}
+
+
 def _parts_from_flat_message(message: dict) -> list:
     """Body of a desktop turn. Content parts are already OpenCode part objects."""
     content = message.get("content")
@@ -114,6 +143,7 @@ def _flat_message_to_internal(message: dict, session_id: str) -> dict:
         info["model"] = {"modelID": model_id, "providerID": provider_id}
     tokens = message.get("tokens")
     if isinstance(tokens, dict):
+        info["field_evidence"] = _opencode_field_evidence(tokens)
         info["tokens"] = _with_opencode_token_total(tokens)
     finish = message.get("finish")
     if isinstance(finish, str) and finish:
@@ -188,7 +218,11 @@ def _opencode_token_value(value: object) -> int | float:
     """
     if value is None or isinstance(value, bool) or not isinstance(value, (int, float)):
         return 0
-    if not math.isfinite(value):
+    try:
+        finite = math.isfinite(value)
+    except OverflowError:
+        finite = False
+    if not finite:
         return 0
     return value
 

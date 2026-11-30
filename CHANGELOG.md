@@ -9,6 +9,9 @@ change the public API (the names exported from `agent_trajviz`).
 
 ### Added
 
+- Inspect native field evidence per step, including recorded zeros, missing
+  counters, derived usage and timing, estimates, and source coordinates.
+
 - Inspect Tasks with reconciled usage, cached input, recorded file and test
   evidence, outcome distinctions, and visible follow-up guidance.
 - Export the same task evidence through the `session_tasks` JSON view and the
@@ -19,6 +22,9 @@ change the public API (the names exported from `agent_trajviz`).
   retaining existing iterable parser callbacks.
 
 ### Fixed
+
+- Keep large raw-data previews valid JSON and distinguish previews from full
+  source recordings. Recognize recorded zero usage without labelling it an estimate.
 
 - Preserve native Codex session families inside bounded ZIP uploads without
   discovering sibling files outside the archive.

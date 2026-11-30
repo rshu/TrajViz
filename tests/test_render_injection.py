@@ -200,6 +200,7 @@ EXEMPT_SLOTS = {
     # gr.Code renders into a CodeMirror text node.
     "raw_json": "gr.Code",
     "import_report_json": "gr.Code",
+    "field_evidence_json": "gr.Code",
     # gr.Markdown defaults to sanitize_html=True (DOMPurify runs client-side).
     # The same strings are rendered WITHOUT sanitising by report.py — see
     # ReportInjectionTests.

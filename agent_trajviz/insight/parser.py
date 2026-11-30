@@ -235,6 +235,29 @@ def _parse_parts(parts_raw: list) -> tuple[list, list, int, bool, str]:
                 "session_id": p.get("sessionID", ""),
                 "message_id": p.get("messageID", ""),
             }
+            # Read presence before the normalized call supplies empty values.
+            # Adapter-specific entries describe transformations that cannot
+            # be recovered from this common message layout.
+            from .native_evidence import capture_tool_fields
+
+            source_call = {}
+            for key, aliases in (("input", ("input", "arguments")), ("output", ("output",)),
+                                 ("status", ("status",)), ("error", ("error",))):
+                for candidate in (state, p):
+                    found = next((alias for alias in aliases if alias in candidate), None)
+                    if found is not None:
+                        source_call[key] = candidate[found]
+                        break
+            for key in ("time_start", "time_end", "duration_ms"):
+                if tc.get(key) is not None:
+                    source_call[key] = tc[key]
+            metadata = dict(tc["metadata"]) if isinstance(tc["metadata"], dict) else {}
+            source_call["metadata"] = metadata
+            fields = capture_tool_fields(source_call, format_id="message_record")
+            if isinstance(metadata.get("field_evidence"), dict):
+                fields.update(metadata["field_evidence"])
+            metadata["field_evidence"] = fields
+            tc["metadata"] = metadata
             parts.append(tc)
             tool_calls.append(tc)
             if tool_call_failed(tc):
@@ -460,12 +483,18 @@ def complete_steps(steps: Iterable[Any]) -> list[dict]:
     Raises :class:`TypeError` for a step that is not a mapping.
     """
     from .tool_failure import tool_call_failed
+    from .native_evidence import attach_source_refs, capture_step_fields, capture_tool_fields
 
     completed = []
     for position, given in enumerate(steps):
         if not isinstance(given, Mapping):
             raise TypeError(f"step {position} is a {type(given).__name__}, not a mapping")
         step = copy.deepcopy(dict(given))
+        if not isinstance(step.get("_otel"), dict):
+            fields = capture_step_fields(step)
+            if isinstance(step.get("field_evidence"), dict):
+                fields.update(step["field_evidence"])
+            step["field_evidence"] = fields
         for key, default in _STEP_DEFAULTS.items():
             step.setdefault(key, copy.copy(default))
         step["index"] = position
@@ -475,6 +504,17 @@ def complete_steps(steps: Iterable[Any]) -> list[dict]:
         step["tokens"], missing = _complete_tokens(given_tokens)
         step.setdefault("_metrics_unavailable_fields", missing)
         reported_total = usable_token_count(given_tokens.get("total")) if isinstance(given_tokens, Mapping) else None
+        if not isinstance(step.get("_otel"), dict) and reported_total is None and "Total Tokens" not in missing:
+            from .native_evidence import field_evidence
+
+            supplied = given.get("field_evidence")
+            if not isinstance(supplied, Mapping) or "tokens.total" not in supplied:
+                component_states = [step["field_evidence"][f"tokens.{key}"]["status"] for key, _ in _TOKEN_FIELDS]
+                step["field_evidence"]["tokens.total"] = field_evidence(
+                    "derived" if all(state == "observed" for state in component_states) else "partial",
+                    basis="normalized_reported_component_sum",
+                    reason=None if all(state == "observed" for state in component_states) else "usage_components_missing_or_invalid",
+                )
         # Persist provenance even on an empty row so completing it again
         # cannot mistake its normalized zero for an explicitly reported one.
         step.setdefault("_token_total_observed", reported_total is not None or not any(
@@ -483,6 +523,12 @@ def complete_steps(steps: Iterable[Any]) -> list[dict]:
         calls = step.get("tool_calls")
         calls = [tc for tc in calls if isinstance(tc, dict)] if isinstance(calls, list) else []
         for tc in calls:
+            metadata = dict(tc["metadata"]) if isinstance(tc.get("metadata"), dict) else {}
+            fields = capture_tool_fields(tc)
+            if isinstance(metadata.get("field_evidence"), dict):
+                fields.update(metadata["field_evidence"])
+            metadata["field_evidence"] = fields
+            tc["metadata"] = metadata
             for key, default in _TOOL_DEFAULTS.items():
                 tc.setdefault(key, copy.copy(default))
             if not tc.get("status"):
@@ -518,6 +564,7 @@ def complete_steps(steps: Iterable[Any]) -> list[dict]:
             step["duration"] = round((end - start) / 1000.0, 2)
         _normalize_step(step)
         completed.append(step)
+    attach_source_refs(completed)
     return completed
 
 
@@ -531,6 +578,9 @@ def parse_steps(raw: dict) -> list[dict]:
         steps = raw["_claude_code_parsed_steps"]
         for step in steps:
             _normalize_step(step)
+        from .native_evidence import attach_source_refs
+
+        attach_source_refs(steps, raw=raw)
         return steps
 
     trajectory = raw.get("trajectory", [])
@@ -601,6 +651,28 @@ def parse_steps(raw: dict) -> list[dict]:
             raw_parts = []
         parts, tool_calls, errors, has_reasoning, text_preview = _parse_parts(raw_parts)
 
+        from .native_evidence import capture_step_fields, field_evidence
+
+        flat_source_tokens = {key: tokens_info[key] for key in ("total", "input", "output", "reasoning", "context_window")
+                              if key in tokens_info}
+        source_cache = tokens_info.get("cache")
+        if isinstance(source_cache, dict):
+            flat_source_tokens.update({f"cache_{key}": source_cache[key] for key in ("read", "write") if key in source_cache})
+        field_states = capture_step_fields(
+            {"tokens": flat_source_tokens, "parts": raw_parts,
+             "time_created_ms": t_created, "time_completed_ms": t_completed},
+            format_id=str(raw.get("_source_format") or "message_record"),
+            tokens_estimated=bool(raw.get("_cursor_format") or raw.get("_cursor_stream_format")),
+        )
+        if "total" not in tokens_info:
+            # This path preserves the recorder's numeric layout; unlike
+            # complete_steps it does not synthesize an absent total.
+            field_states["tokens.total"] = field_evidence(
+                "unavailable", basis="message_usage_fields", reason="total_not_recorded",
+            )
+        if isinstance(info.get("field_evidence"), dict):
+            field_states.update(info["field_evidence"])
+
         finish = safe_get(info, "finish", default="")
         path_info = safe_get(info, "path", default={})
         if not isinstance(path_info, dict):
@@ -633,6 +705,7 @@ def parse_steps(raw: dict) -> list[dict]:
             "is_compaction_checkpoint": is_compaction_checkpoint,
             "compaction_reason": info.get("reason", "") if is_compaction_checkpoint else "",
             "_metrics_unavailable_fields": metrics_unavailable_fields,
+            "field_evidence": field_states,
         })
         if isinstance(info.get("sourcePath"), str):
             steps[-1]["source_path"] = info["sourcePath"]
@@ -652,6 +725,9 @@ def parse_steps(raw: dict) -> list[dict]:
     else:
         _fill_missing_last_step_duration(steps, raw)
     _annotate_spawned_subagents(steps, raw)
+    from .native_evidence import attach_source_refs
+
+    attach_source_refs(steps, raw=raw)
     return steps
 
 
@@ -802,5 +878,11 @@ def _fill_missing_last_step_duration(steps: list[dict], raw: dict) -> None:
         return
 
     last["duration"] = round((end_ms - start_ms) / 1000.0, 2)
+    from .native_evidence import field_evidence
+
+    last.setdefault("field_evidence", {})["duration"] = field_evidence(
+        "estimated", basis="session_finish_or_sibling_clock",
+        reason="response_completion_not_recorded",
+    )
     if not last.get("time_completed_ms"):
         last["time_completed_ms"] = end_ms

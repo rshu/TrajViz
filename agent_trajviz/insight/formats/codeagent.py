@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..native_evidence import capture_step_fields, capture_tool_fields
 from ..tool_failure import FAILURE_STATUSES
 from .common import as_text
 from .opencode import _convert_opencode_metadata, _opencode_token_value
@@ -93,6 +94,22 @@ def _unwrap_part(part: dict, *, session_id: str, message_id: str) -> dict[str, A
     unwrapped.setdefault("sessionID", session_id)
     if message_id:
         unwrapped.setdefault("messageID", message_id)
+    if payload.get("type") in {"tool", "tool_call"}:
+        source_state = payload.get("state") if isinstance(payload.get("state"), dict) else {}
+        given = {}
+        for key in ("input", "output", "status", "error"):
+            for candidate in (source_state, payload):
+                if key in candidate:
+                    given[key] = candidate[key]
+                    break
+        clock = source_state.get("time") if isinstance(source_state.get("time"), dict) else {}
+        given.update({f"time_{key}": clock[key] for key in ("start", "end") if key in clock})
+        metadata = dict(source_state["metadata"]) if isinstance(source_state.get("metadata"), dict) else {}
+        if "totalDurationMs" in metadata:
+            given["duration_ms"] = metadata["totalDurationMs"]
+        given["metadata"] = metadata
+        metadata["field_evidence"] = capture_tool_fields(given, format_id="codeagent")
+        unwrapped["state"] = {**source_state, "metadata": metadata}
     return unwrapped
 
 
@@ -148,6 +165,14 @@ def _unwrap_message(
         for part in raw_parts
         if isinstance(part, dict)
     ]
+    tokens = data.get("tokens") if isinstance(data.get("tokens"), dict) else {}
+    flat = {key: tokens[key] for key in ("total", "input", "output", "reasoning", "context_window") if key in tokens}
+    cache = tokens.get("cache") if isinstance(tokens.get("cache"), dict) else {}
+    flat.update({f"cache_{key}": cache[key] for key in ("read", "write") if key in cache})
+    clock = data.get("time") if isinstance(data.get("time"), dict) else {}
+    given = {"tokens": flat, "parts": parts}
+    given.update({f"time_{key}_ms": clock[key] for key in ("created", "completed") if key in clock})
+    info["field_evidence"] = capture_step_fields(given, format_id="codeagent")
     return {"info": info, "parts": parts}
 
 
@@ -356,11 +381,14 @@ def _convert_codeagent_to_internal(raw: dict) -> dict:
         converted["stats"] = stats
     stats["failed_tool_calls"] = failed_tools
 
+    # A recorded zero is still runtime usage. Aggregate nonzero checks erase
+    # this distinction and incorrectly label an all-zero capture as estimated.
     has_runtime_tokens = any(
-        value > 0
-        for key, value in token_usage.items()
-        if key != "total_tokens" and isinstance(value, (int, float))
-    ) or bool(token_usage.get("total_tokens"))
+        evidence.get("status") == "observed"
+        for message in messages
+        for field, evidence in message["info"]["field_evidence"].items()
+        if field.startswith("tokens.") and isinstance(evidence, dict)
+    )
 
     converted["_codeagent_format"] = True
     converted["_source_format"] = "codeagent"
