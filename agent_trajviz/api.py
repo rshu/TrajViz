@@ -549,15 +549,19 @@ def _read_exported(path: str, *, bounded: bool = False) -> dict[str, Any] | None
                 if len(data_bytes) > MAX_MEMBER_BYTES:
                     raise LoadError("OTLP capture size limit exceeded", code="size_limit", path=path)
                 data = json.loads(data_bytes)
-                return data if isinstance(data, dict) and data.get("type") == TRAJECTORY_TYPE else None
-            head = fh.read(4096)
-            if TRAJECTORY_TYPE.encode() not in head:
-                return None
-            fh.seek(0)
-            data = json.load(fh)
+            else:
+                head = fh.read(4096)
+                if TRAJECTORY_TYPE.encode() not in head:
+                    return None
+                fh.seek(0)
+                data = json.load(fh)
     except (OSError, ValueError, RecursionError):
         return None
-    return data if isinstance(data, dict) and data.get("type") == TRAJECTORY_TYPE else None
+    if not (isinstance(data, dict) and data.get("type") == TRAJECTORY_TYPE):
+        return None
+    from .insight.formats.common import replace_lone_surrogates
+
+    return cast("dict[str, Any]", replace_lone_surrogates(data))
 
 
 def compare(reference: Trajectory | PathLike, compared: Trajectory | PathLike, *,

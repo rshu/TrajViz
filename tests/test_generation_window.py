@@ -111,3 +111,69 @@ class CollapsedGenerationWindowTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _claude_transcript(tmp_path):
+    """A prompt at 0 s, then one response persisted as a thinking block at 20 s and text at 21 s.
+
+    Claude Code writes each content block when it finishes, so all 20 s before
+    the first block are generation of that block, not idle time.
+    """
+    import json
+
+    sid = "gen-window"
+    base = "2026-10-26T10:00:"
+    blocks = [({"type": "thinking", "thinking": "Plan the answer carefully."}, "20.000Z"),
+              ({"type": "text", "text": "Here is the answer."}, "21.000Z")]
+    records = [{"type": "user", "sessionId": sid, "uuid": "u1", "timestamp": base + "00.000Z",
+                "message": {"role": "user", "content": "Explain the bug."}}]
+    for n, (block, stamp) in enumerate(blocks):
+        records.append({"type": "assistant", "sessionId": sid, "uuid": f"a{n}", "parentUuid": "u1" if not n else "a0",
+                        "timestamp": base + stamp,
+                        "message": {"role": "assistant", "id": "m1", "model": "claude-x", "content": [block],
+                                    "stop_reason": "end_turn" if n else None,
+                                    "usage": {"input_tokens": 10, "output_tokens": 630}}})
+    path = tmp_path / "session.jsonl"
+    path.write_text("".join(json.dumps(record) + "\n" for record in records), encoding="utf-8")
+    return path
+
+
+def test_claude_generation_rate_counts_time_before_the_first_persisted_block(tmp_path):
+    import agent_trajviz as tv
+
+    run = tv.load(_claude_transcript(tmp_path))
+    # 630 output tokens from the request at 0 s to the last block at 21 s: 30 tok/s, not 630.
+    assert run.metrics["output_tokens_per_sec"] == 30.0
+
+
+def test_claude_generation_before_the_first_block_is_not_reported_as_idle(tmp_path):
+    import json
+
+    import agent_trajviz as tv
+
+    # A tool result lands at 3 s; the next response's first block is persisted at 23 s.
+    sid, base = "idle-gap", "2026-10-26T10:00:"
+    records = [
+        {"type": "user", "sessionId": sid, "uuid": "u1", "timestamp": base + "00.000Z",
+         "message": {"role": "user", "content": "Run the tests."}},
+        {"type": "assistant", "sessionId": sid, "uuid": "a1", "parentUuid": "u1", "timestamp": base + "02.000Z",
+         "message": {"role": "assistant", "id": "m1", "model": "claude-x", "stop_reason": "tool_use",
+                     "content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "pytest"}}],
+                     "usage": {"input_tokens": 10, "output_tokens": 20}}},
+        {"type": "user", "sessionId": sid, "uuid": "u2", "parentUuid": "a1", "timestamp": base + "03.000Z",
+         "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "1 failed"}]}},
+        {"type": "assistant", "sessionId": sid, "uuid": "a2", "parentUuid": "u2", "timestamp": base + "23.000Z",
+         "message": {"role": "assistant", "id": "m2", "model": "claude-x",
+                     "content": [{"type": "thinking", "thinking": "Why did it fail?"}],
+                     "usage": {"input_tokens": 30, "output_tokens": 630}}},
+        {"type": "assistant", "sessionId": sid, "uuid": "a3", "parentUuid": "a2", "timestamp": base + "24.000Z",
+         "message": {"role": "assistant", "id": "m2", "model": "claude-x", "stop_reason": "end_turn",
+                     "content": [{"type": "text", "text": "The fixture is stale."}],
+                     "usage": {"input_tokens": 30, "output_tokens": 630}}},
+    ]
+    path = tmp_path / "session.jsonl"
+    path.write_text("".join(json.dumps(record) + "\n" for record in records), encoding="utf-8")
+    rows = tv.load(path).view("step_analytics").data
+    rows = rows.get("steps", rows) if isinstance(rows, dict) else rows
+    answer = [row for row in rows if row["role"] == "assistant"][-1]
+    assert answer["idle_before_s"] == 0.0

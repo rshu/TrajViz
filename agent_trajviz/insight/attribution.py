@@ -628,8 +628,14 @@ def _diagnose_locked(*, agent, instance_id, source_path, fmt, expected_sha,
     if [_sha256(path) for path in optional_evidence] != optional_fingerprints:
         return AttributionResult(False, mode="reference", agent=agent, instance_id=instance_id,
                                  reason="the optional evaluation evidence changed while the diagnosis was running — reload and retry")
+    # Only a supplied displayed identity was compared above. An id-only call
+    # diagnoses the reference case itself and must not claim more.
+    verified = displayed_sha is not None
+    if not verified:
+        notes = [*notes, "No displayed-trajectory identity was supplied, so this describes the reference case "
+                         "itself and certifies no displayed copy of it."]
     rec = {**rec, "source_certification": {
-        "status": "displayed_content_verified", "trajectory_sha256": canon_sha,
+        "status": "displayed_content_verified" if verified else "reference_only", "trajectory_sha256": canon_sha,
         "trajectory_fingerprint": source_fingerprint, "trajectory": copy.deepcopy(stamp),
         "requirements_sha256": requirement_sha, "patch_sha256": patch_sha, "outcome_sha256": outcome_sha,
     }}

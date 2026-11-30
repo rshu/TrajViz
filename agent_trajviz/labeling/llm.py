@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from .._endpoints import anthropic_messages_url
-from .._llm_http import env_headers_for_connection, merge_llm_headers, raise_for_llm_status
+from .._llm_http import env_headers_for_connection, keep_explicit_auth, merge_llm_headers, raise_for_llm_status
 from .._redact import redact
 
 logger = logging.getLogger(__name__)
@@ -163,6 +163,7 @@ def _call_openai(
         headers=merge_llm_headers(extra_headers, auth={"Authorization": f"Bearer {api_key}"}),
         timeout=timeout,
         allow_redirects=False,
+        auth=keep_explicit_auth,
     )
     raise_for_llm_status(resp)
     choice = resp.json()["choices"][0]
@@ -199,6 +200,7 @@ def _call_anthropic(
         ),
         timeout=timeout,
         allow_redirects=False,
+        auth=keep_explicit_auth,
     )
     raise_for_llm_status(resp)
     data = resp.json()

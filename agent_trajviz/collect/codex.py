@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import json
 import os
 import re
 import sqlite3
@@ -18,7 +17,7 @@ from collections.abc import Sequence
 from contextlib import closing
 from pathlib import Path
 
-from .._fileio import ensure_output_does_not_overwrite, write_json_atomic
+from .._fileio import ensure_output_does_not_overwrite, json_text, write_json_atomic
 from ..insight.formats.codex import _convert_codex_to_internal
 from ..insight.formats.codex_files import (
     MAX_CHILDREN,
@@ -147,7 +146,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         result, sources = collect_codex_session(args.session_id, codex_home=args.codex_home, db=args.db)
         ensure_output_does_not_overwrite(output, sources, allow_stdout_dash=True)
         if output == "-":
-            print(json.dumps(result, ensure_ascii=False, allow_nan=False))
+            print(json_text(result, indent=None, allow_nan=False))
         else:
             write_json_atomic(output, result)
         print(f"Collected Codex session with {result['_codex_collection']['child_count']} child thread(s); "

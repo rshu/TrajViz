@@ -101,7 +101,8 @@ class LiveReplicaTests(unittest.TestCase):
     def test_load_fills_every_panel_with_the_original_dashboards_numbers(self):
         out = self._load()
         text = json.dumps(out, default=str)
-        for needle in ("Claude Code", "602,021", "217.2 gen tok/s", "95.8%", "EISDIR", "Showing 24 of 24 steps",
+        # Generation is measured from each request, not from the first persisted block.
+        for needle in ("Claude Code", "602,021", "43.7 gen tok/s", "95.8%", "EISDIR", "Showing 24 of 24 steps",
                        "Session details"):
             with self.subTest(needle=needle):
                 self.assertIn(needle, text)

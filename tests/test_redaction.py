@@ -124,7 +124,7 @@ class EgressTests(unittest.TestCase):
                 return {"choices": [{"message": {"content": "ok"}}],
                         "content": [{"type": "text", "text": "ok"}]}
 
-        def post(url, json=None, headers=None, timeout=None, allow_redirects=True):
+        def post(url, json=None, headers=None, timeout=None, allow_redirects=True, auth=None):
             assert allow_redirects is False
             sent["body"] = json
             sent["headers"] = headers
@@ -167,6 +167,132 @@ class EgressTests(unittest.TestCase):
                 body = str(sent["body"])
                 self.assertNotIn(FAKE_GITHUB, body)
                 self.assertNotIn(FAKE_JWT, body)
+
+
+class SerializedTextTests(unittest.TestCase):
+    """Payloads are serialized (``json.dumps``, ``repr``) before the final pass runs."""
+
+    CASES = [
+        ("the provider key is:\n" + FAKE_OPENAI + "\nthanks", FAKE_OPENAI),
+        ("cat > /tmp/t <<EOF\n" + FAKE_GITHUB + "\nEOF", FAKE_GITHUB),
+        ("id\t" + FAKE_AWS, FAKE_AWS),
+        ('export DEPLOY_API_TOKEN="9f8e7d6c5b4a39281706f5e4"', "9f8e7d6c5b4a39281706f5e4"),
+        ('run --api-key "1234567890abcdefXYZ"', "1234567890abcdefXYZ"),
+        ('headers = {"Authorization": "Bearer 9f8e7d6c5b4a39281706f5e4d3c2b1a0"}',
+         "9f8e7d6c5b4a39281706f5e4d3c2b1a0"),
+    ]
+
+    def test_secrets_stay_redacted_after_json_or_repr_escaping(self):
+        import json
+
+        for serialize in (str, json.dumps, repr):
+            for text, secret in self.CASES:
+                with self.subTest(serialize=serialize.__name__, text=text[:24]):
+                    self.assertNotIn(secret, redact(serialize(text))[0])
+
+    def test_suggest_fixes_sends_no_key_from_serialized_step_text(self):
+        import agent_trajviz as tv
+        from agent_trajviz import llm
+
+        heredoc = "cat > /tmp/t <<EOF\n" + FAKE_GITHUB + "\nEOF"
+        failed = {"tool_name": "Bash", "input": {"command": heredoc}, "output": "Error: exit 1",
+                  "error": "Error: exit 1", "status": "error"}
+        steps = [{"role": "user", "text_preview": "Deploy it. The provider key is:\n" + FAKE_OPENAI},
+                 *({"role": "assistant", "tool_calls": [dict(failed)]} for _ in range(3))]
+        sent = []
+
+        def chat(system, messages):
+            sent.append(system + "\n".join(m["content"] for m in messages))
+            return '{"where": "deploy script", "fix": "retry", "confidence": "low"}'
+
+        llm.suggest_fixes(tv.Trajectory.from_steps(steps), chat=chat)
+        self.assertTrue(sent, "the judge sent no request")
+        joined = "\n".join(sent)
+        self.assertIn("[REDACTED]", joined)
+        self.assertNotIn(FAKE_OPENAI, joined)
+        self.assertNotIn(FAKE_GITHUB, joined)
+
+    def test_suggest_fixes_sends_no_fragment_of_a_key_cut_by_a_clip(self):
+        import agent_trajviz as tv
+        from agent_trajviz import llm
+
+        key = "sk-proj-" + "Q7w8E9r0T1y2U3i4O5p6A7s8D9f0G1h2J3k4L5"
+        failed = {"tool_name": "Bash", "input": {"command": "make deploy"}, "output": "Error: exit 1",
+                  "error": "Error: exit 1", "status": "error"}
+        # The 600-character task excerpt ends 18 characters into the key.
+        steps = [{"role": "user", "text_preview": "x" * 580 + " " + key + " please"},
+                 *({"role": "assistant", "tool_calls": [dict(failed)]} for _ in range(3))]
+        sent = []
+
+        def chat(system, messages):
+            sent.append(system + "\n".join(m["content"] for m in messages))
+            return '{"where": "deploy script", "fix": "retry", "confidence": "low"}'
+
+        llm.suggest_fixes(tv.Trajectory.from_steps(steps), chat=chat)
+        joined = "\n".join(sent)
+        self.assertIn("x" * 50, joined, "the task excerpt was not sent")
+        for start in range(len(key) - 11):
+            self.assertNotIn(key[start:start + 12], joined)
+
+    def test_labeler_message_keeps_no_fragment_of_a_clipped_key(self):
+        from agent_trajviz.labeling.taxonomy import build_step_message
+
+        key = "sk-proj-" + "Q7w8E9r0T1y2U3i4O5p6A7s8D9f0G1h2J3k4L5"
+        # max_chars=2000 keeps the last 495 characters; start them 10 characters into the key.
+        preview = "x" * 7000 + " " + key + "z" * (495 - (len(key) - 10))
+        step = {"role": "assistant", "text_preview": preview,
+                "tool_calls": [{"tool_name": "Bash", "status": "success",
+                                "input": {"command": "echo " + "y" * 60 + " " + key}}]}
+        message = redact(build_step_message(step, max_chars=2000))[0]
+        for start in range(len(key) - 11):
+            self.assertNotIn(key[start:start + 12], message)
+
+
+class NetrcTests(unittest.TestCase):
+    """requests lets a matching ~/.netrc entry replace an Authorization header."""
+
+    def test_netrc_credentials_never_replace_the_configured_key(self):
+        import json
+        import os
+        import tempfile
+        from pathlib import Path
+
+        import requests
+        from requests.adapters import HTTPAdapter
+
+        from agent_trajviz.insight import assistant
+        from agent_trajviz.insight.llm_config import AnalysisLLMConfig
+        from agent_trajviz.labeling import llm
+
+        seen = []
+
+        def send(_adapter, request, **_kwargs):
+            seen.append((request.url, request.headers.get("Authorization"), request.headers.get("x-api-key")))
+            response = requests.Response()
+            response.status_code = 200
+            response.headers["Content-Type"] = "application/json"
+            response._content = json.dumps({"choices": [{"message": {"content": "ok"}}],
+                                            "content": [{"type": "text", "text": "ok"}]}).encode()
+            response.request = request
+            return response
+
+        with tempfile.TemporaryDirectory() as tmp:
+            netrc = Path(tmp) / "netrc"
+            netrc.write_text("default login alice password NETRC-PASSWORD\n", encoding="utf-8")
+            os.chmod(netrc, 0o600)
+            with mock.patch.dict(os.environ, {"NETRC": str(netrc)}), mock.patch.object(HTTPAdapter, "send", send):
+                for provider in ("openai", "anthropic"):
+                    cfg = AnalysisLLMConfig(base_url="https://llm.example.com/v1", api_key="REAL-KEY", model="m",
+                                            provider=provider, temperature=None, max_tokens=64, timeout=5,
+                                            source="analyze")
+                    assistant.complete_chat(cfg, "system", [{"role": "user", "content": "hello"}])
+                    llm.call_llm("https://llm.example.com/v1", "REAL-KEY", "m", "system", "hello",
+                                 provider=provider)
+        self.assertEqual(len(seen), 4)
+        for url, authorization, api_key in seen:
+            with self.subTest(url=url):
+                self.assertNotIn("Basic", authorization or "")
+                self.assertIn("REAL-KEY", (authorization or "") + (api_key or ""))
 
 
 if __name__ == "__main__":  # pragma: no cover

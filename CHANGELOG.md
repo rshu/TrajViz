@@ -7,6 +7,49 @@ change the public API (the names exported from `agent_trajviz`).
 
 ## [Unreleased]
 
+### Security
+
+- A trajectory file can no longer name other local files for the loader to
+  read and hash: loader-internal keys in a file's own content are ignored.
+- Dashboard label uploads take user turns from the loaded run and never open
+  the `trajectory_file` path an uploaded sidecar names on the server.
+- Failure attribution refuses a run without a recorded content identity, never
+  hashes a path named inside a loaded document, and labels an id-only
+  diagnosis `reference_only` instead of `displayed_content_verified`.
+- Role, agent and finish values containing backticks stay literal in the
+  Overview's Markdown tables, and the AI chat no longer renders raw HTML or
+  remote images from trajectory text or model replies.
+- Credentials are redacted even after `json.dumps` or `repr` escaping and
+  before excerpts are clipped, so Suggest fixes and the labeler no longer send
+  keys that the final redaction pass could not recognize.
+- A matching `~/.netrc` entry no longer replaces the configured API key on
+  analysis, Suggest fixes and labeler requests.
+
+### Fixed
+
+- DeepSeek Harness, Claude Code and Pi archives are inflated only up to each
+  member's declared size, so a small crafted zip cannot allocate gigabytes, and
+  a corrupt child member is skipped instead of failing the whole load.
+- AWE report headings, tables and links, and the localized redundant re-read
+  issue text, no longer backtrack on long runs of spaces or brackets or on very
+  long paths, which could stall the dashboard for minutes.
+- `agent-trajviz-collect cursor` refuses to write its export over any file it
+  read, including the state database it located, that database's `-wal` and
+  `-shm` sidecars, and every consumed transcript.
+- Sessions containing lone UTF-16 surrogates (a string cut mid-emoji by a
+  JavaScript tool) load with U+FFFD in place of the broken character, and JSON
+  exports and collector output no longer fail on them.
+- A tool call whose `command`, `file_path` or other text argument is recorded
+  as a list or null no longer breaks views, exports, reports or comparisons.
+- Claude Code generation throughput counts the wait between a request and its
+  first saved block as generation rather than idle time, so `gen tok/s` is no
+  longer overstated.
+- Converge alignment maximises matched cost, the weight its recall and
+  precision use, so alignment F1 no longer changes when the runs are swapped.
+- A Codex `apply_patch` that touches several files counts as a write to each
+  of them in file views, pattern detectors, Converge and AWE, and the JSON
+  function-tool form no longer records the patch text as a file path.
+
 ## [0.7.1] - 2026-11-25
 
 ### Fixed

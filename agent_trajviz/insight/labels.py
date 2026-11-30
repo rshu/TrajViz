@@ -21,8 +21,46 @@ def load_labeled_json(path: str) -> dict:
     return data
 
 
-def aggregate_labels(data: dict, *, _input_files: list[str] | None = None) -> dict:
+# Default for ``aggregate_labels(trajectory=...)``: recover a v1 sidecar's user
+# turns from the ``trajectory_file`` it records (library and CLI use).
+_FROM_SIDECAR = object()
+
+
+def _trajectory_from_sidecar(data: dict, input_files: list[str] | None) -> tuple[list, dict] | None:
+    """``(steps, raw)`` of the trajectory file a sidecar records, or ``None``."""
+    traj_path = data.get("trajectory_file", "")
+    # If the recorded path is not on this machine (e.g. labeled on Linux,
+    # viewed on macOS), fall back to a sibling file in the same directory
+    # as the labeled JSON.
+    if traj_path and not os.path.isfile(traj_path):
+        labeled_path = data.get("_labeled_path", "")
+        if labeled_path and os.path.isfile(labeled_path):
+            sibling = os.path.join(os.path.dirname(labeled_path),
+                                   os.path.basename(traj_path))
+            if os.path.isfile(sibling):
+                traj_path = sibling
+    if not (traj_path and os.path.isfile(traj_path)):
+        return None
+    from .loaders import load_trajectory
+    from .parser import parse_steps
+
+    raw = load_trajectory(traj_path)
+    if input_files is not None:
+        from .._fileio import input_sources
+        input_files.extend(input_sources(traj_path, raw))
+    if "_error" in raw:
+        return None
+    return parse_steps(raw), raw
+
+
+def aggregate_labels(data: dict, *, _input_files: list[str] | None = None, trajectory=_FROM_SIDECAR) -> dict:
     """Compute label aggregation statistics from labeled JSON data.
+
+    v1 sidecars label assistant steps only; the timeline takes user turns from
+    *trajectory*. By default that is the sidecar's recorded ``trajectory_file``.
+    Pass the run these labels describe instead (anything with ``steps`` and
+    ``raw``, or ``None``) when the sidecar is untrusted: the dashboard must not
+    open a path that an uploaded file names.
 
     Returns a dict with keys:
         total, classified, unknown, classification_rate,
@@ -89,31 +127,19 @@ def aggregate_labels(data: dict, *, _input_files: list[str] | None = None) -> di
     # Load user steps from the original trajectory for the timeline
     timeline_steps = list(classified_steps)
     timeline_steps.extend(embedded_user_steps)
-    traj_path = data.get("trajectory_file", "")
-    # If the recorded path is not on this machine (e.g. labeled on Linux,
-    # viewed on macOS), fall back to a sibling file in the same directory
-    # as the labeled JSON.
-    if traj_path and not os.path.isfile(traj_path):
-        labeled_path = data.get("_labeled_path", "")
-        if labeled_path and os.path.isfile(labeled_path):
-            sibling = os.path.join(os.path.dirname(labeled_path),
-                                   os.path.basename(traj_path))
-            if os.path.isfile(sibling):
-                traj_path = sibling
     session_end_ms: float | None = None
     # v2 sidecars embed their user records (and their own timing), so the
-    # trajectory re-read below is only needed for v1 sidecars.
-    if not embedded_user_steps and traj_path and os.path.isfile(traj_path):
+    # trajectory is only needed for v1 sidecars.
+    if not embedded_user_steps:
         try:
-            from .loaders import load_trajectory
-            from .parser import parse_steps
-
-            raw = load_trajectory(traj_path)
-            if _input_files is not None:
-                from .._fileio import input_sources
-                _input_files.extend(input_sources(traj_path, raw))
-            if "_error" not in raw:
-                traj_steps = parse_steps(raw)
+            if trajectory is _FROM_SIDECAR:
+                source = _trajectory_from_sidecar(data, _input_files)
+            elif trajectory is not None:
+                source = (list(getattr(trajectory, "steps", None) or []), getattr(trajectory, "raw", None) or {})
+            else:
+                source = None
+            if source is not None:
+                traj_steps, raw = source
                 embedded_user_indices = {
                     s.get("index")
                     for s in timeline_steps

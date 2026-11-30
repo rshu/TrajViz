@@ -18,20 +18,28 @@ import re
 
 PLACEHOLDER = "[REDACTED]"
 
+# Where a secret can start. Prompts are often built with ``json.dumps`` or
+# ``repr`` before this pass runs, which turns a newline or tab into the two
+# characters ``\n``/``\t``: a key at the start of a line then follows the
+# letter ``n``, where ``\b`` does not hold.
+_START = r"(?:(?<=\\[nrt])|\b)"
+# A quote around a value may itself be escaped (``\"``) in serialized text.
+_QUOTE = r"\\?[\"']?"
+
 # Whole-match patterns: the match is the secret.
 _TOKEN_PATTERNS = tuple(
-    re.compile(p)
+    re.compile(_START + p)
     for p in (
-        r"\bsk-(?:ant-|proj-|svcacct-|admin-)?[A-Za-z0-9_-]{20,}",  # OpenAI, Anthropic
-        r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b",  # AWS access key id
-        r"\bgh[pousr]_[A-Za-z0-9]{36,}\b",  # GitHub
-        r"\bgithub_pat_[A-Za-z0-9_]{22,}\b",
-        r"\bglpat-[A-Za-z0-9_-]{20,}\b",  # GitLab
-        r"\bxox[abposr]-[A-Za-z0-9-]{10,}",  # Slack
-        r"\bAIza[0-9A-Za-z_-]{35}\b",  # Google API key
-        r"\b(?:sk|rk)_(?:live|test)_[0-9A-Za-z]{16,}\b",  # Stripe secret / restricted
-        r"\bhf_[A-Za-z0-9]{30,}\b",  # Hugging Face
-        r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}",  # JWT
+        r"sk-(?:ant-|proj-|svcacct-|admin-)?[A-Za-z0-9_-]{20,}",  # OpenAI, Anthropic
+        r"(?:AKIA|ASIA)[0-9A-Z]{16}\b",  # AWS access key id
+        r"gh[pousr]_[A-Za-z0-9]{36,}\b",  # GitHub
+        r"github_pat_[A-Za-z0-9_]{22,}\b",
+        r"glpat-[A-Za-z0-9_-]{20,}\b",  # GitLab
+        r"xox[abposr]-[A-Za-z0-9-]{10,}",  # Slack
+        r"AIza[0-9A-Za-z_-]{35}\b",  # Google API key
+        r"(?:sk|rk)_(?:live|test)_[0-9A-Za-z]{16,}\b",  # Stripe secret / restricted
+        r"hf_[A-Za-z0-9]{30,}\b",  # Hugging Face
+        r"eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}",  # JWT
     )
 )
 
@@ -44,18 +52,32 @@ _PRIVATE_KEY = re.compile(
 # repeat that precedes a literal is bounded, so a long run of identifier
 # characters (minified code, a hex dump) cannot make a pattern quadratic.
 _URL_CREDENTIALS = re.compile(r"(?i)\b([a-z][a-z0-9+.-]{0,20}://[^\s/:@]{1,100}:)([^\s/@]{1,200})(?=@)")
-_AUTH_HEADER = re.compile(r"(?i)\b(authorization\s{0,5}[:=]\s{0,5}[\"']?(?:bearer|basic|token)\s{1,5})([A-Za-z0-9._~+/=-]{8,})")
+_AUTH_HEADER = re.compile(
+    rf"(?i){_START}(authorization{_QUOTE}\s{{0,5}}[:=]\s{{0,5}}{_QUOTE}(?:bearer|basic|token)\s{{1,5}})"
+    r"([A-Za-z0-9._~+/=-]{8,})"
+)
 _SECRET_NAME = (
     r"[A-Za-z0-9_.-]{0,40}"
     r"(?:api[_-]?key|secret|token|passw(?:or)?d|private[_-]?key|access[_-]?key|credentials?)"
     r"[A-Za-z0-9_.-]{0,40}"
 )
 _ASSIGNMENT = re.compile(
-    rf"(?i)\b({_SECRET_NAME}[\"']?\s{{0,5}}[:=]\s{{0,5}}[\"']?)([A-Za-z0-9_\-./+=~]{{12,}})"
+    rf"(?i)\b({_SECRET_NAME}{_QUOTE}\s{{0,5}}[:=]\s{{0,5}}{_QUOTE})([A-Za-z0-9_\-./+=~]{{12,}})"
 )
 # One linear scan decides whether the name-based patterns can match at all.
 _SECRET_WORD = re.compile(r"(?i)api[_-]?key|secret|token|passw|private[_-]?key|access[_-]?key|credential")
-_CLI_FLAG = re.compile(rf"(?i)(--{_SECRET_NAME}(?:=|\s{{1,5}})[\"']?)([A-Za-z0-9_\-./+=~]{{12,}})")
+_CLI_FLAG = re.compile(rf"(?i)(--{_SECRET_NAME}(?:=|\s{{1,5}}){_QUOTE})([A-Za-z0-9_\-./+=~]{{12,}})")
+
+
+def redact_prefix(text: str, limit: int, *, margin: int = 1024) -> str:
+    """The first *limit* characters of *text*, redacted before the cut.
+
+    Redacting after a cut misses a key the cut went through: the fragment no
+    longer matches any pattern. Only ``limit + margin`` characters are scanned,
+    so clipping a huge tool output costs no more than its excerpt, and a secret
+    that runs past the window still matches on the part inside it.
+    """
+    return redact(text[: max(0, limit) + margin])[0][: max(0, limit)]
 
 
 def _looks_generated(value: str) -> bool:

@@ -6,7 +6,7 @@ from agent_trajviz.tool_vocab import (
     BASH_TOOL_NAMES,
     WRITE_TOOL_NAMES as _WRITE_TOOL_SET,
     parse_skill_name as _parse_skill_name,
-    write_target_path as _write_target_path,
+    write_target_paths as _write_target_paths,
 )
 
 import os
@@ -258,6 +258,10 @@ def extract_file_interactions(steps: list[dict]) -> list[dict]:
                     if path:
                         found_paths.append((str(path), itype))
                         break
+                if itype == "write":
+                    # One Codex apply_patch can write several files.
+                    found_paths.extend((path, itype) for path in _write_target_paths(inp)
+                                       if (path, itype) not in found_paths)
 
             # Search tools — extract path (directory) and pattern (for Glob only)
             elif tool_name in _TOOL_SEARCH_FIELDS:
@@ -331,11 +335,10 @@ def identify_target_files(steps: list[dict]) -> set[str]:
                 inp = tc.get("input", {})
                 if isinstance(inp, dict):
                     # OpenCode uses ``filePath``; Claude Code uses ``file_path``.
-                    path = _write_target_path(inp)
-                    if path:
+                    for path in _write_target_paths(inp):
                         # Match extract_file_interactions, which normalizes
                         # backslashes; _paths_match/normpath won't on POSIX.
-                        targets.add(str(path).replace("\\", "/"))
+                        targets.add(path.replace("\\", "/"))
 
     return targets
 

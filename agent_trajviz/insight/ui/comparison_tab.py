@@ -326,8 +326,10 @@ def bind(refs: ComparisonRefs, shared: SharedState, upload: UploadRefs) -> None:
                 cmp_labels = load_labeled_json(cmp_labels_path)
                 validate_labels_for_run(ref_labels, reference)
                 validate_labels_for_run(cmp_labels, compared)
-                ref_agg = aggregate_labels(ref_labels)
-                cmp_agg = aggregate_labels(cmp_labels)
+                # Uploaded sidecars: use the runs already loaded here, never a
+                # ``trajectory_file`` path a sidecar names on this server.
+                ref_agg = aggregate_labels(ref_labels, trajectory=reference)
+                cmp_agg = aggregate_labels(cmp_labels, trajectory=compared)
                 ref_label_name = os.path.basename(ref_path) if ref_path else "reference"
                 cmp_label_name = os.path.basename(compared.path) or "compared"
                 phase_count_fig = build_phase_count_comparison_chart(

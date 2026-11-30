@@ -386,15 +386,19 @@ def _localize_issue_text(issue: OverviewIssue) -> tuple[str, str, str]:
         )
 
     if sid.startswith("antipattern:redundant_reread:"):
-        detail_zh = re.sub(
-            r"(\S+) re-read (\d+)× with no write or compaction in between "
+        # Anchored to the whole detail (built in issues.py): an unanchored
+        # `(\S+) re-read` restarts at every character of a long path, which is
+        # quadratic in the path length, and it dropped paths containing spaces.
+        parsed = re.fullmatch(
+            r"(.+) re-read (\d+)× with no write or compaction in between "
             r"\(steps ([\d, ]+)\)",
-            lambda m: (
-                f"{m.group(1)} 重复读取 {m.group(2)} 次——两次读取之间既没有写入"
-                f"也没有压缩（第 {m.group(3).replace(', ', '、')} 步）"
-            ),
             detail,
+            re.DOTALL,
         )
+        detail_zh = (
+            f"{parsed.group(1)} 重复读取 {parsed.group(2)} 次——两次读取之间既没有写入"
+            f"也没有压缩（第 {parsed.group(3).replace(', ', '、')} 步）"
+        ) if parsed else detail
         return (
             _with_count("重复读取未变更的文件", title),
             detail_zh,

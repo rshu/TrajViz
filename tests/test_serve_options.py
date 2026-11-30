@@ -219,8 +219,10 @@ class ServerPathInputTests(unittest.TestCase):
             seen.append(kwargs["reference_root"])
             return attribution.AttributionResult(False, reason="stub")
 
+        # A loaded run always carries the identity captured from its bytes.
+        loaded = {"_source_path": "/x/agent/inst.json", "_source_sha256": "0" * 64}
         with mock.patch.object(attribution, "diagnose", fake_diagnose):
-            on_diagnose({"_source_path": "/x/agent/inst.json"}, "", "", sent_root)
+            on_diagnose(loaded, "", "", sent_root)
         return seen
 
     def test_a_local_launch_offers_the_box(self):

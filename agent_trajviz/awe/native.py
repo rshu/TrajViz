@@ -12,6 +12,8 @@ import shlex
 from pathlib import Path
 from typing import Any
 
+from agent_trajviz.tool_vocab import write_target_paths
+
 ADAPTER_VERSION = "trajviz-native-v1"
 _INSTALLED_FOR = None
 
@@ -178,11 +180,15 @@ def project_native(run, agent: str, instance_id: str, *, verify_source: bool = T
                          else t.repo_relative(p, instance_id, agent) or p for p in t.command_read_targets(command)]
             path = inp.get("file_path") or inp.get("filePath") or inp.get("path") or inp.get("filename")
             if isinstance(path, str) and path and action in {t.READ, t.EDIT, t.WRITE}:
-                relative = t.repo_relative(path, instance_id, agent) or path
                 cwd = str(step.get("cwd") or "").rstrip("/")
-                if cwd and relative.startswith(cwd + "/"):
-                    relative = relative[len(cwd) + 1:]
-                files = [relative]
+                files = []
+                # One converted Codex apply_patch writes every file it names.
+                for value in dict.fromkeys([path, *(write_target_paths(inp) if action != t.READ else [])]):
+                    relative = t.repo_relative(value, instance_id, agent) or value
+                    if cwd and relative.startswith(cwd + "/"):
+                        relative = relative[len(cwd) + 1:]
+                    files.append(relative)
+                files = list(dict.fromkeys(files))
                 args["path"] = path
                 for key in ("offset", "limit"):
                     if key in inp:

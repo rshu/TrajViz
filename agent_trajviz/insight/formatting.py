@@ -49,6 +49,62 @@ def _md_cell_text(value: object) -> str:
     return _display_text(value).replace("|", "\\|")
 
 
+_BACKTICK_RUN = re.compile(r"`+")
+
+
+def _md_code(value: object) -> str:
+    r"""An untrusted scalar as one literal inline code span in a table cell.
+
+    A code span ends at the next backtick run as long as the one that opened
+    it, so a backtick inside the value would end a one-backtick span early and
+    hand the rest of the value to the renderer as live markup. A fence longer
+    than any run inside holds the value literally; the padding spaces, which
+    CommonMark strips, keep a backtick at either end off the fence.
+    """
+    text = _md_cell_text(value)
+    runs = _BACKTICK_RUN.findall(text)
+    if not runs:
+        return f"`{text}`"
+    fence = "`" * (max(len(run) for run in runs) + 1)
+    return f"{fence} {text} {fence}"
+
+
+_FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+_INLINE_CODE = re.compile(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)")
+
+
+def _inert_prose(text: str) -> str:
+    return text.replace("<", "&lt;").replace("![", "!\\[")
+
+
+def safe_chat_markdown(text: str) -> str:
+    """Chat message text that still renders as Markdown but cannot load or run anything.
+
+    Chat messages quote tool errors from the opened trajectory, and a model
+    reply can follow instructions injected there. Gradio renders chat Markdown
+    with raw HTML through a sanitizer that keeps images, styles and SVG links,
+    so outside code (where markup is already literal) every ``<`` is escaped
+    and image syntax is shown as text instead of being fetched.
+    """
+    lines = text.split("\n")
+    fence: str | None = None
+    for i, line in enumerate(lines):
+        if fence is not None:
+            if line.strip().startswith(fence) and set(line.strip()) == {fence[0]}:
+                fence = None
+            continue
+        opened = _FENCE_OPEN.match(line)
+        if opened:
+            fence = opened.group(1)
+            continue
+        parts, last = [], 0
+        for code in _INLINE_CODE.finditer(line):
+            parts += [_inert_prose(line[last:code.start()]), code.group(0)]
+            last = code.end()
+        lines[i] = "".join(parts) + _inert_prose(line[last:])
+    return "\n".join(lines)
+
+
 def _metric_chip(label: str, value: str, *, wide: bool = False,
                  verdict: str | None = None, hint: str = "", localize_label: bool = True) -> str:
     """Render a single metric as a compact card chip (HTML).
@@ -151,7 +207,7 @@ def _build_hotspots_md(rows: list[dict], *, steps: list[dict] | None = None) -> 
                 for f, _, ef in extra
             )
             lines.append(
-                f"| {_step_link_md(r['index'])} | `{_md_cell_text(r['role'])}` | {v_str} | {extras} |"
+                f"| {_step_link_md(r['index'])} | {_md_code(r['role'])} | {v_str} | {extras} |"
             )
         return "\n".join(lines)
 
@@ -179,7 +235,7 @@ def _build_hotspots_md(rows: list[dict], *, steps: list[dict] | None = None) -> 
         ]
         for r in low_cache:
             lines.append(
-                f"| {_step_link_md(r['index'])} | `{_md_cell_text(r['role'])}` | "
+                f"| {_step_link_md(r['index'])} | {_md_code(r['role'])} | "
                 f"{r['cache_ratio'] * 100:.1f}% | "
                 f"{_number(r['non_cache_tokens'])} | {_number(r['tokens_total'])} |"
             )
@@ -236,18 +292,18 @@ def _build_per_message_md(rows: list[dict], limit: int = 80) -> str:
         cache_pct = "N/A" if r["cache_ratio"] is None else f"{r['cache_ratio'] * 100:.1f}%"
         # role/agent/finish are trajectory strings: flatten before they become
         # table cells (see `_md_cell_text`).
-        role = _md_cell_text(r['role'])
-        finish = _md_cell_text(_friendly_finish(r['finish'])) or '-'
+        role = _md_code(r['role'])
+        finish = _md_code(_display_text(_friendly_finish(r['finish'])) or '-')
         if has_agent:
-            agent = _md_cell_text(r.get("agent", "")) or "Main agent"
+            agent = _md_code(_display_text(r.get("agent", "")) or "Main agent")
             lines.append(
-                f"| {r['index']} | `{role}` | `{agent}` | `{finish}` | {dur} | "
+                f"| {r['index']} | {role} | {agent} | {finish} | {dur} | "
                 f"{_number(r['tokens_total'])} | {tokps} | {cache_pct} | "
                 f"{_number(r['non_cache_tokens'])} | {r['tool_calls']} |"
             )
         else:
             lines.append(
-                f"| {r['index']} | `{role}` | `{finish}` | {dur} | "
+                f"| {r['index']} | {role} | {finish} | {dur} | "
                 f"{_number(r['tokens_total'])} | {tokps} | {cache_pct} | "
                 f"{_number(r['non_cache_tokens'])} | {r['tool_calls']} |"
             )

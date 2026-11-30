@@ -52,6 +52,11 @@ def compute_step_analytics(steps: list[dict]) -> list[dict]:
         if i > 0:
             prev_completed = steps[i - 1].get("time_completed_ms")
             this_created = step.get("time_created_ms")
+            started = step.get("request_started_ms")
+            if isinstance(started, (int, float)) and not isinstance(started, bool):
+                # The model was busy from the request on; its first block is
+                # persisted only once generated, so that wait is not idle time.
+                this_created = started
             if (isinstance(prev_completed, (int, float))
                     and isinstance(this_created, (int, float))):
                 idle_before_s = round((this_created - prev_completed) / 1000, 2)

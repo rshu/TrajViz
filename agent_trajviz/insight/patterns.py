@@ -21,6 +21,7 @@ from agent_trajviz.tool_vocab import (
     WRITE_PATH_KEYS,
     WRITE_TOOL_NAMES as _WRITE_TOOL_NAMES,
     write_target_path,
+    write_target_paths,
 )
 
 
@@ -899,7 +900,10 @@ def detect_tool_selection_antipatterns(steps: list[dict]) -> list[dict]:
             if tc.get("tool_name") not in BASH_TOOL_NAMES:
                 continue
             inp = tc.get("input", {})
-            cmd = inp.get("command", "") if isinstance(inp, dict) else ""
+            cmd = inp.get("command") if isinstance(inp, dict) else None
+            if not isinstance(cmd, str):
+                # Input is kept as recorded: a model may send an argv list or null.
+                continue
             for pattern in _BASH_READ_PATTERNS:
                 if pattern.search(cmd):
                     flagged.append({
@@ -941,11 +945,9 @@ def detect_edit_thrash(steps: list[dict]) -> list[dict]:
             if name not in _WRITE_TOOL_NAMES:
                 continue
             inp = tc.get("input", {})
-            path = write_target_path(inp) if isinstance(inp, dict) else ""
-            if not path:
-                continue
-            path = path.replace("\\", "/")
-            by_path.setdefault(path, []).append((idx, tool_call_failed(tc)))
+            failed = tool_call_failed(tc)
+            for path in write_target_paths(inp) if isinstance(inp, dict) else []:
+                by_path.setdefault(path.replace("\\", "/"), []).append((idx, failed))
 
     thrash: list[dict] = []
     for path, events in by_path.items():
@@ -1320,10 +1322,10 @@ def detect_unvalidated_writes(steps: list[dict]) -> list[dict]:
             if name in _WRITE_TOOL_NAMES:
                 if tool_call_failed(tc):
                     continue
-                path = write_target_path(inp if isinstance(inp, dict) else {})
-                if path and path.lower().endswith(_CODE_EXTENSIONS):
-                    write_steps.append(idx)
-                    paths.add(path)
+                for path in write_target_paths(inp if isinstance(inp, dict) else {}):
+                    if path.lower().endswith(_CODE_EXTENSIONS):
+                        write_steps.append(idx)
+                        paths.add(path)
             elif isinstance(inp, dict):
                 command = as_text(inp.get("command"))
                 if _is_validation_command(command) or _smoke_runs_command(command):
@@ -1443,8 +1445,7 @@ def detect_redundant_re_reads(steps: list[dict]) -> list[dict]:
             if name in _WRITE_TOOL_NAMES:
                 if tool_call_failed(tc):
                     continue
-                path = write_target_path(inp)
-                if path:
+                for path in write_target_paths(inp):
                     _invalidate_reads(last_valid, conv, path)
             elif name in BASH_TOOL_NAMES:
                 if tool_call_failed(tc):

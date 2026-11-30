@@ -130,7 +130,7 @@ class LabelerTests(unittest.TestCase):
 
         sent = {}
 
-        def post(url, json=None, headers=None, timeout=None, allow_redirects=True):
+        def post(url, json=None, headers=None, timeout=None, allow_redirects=True, auth=None):
             sent["headers"] = headers
             assert allow_redirects is False
             return FakeResp()

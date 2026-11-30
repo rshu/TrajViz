@@ -77,6 +77,8 @@ class Step(TypedDict, total=False):
     timing_source: str
     time_created_ms: int | None
     time_completed_ms: int | float | None
+    #: When the model request began, if earlier than the first saved block.
+    request_started_ms: int | float
     model_id: str
     provider_id: str
     agent: str

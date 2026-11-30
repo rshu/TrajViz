@@ -176,9 +176,9 @@ class EnvironmentGatedCoverageTests(unittest.TestCase):
     # these checks execute in every development and CI installation.
     _GATED_MODULES = {
         "test_attribution.py": 14,
-        "test_attribution_live.py": 22,
+        "test_attribution_live.py": 26,
         "test_attribution_ui.py": 3,
-        "test_dsh_source_identity.py": 9,
+        "test_dsh_source_identity.py": 11,
     }
 
     def test_the_attribution_gated_test_inventory_is_the_pinned_one(self):

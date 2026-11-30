@@ -93,3 +93,87 @@ def test_legacy_roleless_records_and_empty_sidecars_keep_honest_denominators(tmp
     assert "1/1 steps labeled; 0 unknown" in badge and "assistant: 1/1 classified" in badge
     path, _ = _write(tmp_path, [])
     assert "0/0 steps labeled; 0 unknown" in build_label_ui_payload(str(path))["badge_html"]
+
+
+def _v1_sidecar_naming(tmp_path, trajectory_file):
+    """A v1 sidecar (assistant labels only) whose ``trajectory_file`` names another file."""
+    path = tmp_path / "upload" / "labels.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({
+        "taxonomy_version": "v1", "model": "fixture-model", "trajectory_file": str(trajectory_file),
+        "steps": [{"index": 1, "phase": "implement", "action": "code_editing", "duration_s": 1.0}],
+    }), encoding="utf-8")
+    return path
+
+
+def _server_trajectory(tmp_path, prompt):
+    path = tmp_path / "server" / "session.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    records = [
+        {"type": "user", "sessionId": "srv", "uuid": "u1", "timestamp": "2026-10-26T10:00:00.000Z",
+         "message": {"role": "user", "content": prompt}},
+        {"type": "assistant", "sessionId": "srv", "uuid": "a1", "parentUuid": "u1",
+         "timestamp": "2026-10-26T10:00:02.000Z",
+         "message": {"role": "assistant", "id": "m1", "model": "x", "content": [{"type": "text", "text": "ok"}],
+                     "stop_reason": "end_turn", "usage": {"input_tokens": 1, "output_tokens": 1}}},
+    ]
+    path.write_text("\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
+    return path
+
+
+def test_dashboard_labels_never_open_the_trajectory_file_an_upload_names(tmp_path):
+    # An uploaded sidecar is untrusted: the dashboard must not load a server
+    # path from it, or a visitor could read prompts from any trajectory there.
+    secret = "SERVER-ONLY PROMPT 7f3a"
+    sidecar = _v1_sidecar_naming(tmp_path, _server_trajectory(tmp_path, secret))
+    payload = build_label_ui_payload(str(sidecar))
+    assert secret not in payload["timeline_fig"].to_json()
+    assert "including 0 user prompts" in unmark_html(payload["badge_html"])
+
+
+def test_dashboard_labels_take_user_turns_from_the_loaded_run(tmp_path):
+    import agent_trajviz as tv
+
+    named = _server_trajectory(tmp_path, "PROMPT FROM THE NAMED FILE")
+    loaded_path = tmp_path / "loaded" / "session.jsonl"
+    loaded_path.parent.mkdir()
+    loaded_path.write_text(
+        _server_trajectory(tmp_path / "copy", "PROMPT FROM THE LOADED RUN").read_text(encoding="utf-8"),
+        encoding="utf-8")
+    run = tv.load(loaded_path)
+    payload = build_label_ui_payload(str(_v1_sidecar_naming(tmp_path, named)), run=run)
+    timeline = payload["timeline_fig"].to_json()
+    assert "PROMPT FROM THE LOADED RUN" in timeline
+    assert "PROMPT FROM THE NAMED FILE" not in timeline
+
+
+def test_comparison_label_uploads_never_open_the_trajectory_file_they_name(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    import agent_trajviz as tv
+    from agent_trajviz.insight import loaders
+    from agent_trajviz.insight.insight import build_ui
+
+    server = _server_trajectory(tmp_path, "SERVER-ONLY PROMPT")
+    opened = []
+    original = loaders.load_trajectory
+
+    def spy(path, *args, **kwargs):
+        opened.append(Path(path).resolve())
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(loaders, "load_trajectory", spy)
+    fixture = Path(__file__).resolve().parent / "fixtures" / "claude_current" / "session-current.jsonl"
+    run = tv.load(fixture)
+    sidecar = tmp_path / "upload" / "labels.json"
+    sidecar.parent.mkdir()
+    assistant = next(step["index"] for step in run.steps if step["role"] == "assistant")
+    sidecar.write_text(json.dumps({
+        "taxonomy_version": "v1", "model": "fixture-model", "trajectory_file": str(server),
+        "steps": [{"index": assistant, "phase": "implement", "action": "code_editing", "duration_s": 1.0}],
+    }), encoding="utf-8")
+    app = build_ui(allow_server_paths=False)
+    handler = next(f.fn for f in app.fns.values() if getattr(f.fn, "__name__", "") == "on_run_comparison")
+    *_charts, status = handler(str(fixture), None, "", str(sidecar), str(sidecar), run, False)
+    assert "Label comparison unavailable" not in status
+    assert server.resolve() not in opened

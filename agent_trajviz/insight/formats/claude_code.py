@@ -138,7 +138,13 @@ def _merge_messages(records: list[dict]) -> list[dict]:
     uuid_groups: dict[str, tuple] = {}
     seen_records: set[str] = set()
     merged = []
+    latest_ms = None
     for raw_index, record in enumerate(_ordered(records)):
+        # The newest timestamp of any earlier record (a prompt, tool result or
+        # api-request capture): when a new response's request was made.
+        prior_ms, stamp = latest_ms, _timestamp(record)
+        if stamp is not None:
+            latest_ms = stamp
         kind = record.get("type")
         if kind == "system" and record.get("subtype") == "compact_boundary":
             key = as_text(record.get("uuid")) or _signature(record)
@@ -168,6 +174,7 @@ def _merge_messages(records: list[dict]) -> list[dict]:
             entry = {"record": dict(record), "content": [],
                      "raw_index": record.get("_source_index", raw_index),
                      "first_ms": _timestamp(record), "last_ms": _timestamp(record),
+                     "request_ms": prior_ms,
                      "block_times": {}, "pieces": {}, "role": role,
                      "usage": None, "finish": "", "model": ""}
             groups[key] = entry
@@ -463,6 +470,12 @@ def convert_claude_code_events(events: list[dict], *, source_path: str | None = 
                     step["time_completed_ms"] = finish_ms
                     step["duration"] = (finish_ms - entry["first_ms"]) / 1000
                     step["timing_source"] = "transcript"
+                request_ms = entry.get("request_ms")
+                if entry["role"] == "assistant" and request_ms is not None and entry["first_ms"] is not None \
+                        and request_ms <= entry["first_ms"]:
+                    # Claude Code writes a block once it is generated, so the
+                    # first one appears after the model has already been busy.
+                    step["request_started_ms"] = request_ms
             step["raw_index"] = entry["raw_index"]
             if agent:
                 agent_info = info.get(agent, {})

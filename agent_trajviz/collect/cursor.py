@@ -1250,12 +1250,23 @@ def _consolidate_with_connection(
 
 def write_output(data: dict[str, Any], output_path: str | Path) -> None:
     if str(output_path) == "-":
-        json.dump(data, sys.stdout, indent=2, ensure_ascii=False)
-        sys.stdout.write("\n")
+        sys.stdout.write(_common.json_text(data) + "\n")
         return
     path = Path(output_path).expanduser().resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
     _common.write_json_atomic(path, data)
+
+
+def _consumed_sources(data: dict[str, Any]) -> list[str]:
+    """Every file a consolidated export records reading, with the database's sidecars."""
+    metadata = data.get("export_metadata") if isinstance(data.get("export_metadata"), dict) else {}
+    sessions = data.get("sessions") if isinstance(data.get("sessions"), list) else []
+    paths = [metadata.get("transcript_path"),
+             *(session.get("transcript_path") for session in sessions if isinstance(session, dict))]
+    database = metadata.get("database_path")
+    if isinstance(database, str) and database:
+        paths += [database, f"{database}-wal", f"{database}-shm"]
+    return [path for path in paths if isinstance(path, str) and path]
 
 
 def ensure_output_is_not_source(
@@ -1398,6 +1409,10 @@ def main(argv: list[str] | None = None) -> int:
             jsonl_path=jsonl_path,
             use_database=not args.no_db,
         )
+        # The check above covers the inputs named on the command line. Also
+        # refuse every file the export actually read: a database located without
+        # --db, its SQLite sidecars, and each sub-agent transcript.
+        ensure_output_is_not_source(output, _consumed_sources(data))
         write_output(data, output)
         if str(output) != "-":
             _print_summary(data, output)

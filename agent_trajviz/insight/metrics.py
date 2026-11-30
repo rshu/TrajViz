@@ -485,8 +485,22 @@ def generation_seconds(step: dict) -> tuple[float, float] | None:
     remaining = step_duration_excluding_spawn(step)
     if remaining is None:
         return None
+    if step.get("timing_source") == "transcript":
+        # A transcript step starts at its first persisted block, which Claude
+        # Code writes once that block is generated: measure from the request,
+        # or the block's tokens are divided by only the gaps between later ones.
+        remaining += _request_lead_seconds(step)
     tool_s = min(non_spawn_tool_seconds(step), remaining)
     return remaining - tool_s, tool_s
+
+
+def _request_lead_seconds(step: dict) -> float:
+    """Seconds from a step's recorded request to its first persisted block, or 0."""
+    started, created = step.get("request_started_ms"), step.get("time_created_ms")
+    if not all(isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+               for value in (started, created)) or created < started:
+        return 0.0
+    return (created - started) / 1000
 
 
 def _raw_summary(raw: dict) -> tuple[dict, dict | None]:

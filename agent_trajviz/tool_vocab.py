@@ -38,6 +38,20 @@ def write_target_path(tool_input: dict) -> str:
     return ""
 
 
+def write_target_paths(tool_input: dict) -> list[str]:
+    """Every file a write-tool call targets, starting with write_target_path's.
+
+    One Codex ``apply_patch`` call can add, update and delete several files;
+    the converter lists them all under ``file_paths``.
+    """
+    first = write_target_path(tool_input)
+    paths = [first] if first else []
+    listed = tool_input.get("file_paths") if isinstance(tool_input, dict) else None
+    if isinstance(listed, list):
+        paths.extend(path for path in listed if isinstance(path, str) and path)
+    return list(dict.fromkeys(paths))
+
+
 # Tool names whose input names a Skill (Claude Code Skill, Cursor Skill, etc.).
 SKILL_TOOL_NAMES: frozenset[str] = frozenset(
     {

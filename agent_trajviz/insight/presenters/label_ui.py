@@ -124,7 +124,9 @@ def build_label_ui_payload(file_path: str, dark: bool = False, *, run=None) -> d
     """Build UI-facing label payload for a *_labeled.json label file."""
     data = load_labeled_json(file_path)
     validate_labels_for_run(data, run)
-    agg = aggregate_labels(data)
+    # The sidecar is an upload: take user turns from the loaded run, never from
+    # a ``trajectory_file`` path it names on this server.
+    agg = aggregate_labels(data, trajectory=run)
     pc_fig = build_label_phase_count_chart(agg["phase_counts"], dark=dark)
     ac_fig = build_label_action_count_chart(agg["action_counts"], agg["action_to_phase"], dark=dark)
     pd_fig = build_label_phase_duration_chart(agg["phase_durations"], dark=dark)

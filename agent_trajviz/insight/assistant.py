@@ -11,8 +11,8 @@ import requests
 from urllib3.exceptions import ReadTimeoutError
 
 from .._endpoints import anthropic_messages_url
-from .._llm_http import merge_llm_headers, raise_for_llm_status
-from .._redact import redact
+from .._llm_http import keep_explicit_auth, merge_llm_headers, raise_for_llm_status
+from .._redact import redact, redact_prefix
 from .analytics import compute_step_analytics
 from .diagnostics import (
     compute_failure_chain_metrics,
@@ -180,7 +180,8 @@ def _clip(text: str, limit: int) -> str:
     text = text.replace("\r\n", "\n").strip()
     if len(text) <= limit:
         return text
-    return text[: max(0, limit - 1)] + "…"
+    # A cut through a key leaves a fragment the request-wide pass cannot see.
+    return redact_prefix(text, limit - 1) + "…"
 
 
 def _tool_arg_preview(tool_call: dict) -> str:
@@ -790,7 +791,8 @@ def _call_openai(
     }
     if config.temperature is not None:
         body["temperature"] = config.temperature
-    response = requests.post(url, json=body, headers=headers, timeout=config.timeout, allow_redirects=False)
+    response = requests.post(url, json=body, headers=headers, timeout=config.timeout, allow_redirects=False,
+                             auth=keep_explicit_auth)
     raise_for_llm_status(response)
     data = response.json()
     choice = data["choices"][0]
@@ -820,7 +822,8 @@ def _call_anthropic(
     }
     if config.temperature is not None:
         body["temperature"] = config.temperature
-    response = requests.post(url, json=body, headers=headers, timeout=config.timeout, allow_redirects=False)
+    response = requests.post(url, json=body, headers=headers, timeout=config.timeout, allow_redirects=False,
+                             auth=keep_explicit_auth)
     raise_for_llm_status(response)
     data = response.json()
     blocks = data.get("content", [])

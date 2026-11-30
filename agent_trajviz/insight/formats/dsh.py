@@ -7,6 +7,7 @@ import math
 import os
 import re
 import zipfile
+import zlib
 from dataclasses import dataclass
 from datetime import datetime, UTC
 from typing import Any
@@ -1205,15 +1206,33 @@ def resolve_dsh_session_path(file_path: str) -> tuple[str, str | None]:
     return file_path, None
 
 
+def _read_zip_member(archive: zipfile.ZipFile, member: str) -> bytes:
+    """A member's bytes, inflating no more than its declared size.
+
+    ``ZipFile.read`` decompresses a deflate stream in one unbounded call and
+    only then trims it to the declared size, so a member declaring 1 KB could
+    allocate gigabytes before the budget, which reads that declared size,
+    applies. A sized read bounds every decompression call to it instead.
+    """
+    info = archive.getinfo(member)
+    with archive.open(info) as handle:
+        return handle.read(info.file_size)
+
+
+# A damaged member fails with any of these: zipfile raises a BARE RuntimeError
+# for an encrypted member, BadZipFile for a bad CRC, and the deflate stream
+# itself raises zlib.error.
+_ZIP_MEMBER_ERRORS = (KeyError, RuntimeError, zipfile.BadZipFile, OSError, EOFError, zlib.error)
+
+
 def _parse_zip_member_events(archive: zipfile.ZipFile, member: str) -> list[dict]:
     # Every failure mode of a single member degrades to "no events" here, which
-    # the callers turn into a clean `_error` for the parent and a skipped child:
-    # zipfile raises a BARE RuntimeError for an encrypted member and BadZipFile
-    # for a bad CRC, and either one escaping would break the never-raise ingest
-    # contract over one damaged member of an otherwise readable export.
+    # the callers turn into a clean `_error` for the parent and a skipped child;
+    # one escaping would break the never-raise ingest contract over one damaged
+    # member of an otherwise readable export.
     try:
-        raw = archive.read(member)
-    except (KeyError, RuntimeError, zipfile.BadZipFile, OSError, EOFError):
+        raw = _read_zip_member(archive, member)
+    except _ZIP_MEMBER_ERRORS:
         return []
     try:
         text = decode_session_text(raw)
@@ -1232,9 +1251,9 @@ def _parse_zip_child_events(archive: zipfile.ZipFile, member: str) -> tuple[list
     """A child member's events plus a warning, with the same tolerance as on disk."""
     label = _dsh_child_label(member)
     try:
-        raw = archive.read(member)
+        raw = _read_zip_member(archive, member)
         text = decode_session_text(raw)
-    except (KeyError, RuntimeError, zipfile.BadZipFile, OSError, EOFError, UnicodeDecodeError) as exc:
+    except (*_ZIP_MEMBER_ERRORS, UnicodeDecodeError) as exc:
         return [], f"Sub-agent log {label} could not be read ({type(exc).__name__}); it is missing from this view."
     return _dsh_child_events_from_text(text, label)
 

@@ -652,7 +652,7 @@ def export_json(
     """
     from . import __version__
     from .api import Trajectory
-    from ._fileio import ensure_output_does_not_overwrite, input_sources
+    from ._fileio import ensure_output_does_not_overwrite, input_sources, json_text
 
     views = _source_views(source, only)
     seen: set[str] = set()
@@ -679,7 +679,7 @@ def export_json(
 
     def _write(name: str, payload: Any) -> None:
         path = out_dir / name
-        text = json.dumps(payload, indent=indent, ensure_ascii=False, allow_nan=False) + "\n"
+        text = json_text(payload, indent=indent, allow_nan=False) + "\n"
         tmp: Path | None = None
         try:
             with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=out_dir,

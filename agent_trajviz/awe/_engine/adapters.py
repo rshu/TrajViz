@@ -12,6 +12,8 @@ import posixpath
 import re
 import shlex
 
+from agent_trajviz.insight.formats.common import replace_lone_surrogates
+
 from . import config
 from .evidence import norm_line
 from .trajectory import (
@@ -1086,14 +1088,16 @@ def _parse_normalized(agent: str, instance_id: str) -> NormalizedTrajectory | No
         if not jsonl.exists():
             return None
         body = jsonl.read_bytes()
-        lines = [json.loads(l) for l in body.decode(errors="replace").splitlines() if l.strip()]
+        lines = [replace_lone_surrogates(json.loads(l)) for l in body.decode(errors="replace").splitlines() if l.strip()]
         if lines and lines[0].get("type") == "session":
             return done(adapt_pi(lines, agent, instance_id), jsonl, body)
         return done(adapt_codex(lines, agent, instance_id), jsonl, body)
     if not path.exists():
         return None
     body = path.read_bytes()
-    raw = json.loads(body.decode(errors="replace"))
+    # A string cut through an emoji arrives as a lone surrogate, which every
+    # UTF-8 report and dossier writer downstream would fail on.
+    raw = replace_lone_surrogates(json.loads(body.decode(errors="replace")))
     if str(raw.get("schema_version", "")).startswith("ATIF-"):
         return done(adapt_atif(raw, agent, instance_id), path, body)
     if agent.startswith("opencode"):

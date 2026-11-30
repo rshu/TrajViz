@@ -256,7 +256,9 @@ def _convert_codex_to_internal(events: list[dict], *, source_path: str = "",
                         commands = _extract_codex_exec_commands(args_str)
                         cmd = " ; ".join(commands) if commands else args_str
                     elif name == "apply_patch":
-                        cmd = args_str
+                        # The JSON function tool wraps the patch as {"input": patch}.
+                        body = args.get("input")
+                        cmd = body if isinstance(body, str) and body else args_str
                 tool_name = _classify_codex_command(name, cmd)
                 normalized_input = _build_codex_tool_input(tool_name, cmd, args, name)
 
@@ -638,13 +640,15 @@ def _build_codex_tool_input(
 
     elif tool_name in ("Write",):
         # Extract file path from: sed -i, cat >, patch, git apply
-        patch_match = re.search(
-            r"^\*\*\* (?:Add|Update|Delete) File: (.+)$",
-            cmd,
-            flags=re.MULTILINE,
-        )
-        if patch_match:
-            file_path = patch_match.group(1).strip()
+        patch_files = list(dict.fromkeys(
+            path.strip() for path in re.findall(
+                r"^\*\*\* (?:Add|Update|Delete) File: (.+)$",
+                cmd,
+                flags=re.MULTILINE,
+            ) if path.strip()
+        ))
+        if patch_files:
+            file_path = patch_files[0]
         else:
             segments = _shell_segments(cmd)
             parts = segments[0] if segments else []
@@ -663,6 +667,9 @@ def _build_codex_tool_input(
                         file_path = p
                         break
         result = {"file_path": file_path, "command": cmd}
+        if len(patch_files) > 1:
+            # One patch can touch several files; file_path stays the first.
+            result["file_paths"] = patch_files
         if str(func_name).lower() == "apply_patch" or cmd.startswith("*** Begin Patch"):
             result["patch"] = raw_text or cmd
         return result
