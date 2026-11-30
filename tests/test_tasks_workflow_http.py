@@ -54,7 +54,10 @@ def _download(app, client):
     """Call the published load-success handler and read its real file URL."""
     fn = _function(app, "prepare_tasks_download")
     endpoint = app.local_url.rstrip("/") + "/gradio_api/call/" + fn.api_name
-    payload = json.dumps({"data": [], "session_hash": client.session_hash}).encode()
+    assert all(isinstance(component, gr.State) for component in fn.inputs)
+    # Gradio 6.14 validates arity before replacing State placeholders with the
+    # server-side session values. Never serialize the trajectory into this call.
+    payload = json.dumps({"data": [None for _ in fn.inputs], "session_hash": client.session_hash}).encode()
     with urllib.request.urlopen(urllib.request.Request(endpoint, payload, {"Content-Type": "application/json"}), timeout=30) as response:
         event_id = json.load(response)["event_id"]
     # Gradio6.14 associates call streams with sessions; newer releases also
