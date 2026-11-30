@@ -1,4 +1,4 @@
-"""Trajectory alignment: greedy forward-match, P/R/F1, harmful divergence."""
+"""Trajectory alignment: weighted monotonic matching, P/R/F1, harmful divergence."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import re
 
 from .canonical import (
     CanonicalAction, compute_action_cost, semantic_equivalent,
-    canonicalize_steps, assign_effect_labels, _comparison_actions, DEFAULT_TOKEN_RATE,
+    canonicalize_steps, assign_effect_labels, _ComparisonAction, _comparison_actions, DEFAULT_TOKEN_RATE,
 )
 
 
@@ -41,20 +41,24 @@ def _session_duration_s(raw: dict) -> float | None:
 
 
 # ---------------------------------------------------------------------------
-# Greedy forward-match alignment
+# Weighted monotonic alignment
 # ---------------------------------------------------------------------------
 
 def align_trajectories(
     reference: list[CanonicalAction],
     compared: list[CanonicalAction],
     fuzzy_commands: bool = False,
+    token_rate: float = DEFAULT_TOKEN_RATE,
 ) -> dict:
     """Longest common subsequence alignment with effect_label compatibility.
 
     Uses dynamic programming to find the maximum-weight monotonic matching:
     matched pairs (i1,j1), (i2,j2), ... satisfy i1<i2 and j1<j2, preserving
-    trajectory order in both sequences. This measures trajectory convergence
-    (ordered behavioral similarity), not unordered behavioral overlap.
+    trajectory order in both sequences. A pair weighs the cost of both its
+    actions at *token_rate* (counts when a side has no cost data), so the
+    matching does not depend on which run is the reference. This measures
+    trajectory convergence (ordered behavioral similarity), not unordered
+    behavioral overlap.
 
     Returns {matched_pairs, unrecovered, extra} where:
     - matched_pairs: list of (ref_idx, cmp_idx) tuples (monotonically ordered)
@@ -86,6 +90,27 @@ def align_trajectories(
             "extra": [j for j, _ in cmp_non_reason],
         }
 
+    def orientation_key(rows: list[tuple[int, CanonicalAction]]) -> tuple:
+        # Choose one direction for DP ties, independent of which run the
+        # caller names the reference. Equal matched total costs can have
+        # different recall/precision weights, so a directional up/left tie
+        # would otherwise still change F1 when the arguments are swapped.
+        # Include the fields used by semantic_equivalent, fuzzy reduction and
+        # cost weighting; source ids and step indices do not affect matching.
+        return tuple((
+            a.action_type, a.target, a.effect_label, compute_action_cost(a, token_rate),
+            isinstance(a, _ComparisonAction), getattr(a, "_working_directory", ""),
+            a.args.get("command") if isinstance(a.args.get("command"), str) else "",
+        ) for _, a in rows)
+
+    if orientation_key(cmp_non_reason) < orientation_key(ref_non_reason):
+        reverse = align_trajectories(compared, reference, fuzzy_commands, token_rate)
+        return {
+            "matched_pairs": [(j, i) for i, j in reverse["matched_pairs"]],
+            "unrecovered": reverse["extra"],
+            "extra": reverse["unrecovered"],
+        }
+
     # Precompute match matrix to avoid redundant semantic_equivalent calls
     match = [[False] * m for _ in range(n)]
     for i in range(n):
@@ -94,21 +119,35 @@ def align_trajectories(
             cmp_action = cmp_non_reason[j][1]
             match[i][j] = semantic_equivalent(ref_action, cmp_action, fuzzy_commands)
 
-    # DP table: dp[i][j] = max matches using ref_non_reason[:i] and cmp_non_reason[:j]
-    dp = [[0] * (m + 1) for _ in range(n + 1)]
+    # A matched pair is credited with both actions' costs, exactly as
+    # compute_alignment_metrics weighs recall and precision (counts when either
+    # side has no cost data). Ties keep more pairs, then the fixed orientation
+    # above makes the matching independent of the caller's reference choice.
+    ref_cost = [compute_action_cost(a, token_rate) for _, a in ref_non_reason]
+    cmp_cost = [compute_action_cost(a, token_rate) for _, a in cmp_non_reason]
+    if sum(ref_cost) == 0 or sum(cmp_cost) == 0:
+        ref_cost, cmp_cost = [1.0] * n, [1.0] * m
+
+    def pair_value(i: int, j: int) -> tuple[float, int]:
+        weight, count = dp[i - 1][j - 1]
+        return weight + ref_cost[i - 1] + cmp_cost[j - 1], count + 1
+
+    # DP table: dp[i][j] = best (matched cost, matched pairs) using
+    # ref_non_reason[:i] and cmp_non_reason[:j].
+    dp: list[list[tuple[float, int]]] = [[(0.0, 0)] * (m + 1) for _ in range(n + 1)]
 
     for i in range(1, n + 1):
         for j in range(1, m + 1):
+            best = max(dp[i - 1][j], dp[i][j - 1])
             if match[i - 1][j - 1]:
-                dp[i][j] = dp[i - 1][j - 1] + 1
-            else:
-                dp[i][j] = max(dp[i - 1][j], dp[i][j - 1])
+                best = max(best, pair_value(i, j))
+            dp[i][j] = best
 
     # Backtrack to recover matched pairs (reuses precomputed match matrix)
     matched_pairs: list[tuple[int, int]] = []
     i, j = n, m
     while i > 0 and j > 0:
-        if match[i - 1][j - 1] and dp[i][j] == dp[i - 1][j - 1] + 1:
+        if match[i - 1][j - 1] and dp[i][j] == pair_value(i, j):
             ref_idx = ref_non_reason[i - 1][0]
             cmp_idx = cmp_non_reason[j - 1][0]
             matched_pairs.append((ref_idx, cmp_idx))
@@ -421,7 +460,7 @@ def build_comparison_report_from_steps(
     }
 
     # Layer 2: Alignment
-    alignment = align_trajectories(ref_actions, cmp_actions, fuzzy_commands)
+    alignment = align_trajectories(ref_actions, cmp_actions, fuzzy_commands, token_rate=token_rate)
     metrics = compute_alignment_metrics(alignment, ref_actions, cmp_actions, token_rate)
 
     # Determine target files for milestone grounding

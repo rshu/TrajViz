@@ -1,8 +1,52 @@
 """Shared helpers for trajectory format converters."""
 
 import math
+import re
 from datetime import datetime
 from typing import Any
+
+# In a decoded str, a code point in this range is always an unpaired half of a
+# UTF-16 surrogate pair: json.loads joins a valid escaped pair into one character.
+_LONE_SURROGATE = re.compile("[\ud800-\udfff]")
+
+
+def _without_lone_surrogates(text: str) -> str:
+    return text if text.isascii() or not _LONE_SURROGATE.search(text) else _LONE_SURROGATE.sub("�", text)
+
+
+def replace_lone_surrogates(value: Any) -> Any:
+    """*value* with every unpaired UTF-16 surrogate in its strings replaced by U+FFFD.
+
+    JavaScript tools write a string cut through an emoji as the escape
+    ``\\ud83d``. ``json.loads`` keeps that half character, and every strict UTF-8
+    writer, content hash and chart serializer downstream then fails on it.
+    Lists and dicts (keys included) are fixed in place, iteratively, so deeply
+    nested JSON cannot exhaust the recursion limit; a bare string is returned fixed.
+    """
+    if isinstance(value, str):
+        return _without_lone_surrogates(value)
+    stack, seen = [value], set()
+    while stack:
+        node = stack.pop()
+        if id(node) in seen:
+            continue
+        seen.add(id(node))
+        if isinstance(node, dict):
+            for key in [key for key in node if isinstance(key, str) and _without_lone_surrogates(key) is not key]:
+                node[_without_lone_surrogates(key)] = node.pop(key)
+            items = node.items()
+        elif isinstance(node, list):
+            items = enumerate(node)
+        else:
+            continue
+        for key, item in list(items):
+            if isinstance(item, str):
+                fixed = _without_lone_surrogates(item)
+                if fixed is not item:
+                    node[key] = fixed
+            elif isinstance(item, (dict, list)):
+                stack.append(item)
+    return value
 
 
 def safe_get(d: Any, *keys: Any, default: Any = None) -> Any:

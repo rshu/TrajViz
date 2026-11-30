@@ -84,5 +84,67 @@ class OrderingInefficiencyTests(unittest.TestCase):
         self.assertNotIn("ordering_inefficiency", {p["type"] for p in patterns})
 
 
+class WeightedAlignmentTests(unittest.TestCase):
+    """Recall and precision are cost-weighted, so the matching must maximise matched cost."""
+
+    @staticmethod
+    def _run(*calls):
+        import agent_trajviz as tv
+
+        return tv.Trajectory.from_steps([
+            {"role": "user", "text_preview": "fix it"},
+            *({"role": "assistant", "tokens": {"input": tokens, "output": 0},
+               "tool_calls": [{"tool_name": tool, "input": inp, "output": "ok", "status": "success"}]}
+              for tool, inp, tokens in calls),
+        ])
+
+    def test_alignment_f1_does_not_depend_on_which_run_is_the_reference(self):
+        import agent_trajviz as tv
+
+        read = ("Read", {"file_path": "/repo/app.py"}, 100)
+        test = ("Bash", {"command": "pytest -q"}, 10000)
+        first, second = self._run(read, test), self._run(test, read)
+        # Only one pair can match in order; the 10,000-token test run is the one to keep.
+        for reference, compared in ((first, second), (second, first)):
+            with self.subTest(reference=reference is first):
+                alignment = tv.compare(reference, compared)["alignment"]
+                self.assertEqual(alignment["alignment_f1"], 0.9901)
+
+    def test_equal_matched_cost_ties_are_symmetric(self):
+        import agent_trajviz as tv
+
+        def read(path, tokens):
+            return "Read", {"file_path": f"/repo/{path}.py"}, tokens
+
+        first = self._run(read("b", 5), read("a", 10))
+        second = self._run(read("a", 5), read("b", 10), read("c", 5))
+        # Either a or b has matched cost 15. Directional DP tie-breaking used
+        # to choose different matches, producing F1 0.4 versus 0.3636.
+        forward = tv.compare(first, second)["alignment"]
+        backward = tv.compare(second, first)["alignment"]
+        self.assertEqual(forward["alignment_f1"], backward["alignment_f1"])
+        self.assertEqual(forward["reference_recall"], backward["behavioral_precision"])
+        self.assertEqual(forward["behavioral_precision"], backward["reference_recall"])
+
+    def test_weighted_matching_transposes_when_runs_are_swapped(self):
+        from random import Random
+
+        from agent_trajviz.converge.canonical import ActionCost
+
+        rng = Random(26)
+        for _ in range(200):
+            def actions():
+                return [CanonicalAction(
+                    action_type="FILE_READ", target=rng.choice("abc"),
+                    cost=ActionCost(token_share=rng.choice([0, 1, 2, 5, 10])),
+                ) for _ in range(rng.randint(1, 6))]
+
+            first, second = actions(), actions()
+            forward = align_trajectories(first, second)
+            backward = align_trajectories(second, first)
+            self.assertEqual(forward["matched_pairs"], [(j, i) for i, j in backward["matched_pairs"]])
+            self.assertEqual(forward["unrecovered"], backward["extra"])
+
+
 if __name__ == "__main__":
     unittest.main()

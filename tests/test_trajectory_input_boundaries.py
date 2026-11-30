@@ -166,3 +166,33 @@ def test_absent_optional_source_index_stays_absent_on_roundtrip():
     assert restored.to_dict(include_raw=True) == document
     assert all("raw_index" not in step for step in restored.steps)
     assert len(restored.views()) == len(tv.VIEW_CATALOG)
+
+
+# A model can send a tool argument of the wrong type (an argv list, null); the
+# harness rejects the call but still records it, and loaders keep input as found.
+_ODD_ARGUMENTS = [
+    {"tool_name": "Bash", "input": {"command": ["pytest", "-q"]}, "status": "error", "error": "InputValidationError"},
+    {"tool_name": "Bash", "input": {"command": None}, "status": "error", "error": "InputValidationError"},
+    {"tool_name": "Read", "input": {"file_path": ["a.py", "b.py"]}, "status": "error", "error": "InputValidationError"},
+    {"tool_name": "Grep", "input": {"pattern": 7, "path": {"dir": "src"}}, "status": "error", "error": "bad"},
+]
+
+
+def _run_with_odd_arguments():
+    return tv.Trajectory.from_steps([
+        {"role": "user", "text_preview": "run the tests"},
+        *({"role": "assistant", "tool_calls": [dict(call)]} for call in _ODD_ARGUMENTS),
+        {"role": "assistant", "tool_calls": [{"tool_name": "Bash", "input": {"command": "pytest -q"},
+                                              "output": "1 passed", "status": "success"}]},
+    ])
+
+
+def test_non_text_tool_arguments_do_not_break_single_run_views():
+    run = _run_with_odd_arguments()
+    assert len(run.views()) == len(tv.VIEW_CATALOG)
+
+
+def test_non_text_tool_arguments_do_not_break_comparisons():
+    run = _run_with_odd_arguments()
+    report = tv.compare(run, run)
+    assert report["alignment"]["alignment_f1"] == 1.0

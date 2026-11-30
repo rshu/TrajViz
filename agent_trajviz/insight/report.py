@@ -41,7 +41,9 @@ _PLOTLY_CDN = "cdn"
 _MD_TABLE_SEP = re.compile(r"^\|[\s:|\-]+\|$")
 _HEADING = re.compile(r"^(#{2,3})\s+(.*)$")
 _BOLD = re.compile(r"\*\*(.+?)\*\*")
-_CODE = re.compile(r"`([^`]+)`")
+# A code span opens and closes with backtick runs of equal length, so a longer
+# fence (`formatting._md_code`) can hold a value that contains backticks.
+_CODE = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
 _STYLE_TAG = re.compile(r"</?style[^>]*>", re.IGNORECASE)
 _HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 # The only pre-built markup the dashboard presenters put in their markdown is a
@@ -427,10 +429,19 @@ def _md_table_to_html(block: list[str]) -> str:
     return "<table><thead><tr>" + head + "</tr></thead><tbody>" + "".join(rows) + "</tbody></table>"
 
 
+def _code_span(match: re.Match[str]) -> str:
+    # CommonMark: one space is stripped from each side when both are present
+    # (and the content is not all spaces); a longer fence carries backticks.
+    body = match.group(2)
+    if len(body) > 2 and body[0] == body[-1] == " " and body.strip():
+        body = body[1:-1]
+    return f"<code>{body}</code>"
+
+
 def _inline(text: str) -> str:
     escaped = html.escape(text)
     escaped = _BOLD.sub(r"<strong>\1</strong>", escaped)
-    escaped = _CODE.sub(r"<code>\1</code>", escaped)
+    escaped = _CODE.sub(_code_span, escaped)
     if escaped.startswith("*") and escaped.endswith("*") and len(escaped) > 2:
         escaped = f"<em>{escaped[1:-1]}</em>"
     return escaped

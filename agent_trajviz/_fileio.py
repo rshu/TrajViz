@@ -55,6 +55,21 @@ def ensure_output_does_not_overwrite(
             raise exc(message.format(source=source))
 
 
+def json_text(data: Any, *, indent: int | None = 2, **kwargs: Any) -> str:
+    """JSON text that a strict UTF-8 writer can always encode.
+
+    Non-ASCII text stays readable. A lone UTF-16 surrogate (what JavaScript
+    tools write for a string cut through an emoji) cannot be encoded as UTF-8,
+    so data holding one is written with ASCII escapes, which read back exactly.
+    """
+    text = json.dumps(data, indent=indent, ensure_ascii=False, **kwargs)
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        text = json.dumps(data, indent=indent, ensure_ascii=True, **kwargs)
+    return text
+
+
 def write_json_atomic(output_path: str | Path, data: Any) -> None:
     """Replace ``output_path`` only after its complete JSON is durable.
 
@@ -75,7 +90,14 @@ def write_json_atomic(output_path: str | Path, data: Any) -> None:
             delete=False,
         ) as handle:
             temporary_name = handle.name
-            json.dump(data, handle, indent=2, ensure_ascii=False)
+            try:
+                json.dump(data, handle, indent=2, ensure_ascii=False)
+            except UnicodeEncodeError:
+                # A lone UTF-16 surrogate cannot be encoded as UTF-8; start
+                # over with ASCII escapes, which read back exactly.
+                handle.seek(0)
+                handle.truncate()
+                json.dump(data, handle, indent=2, ensure_ascii=True)
             handle.write("\n")
             handle.flush()
             os.fsync(handle.fileno())

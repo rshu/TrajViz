@@ -342,6 +342,49 @@ class ZipMemberReadContractTests(unittest.TestCase):
         self.assertEqual(result["metadata"]["sub_agent_count"], 0, "the damaged child must be dropped")
         self.assertEqual(len(parse_steps(result)), 2, "the parent's own steps must survive")
 
+    def test_a_member_never_inflates_past_its_declared_size(self):
+        """The size budget reads the DECLARED size. A deflate stream that says
+        1,000 bytes but expands to 64 MiB must not be inflated first and checked after."""
+        import struct
+        import tracemalloc
+
+        parent, _ = _dsh_events("CHILD-ALPHA")
+        path = self.tmp / "lying.zip"
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+            archive.writestr("session.jsonl", _jsonl(parent) + "\n" * (64 * 1024 * 1024))
+        data = bytearray(path.read_bytes())
+        # Uncompressed size: offset 22 in the local header, 24 in the central directory.
+        for magic, offset in ((b"PK\x03\x04", 22), (b"PK\x01\x02", 24)):
+            struct.pack_into("<I", data, data.find(magic) + offset, 1000)
+        path.write_bytes(bytes(data))
+
+        tracemalloc.start()
+        try:
+            self._load(path)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertLess(peak, 16 * 1024 * 1024, f"inflated {peak:,} bytes for a 1,000-byte member")
+
+    def test_a_corrupt_deflate_child_is_skipped_not_fatal(self):
+        """A broken deflate stream raises ``zlib.error``, not ``BadZipFile``."""
+        parent, child = _dsh_events("CHILD-ALPHA")
+        path = self.tmp / "deflate.zip"
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("session.jsonl", _jsonl(parent))
+            archive.writestr("subagents/child-1/session.jsonl", _jsonl(child))
+        data = bytearray(path.read_bytes())
+        header = data.find(b"PK\x03\x04", data.find(b"PK\x03\x04") + 4)
+        name_length, extra_length = int.from_bytes(data[header + 26:header + 28], "little"), \
+            int.from_bytes(data[header + 28:header + 30], "little")
+        data[header + 30 + name_length + extra_length] = 0xFF  # final block of reserved type 3
+        path.write_bytes(bytes(data))
+
+        result = self._load(path)
+        self.assertNotIn("_error", result)
+        self.assertEqual(result["metadata"]["sub_agent_count"], 0, "the damaged child must be dropped")
+        self.assertEqual(len(parse_steps(result)), 2, "the parent's own steps must survive")
+
 
 if __name__ == "__main__":
     unittest.main()

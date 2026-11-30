@@ -1,6 +1,7 @@
 """Exports and labeling protect every file actually consumed by a loader."""
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -104,3 +105,32 @@ def test_relative_input_stays_protected_after_working_directory_changes(tmp_path
         tv.export_json(run, source_dir)
     assert source.read_bytes() == original
     assert list(source_dir.iterdir()) == [source]
+
+
+@pytest.mark.parametrize("fixture", ["codearts_minimal.json", "cursor_minimal.json"])
+def test_a_file_cannot_name_other_files_for_the_loader_to_read(tmp_path, fixture):
+    # Object converters hand the parsed document back to the loader, so keys
+    # the loader stamps for native session trees must not be accepted from a
+    # file's own content: they would make it open, read and hash any path.
+    outside = tmp_path / "outside.txt"
+    outside.write_text("first secret", encoding="utf-8")
+    document = json.loads((FIXTURES / fixture).read_text(encoding="utf-8"))
+    document.update({
+        "_dsh_merged_sources": [["child", str(outside)]],
+        "_dsh_child_hashes": {"other": "0" * 64},
+        "_claude_code_child_hashes": {"child": "1" * 64},
+        "_codex_child_hashes": {"child": "2" * 64},
+        "_source_file_sha256": "3" * 64,
+        "_source_merged_count": 4,
+    })
+    source = tmp_path / "session.json"
+    source.write_text(json.dumps(document), encoding="utf-8")
+
+    first = tv.load(source)
+    outside.write_text("second secret", encoding="utf-8")
+    second = tv.load(source)
+
+    assert first.sha256 == second.sha256 == hashlib.sha256(source.read_bytes()).hexdigest()
+    assert first.raw["_input_files"] == [str(source.resolve())]
+    assert "_source_merged_count" not in first.raw
+    assert "_source_file_sha256" not in first.raw

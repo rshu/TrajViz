@@ -643,7 +643,7 @@ def export_json(
     *source* is a loaded trajectory (all of its views, or those in *only*) or
     a mapping of views such as :func:`comparison_views` returns. For a
     trajectory, ``trajectory.json`` holds :meth:`Trajectory.to_dict` with the
-    raw export, so the directory reloads with :func:`load`. The
+    raw export, so ``<directory>/trajectory.json`` reloads with :func:`load`. The
     directory is created if needed; existing files of the same names are
     replaced atomically per file. View ids must be valid export filenames and
     cannot collide with ``index`` or ``trajectory``. Output cannot replace
@@ -652,7 +652,7 @@ def export_json(
     """
     from . import __version__
     from .api import Trajectory
-    from ._fileio import ensure_output_does_not_overwrite, input_sources
+    from ._fileio import ensure_output_does_not_overwrite, input_sources, json_text
 
     views = _source_views(source, only)
     seen: set[str] = set()
@@ -679,7 +679,7 @@ def export_json(
 
     def _write(name: str, payload: Any) -> None:
         path = out_dir / name
-        text = json.dumps(payload, indent=indent, ensure_ascii=False, allow_nan=False) + "\n"
+        text = json_text(payload, indent=indent, allow_nan=False) + "\n"
         tmp: Path | None = None
         try:
             with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=out_dir,

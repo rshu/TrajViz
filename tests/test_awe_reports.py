@@ -167,3 +167,38 @@ def test_offline_graph_sources_resolve_and_reused_node_ids_have_unique_anchors(t
     resolved = [json.loads(html.unescape(value)) for value in values]
     assert len(resolved) == 16 and all(value["available"] is True for value in resolved)
     assert {value["value"] for value in resolved} == {"ORIGINAL-SOURCE-0", "ORIGINAL-SOURCE-1"}
+
+
+def _timed(fn, *args):
+    import time
+
+    start = time.perf_counter()
+    result = fn(*args)
+    return result, time.perf_counter() - start
+
+
+def test_markdown_heading_with_a_long_space_run_renders_in_linear_time():
+    # The heading pattern backtracked cubically: a 2 KB problem statement took seconds.
+    html_out, seconds = _timed(render._markdown_report, "# x" + " " * 2000 + "y")
+    assert seconds < 1.0
+    assert html_out.startswith("<h4>x") and html_out.endswith("y</h4>")
+
+
+def test_markdown_heading_text_and_closing_hashes_render_as_before():
+    assert render._markdown_report("## Plan ##") == "<h5>Plan</h5>"
+    assert render._markdown_report("   # a#b  #  ") == "<h4>a#b</h4>"
+    assert render._markdown_report("####### not a heading") == "<p>####### not a heading</p>"
+
+
+def test_table_probe_on_a_long_space_line_renders_in_linear_time():
+    html_out, seconds = _timed(render._markdown_report, "a|b\n" + " " * 25000 + "x")
+    assert seconds < 1.0
+    assert "<table" not in html_out
+
+
+def test_inline_links_cannot_make_rendering_quadratic():
+    for text in ("[" * 40000, "[a](" * 10000):
+        _html, seconds = _timed(render._report_inline, text)
+        assert seconds < 1.0, text[:8]
+    assert render._report_inline("see [docs](https://example.com/a)") == (
+        'see <a href="https://example.com/a" target="_blank" rel="noopener noreferrer">docs</a>')

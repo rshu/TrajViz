@@ -137,15 +137,24 @@ def bind(
         # fingerprint and refuses any stale or mismatched displayed content.
         merged = overview_raw.get("_source_merged_count") or 0 if isinstance(overview_raw, dict) else 0
 
-        result = _attr.diagnose(
-            agent=agent or None,
-            instance_id=inst or None,
-            source_path=src or None,
-            fmt=fmt or None,
-            expected_sha=src_sha,
-            merged_sources=merged,
-            reference_root=root or None,
-        )
+        if isinstance(src_sha, str) and src_sha:
+            result = _attr.diagnose(
+                agent=agent or None,
+                instance_id=inst or None,
+                source_path=src or None,
+                fmt=fmt or None,
+                expected_sha=src_sha,
+                merged_sources=merged,
+                reference_root=root or None,
+            )
+        else:
+            # Without the identity captured from the loaded bytes there is
+            # nothing to check. Never let the gate hash a path named inside the
+            # document instead: an uploaded export controls its own ``raw``.
+            result = _attr.AttributionResult(
+                False, agent=agent or None, instance_id=inst or None,
+                reason="this trajectory carries no content identity captured when it was loaded, so it cannot "
+                       "be checked against the reference; load its native session file to diagnose it")
         html_out = build_attribution_html(asdict(result))
         ident = f"{result.agent}/{result.instance_id}"
         status = (

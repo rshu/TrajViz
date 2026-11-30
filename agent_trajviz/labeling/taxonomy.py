@@ -13,6 +13,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from .._redact import redact, redact_prefix
+
 logger = logging.getLogger(__name__)
 
 #: The taxonomy shipped with the package.
@@ -92,6 +94,12 @@ Respond with ONLY a JSON object (no markdown fences, no explanation):
 {{"phase": "<phase>", "action": "<action>"}}"""
 
 
+def _clip(text: str, limit: int) -> str:
+    """*text* cut to *limit* characters, redacted first: a cut through a key leaves a
+    fragment that no pattern recognizes when the whole message is redacted."""
+    return redact_prefix(text, limit)
+
+
 def build_step_message(step: dict[str, Any], max_chars: int = 8000) -> str:
     """Describe one step for classification: metadata, tool calls, text, reasoning."""
     parts = [f"Step #{step.get('index', '?')}"]
@@ -119,21 +127,21 @@ def build_step_message(step: dict[str, Any], max_chars: int = 8000) -> str:
             status = tc.get("status", "?")
             inp = tc.get("arguments") or tc.get("input", {})
             if isinstance(inp, dict):
-                inp_summary = ", ".join(f"{k}={repr(v)[:80]}" for k, v in list(inp.items())[:5])
+                inp_summary = ", ".join(f"{k}={_clip(repr(v), 80)}" for k, v in list(inp.items())[:5])
             else:
-                inp_summary = str(inp)[:200]
+                inp_summary = _clip(str(inp), 200)
             line = f"  - {name} ({status}): {inp_summary}"
             short_result = tc.get("short_result", "")
             output = tc.get("output", "") or tc.get("result", "")
             error = tc.get("error", "")
             if error:
-                line += f"\n    ERROR: {str(error)[:200]}"
+                line += f"\n    ERROR: {_clip(str(error), 200)}"
             elif short_result:
-                line += f"\n    Result: {str(short_result)[:200]}"
+                line += f"\n    Result: {_clip(str(short_result), 200)}"
             elif output:
                 out_str = str(output)
                 if len(out_str) > 300:
-                    out_str = out_str[:300] + "..."
+                    out_str = _clip(out_str, 300) + "..."
                 line += f"\n    Output: {out_str}"
             tool_lines.append(line)
         parts.append("Tool calls:\n" + "\n".join(tool_lines))
@@ -145,9 +153,9 @@ def build_step_message(step: dict[str, Any], max_chars: int = 8000) -> str:
             fn = tc.get("tool_name", "?")
             args = tc.get("arguments", {})
             if isinstance(args, dict):
-                args_str = ", ".join(f"{k}={repr(v)[:60]}" for k, v in list(args.items())[:5])
+                args_str = ", ".join(f"{k}={_clip(repr(v), 60)}" for k, v in list(args.items())[:5])
             else:
-                args_str = str(args)[:200]
+                args_str = _clip(str(args), 200)
             triple_lines.append(f"ToolCall: {fn}({args_str})")
             sr = tc.get("short_result", "")
             if sr:
@@ -170,6 +178,9 @@ def build_step_message(step: dict[str, Any], max_chars: int = 8000) -> str:
         parts.append("Reasoning:\n" + "\n---\n".join(reasoning_blocks))
 
     content = "\n".join(parts)
+    if len(content) > max_chars:
+        # The cut below could split a key (see `_clip`): redact it whole first.
+        content = redact(content)[0]
     if len(content) > max_chars:
         # Keep the first 75% and the last 25%, so both the early context and the
         # final outcome (e.g. a tool error at the end) reach the model.

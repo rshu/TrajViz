@@ -599,3 +599,53 @@ class StepIndexJsInjectionTests(unittest.TestCase):
 
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()
+
+
+# --- Markdown code spans: a backtick inside a value must not end the span ---
+
+_BACKTICK_PAYLOAD = ('x` <img src="https://attacker.example/b.png"> <style>body{display:none}</style> '
+                     '<svg><a href="javascript:alert(1)"><rect/></a></svg> `z')
+
+
+def _render_commonmark(markdown_text):
+    """Render as Gradio's Markdown component does: CommonMark plus tables, raw HTML passed on."""
+    import pytest
+
+    markdown_it = pytest.importorskip("markdown_it")
+    return markdown_it.MarkdownIt("commonmark").enable("table").render(markdown_text)
+
+
+def _assert_no_live_markup(rendered):
+    for tag in ("<img", "<style", "<svg", "<a href=\"javascript"):
+        assert tag not in rendered, f"{tag} survived as live markup"
+
+
+def test_per_message_cells_stay_literal_when_a_value_contains_backticks():
+    from agent_trajviz.insight.formatting import _build_per_message_md
+
+    row = {"index": 1, "role": _BACKTICK_PAYLOAD, "finish": _BACKTICK_PAYLOAD, "agent": _BACKTICK_PAYLOAD,
+           "duration": None, "tokens_per_sec": None, "cache_ratio": None, "tokens_total": 0,
+           "non_cache_tokens": 0, "tool_calls": 0}
+    rendered = _render_commonmark(_build_per_message_md([row]))
+    _assert_no_live_markup(rendered)
+    assert "<code>x` &lt;img src=&quot;https://attacker.example/b.png&quot;&gt;" in rendered
+
+
+def test_hotspot_role_cells_stay_literal_when_a_value_contains_backticks():
+    import agent_trajviz as tv
+    from agent_trajviz.insight.formatting import _build_hotspots_md
+    from agent_trajviz.insight.session import session_from_run
+
+    run = tv.Trajectory.from_steps([{"role": "user", "text_preview": "go"},
+                                    {"role": _BACKTICK_PAYLOAD, "duration": 5, "tokens": {"input": 10}}])
+    session = session_from_run(run)
+    rendered = _render_commonmark(_build_hotspots_md(session.message_rows, steps=session.steps))
+    _assert_no_live_markup(rendered)
+    assert "<code>x` &lt;img" in rendered
+
+
+def test_report_renders_longer_backtick_fences_as_one_code_span():
+    from agent_trajviz.insight.report import _inline
+
+    assert _inline("`` a`b ``") == "<code>a`b</code>"
+    assert _inline("`x` and `y`") == "<code>x</code> and <code>y</code>"

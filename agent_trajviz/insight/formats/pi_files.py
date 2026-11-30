@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import math
 import zipfile
+import zlib
 from typing import Any
 
 from .claude_files import _read_member, _safe_member
@@ -148,5 +149,5 @@ def parse_pi_zip(file_path: str, *, data: bytes | None = None) -> list | dict | 
                     if len(sessions) > 1:
                         return {"_error": "Zip contains multiple Pi sessions; upload one session at a time."}
             return sessions[0] if sessions else None
-    except (OSError, UnicodeError, ValueError, RuntimeError, zipfile.BadZipFile, EOFError) as exc:
+    except (OSError, UnicodeError, ValueError, RuntimeError, zipfile.BadZipFile, EOFError, zlib.error) as exc:
         return {"_error": f"Could not read Pi session zip: {exc}"}

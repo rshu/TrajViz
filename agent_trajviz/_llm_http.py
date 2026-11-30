@@ -67,6 +67,18 @@ def merge_llm_headers(
     return headers
 
 
+def keep_explicit_auth(request):
+    """``auth=`` for requests calls whose credentials travel in explicit headers.
+
+    Without an ``auth`` argument, requests replaces an ``Authorization`` header
+    with a matching ``~/.netrc`` entry, or adds one beside ``x-api-key``, so the
+    netrc login would reach the model endpoint instead of the configured key.
+    Any truthy handler stops that lookup; this one leaves the request unchanged,
+    so environment proxies still apply.
+    """
+    return request
+
+
 def raise_for_llm_status(response: Response) -> None:
     """Treat an unfollowed redirect as a failure, even if it has a JSON body."""
     if getattr(response, "is_redirect", False) is True:

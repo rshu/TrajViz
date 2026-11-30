@@ -662,6 +662,46 @@ class AttributionTabTests(_RootRestoringTest):
         self.assertNotIn("score-dim-grid", outputs[0])
         self.assertNotIn("Primary cause", outputs[0])
 
+    def test_typed_ids_do_not_diagnose_a_run_without_a_captured_identity(self):
+        """With no identity captured at load there is nothing to check against
+        the reference, so typed ids must not attach its verdict to the display."""
+        handler = self._handler("on_diagnose")
+        html, status = handler({"_input_files": [str(self.tmp / "export.json")]}, GOLD_AGENT, GOLD_INST, "")
+        self.assertNotIn("Primary cause", html)
+        self.assertIn("content identity", html)
+        self.assertNotIn("Diagnosis complete", status)
+
+    def test_a_source_path_inside_the_loaded_document_is_not_hashed_as_the_display(self):
+        """An uploaded export controls its own ``raw``. Naming the canonical file
+        there must not make the gate hash that server file and compare it with
+        itself, which would hand the reference evidence to the uploader."""
+        handler = self._handler("on_diagnose")
+        html, status = handler({"_source_path": str(_canonical(GOLD_AGENT, GOLD_INST))}, "", "", "")
+        self.assertNotIn("Primary cause", html)
+        self.assertNotIn("Diagnosis complete", status)
+
+
+@requires_backend
+@requires_reference
+class DisplayedIdentityCertificationTests(_RootRestoringTest):
+    """A verdict is certified for displayed content only after comparing it."""
+
+    def test_id_only_diagnosis_is_not_certified_as_displayed_content(self):
+        res = attribution.diagnose(agent=GOLD_AGENT, instance_id=GOLD_INST)
+        self.assertTrue(res.available, res.reason)
+        self.assertNotEqual(res.dossier["source_certification"]["status"], "displayed_content_verified")
+
+    def test_public_diagnose_refuses_a_run_with_no_recorded_identity(self):
+        from agent_trajviz import Trajectory
+        from agent_trajviz import attribution as public_attribution
+
+        run = Trajectory.from_steps([{"role": "user", "text_preview": "write a haiku"},
+                                     {"role": "assistant", "text_preview": "autumn moonlight"}])
+        result = public_attribution.diagnose(run, agent=GOLD_AGENT, instance_id=GOLD_INST)
+        self.assertFalse(result["available"])
+        self.assertIn("content identity", result["reason"])
+        self.assertIsNone(result["primary"])
+
 
 if __name__ == "__main__":
     unittest.main()

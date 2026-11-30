@@ -28,6 +28,7 @@ from .formats.common import (  # noqa: F401  (re-exported public / test API)
     _classify_tool_error,
     _iso_to_epoch_ms,
     decode_session_text,
+    replace_lone_surrogates,
     safe_get,
 )
 from .formats.dsh import (
@@ -378,7 +379,19 @@ def read_payload(file_path: str) -> tuple[Any, str | None, str | None]:
     except UnicodeDecodeError as exc:
         return None, sha, str(exc)
     payload, error = _parse_trajectory_text(text, file_path)
-    return payload, sha, error
+    return replace_lone_surrogates(payload), sha, error
+
+
+# Keys only the loader may set. Native session-tree converters report the
+# sibling logs they merged under the first four, and the loader derives the
+# composite identity from them. Object converters (CodeArts, Cursor) return the
+# parsed document itself, so these keys must never come from a file's own
+# content: `_dsh_merged_sources` would make the loader open, read and hash any
+# path the file names, and the others would rewrite its content identity.
+_LOADER_STAMPED_KEYS = (
+    "_dsh_merged_sources", "_dsh_child_hashes", "_claude_code_child_hashes", "_codex_child_hashes",
+    "_source_file_sha256", "_source_merged_count",
+)
 
 
 def load_trajectory(file_path: str, format_hint: str | None = None) -> dict:
@@ -394,7 +407,9 @@ def load_trajectory(file_path: str, format_hint: str | None = None) -> dict:
     from ..errors import LoadError
 
     try:
-        return _load_trajectory_unguarded(file_path, format_hint)
+        # Every converter's output, children included, passes through here: one
+        # pass keeps half-surrogates out of every view, hash, chart and export.
+        return replace_lone_surrogates(_load_trajectory_unguarded(file_path, format_hint))
     except LoadError as exc:
         return {"_error": str(exc), "_error_code": exc.code or "load_failed", "_detected": exc.detected}
     except RecursionError:
@@ -462,6 +477,9 @@ def _load_trajectory_unguarded(file_path: str, format_hint: str | None = None) -
         return {"_error": parse_error}
 
     payload = _normalize_payload(payload, file_path)
+    if isinstance(payload, dict):
+        for key in _LOADER_STAMPED_KEYS:
+            payload.pop(key, None)
     detected = detect_format(payload)
     hint = format_hint if format_hint in FORMAT_LABELS else None
     fmt, reason = _resolve_format(detected, hint)

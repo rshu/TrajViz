@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 import requests
 
+from .._redact import redact_prefix
 from .assistant import ChatFn, complete_chat, _first_user_task, _public_http_error
 from .issues import IssueJudgment, OverviewIssue
 from .llm_config import AnalysisLLMConfig, analysis_language, is_chinese, resolve_analysis_config
@@ -59,7 +60,8 @@ def _clip(text: str, limit: int = _CLIP) -> str:
     text = text.replace("\r\n", "\n").strip()
     if len(text) <= limit:
         return text
-    return text[: max(0, limit - 1)] + "…"
+    # A cut through a key leaves a fragment the request-wide pass cannot see.
+    return redact_prefix(text, limit - 1) + "…"
 
 
 def _step_window_indices(steps: tuple[int, ...], radius: int = _STEP_RADIUS) -> list[int]:

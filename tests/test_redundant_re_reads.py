@@ -186,3 +186,20 @@ class RedundantReReadCardTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LongPathLocalizationTests(unittest.TestCase):
+    def test_a_long_read_path_localizes_in_linear_time(self):
+        import time
+
+        from agent_trajviz.insight.issues import OverviewIssue
+        from agent_trajviz.insight.presenters.issues import _localize_issue_text
+
+        path = "/r/" + "a" * 50000 + " b.py"
+        issue = OverviewIssue(kind="antipattern", title="Re-read an unchanged file (2×)",
+                              detail=f"{path} re-read 2× with no write or compaction in between (steps 1, 3)",
+                              why="w", steps=(1, 3), source_id="antipattern:redundant_reread:0")
+        start = time.perf_counter()
+        _title, detail, _why = _localize_issue_text(issue)
+        self.assertLess(time.perf_counter() - start, 1.0)
+        self.assertEqual(detail, f"{path} 重复读取 2 次——两次读取之间既没有写入也没有压缩（第 1、3 步）")

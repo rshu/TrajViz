@@ -8,6 +8,7 @@ import os
 import re
 import stat
 import zipfile
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
@@ -200,7 +201,10 @@ def _read_member(archive: zipfile.ZipFile, info: zipfile.ZipInfo, budget: list[i
     if info.file_size > _MAX_MEMBER_BYTES or budget[0] + info.file_size > _MAX_TOTAL_BYTES:
         raise ValueError("session size limit exceeded")
     with archive.open(info) as handle:
-        data = handle.read(_MAX_MEMBER_BYTES + 1)
+        # zipfile never returns more than the declared size, but each
+        # decompression call may expand up to the size requested: ask for the
+        # declared size so a lying header cannot inflate past it first.
+        data = handle.read(info.file_size + 1)
     if len(data) > _MAX_MEMBER_BYTES:
         raise ValueError("session size limit exceeded")
     budget[0] += len(data)
@@ -256,8 +260,8 @@ def parse_claude_zip(file_path: str, *, data: bytes | None = None) -> ClaudeSess
                     _add_child(bundle, str(path), data,
                                parent_agent=_parent_agent(path.relative_to(parent.parent)),
                                require_session=legacy, source_path=f"{file_path}!/{path}")
-                except (OSError, ValueError, RuntimeError, zipfile.BadZipFile, EOFError) as exc:
+                except (OSError, ValueError, RuntimeError, zipfile.BadZipFile, EOFError, zlib.error) as exc:
                     bundle.warnings.append(f"Sub-agent log {path} could not be read ({exc}); skipped.")
             return bundle
-    except (OSError, ValueError, RuntimeError, zipfile.BadZipFile, EOFError) as exc:
+    except (OSError, ValueError, RuntimeError, zipfile.BadZipFile, EOFError, zlib.error) as exc:
         return {"_error": f"Could not read session zip: {exc}"}
