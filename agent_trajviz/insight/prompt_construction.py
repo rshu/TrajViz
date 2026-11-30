@@ -155,6 +155,30 @@ def _summary(step: dict) -> str:
     return "\n".join(part["text"] for part in _step_text(step))
 
 
+def _atif_context_replacement(step: dict) -> bool:
+    if step.get("role") != "system":
+        return False
+    from .native_evidence import atif_metadata
+
+    extra = atif_metadata(step).get("extra")
+    management = extra.get("context_management") if isinstance(extra, dict) else None
+    return isinstance(management, dict) and management.get("boundary") == "replace"
+
+
+def _replacement_observations(step: dict) -> list[tuple[int, list[dict]]]:
+    """Recorded boundary observations; keep opaque media references inert."""
+    results = []
+    for index, part in enumerate(step.get("parts") or []):
+        if not isinstance(part, dict) or part.get("type") != "observation":
+            continue
+        content = part.get("content")
+        if isinstance(content, str):
+            results.append((index, [{"type": "text", "text": content}]))
+        elif isinstance(content, list):
+            results.append((index, [dict(item) for item in content if isinstance(item, dict)]))
+    return results
+
+
 def _child_checkpoint_key(step: dict) -> tuple | None:
     sid, parent = step.get("session_id"), step.get("parent_session_id")
     if not isinstance(sid, str) or not sid or not isinstance(parent, str) or not parent or sid == parent:
@@ -196,16 +220,18 @@ def _event_source(step: dict, position: int, field: str, **extra: Any) -> dict:
 def _enqueue_transcript_events(step: dict, position: int, pending: dict, serial: int) -> int:
     key = ("context", *_identity(step, position))
     role = step.get("role")
-    kind = ("transcript_compaction" if _is_compaction(step) else
+    replacement = _atif_context_replacement(step)
+    kind = ("transcript_compaction" if _is_compaction(step) or replacement else
             "transcript_user_message" if role == "user" and _step_text(step) else
             "transcript_system_message" if role in {"system", "developer"} and _step_text(step) else None)
     if kind:
-        event = {"kind": kind, "label": _TRANSCRIPT_EVENT_LABELS[kind], "evidence": "observed_transcript", "count": 1,
+        event = {"kind": kind, "label": "Context replacement recorded in transcript" if replacement else _TRANSCRIPT_EVENT_LABELS[kind],
+                 "evidence": "observed_transcript", "count": 1,
                  "source_refs": [_event_source(step, position, "parts")], "source_refs_truncated": False}
         # A distinct native child session identifies its mode-labelled checkpoint;
         # shared-session or unidentified children never receive that association.
         event_key = (_child_checkpoint_key(step) or key) if _is_compaction(step) else key
-        _queue_event(pending, event_key, event, _number(step.get("time_created_ms")), serial)
+        _queue_event(pending, event_key, event, None if replacement else _number(step.get("time_created_ms")), serial)
         serial += 1
     for index, call in enumerate(step.get("tool_calls", [])):
         if not isinstance(call, dict) or not _tool_observed(call, "tool_outputs"):
@@ -257,12 +283,15 @@ def _compact_events(events: list[tuple]) -> list[dict]:
 
 
 def _transcript_catalog(steps: list[dict]) -> list[dict]:
+    from .native_evidence import atif_metadata, is_deterministic_step
+
     rows = []
     previous: dict[tuple[str, str, str, str, str, str], str] = {}
     pending: dict[tuple, dict] = {}
     serial = 0
     for position, step in enumerate(steps):
-        if step.get("role") != "assistant" or _is_compaction(step):
+        if (step.get("role") != "assistant" or _is_compaction(step) or is_deterministic_step(step)
+                or atif_metadata(step).get("is_copied_context") is True):
             serial = _enqueue_transcript_events(step, position, pending, serial)
             continue
         identity_key = _identity(step, position)
@@ -291,19 +320,35 @@ def _transcript_catalog(steps: list[dict]) -> list[dict]:
 
 
 def _transcript_detail(steps: list[dict], row: dict) -> dict:
+    from .native_evidence import atif_metadata
+
     position = row["_position"]
     target = steps[position]
     identity = _identity(target, position)
     system, messages, system_sources, message_sources = [], [], [], []
     system_refs, message_refs = [], []
     compacted = False
+    replaced = False
     omissions: list[str] = []
     before_ms = _number(target.get("time_created_ms"))
     for prior_position, step in enumerate(steps[:position]):
         if _identity(step, prior_position) != identity and not _matching_child_checkpoint(step, target):
             continue
         created = _number(step.get("time_created_ms"))
-        if created is not None and before_ms is not None and created > before_ms:
+        if created is not None and before_ms is not None and created > before_ms and not atif_metadata(step):
+            continue
+        if _atif_context_replacement(step):
+            replaced = True
+            # RFC VII replaces prior step context with this boundary's
+            # observations. Earlier visible instructions are not retained
+            # merely because their normalized role happens to be system.
+            system, messages, system_sources, message_sources = [], [], [], []
+            system_refs, message_refs = [], []
+            for part_index, content in _replacement_observations(step):
+                messages.append({"role": "user", "content": content, "_prompt_source": "atif_context_replacement"})
+                message_sources.append(_source(step, prior_position))
+                message_refs.append({"record": "normalized_step", **_source(step, prior_position), "field": "parts",
+                                     "index": part_index, "origin": "atif_context_replacement"})
             continue
         if _is_compaction(step):
             compacted = True
@@ -330,6 +375,8 @@ def _transcript_detail(steps: list[dict], row: dict) -> dict:
         limitations.append("This child has no distinct recorded identity; earlier child context cannot be safely associated.")
     if compacted:
         limitations.append("An observed compaction bounds the transcript candidates; retained context is not fully known.")
+    if replaced:
+        limitations.append("The recorded ATIF replacement boundary resets transcript candidates to its observations and later turns; actual model-request inclusion remains unrecorded.")
     if not system and not messages:
         limitations.append("No earlier readable input was recorded for this boundary; an empty list does not mean an empty prompt.")
     return {**{key: value for key, value in row.items() if key != "_position"}, "system": system, "tools": [],
@@ -518,6 +565,18 @@ def _observed_prompt(step: dict | None) -> tuple[int | None, str | None]:
     """Use declared occupancy or an unambiguous, fully reported usage equation."""
     if step is None:
         return None, None
+    from .native_evidence import atif_metadata
+
+    metadata = atif_metadata(step)
+    if metadata:
+        # A step may combine several model calls; a per-step input sum is
+        # not a single request's prompt or a context-window measurement.
+        count = metadata.get("llm_call_count")
+        if type(count) is not int or count != 1:
+            return None, None
+        value = _token_count((step.get("tokens") or {}).get("input"))
+        return ((value, "recorded_atif_single_call_input")
+                if value is not None and field_observed(step, "tokens.input") else (None, None))
     tokens = step.get("tokens")
     if not isinstance(tokens, dict):
         return None, None

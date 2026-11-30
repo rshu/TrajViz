@@ -30,6 +30,10 @@ class SourceRef(TypedDict, total=False):
     tool_call_index: int | None
     call_id: str | None
     member_id: str | None
+    #: Native document scope, independent of a reused or absent session id.
+    trajectory_id: str | None
+    #: RFC 6901 pointer into the saved JSON document; never a path to open.
+    json_pointer: str
 
 
 class FieldEvidence(TypedDict):
@@ -207,6 +211,8 @@ class Step(TypedDict, total=False):
     model_id: str
     provider_id: str
     agent: str
+    #: Adapter-scoped document lane when native session identifiers are reused.
+    thread_id: str
     #: Whether this step belongs to a sub-agent.
     is_sub_agent: bool
     session_id: str

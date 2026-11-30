@@ -190,6 +190,8 @@
                 "additionalProperties": {
                   "enum": [
                     "observed",
+                    "derived",
+                    "estimated",
                     "partial",
                     "unavailable",
                     "unknown"
@@ -353,6 +355,8 @@
                 "additionalProperties": {
                   "enum": [
                     "observed",
+                    "derived",
+                    "estimated",
                     "partial",
                     "unavailable",
                     "unknown"
@@ -516,6 +520,8 @@
                 "additionalProperties": {
                   "enum": [
                     "observed",
+                    "derived",
+                    "estimated",
                     "partial",
                     "unavailable",
                     "unknown"
@@ -691,6 +697,8 @@
                 "additionalProperties": {
                   "enum": [
                     "observed",
+                    "derived",
+                    "estimated",
                     "partial",
                     "unavailable",
                     "unknown"

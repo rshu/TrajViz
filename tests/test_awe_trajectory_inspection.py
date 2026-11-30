@@ -302,3 +302,68 @@ def test_claude_children_sharing_root_session_stay_separate_from_each_other():
                                        step(8, [call()], agent="agent-child-b", session_id="root-session", is_sub_agent=True), fmt="claude_code"))
     assert result["summary"]["threads"] == 2
     assert result["summary"]["later_successes"] == 0
+
+
+def test_atif_copied_actions_do_not_become_new_file_test_or_agent_work():
+    inherited = step(4, [
+        {"type": "tool_call", "tool_name": "Write", "tool_id": "old-write",
+         "input": {"file_path": "old.py", "content": "previous work"}, "output": "", "status": "completed"},
+        call(identity="old-tests"),
+    ], session_id="old-session", agent="historical-child", is_sub_agent=True,
+        _atif={"document_pointer": "/subagent_trajectories/0", "is_copied_context": True})
+    current = step(87, [{"type": "tool_call", "tool_name": "Write", "tool_id": "current-write",
+                         "input": {"file_path": "current.py", "content": "current work"}, "output": "", "status": "completed"}],
+                   session_id="current-session", _atif={"document_pointer": ""}, thread_id="atif:root")
+    sample = run(inherited, current, fmt="atif")
+    before = copy.deepcopy(sample.steps)
+    result = awe.inspect_trajectory(sample)
+    assert sample.steps == before
+    assert result["summary"]["tool_calls"] == result["summary"]["threads"] == 1
+    assert result["summary"]["test_runs"] == 0 and result["tests"] == []
+    assert [row["path"] for row in result["files"]] == ["current.py"]
+    assert result["files"][0]["step_indices"] == [87]
+    assert any("Inherited context" in text for text in result["limitations"])
+
+
+def test_atif_with_only_copied_rows_has_no_new_runtime_projection():
+    sample = run(step(9, [call()], _atif={"document_pointer": "", "is_copied_context": True}), fmt="atif")
+    result = awe.inspect_trajectory(sample)
+    assert result["available"] is True and result["summary"]["steps"] == 1
+    assert result["summary"]["tool_calls"] == result["summary"]["threads"] == 0
+    assert result["files"] == result["tests"] == result["failures"] == []
+
+
+def test_atif_document_threads_stay_separate_when_native_session_ids_match():
+    result = awe.inspect_trajectory(run(
+        step(4, [call(code=1)], session_id="same", is_sub_agent=True,
+             thread_id="atif:/subagent_trajectories/0", _atif={"document_pointer": "/subagent_trajectories/0"}),
+        step(8, [call()], session_id="same", is_sub_agent=True,
+             thread_id="atif:/subagent_trajectories/1", _atif={"document_pointer": "/subagent_trajectories/1"}), fmt="atif"))
+    assert result["summary"]["threads"] == 2
+    assert result["summary"]["later_successes"] == 0
+    assert result["recovery"][0]["thread_id"] == "atif:/subagent_trajectories/0"
+
+
+@pytest.mark.parametrize("present,content,observed", [(True, "", 1), (True, [], 1),
+                                                     (True, None, 0), (False, None, 0)])
+def test_atif_empty_result_presence_does_not_require_or_invent_success(tmp_path, present, content, observed):
+    import agent_trajviz as tv
+
+    result = {"source_call_id": "write-1"}
+    if present:
+        result["content"] = content
+    document = {"schema_version": "ATIF-v1.8", "agent": {"name": "fixture", "version": "1"}, "steps": [
+        {"step_id": 1, "source": "agent", "message": "Recorded operation", "tool_calls": [
+            {"tool_call_id": "write-1", "function_name": "write", "arguments": {"path": "new.py", "content": "new"}},
+        ], "observation": {"results": [result]}},
+    ]}
+    path = tmp_path / "native.json"
+    path.write_text(json.dumps(document))
+    loaded = tv.load(path)
+    before = copy.deepcopy(loaded.steps)
+    report = awe.inspect_trajectory(loaded)
+    assert loaded.steps == before and loaded.steps[0]["tool_calls"][0]["status"] == "unknown"
+    assert report["coverage"]["tool_outputs"] == {"observed": observed, "total": 1}
+    assert report["coverage"]["tool_outcomes"] == {"observed": 0, "total": 1}
+    assert report["summary"]["missing_results"] == 1 - observed
+    assert report["summary"]["failed_calls"] == report["summary"]["later_successes"] == 0

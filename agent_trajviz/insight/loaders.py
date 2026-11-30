@@ -1,4 +1,4 @@
-"""Trajectory format detection and conversion (Claude Code, Cursor, OpenCode, CodeArts, ICode, Codex, Pi, DSH).
+"""Native and ATIF trajectory format detection and conversion.
 
 Converters live in ``agent_trajviz.insight.formats``. This module is the public
 facade: ``detect_format``, ``load_trajectory``, and the names callers already
@@ -49,14 +49,45 @@ from .formats.sniff import (
     _OBJECT_FORMATS,
     _detect_event_stream_format,
     _detect_object_format,
+    _looks_like_atif_object,
 )
 
 logger = logging.getLogger(__name__)
+
+# Cap the selected native/export container before decoding or hashing it.
+# Individual archive members and adapter data structures keep stricter limits.
+MAX_SELECTED_SOURCE_BYTES = 256 * 1024 * 1024
+
+
+def _selected_source_size_error() -> str:
+    return f"Selected trajectory source exceeds the {MAX_SELECTED_SOURCE_BYTES:,}-byte limit (256 MiB by default)."
+
+
+def read_selected_bytes(handle: Any, *, limit: int | None = None) -> bytes:
+    """Read one selected binary stream with bounded allocation and lookahead.
+
+    Read at most *limit* + 1 bytes, so callers can reject oversized inputs.
+    Small chunks avoid allocating a 256 MiB buffer for a tiny selected file.
+    The default is resolved at call time to share the selected-source limit.
+    """
+    limit = MAX_SELECTED_SOURCE_BYTES if limit is None else limit
+    if type(limit) is not int or limit < 0:
+        raise ValueError("selected-source byte limit must be a nonnegative integer")
+    remaining = limit + 1
+    chunks = []
+    while remaining:
+        chunk = handle.read(min(64 * 1024, remaining))
+        if not chunk:
+            break
+        chunks.append(chunk)
+        remaining -= len(chunk)
+    return chunks[0] if len(chunks) == 1 else b"".join(chunks)
 
 # Canonical display names for the detected trajectory formats.  Defined here,
 # next to detect_format, as the single source of truth — UI/report modules
 # import this mapping instead of maintaining their own drifting copies.
 FORMAT_LABELS = {
+    "atif": "ATIF",
     "otlp": "OpenTelemetry",
     "claude_code": "Claude Code",
     "cursor": "Cursor",
@@ -159,11 +190,13 @@ def detect_format(raw: Any) -> str:
 
     Accepts a JSON object or an event array. Returns ``claude_code``,
     ``opencode``, ``codeagent``, ``codearts``, ``cursor``, ``icode``, ``codex``,
-    ``pi``, ``dsh``, or ``unknown``.
+    ``pi``, ``dsh``, ``atif``, or ``unknown``.
     """
     if isinstance(raw, list):
         return _detect_event_stream_format(raw)
     if isinstance(raw, dict):
+        if _looks_like_atif_object(raw):
+            return "atif"
         resolved = raw.get("_source_format")
         if isinstance(resolved, str) and resolved in FORMAT_LABELS:
             return resolved
@@ -247,6 +280,16 @@ def _apply_format(payload: Any, fmt: str, *, source_path: str | None = None) -> 
         if isinstance(payload, dict):
             return payload
         return {"_error": _UNSUPPORTED_EVENT_STREAM, "_error_code": "unknown_format"}
+
+    if fmt == "atif":
+        from .formats.atif import convert_atif
+
+        # Unlike legacy recorder-specific collector envelopes, an ATIF file
+        # never bypasses validation by supplying private converter markers.
+        if not isinstance(payload, dict):
+            return {"_error": "ATIF requires one complete JSON object, not an event stream or array.",
+                    "_error_code": "invalid_atif", "_detected": "atif"}
+        return convert_atif(payload, source_path=source_path or "")
 
     if isinstance(payload, dict) and _already_converted(payload, fmt):
         return payload
@@ -440,6 +483,10 @@ def _load_zip_trajectory(file_path: str, format_hint: str | None, source_sha: st
 def tokens_are_estimates(raw: dict | None) -> bool:
     """True when the export recorded no runtime token usage, so token counts are
     the converter's estimates (Cursor derives them from logged text)."""
+    if isinstance(raw, dict) and raw.get("_atif_format") is True:
+        # ATIF imports only recorded usage. Missing counters stay unavailable;
+        # a missing capability never means the adapter estimated those values.
+        return False
     caps = raw.get("_capabilities") if isinstance(raw, dict) else None
     return isinstance(caps, dict) and caps.get("has_runtime_token_usage") is False
 
@@ -450,12 +497,15 @@ def read_payload(file_path: str) -> tuple[Any, str | None, str | None]:
     The parsed JSON is the document, or for JSON Lines the list of records:
     what a format registered by an application (``agent_trajviz.Format``)
     parses. On failure the first element is ``None`` and the error is set.
+    Selected sources are limited to 256 MiB before decode, hash, or parsing.
     """
     try:
         with open(file_path, "rb") as f:
-            data = f.read()
+            data = read_selected_bytes(f)
     except OSError as exc:
         return None, None, str(exc)
+    if len(data) > MAX_SELECTED_SOURCE_BYTES:
+        return None, None, _selected_source_size_error()
     sha = _sha256_bytes(data)
     try:
         text = decode_session_text(data)
@@ -479,6 +529,30 @@ _LOADER_STAMPED_KEYS = (
 )
 
 
+def _stamp_atif_member_refs(raw: dict, member_id: str) -> None:
+    """Link embedded documents to the actual buffer the loader consumed.
+
+    Embedded objects have JSON-pointer coordinates, not independent byte
+    streams or files. The selected-file digest covers the complete tree.
+    """
+    for step in raw.get("_atif_parsed_steps", []):
+        if not isinstance(step, dict):
+            continue
+        owners = [step]
+        for call in step.get("tool_calls") or []:
+            if isinstance(call, dict) and isinstance(call.get("metadata"), dict):
+                owners.append(call["metadata"])
+        for owner in owners:
+            fields = owner.get("field_evidence")
+            if not isinstance(fields, dict):
+                continue
+            for fact in fields.values():
+                if not isinstance(fact, dict):
+                    continue
+                refs = fact.get("source_refs")
+                fact["source_refs"] = [{**ref, "member_id": member_id} for ref in refs] if refs else [{"member_id": member_id}]
+
+
 def load_trajectory(file_path: str, format_hint: str | None = None) -> dict:
     """Load a trajectory file; for any input, a parsed trajectory or ``{"_error": ...}``.
 
@@ -488,6 +562,8 @@ def load_trajectory(file_path: str, format_hint: str | None = None) -> dict:
     enough to exhaust the recursion limit, used to raise out of whichever line
     touched it first. The traceback goes to the log; the caller
     gets a message. See :func:`_load_trajectory_unguarded` for the dispatch.
+    The selected native file or ZIP container is limited to 256 MiB before
+    decoding; adapter-specific and archive-member limits may be stricter.
     """
     from ..errors import LoadError
 
@@ -539,7 +615,9 @@ def _load_trajectory_unguarded(file_path: str, format_hint: str | None = None) -
 
     try:
         with open(file_path, "rb") as f:
-            data = f.read()
+            data = read_selected_bytes(f)
+        if len(data) > MAX_SELECTED_SOURCE_BYTES:
+            return {"_error": _selected_source_size_error(), "_error_code": "size_limit"}
         source_sha = _sha256_bytes(data)
         file_sha = source_sha
     except OSError as exc:
@@ -563,10 +641,19 @@ def _load_trajectory_unguarded(file_path: str, format_hint: str | None = None) -
         return {"_error": parse_error}
 
     source_records = record_count(payload)
+    if isinstance(payload, list) and any(isinstance(item, dict) and _looks_like_atif_object(item) for item in payload):
+        return {"_error": "ATIF requires one complete JSON object, not an event stream or array.",
+                "_error_code": "invalid_atif", "_detected": "atif"}
     payload = _normalize_payload(payload, file_path)
     if isinstance(payload, dict):
         for key in _LOADER_STAMPED_KEYS:
             payload.pop(key, None)
+        if payload.get("type") == "agent-trajviz-trajectory":
+            # Sorted snapshots can place the discriminator beyond the API's
+            # cheap prefix probe. Return the parsed document for its existing
+            # schema validation and explicit-format mismatch gate, instead of
+            # treating a selected source format as a native-converter request.
+            return payload
     detected = detect_format(payload)
     hint = format_hint if format_hint in FORMAT_LABELS else None
     fmt, reason = _resolve_format(detected, hint)
@@ -624,12 +711,14 @@ def _load_trajectory_unguarded(file_path: str, format_hint: str | None = None) -
     metadata = result.get("metadata") if isinstance(result.get("metadata"), dict) else {}
     parent_id = info.get("id") or metadata.get("session_id")
     stamp_file_import(result, format_id=fmt, source_path=file_path, source_sha=file_sha,
-                      adapter=builtin_adapter(fmt), members=[
+                      adapter=builtin_adapter(fmt, dialect=payload.get("schema_version") if fmt == "atif" else None), members=[
                           manifest_member(portable_name(file_path), "parent", sha256=file_sha,
                                           byte_size=len(data), records=source_records, session_id=parent_id,
                                           parent_id=_recorded_parent_identity(payload, fmt)),
                           *import_members,
                       ])
+    if fmt == "atif":
+        _stamp_atif_member_refs(result, f"parent:{portable_name(file_path)}")
     return result
 
 

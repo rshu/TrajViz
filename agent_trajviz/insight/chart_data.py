@@ -18,6 +18,7 @@ from collections import Counter, defaultdict
 
 from agent_trajviz.tool_vocab import parse_skill_name
 
+from .native_evidence import is_copied_context
 from .metrics import (
     TOKEN_FIELDS,
     spawn_wait_seconds,
@@ -37,7 +38,8 @@ from .timeline_agents import (
 )
 from .tool_failure import tool_call_failed
 from .workflow_role import workflow_role
-from .telemetry_quality import field_observed, is_otel_step, tool_field_observed
+from .telemetry_quality import (complete_field, field_observed,
+                                is_evidence_step, is_otel_step, measurement_step, tool_field_observed)
 
 #: Lane id and label of the human user on the agent swimlane.
 USER_LANE_ID = "__user__"
@@ -120,16 +122,21 @@ def token_usage(steps: list[dict], fmt: str | None = None) -> dict:
             "usable_total": usable_token_count(tok["total"]),
             "invalid": [[field, value] for field, value in invalid],
         }
-        if is_otel_step(s):
-            row["fresh_input"] = tok.get("input", 0)
-            row["cache_write"] = tok.get("cache_write", 0)
+        if is_evidence_step(s):
+            if is_otel_step(s):
+                row["fresh_input"] = tok.get("input", 0)
+                row["cache_write"] = tok.get("cache_write", 0)
+            elif not all(field_observed(s, f"tokens.{key}") for key in ("input", "cache_read")):
+                row["fresh_input"] = None
             for key, field in {
                 "fresh_input": "input", "cache_read": "cache_read", "cache_write": "cache_write",
                 "output": "output", "reasoning": "reasoning", "total": "total", "usable_total": "total",
             }.items():
                 if not field_observed(s, f"tokens.{field}"):
                     row[key] = None
-            row["availability"] = dict(s["_otel"].get("fields", {}))
+            row["availability"] = (dict(s["_otel"].get("fields", {})) if is_otel_step(s) else {
+                field: entry.get("status", "unknown") for field, entry in s.get("field_evidence", {}).items()
+            })
         rows.append(row)
     has_breakdown = any(
         s["tokens"]["input"] > 0 or s["tokens"]["output"] > 0 or s["tokens"]["cache_read"] > 0 for s in steps
@@ -155,7 +162,8 @@ def step_durations(steps: list[dict]) -> dict:
     color_map, labels, agent_id_of = bind_timeline_agents(steps)
     chart_durs = [
         step_duration_excluding_spawn(s)
-        if not is_otel_step(s) or (s["_otel"].get("kind") == "model_request" and field_observed(s, "duration"))
+        if not is_evidence_step(s) or field_observed(s, "duration")
+        and (not is_otel_step(s) or s["_otel"].get("kind") == "model_request")
         else None for s in steps
     ]
     durations = [d if d is not None else 0 for d in chart_durs]
@@ -174,7 +182,7 @@ def step_durations(steps: list[dict]) -> dict:
             "outlier": i in outliers,
         })
     return {
-        "average_s": sum(real) / len(real) if real else None if any(is_otel_step(s) for s in steps) else 0,
+        "average_s": sum(real) / len(real) if real else None if any(is_evidence_step(s) for s in steps) else 0,
         "agents": _agent_list(color_map, labels),
         "steps": rows,
     }
@@ -182,6 +190,7 @@ def step_durations(steps: list[dict]) -> dict:
 
 def tool_usage(steps: list[dict]) -> dict:
     """Tool calls per tool, split by agent. Tools are listed in first-use order."""
+    steps = [step for step in steps if not is_copied_context(step)]
     color_map, labels, agent_id_of = bind_timeline_agents(steps)
     by_agent: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     totals: dict[str, int] = defaultdict(int)
@@ -211,6 +220,7 @@ def tool_durations(steps: list[dict]) -> dict:
     Per-call ``seconds`` are summed per tool, so calls that ran in parallel
     each count; tools are listed in first-use order.
     """
+    steps = [step for step in steps if not is_copied_context(step)]
     color_map, labels, agent_id_of = bind_timeline_agents(steps)
     calls: dict[str, list[dict]] = defaultdict(list)
     totals: dict[str, float] = defaultdict(float)
@@ -237,6 +247,7 @@ def tool_durations(steps: list[dict]) -> dict:
 
 def collect_skill_calls(steps: list[dict], agent_id_of) -> Counter[tuple[str, str]]:
     """Count ``(agent_id, skill_id)`` pairs from Skill-tool invocations."""
+    steps = [step for step in steps if not is_copied_context(step)]
     counts: Counter[tuple[str, str]] = Counter()
     for step in steps:
         if not isinstance(step, dict):
@@ -268,6 +279,7 @@ def tool_outcomes(steps: list[dict]) -> dict:
     the issues and the failure patterns; ``hint`` is a short description of
     the call (a command, a path) or an empty string.
     """
+    steps = [step for step in steps if not is_copied_context(step)]
     color_map, labels, agent_id_of = bind_timeline_agents(steps) if steps else ({}, {}, None)
     calls = []
     for s in steps:
@@ -303,6 +315,10 @@ def agent_tokens(agent_summaries: list[dict]) -> dict:
         if a.get("data_quality", {}).get("source") == "otlp":
             seg["fresh"] = a["input_tokens"]
             seg["cache_write"] = a.get("cache_write_tokens")
+        if a.get("data_quality", {}).get("profile") == "atif" and not all(
+            complete_field(a["data_quality"], f"tokens.{key}") for key in ("input", "cache_read")
+        ):
+            seg["fresh"] = None
         for segment, field in {
             "fresh": "input_tokens", "cache_read": "cache_read_tokens", "cache_write": "cache_write_tokens",
             "output": "output_tokens", "reasoning": "reasoning_tokens",
@@ -335,7 +351,7 @@ def agent_swimlane(steps: list[dict]) -> dict:
     runs: dict[str, list[list[int]]] = defaultdict(list)
     unavailable_tokens: set[str] = set()
     observed_token_agents: set[str] = set()
-    telemetry = any(is_otel_step(step) for step in steps)
+    telemetry = any(is_evidence_step(step) for step in steps)
     prev: dict[str, int] = {}
     for s in steps:
         if not isinstance(s, dict):
@@ -343,10 +359,13 @@ def agent_swimlane(steps: list[dict]) -> dict:
         agent = USER_LANE_ID if workflow_role(s) == "user" else agent_id_of(s)
         idx = int(s.get("index") if s.get("index") is not None else 0)
         tok = int((s.get("tokens") or {}).get("total") or 0)
-        tools = int(s.get("tool_call_count") or 0)
-        if is_otel_step(s) and s["_otel"].get("kind") == "model_request" and not field_observed(s, "tokens.total"):
+        if is_evidence_step(s) and not field_observed(s, "tokens.total"):
+            tok = 0
+        tools = 0 if is_copied_context(s) else int(s.get("tool_call_count") or 0)
+        eligible = measurement_step(s)
+        if is_evidence_step(s) and eligible and not field_observed(s, "tokens.total"):
             unavailable_tokens.add(agent)
-        if not is_otel_step(s) or (s["_otel"].get("kind") == "model_request" and field_observed(s, "tokens.total")):
+        if not is_evidence_step(s) or eligible and field_observed(s, "tokens.total"):
             observed_token_agents.add(agent)
         if agent not in prev:
             runs[agent].append([idx, idx, tok, tools])
@@ -537,8 +556,10 @@ def run_timelines(runs: list[dict]) -> dict:
             aid = agent_of(s)
             idx = int(s.get("index") if s.get("index") is not None else 0)
             tok = int((s.get("tokens") or {}).get("total") or 0)
-            tools = int(s.get("tool_call_count") or 0)
-            eligible = not is_otel_step(s) or s["_otel"].get("kind") == "model_request"
+            if is_evidence_step(s) and not field_observed(s, "tokens.total"):
+                tok = 0
+            tools = 0 if is_copied_context(s) else int(s.get("tool_call_count") or 0)
+            eligible = measurement_step(s)
             observed = eligible and field_observed(s, "tokens.total")
             missing = eligible and not observed
             if cur is not None and aid == cur["agent"] and idx == cur["end"] + 1:

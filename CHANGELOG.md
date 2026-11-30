@@ -9,6 +9,9 @@ change the public API (the names exported from `agent_trajviz`).
 
 ### Added
 
+- Import versioned ATIF JSON with embedded subagents, source-linked evidence,
+  recorded usage and preserved media references.
+
 - Inspect native field evidence per step, including recorded zeros, missing
   counters, derived usage and timing, estimates, and source coordinates.
 

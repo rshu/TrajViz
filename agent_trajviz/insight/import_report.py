@@ -226,6 +226,8 @@ def build_import_report(run: Any, *, adapter: Mapping[str, Any] | None = None) -
     capabilities = declarations.get("capabilities", [])
     provenance = declarations.get("provenance", {})
     unsupported = provenance.get("unsupported_fields", []) if isinstance(provenance, Mapping) else []
+    if run.format == "atif" and raw.get("_atif_format") is True:
+        unsupported = raw.get("_atif_unsupported_fields", [])
     report = {
         "schema_version": 1, "adapter": adapter_data,
         "source": {"format": str(run.format), "sha256": _digest(getattr(run, "sha256", None)),

@@ -69,15 +69,23 @@ def _parts(step: dict) -> list[dict]:
 
 def _projection(run, steps: list[dict], allowed: set[int]):
     """Keep result pairing local to each canonical tool part, across all threads."""
+    from agent_trajviz.insight.native_evidence import is_copied_context
     from agent_trajviz.insight.telemetry_quality import tool_field_observed
     snapshot = []
     originals, tools = {}, {}
-    session_ids = {s.get("session_id") for s in steps if isinstance(s.get("session_id"), str) and s["session_id"]}
+    session_ids = {s.get("session_id") for s in steps if not is_copied_context(s)
+                   and isinstance(s.get("session_id"), str) and s["session_id"]}
     thread_keys = {}
     for position, source in enumerate(steps):
+        if is_copied_context(source):
+            continue
         sid = source.get("session_id") if isinstance(source.get("session_id"), str) else ""
         agent = source.get("agent") if isinstance(source.get("agent"), str) else ""
-        if getattr(run, "format", "") == "claude_code" and source.get("is_sub_agent"):
+        atif = source.get("_atif")
+        if getattr(run, "format", "") == "atif" and isinstance(atif, dict) and isinstance(atif.get("document_pointer"), str):
+            thread = source.get("thread_id")
+            thread_keys[position] = thread if isinstance(thread, str) and thread else "atif:" + atif["document_pointer"]
+        elif getattr(run, "format", "") == "claude_code" and source.get("is_sub_agent"):
             thread_keys[position] = f"{sid or 'session'}::child:{agent}" if agent else f"unknown-child:{position}"
         elif sid:
             thread_keys[position] = sid if len(session_ids) > 1 else None
@@ -86,6 +94,8 @@ def _projection(run, steps: list[dict], allowed: set[int]):
         else:
             thread_keys[position] = None
     for position, source in enumerate(steps):
+        if is_copied_context(source):
+            continue
         step = copy.deepcopy(source)
         # Projection positions are internal; only an unambiguous source index
         # earns a link back to Workflow. Never manufacture one for custom data.
@@ -173,6 +183,7 @@ def inspect_trajectory(run) -> dict[str, Any]:
     from ._engine.trajectory import EDIT, HIDDEN, READ, RUN_COMMAND, SEARCH, WRITE
     from ._engine.verification import test_summary, tool_observations
     from agent_trajviz.insight.telemetry_quality import field_observed, tool_field_observed
+    from agent_trajviz.insight.native_evidence import is_copied_context
     from agent_trajviz.insight.tool_failure import tool_call_failed
 
     steps = _records(getattr(run, "steps", None))
@@ -192,6 +203,10 @@ def inspect_trajectory(run) -> dict[str, Any]:
     if not steps:
         report["reason"] = "Load a trajectory to inspect its recorded workflow."
         return report
+    if any(is_copied_context(step) for step in steps):
+        report["limitations"].append(
+            "Inherited context remains in Workflow; its recorded prior actions are excluded from this runtime inspection."
+        )
 
     trajectory, tools = _projection(run, steps, allowed)
     # Outcome coverage is authoritative. Missing outcomes cannot be promoted to

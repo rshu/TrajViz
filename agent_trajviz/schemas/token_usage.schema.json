@@ -155,6 +155,8 @@
                 "additionalProperties": {
                   "enum": [
                     "observed",
+                    "derived",
+                    "estimated",
                     "partial",
                     "unavailable",
                     "unknown"

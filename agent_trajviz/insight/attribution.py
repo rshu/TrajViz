@@ -32,6 +32,7 @@ import copy
 import importlib
 import os
 import re
+import sys
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -460,6 +461,16 @@ def diagnose(*, agent: str | None, instance_id: str | None,
                                     merged_sources=merged_sources,
                                     reference_root=reference_root)
         except Exception as exc:
+            # Older adapter seams may not define the new family guard. Only
+            # the installed adapter's exact type earns its fixed scope reason;
+            # never forward arbitrary exception text from an adapter/provider.
+            adapters = sys.modules.get("agent_trajviz.awe._engine.adapters")
+            family_error = getattr(adapters, "UnsupportedAtifFamilyError", None)
+            family_reason = getattr(adapters, "UNSUPPORTED_ATIF_FAMILY_REASON", None)
+            if (isinstance(family_error, type) and type(exc) is family_error
+                    and isinstance(family_reason, str)):
+                return AttributionResult(False, mode="reference", agent=agent, instance_id=instance_id,
+                                         reason=family_reason)
             return AttributionResult(False, mode="reference", agent=agent, instance_id=instance_id,
                                      reason=f"Attribution diagnosis unavailable ({type(exc).__name__})")
 

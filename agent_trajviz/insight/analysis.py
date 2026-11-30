@@ -33,6 +33,7 @@ from .diagnostics import (
     identify_target_files,
     link_chains_to_agents,
 )
+from .native_evidence import is_copied_context
 from .metrics import (
     build_message_metrics,
     compute_agent_summary,
@@ -59,7 +60,7 @@ from .patterns import (
     detect_unvalidated_writes,
     extract_plan_history,
 )
-from .telemetry_quality import data_quality, field_observed, is_otel_step, supports
+from .telemetry_quality import data_quality, field_observed, is_atif_step, is_evidence_step, is_otel_step, supports
 
 # Formats whose error text is too uniform for clustering to name a root cause.
 NOISY_ROOT_CAUSE_FORMATS = frozenset({"opencode", "codearts", "codex"})
@@ -168,6 +169,11 @@ class Analysis:
         self.raw = raw
         self.format = fmt
 
+    @cached_property
+    def runtime_steps(self) -> list[dict]:
+        """Current work; original rows remain available for source inspection."""
+        return [step for step in self.steps if not is_copied_context(step)]
+
     # -- per-step and session metrics ------------------------------------
     @cached_property
     def message_rows(self) -> list[dict]:
@@ -191,7 +197,7 @@ class Analysis:
         for step, row in zip(self.steps, rows, strict=True):
             if step.get("timing_source") == "model_request":
                 row["tool_time_share"] = None
-            if not is_otel_step(step):
+            if not is_evidence_step(step):
                 continue
             for key, fields in {
                 "tok_total": ("tokens.total",), "tok_per_s": ("tokens.total", "duration"),
@@ -201,8 +207,10 @@ class Analysis:
             }.items():
                 if not all(field_observed(step, field) for field in fields):
                     row[key] = None
-            if field_observed(step, "tokens.input"):
+            if is_otel_step(step) and field_observed(step, "tokens.input"):
                 row["non_cache_tok"] = (step.get("tokens") or {}).get("input", 0)
+            elif is_atif_step(step) and not all(field_observed(step, f"tokens.{key}") for key in ("total", "cache_read")):
+                row["non_cache_tok"] = None
             # Cross-operation order is not a model's sequential idle time;
             # concurrent tools and child agents routinely overlap.
             row["idle_before_s"] = None
@@ -220,43 +228,44 @@ class Analysis:
 
     @cached_property
     def agent_summaries(self) -> list[dict]:
-        return compute_agent_summary(self.steps, self.raw)
+        return compute_agent_summary(self.runtime_steps, self.raw)
 
     @cached_property
     def hotspots(self) -> dict[str, list[dict]]:
-        return hotspots(self.message_rows, steps=self.steps)
+        rows = [row for step, row in zip(self.steps, self.message_rows, strict=True) if not is_copied_context(step)]
+        return hotspots(rows, steps=self.runtime_steps)
 
     # -- diagnostics ------------------------------------------------------
     @cached_property
     def file_interactions(self) -> list[dict]:
-        return extract_file_interactions(self.steps) if supports(self.steps, "tool_inputs") else []
+        return extract_file_interactions(self.runtime_steps) if supports(self.runtime_steps, "tool_inputs") else []
 
     @cached_property
     def target_files(self) -> set[str]:
-        return identify_target_files(self.steps) if supports(self.steps, "tool_inputs") else set()
+        return identify_target_files(self.runtime_steps) if supports(self.runtime_steps, "tool_inputs") else set()
 
     @cached_property
     def failure_chains(self) -> list:
-        if not supports(self.steps, "tool_outcomes"):
+        if not supports(self.runtime_steps, "tool_outcomes"):
             return []
-        return link_chains_to_agents(detect_failure_chains(self.steps), self.steps, self.agent_summaries)
+        return link_chains_to_agents(detect_failure_chains(self.runtime_steps), self.runtime_steps, self.agent_summaries)
 
     @cached_property
     def chain_metrics(self) -> dict:
-        assistant_steps = sum(1 for s in self.steps if s.get("role") == "assistant")
+        assistant_steps = sum(1 for s in self.runtime_steps if s.get("role") == "assistant")
         result = compute_failure_chain_metrics(self.failure_chains, assistant_steps)
-        return result if supports(self.steps, "tool_outcomes") else dict.fromkeys(result)
+        return result if supports(self.runtime_steps, "tool_outcomes") else dict.fromkeys(result)
 
     @cached_property
     def clusters(self) -> list:
-        if not supports(self.steps, "tool_outcomes") or not supports(self.steps, "tool_outputs"):
+        if not supports(self.runtime_steps, "tool_outcomes") or not supports(self.runtime_steps, "tool_outputs"):
             return []
-        return annotate_clusters_with_agents(cluster_errors(self.steps), self.steps, self.agent_summaries)
+        return annotate_clusters_with_agents(cluster_errors(self.runtime_steps), self.runtime_steps, self.agent_summaries)
 
     @property
     def show_root_cause(self) -> bool:
         return (self.format not in NOISY_ROOT_CAUSE_FORMATS
-                and supports(self.steps, "tool_outcomes") and supports(self.steps, "tool_outputs"))
+                and supports(self.runtime_steps, "tool_outcomes") and supports(self.runtime_steps, "tool_outputs"))
 
     @cached_property
     def performance_bottlenecks(self) -> list:
@@ -264,20 +273,21 @@ class Analysis:
             # Existing diagnoses infer sequential tool waits and idle gaps;
             # these assumptions do not describe an operation graph.
             return []
-        return detect_performance_bottlenecks(self.steps, self.step_analytics)
+        rows = [row for step, row in zip(self.steps, self.step_analytics, strict=True) if not is_copied_context(step)]
+        return detect_performance_bottlenecks(self.runtime_steps, rows)
 
     @cached_property
     def diagnostic_metrics(self) -> dict:
         traj = self.raw.get("trajectory") or self.raw.get("messages") or []
         result = compute_diagnostic_metrics(
-            self.steps,
+            self.runtime_steps,
             traj if isinstance(traj, list) else [],
             tool_fail=self.metrics.get("tool_fail"),
         )
-        if not supports(self.steps, "tool_outcomes"):
+        if not supports(self.runtime_steps, "tool_outcomes"):
             for key in ("classified_error_count", "edit_success", "edit_precision"):
                 result[key] = None
-        if not supports(self.steps, "tool_inputs"):
+        if not supports(self.runtime_steps, "tool_inputs"):
             for key in ("edit_total", "edit_success", "edit_precision"):
                 result[key] = None
         if self.data_quality["source"] == "otlp":
@@ -290,93 +300,93 @@ class Analysis:
     # -- context window ---------------------------------------------------
     @cached_property
     def pressure_series(self) -> dict:
-        steps = self.steps if supports(self.steps, "context") else []
+        steps = self.runtime_steps if supports(self.runtime_steps, "context") else []
         return context_pressure_series(steps, agent_key=PRESSURE_ALL_AGENTS, raw=self.raw)
 
     @cached_property
     def pressure_choices(self) -> list:
-        return pressure_agent_choices(self.steps) if supports(self.steps, "context") else []
+        return pressure_agent_choices(self.runtime_steps) if supports(self.runtime_steps, "context") else []
 
     @cached_property
     def premature_compactions(self) -> list:
-        return detect_premature_compactions(self.steps, self.raw) if supports(self.steps, "context") else []
+        return detect_premature_compactions(self.runtime_steps, self.raw) if supports(self.runtime_steps, "context") else []
 
     @cached_property
     def compaction_aftermath(self) -> list:
-        return detect_compaction_aftermath(self.steps)
+        return detect_compaction_aftermath(self.runtime_steps)
 
     # -- plan and phases --------------------------------------------------
     @cached_property
     def plan_history(self) -> list:
-        return (extract_plan_history(self.steps)
-                if supports(self.steps, "tool_inputs") and supports(self.steps, "tool_outputs") else [])
+        return (extract_plan_history(self.runtime_steps)
+                if supports(self.runtime_steps, "tool_inputs") and supports(self.runtime_steps, "tool_outputs") else [])
 
     @cached_property
     def plan_metrics(self) -> dict:
         result = compute_plan_metrics(self.plan_history)
-        if not supports(self.steps, "tool_inputs") or not supports(self.steps, "tool_outputs"):
+        if not supports(self.runtime_steps, "tool_inputs") or not supports(self.runtime_steps, "tool_outputs"):
             return {key: None if isinstance(value, (int, float)) else value for key, value in result.items()}
         return result
 
     @cached_property
     def structural_phases(self) -> list[dict]:
-        return build_structural_phase_segments(self.steps) if supports(self.steps, "tool_inputs") else []
+        return build_structural_phase_segments(self.runtime_steps) if supports(self.runtime_steps, "tool_inputs") else []
 
     @cached_property
     def phase_regressions(self) -> list:
-        if not supports(self.steps, "tool_inputs"):
+        if not supports(self.runtime_steps, "tool_inputs"):
             return []
         return [
-            a for a in detect_phase_anomalies(self.steps, self.structural_phases)
+            a for a in detect_phase_anomalies(self.runtime_steps, self.structural_phases)
             if a.get("category") == "unintentional_drift"
         ]
 
     # -- behavioural patterns ---------------------------------------------
     @cached_property
     def tool_sequences(self) -> list[dict]:
-        return detect_tool_sequences(self.steps)
+        return detect_tool_sequences(self.runtime_steps)
 
     @cached_property
     def failure_patterns(self) -> list[dict]:
-        return detect_failure_patterns(self.steps) if supports(self.steps, "tool_outcomes") else []
+        return detect_failure_patterns(self.runtime_steps) if supports(self.runtime_steps, "tool_outcomes") else []
 
     @cached_property
     def fruitless_streaks(self) -> list:
-        return (detect_fruitless_streaks(self.steps) if all(
-            supports(self.steps, field) for field in ("tool_inputs", "tool_outputs", "tool_outcomes")
+        return (detect_fruitless_streaks(self.runtime_steps) if all(
+            supports(self.runtime_steps, field) for field in ("tool_inputs", "tool_outputs", "tool_outcomes")
         ) else [])
 
     @cached_property
     def tool_selection(self) -> list:
-        return detect_tool_selection_antipatterns(self.steps) if supports(self.steps, "tool_inputs") else []
+        return detect_tool_selection_antipatterns(self.runtime_steps) if supports(self.runtime_steps, "tool_inputs") else []
 
     @cached_property
     def edit_thrash(self) -> list:
-        return detect_edit_thrash(self.steps) if supports(self.steps, "tool_inputs") else []
+        return detect_edit_thrash(self.runtime_steps) if supports(self.runtime_steps, "tool_inputs") else []
 
     @cached_property
     def repeated_searches(self) -> list:
-        return detect_repeated_searches(self.steps) if supports(self.steps, "tool_inputs") else []
+        return detect_repeated_searches(self.runtime_steps) if supports(self.runtime_steps, "tool_inputs") else []
 
     @cached_property
     def oversized_outputs(self) -> list:
-        return detect_oversized_outputs(self.steps)
+        return detect_oversized_outputs(self.runtime_steps)
 
     @cached_property
     def blind_retries(self) -> list:
-        return detect_blind_retries(self.steps)
+        return detect_blind_retries(self.runtime_steps)
 
     @cached_property
     def user_repeats(self) -> list:
-        return detect_user_repeats(self.steps)
+        return detect_user_repeats(self.runtime_steps)
 
     @cached_property
     def unvalidated_writes(self) -> list:
-        return detect_unvalidated_writes(self.steps)
+        return detect_unvalidated_writes(self.runtime_steps)
 
     @cached_property
     def redundant_re_reads(self) -> list:
-        return detect_redundant_re_reads(self.steps)
+        return detect_redundant_re_reads(self.runtime_steps)
 
     # -- triage -------------------------------------------------------------
     @cached_property

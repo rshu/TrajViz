@@ -189,6 +189,7 @@ use `agent-trajviz-converge --help`. Every command provides `--help`.
 | Codex CLI | Persisted `rollout-*.jsonl` under `~/.codex/sessions/`, a session-family ZIP, or a collected session family |
 | Pi | Native session JSONL, single-session ZIP, or JSON progress stream; session files use the active history branch |
 | DeepSeek Harness | Native session directories, `session.jsonl`, `session.vN.jsonl[.zstd]`, or legacy session exports |
+| ATIF | ATIF-v1.0 through v1.8 JSON, including embedded subagent trajectories and saved media references |
 | CodeArts | AgentKernel session exports from its `opencode.db` store |
 | CodeAgent | Session JSON exports with `session` + `child_sessions` (data-wrapped messages/parts) |
 | ICode | Chrys expanded-session JSON with nested subagent sessions |

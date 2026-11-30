@@ -855,7 +855,10 @@
           }
         },
         "measurement_basis": {
-          "const": "captured_operations"
+          "enum": [
+            "captured_operations",
+            "source_records"
+          ]
         },
         "tool_unknown_outcomes": {
           "type": "integer",

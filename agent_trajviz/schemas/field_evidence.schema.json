@@ -151,6 +151,15 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "trajectory_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "json_pointer": {
+                      "type": "string"
                     }
                   }
                 }
@@ -273,6 +282,15 @@
                               "string",
                               "null"
                             ]
+                          },
+                          "trajectory_id": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "json_pointer": {
+                            "type": "string"
                           }
                         }
                       }

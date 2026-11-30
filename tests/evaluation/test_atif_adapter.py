@@ -1,5 +1,62 @@
+from copy import deepcopy
+import json
+
+import pytest
+
 from agent_trajviz.awe._engine.adapters import adapt_atif, adapt_pi
 from agent_trajviz.awe._engine.trajectory import EDIT, READ, RUN_TEST
+
+
+@pytest.mark.parametrize("result,observed", [({"source_call_id": "call"}, False),
+                                           ({"source_call_id": "call", "content": None}, False),
+                                           ({"source_call_id": "call", "content": ""}, True)])
+def test_reference_atif_null_or_absent_output_does_not_invent_literal_text(result, observed):
+    from agent_trajviz.awe._engine.trajectory import HIDDEN, OBSERVED
+
+    raw = {"schema_version": "ATIF-v1.7", "agent": {"name": "legacy-agent"}, "steps": [
+        {"source": "agent", "tool_calls": [{"tool_call_id": "call", "function_name": "write",
+                                               "arguments": {"path": "new.py"}}],
+         "observation": {"results": [result]}},
+    ]}
+    trajectory = adapt_atif(raw, "harbor", "case")
+    [event] = [step for step in trajectory.steps if step.type == "tool_result"]
+    assert event.output_excerpt == "" and event.observability == (OBSERVED if observed else HIDDEN)
+    assert event.source_ref["pointer"] == "/steps/0" and event.tool_error is False
+    assert event.status not in {"completed", "success"} and "exit_code" not in event.args
+
+
+def test_reference_atif_projection_excludes_copied_work_without_reindexing_source(tmp_path, monkeypatch):
+    from agent_trajviz.awe._engine import adapters, config
+
+    raw = {
+        "schema_version": "ATIF-v1.7", "agent": {"name": "legacy-harbor"},
+        "steps": [
+            {"source": "user", "message": "Work in `/workspace/previous`.", "is_copied_context": True},
+            {"source": "agent", "message": "Old work", "is_copied_context": True, "tool_calls": [
+                {"tool_call_id": "old-edit", "function_name": "write", "arguments": {"path": "/workspace/previous/old.py", "content": "old"}},
+                {"tool_call_id": "old-tests", "function_name": "bash", "arguments": {"command": "pytest old.py"}},
+            ], "observation": {"results": [{"source_call_id": "old-tests", "content": "1 passed"}]}},
+            {"source": "user", "message": "Work in `/workspace/current`."},
+            {"source": "agent", "message": "Current read", "tool_calls": [
+                {"tool_call_id": "current", "function_name": "Read", "arguments": {"path": "/workspace/current/src/new.py"}},
+            ]},
+        ],
+    }
+    before = deepcopy(raw)
+    direct = adapt_atif(raw, "harbor", "case")
+    assert raw == before
+    [call] = direct.tool_calls()
+    assert call.call_id == "current" and call.files == ["src/new.py"]
+    assert call.source_ref["pointer"] == "/steps/3" and call.turn_id == 3
+    assert not any(event.test_run for event in direct.steps)
+    root = tmp_path / "trajectories"
+    source = root / "harbor/case.json"
+    source.parent.mkdir(parents=True)
+    source.write_text(json.dumps(raw))
+    monkeypatch.setattr(config, "TRAJECTORY_DIR", root)
+    restored = adapters._parse_normalized("harbor", "case")
+    [call] = restored.tool_calls()
+    assert call.files == ["src/new.py"] and call.source_ref["pointer"] == "/steps/3"
 
 
 def test_atif_adapter_normalizes_workspace_paths_tools_and_results():

@@ -102,6 +102,7 @@ def project_native(run, agent: str, instance_id: str, *, verify_source: bool = T
     """
     from agent_trajviz.awe._engine import adapters as ad
     from agent_trajviz.awe._engine import trajectory as t
+    from agent_trajviz.insight.telemetry_quality import tool_field_observed
 
     result = t.NormalizedTrajectory(agent, instance_id)
     if verify_source:
@@ -216,11 +217,15 @@ def project_native(run, agent: str, instance_id: str, *, verify_source: bool = T
             add(step, part_index, actor="agent", type="tool_call", canonical_action=action,
                 native_tool=native, args=args, files=files, test_run=bool(isinstance(command, str) and t.is_test_command(command)),
                 call_id=call_id, native_input=inp, status=str(part.get("status") or ""))
-            # Empty output is still an observed result only when the transcript
-            # records completion. Pending calls never gain an invented result.
+            # ATIF records output presence separately from execution status.
+            # Its explicit empty result remains evidence without becoming a
+            # successful outcome. Legacy placeholder guards stay unchanged.
             status = str(part.get("status") or "").lower()
             output = part.get("output")
-            observed = output is not None and (bool(output) or status in {"success", "completed", "error", "failed"})
+            explicit_atif_output = (run.format == "atif" and isinstance(metadata.get("_atif"), dict)
+                                    and tool_field_observed(part, "tool_outputs"))
+            observed = output is not None and (bool(output) or status in {"success", "completed", "error", "failed"}
+                                               or explicit_atif_output)
             if not observed:
                 continue
             output = output if isinstance(output, str) else json.dumps(output, ensure_ascii=False)

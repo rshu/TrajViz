@@ -24,6 +24,7 @@ from ..help import HELP_TEXT, SECTION_GUIDES, SECTION_GUIDES_EN
 from ..loaders import tokens_are_estimates
 from ...plugins import format_label
 from ..metrics import extract_agent_info, format_duration_seconds
+from ..native_evidence import atif_metadata
 from ..palette import AGENT_COLORS
 from ..parser import step_token_segments, usable_token_count
 from ..rendering import (
@@ -41,10 +42,22 @@ from .issues import (
 )
 
 from ..session import MAX_STEPS, LoadedSession
-from ..telemetry_quality import field_observed
+from ..telemetry_quality import field_observed, is_atif_step, measurement_step
 
 if TYPE_CHECKING:
     from ...api import Trajectory
+
+
+def _verdict_detail_html(detail: str) -> str:
+    prefix = "Insufficient captured evidence: "
+    if not detail.startswith(prefix):
+        return html.escape(detail)
+    from .evidence import _FIELDS
+
+    fields = detail[len(prefix):].split(", ")
+    labels = [(_FIELDS[field][1] if field in _FIELDS else
+               "可测量的模型耗时" if field == "measurable model duration" else field) for field in fields]
+    return paired_text(detail, "已捕获证据不足：" + "、".join(labels))
 
 
 def _rate_text(rate: float | None) -> str:
@@ -318,12 +331,31 @@ def build_overview_kpi_html(
         else "P95 N/A"
     )
     user_steps = metrics.get("user_steps", 0)
+    step_subtitle = ui_text("{assistant} assistant, {user} user", assistant=metrics.get('assistant_steps', 0), user=user_steps)
+    roles = metrics.get("messages_breakdown") or {}
+    current = sum(roles.values())
+    copied = (max(0, metrics.get("total_steps", 0) - current)
+              if metrics.get("data_quality", {}).get("profile") == "atif" else 0)
+    if copied:
+        system = roles.get("system", 0)
+        step_subtitle = paired_text(
+            f"{current} current · {copied} copied context excluded", f"当前 {current} 步 · 已排除 {copied} 步历史上下文",
+        ) + "<br>" + paired_text(
+            f"{metrics.get('assistant_steps', 0)} assistant, {user_steps} user, {system} system",
+            f"助手 {metrics.get('assistant_steps', 0)} 步、用户 {user_steps} 步、系统 {system} 步",
+        )
+    elif metrics.get("data_quality", {}).get("profile") == "atif" and roles.get("system", 0):
+        system = roles["system"]
+        step_subtitle = paired_text(
+            f"{metrics.get('assistant_steps', 0)} assistant, {user_steps} user, {system} system",
+            f"助手 {metrics.get('assistant_steps', 0)} 步、用户 {user_steps} 步、系统 {system} 步",
+        )
     agent_breakdown = _agent_steps_breakdown(agent_summaries)
     cards = [
         (
             "Steps",
             f"{metrics.get('total_steps', 0):,}",
-            ui_text("{assistant} assistant, {user} user", assistant=metrics.get('assistant_steps', 0), user=user_steps),
+            step_subtitle,
         ),
         ("Wall-Clock", wall_fmt, p95_sub),
         (
@@ -385,7 +417,7 @@ def build_overview_kpi_html(
                 "timing remain in the denominator. Untimed output is excluded from both tokens "
                 "and time, so missing timing cannot inflate the reported rate."
             )
-            detail_block = f"<p>{html.escape(detail)}</p>" if detail else ""
+            detail_block = f"<p>{_verdict_detail_html(detail)}</p>" if detail else ""
             extra_line = (
                 "<details class='ov-kpi-methodology' style='font-size:11px;margin-top:4px;'>"
                 f"<summary style='cursor:pointer;color:var(--ov-muted);'>{ui_text('Throughput details')}</summary>"
@@ -396,7 +428,7 @@ def build_overview_kpi_html(
             vcolor = _status_colors.get(status, "#6b7280")
             extra_line = (
                 f"<div style='font-size:11px;color:{vcolor};margin-top:2px;'>"
-                f"{html.escape(detail)}</div>"
+                f"{_verdict_detail_html(detail)}</div>"
             )
         card_html.append(
             f"<div class='ov-kpi-card{extra_class}'{extra_style}{title_attr}{data_attr}{jump_attr}>"
@@ -446,16 +478,25 @@ def build_token_summary_html(session: LoadedSession) -> str:
     for i, s in enumerate(steps):
         if s.get("role") != "assistant" or s.get("is_compaction_checkpoint"):
             continue
+        if is_atif_step(s) and not measurement_step(s):
+            continue
         tokens = s.get("tokens") or {}
+        required = ("input", "cache_read") if is_atif_step(s) else ("input", "cache_read", "cache_write")
         if all(field_observed(s, f"tokens.{field}") and usable_token_count(tokens.get(field, 0)) is not None
-               for field in ("input", "cache_read", "cache_write")):
-            segments = step_token_segments(tokens)
-            if segments["reading"] == "total_only":
-                prompt_covered = False
+               for field in required):
+            if is_atif_step(s):
+                cache_read += tokens["cache_read"]
+                fresh += tokens["input"] - tokens["cache_read"]
+                if atif_metadata(s).get("llm_call_count") == 1:
+                    peak = max(peak, tokens["input"])
             else:
-                cache_read += segments["cache_read"]
-                fresh += segments["fresh"] + segments["cache_write"]
-                peak = max(peak, step_context_occupancy(s)["occupancy"])
+                segments = step_token_segments(tokens)
+                if segments["reading"] == "total_only":
+                    prompt_covered = False
+                else:
+                    cache_read += segments["cache_read"]
+                    fresh += segments["fresh"] + segments["cache_write"]
+                    peak = max(peak, step_context_occupancy(s)["occupancy"])
         else:
             prompt_covered = False
         total = usable_token_count(tokens.get("total", 0)) if field_observed(s, "tokens.total") else None
@@ -467,7 +508,7 @@ def build_token_summary_html(session: LoadedSession) -> str:
 
     parts = []
     if prompt_covered and cache_read + fresh > 0:
-        pct = round(cache_read / (cache_read + fresh) * 100)
+        pct = round(cache_read / (cache_read + fresh) * 100, 1) if any(is_atif_step(step) for step in steps) else round(cache_read / (cache_read + fresh) * 100)
         parts.append(paired_text(
             f"{pct}% cache hit ({_fmt_k(cache_read)} cached / {_fmt_k(fresh)} fresh)",
             f"缓存命中 {pct}%（命中 {_fmt_k(cache_read)} / 新算 {_fmt_k(fresh)}）",
@@ -488,7 +529,12 @@ def build_token_summary_html(session: LoadedSession) -> str:
             f"最大单步 {_fmt_k(max_total)}（第 {max_idx} 步）",
         ))
     if prompt_covered and peak > 0:
-        parts.append(paired_text(f"Peak context: {_fmt_k(peak)} tokens", f"上下文峰值 {_fmt_k(peak)}"))
+        if any(is_atif_step(step) for step in steps):
+            parts.append(paired_text(
+                f"Largest recorded single-call prompt: {_fmt_k(peak)} tokens", f"已记录的单次调用输入峰值 {_fmt_k(peak)}",
+            ))
+        else:
+            parts.append(paired_text(f"Peak context: {_fmt_k(peak)} tokens", f"上下文峰值 {_fmt_k(peak)}"))
     if not parts:
         return ""
     return (

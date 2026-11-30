@@ -10,6 +10,7 @@ from agent_trajviz.tool_vocab import SPAWN_TOOL_NAMES
 from .parser import spawned_child_session_id, step_token_segments, usable_token_count
 from .telemetry_quality import field_observed
 from .workflow_role import workflow_role
+from .native_evidence import atif_metadata, get_field_evidence, is_copied_context, is_deterministic_step
 
 if TYPE_CHECKING:
     from agent_trajviz.api import Trajectory
@@ -22,6 +23,9 @@ def _is_child(step: dict) -> bool:
 
 
 def _thread(step: dict, session_id: str, position: int) -> tuple[str, str]:
+    metadata = step.get("_atif")
+    if isinstance(metadata, dict) and isinstance(metadata.get("document_pointer"), str):
+        return "atif:" + metadata["document_pointer"], ""
     sid = step.get("session_id") or session_id
     if not _is_child(step):
         return sid, ""
@@ -33,6 +37,8 @@ def _thread(step: dict, session_id: str, position: int) -> tuple[str, str]:
 
 
 def _prompt(step: dict) -> str | None:
+    if atif_metadata(step).get("is_copied_context") is True:
+        return None
     if workflow_role(step) != "user" or _is_child(step):
         return None
     parts = [part for part in step.get("parts") or [] if not part.get("synthetic")]
@@ -45,7 +51,7 @@ def _prompt(step: dict) -> str | None:
                      and part.get("observability") != "hidden" and part.get("text", "").strip())
     if text:
         return text
-    if otel_prompt or text_parts or any(part.get("type") in {"file", "image", "document"} for part in parts):
+    if otel_prompt or text_parts or any(part.get("type") in {"file", "image", "document", "audio", "video"} for part in parts):
         # A recorded user text/attachment or telemetry prompt can lack visible
         # content. Its boundary is still evidence.
         return ""
@@ -64,7 +70,10 @@ def _spawn_anchors(run: Trajectory, threads: list[tuple[str, str]]) -> dict[tupl
             continue
         sid, agent = thread
         parent_sid = step.get("parent_session_id")
-        if parent_sid or agent:
+        atif_parent = atif_metadata(step).get("parent_document_pointer")
+        if isinstance(atif_parent, str):
+            parent_threads[thread].add(("atif:" + atif_parent, ""))
+        elif parent_sid or agent:
             parent_threads[thread].add((parent_sid or sid, step.get("parent_agent_id") or ""))
         if step.get("_spawn_call_id"):
             call_links[thread].add(step["_spawn_call_id"])
@@ -135,7 +144,9 @@ def _parent_positions(steps: list[dict], threads: list[tuple[str, str]]) -> list
             parent_id = step.get("parent_id")
             matches = identities.get((thread, parent_id), set())
             if not matches and _is_child(step):
-                parent = step.get("parent_session_id") or thread[0], step.get("parent_agent_id") or ""
+                atif_parent = atif_metadata(step).get("parent_document_pointer")
+                parent = (("atif:" + atif_parent, "") if isinstance(atif_parent, str) else
+                          (step.get("parent_session_id") or thread[0], step.get("parent_agent_id") or ""))
                 matches = identities.get((parent, parent_id), set())
         parent_position = next(iter(matches)) if len(matches) == 1 else None
         parents.append(parent_position if parent_position != position else None)
@@ -172,6 +183,8 @@ def _partial_tokens(step: dict) -> int | None:
 
 def _count_usage(step: dict, usage: dict[str, int], *, estimated: bool, format_id: str) -> None:
     """Count each normalized usage row once, with coverage for absent totals."""
+    if is_deterministic_step(step) or is_copied_context(step):
+        return
     tokens = step.get("tokens") or {}
     total = usable_token_count(tokens.get("total"))
     missing_fields = step.get("_metrics_unavailable_fields") or []
@@ -183,7 +196,8 @@ def _count_usage(step: dict, usage: dict[str, int], *, estimated: bool, format_i
     else:
         if step.get("role") != "assistant" and not total:
             return
-        observed = step.get("_token_total_observed")
+        observed = (get_field_evidence(step, "tokens.total")["status"] in {"observed", "derived"}
+                    if atif_metadata(step) else step.get("_token_total_observed"))
         if observed is None:
             observed = "Total Tokens" not in missing_fields
             # Older normalized snapshots did not retain the presence of usage.
@@ -237,6 +251,8 @@ def _usage_breakdown(steps: list[dict], *, estimated: bool) -> dict:
         row["basis"] = "derived" if derived else "reported"
 
     for step in steps:
+        if is_deterministic_step(step) or is_copied_context(step):
+            continue
         tokens = step.get("tokens") or {}
         otel = step.get("_otel") if isinstance(step.get("_otel"), dict) else None
         if otel is not None:
@@ -247,7 +263,7 @@ def _usage_breakdown(steps: list[dict], *, estimated: bool) -> dict:
         missing = step.get("_metrics_unavailable_fields") or []
         total = usable_token_count(tokens.get("total"))
         total_known = (not estimated and total is not None and "Total Tokens" not in missing
-                       and step.get("_token_total_observed") is not False
+                       and (atif_metadata(step) or step.get("_token_total_observed") is not False)
                        and field_observed(step, "tokens.total"))
         known = {}
         for name, key in names.items():
@@ -293,6 +309,12 @@ def analyze_session_tasks(run: Trajectory) -> dict:
 
     tasks, prompt_positions, latest_prompt, owner, fallback = [], [], {}, {}, {}
     for position, (step, thread) in enumerate(zip(steps, threads, strict=True)):
+        if is_copied_context(step):
+            # Preserve inherited rows in Workflow and the unassigned coverage
+            # bucket, without presenting them as newly performed task work.
+            owner[position] = None
+            fallback[position] = None
+            continue
         prompt = _prompt(step)
         if prompt is not None:
             task_index = len(tasks)
