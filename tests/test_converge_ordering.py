@@ -110,6 +110,41 @@ class WeightedAlignmentTests(unittest.TestCase):
                 alignment = tv.compare(reference, compared)["alignment"]
                 self.assertEqual(alignment["alignment_f1"], 0.9901)
 
+    def test_equal_matched_cost_ties_are_symmetric(self):
+        import agent_trajviz as tv
+
+        def read(path, tokens):
+            return "Read", {"file_path": f"/repo/{path}.py"}, tokens
+
+        first = self._run(read("b", 5), read("a", 10))
+        second = self._run(read("a", 5), read("b", 10), read("c", 5))
+        # Either a or b has matched cost 15. Directional DP tie-breaking used
+        # to choose different matches, producing F1 0.4 versus 0.3636.
+        forward = tv.compare(first, second)["alignment"]
+        backward = tv.compare(second, first)["alignment"]
+        self.assertEqual(forward["alignment_f1"], backward["alignment_f1"])
+        self.assertEqual(forward["reference_recall"], backward["behavioral_precision"])
+        self.assertEqual(forward["behavioral_precision"], backward["reference_recall"])
+
+    def test_weighted_matching_transposes_when_runs_are_swapped(self):
+        from random import Random
+
+        from agent_trajviz.converge.canonical import ActionCost
+
+        rng = Random(26)
+        for _ in range(200):
+            def actions():
+                return [CanonicalAction(
+                    action_type="FILE_READ", target=rng.choice("abc"),
+                    cost=ActionCost(token_share=rng.choice([0, 1, 2, 5, 10])),
+                ) for _ in range(rng.randint(1, 6))]
+
+            first, second = actions(), actions()
+            forward = align_trajectories(first, second)
+            backward = align_trajectories(second, first)
+            self.assertEqual(forward["matched_pairs"], [(j, i) for i, j in backward["matched_pairs"]])
+            self.assertEqual(forward["unrecovered"], backward["extra"])
+
 
 if __name__ == "__main__":
     unittest.main()

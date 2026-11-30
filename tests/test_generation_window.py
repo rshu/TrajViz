@@ -177,3 +177,88 @@ def test_claude_generation_before_the_first_block_is_not_reported_as_idle(tmp_pa
     rows = rows.get("steps", rows) if isinstance(rows, dict) else rows
     answer = [row for row in rows if row["role"] == "assistant"][-1]
     assert answer["idle_before_s"] == 0.0
+
+
+def _request_capture_timing_records():
+    """A captured request starts after 20 seconds of client-side preparation."""
+    return [
+        {"type": "user", "sessionId": "captured", "uuid": "u1", "timestamp": "2026-11-30T00:00:00Z",
+         "message": {"role": "user", "content": "Explain the change."}},
+        {"type": "api-request", "sessionId": "captured", "id": "r1", "parentUuid": "u1",
+         "timestamp": "2026-11-30T00:00:20Z", "params": {"model": "claude-x", "max_tokens": 1000}},
+        {"type": "assistant", "sessionId": "captured", "uuid": "a1", "parentUuid": "u1",
+         "timestamp": "2026-11-30T00:00:21Z",
+         "message": {"role": "assistant", "id": "m1", "model": "claude-x",
+                     "content": [{"type": "thinking", "thinking": "Check the change."}],
+                     "usage": {"input_tokens": 10, "output_tokens": 200}}},
+        {"type": "assistant", "sessionId": "captured", "uuid": "a2", "parentUuid": "a1",
+         "timestamp": "2026-11-30T00:00:22Z",
+         "message": {"role": "assistant", "id": "m1", "model": "claude-x", "stop_reason": "end_turn",
+                     "content": [{"type": "text", "text": "The change is complete."}],
+                     "usage": {"input_tokens": 10, "output_tokens": 200}}},
+    ]
+
+
+def _load_request_capture_records(tmp_path, records):
+    import json
+
+    import agent_trajviz as tv
+
+    path = tmp_path / "session.jsonl"
+    path.write_text("".join(json.dumps(record) + "\n" for record in records), encoding="utf-8")
+    return tv.load(path)
+
+
+def test_claude_captured_request_excludes_client_preparation_from_generation(tmp_path):
+    run = _load_request_capture_records(tmp_path, _request_capture_timing_records())
+    assert len(run.steps) == 2  # Request captures never become conversation steps.
+    assert run.metrics["output_tokens_per_sec"] == 100.0  # 200 tokens / (22 - 20) s.
+    assert run.steps[-1]["request_started_ms"] == 1795996820000
+
+
+def test_claude_request_capture_uses_identity_when_requests_overlap(tmp_path):
+    records = _request_capture_timing_records()
+    records.insert(2, {"type": "api-request", "sessionId": "captured", "id": "r2", "parentUuid": "u1",
+                       "timestamp": "2026-11-30T00:00:20.500Z", "params": {"model": "claude-x"}})
+    records[3]["requestId"] = "r1"
+    run = _load_request_capture_records(tmp_path, records)
+    assert run.steps[-1]["request_started_ms"] == 1795996820000
+
+
+def test_claude_ambiguous_request_captures_do_not_choose_the_latest(tmp_path):
+    records = _request_capture_timing_records()
+    records.insert(2, {"type": "api-request", "sessionId": "captured", "id": "r2", "parentUuid": "u1",
+                       "timestamp": "2026-11-30T00:00:20.500Z", "params": {"model": "claude-x"}})
+    run = _load_request_capture_records(tmp_path, records)
+    assert run.steps[-1]["request_started_ms"] == 1795996800000  # Transcript fallback, no request pairing.
+
+
+def test_claude_request_capture_does_not_cross_compaction(tmp_path):
+    records = _request_capture_timing_records()
+    records.insert(2, {"type": "system", "subtype": "compact_boundary", "sessionId": "captured",
+                       "uuid": "compact", "timestamp": "2026-11-30T00:00:20.500Z"})
+    run = _load_request_capture_records(tmp_path, records)
+    assert run.steps[-1]["request_started_ms"] == 1795996820500
+
+
+def test_claude_request_capture_rejects_a_different_parent(tmp_path):
+    records = _request_capture_timing_records()
+    records[1]["parentUuid"] = "a-different-user-turn"
+    run = _load_request_capture_records(tmp_path, records)
+    assert run.steps[-1]["request_started_ms"] == 1795996800000
+
+
+def test_claude_request_capture_keeps_agent_streams_separate(tmp_path):
+    records = _request_capture_timing_records()
+    records.insert(2, {"type": "api-request", "sessionId": "captured", "agentId": "reviewer",
+                       "id": "child-request", "parentUuid": "u1",
+                       "timestamp": "2026-11-30T00:00:20.500Z", "params": {"model": "claude-x"}})
+    run = _load_request_capture_records(tmp_path, records)
+    assert run.steps[-1]["request_started_ms"] == 1795996820000
+
+
+def test_claude_request_capture_keeps_sessions_separate(tmp_path):
+    records = _request_capture_timing_records()
+    records[1]["sessionId"] = "other-session"
+    run = _load_request_capture_records(tmp_path, records)
+    assert run.steps[-1]["request_started_ms"] == 1795996800000

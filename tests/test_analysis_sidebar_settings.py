@@ -171,6 +171,69 @@ def test_chat_display_keeps_ordinary_markdown_and_code_unchanged():
     assert safe_chat_markdown(text) == text
 
 
+@pytest.mark.parametrize("payload", [
+    '<img src="https://attacker.example/image.png">',
+    '![x](https://attacker.example/image.png)',
+    '<svg><a href="javascript:alert(1)"><text>x</text></a></svg>',
+])
+@pytest.mark.parametrize("wrapper", [
+    "\\`{}\\`",
+    "\\``{}\\``",
+    "```python `\n{}\n```",
+    "``` `invalid-info\n{}\n```",
+    "```foo`\n{}",
+])
+def test_chat_display_escapes_payloads_in_false_code_spans(payload, wrapper):
+    from agent_trajviz.insight.formatting import safe_chat_markdown
+
+    shown = safe_chat_markdown(wrapper.format(payload))
+    _assert_inert([{"role": "assistant", "content": shown}])
+    assert "attacker.example" in shown or "text" in shown
+
+
+@pytest.mark.parametrize("text", [
+    '`<img src="https://example.com/code.png"> ![literal](image.png)`',
+    '``a ` backtick and <svg>``',
+    r'`a backslash does not escape the closing tick\` then ordinary text',
+    '\\\\`<img> ![literal](image.png)`',
+    '```html\n<img src="https://example.com/code.png">\n```',
+    '~~~info containing ` is valid\n![literal](image.png)\n~~~',
+])
+def test_chat_display_preserves_valid_code_spans_and_fences(text):
+    from agent_trajviz.insight.formatting import safe_chat_markdown
+
+    assert safe_chat_markdown(text) == text
+    _assert_inert([{"role": "assistant", "content": text}])
+
+
+@pytest.mark.parametrize("payload", [
+    '<img src="https://attacker.example/image.png">',
+    '![x](https://attacker.example/image.png)',
+])
+@pytest.mark.parametrize("wrapper", [
+    '```\ncode\r```\r{}',
+    '- item\n  ```\n  code\n\n{}',
+    '1. item\n   ~~~\n   code\n\n{}',
+])
+def test_chat_display_does_not_keep_code_protection_after_its_block_ends(payload, wrapper):
+    from agent_trajviz.insight.formatting import safe_chat_markdown
+
+    shown = safe_chat_markdown(wrapper.format(payload))
+    _assert_inert([{"role": "assistant", "content": shown}])
+
+
+@pytest.mark.parametrize("prefix", [
+    '```python `\n',
+    'An unmatched ` on the previous line\n',
+    'An escaped double tick \\`` on the previous line\n',
+])
+def test_chat_display_does_not_pair_inline_delimiters_across_lines(prefix):
+    from agent_trajviz.insight.formatting import safe_chat_markdown
+
+    shown = safe_chat_markdown(prefix + '`<img src="https://attacker.example/image.png">`')
+    _assert_inert([{"role": "assistant", "content": shown}])
+
+
 def test_first_analysis_renders_inert_in_the_chat(panel, selected, monkeypatch):
     _app, _refs, _shared, handlers, _events = panel
     history = [{"role": "user", "content": "Analyze this trajectory"}, {"role": "assistant", "content": _HOSTILE}]

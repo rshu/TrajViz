@@ -1,4 +1,4 @@
-"""Trajectory alignment: greedy forward-match, P/R/F1, harmful divergence."""
+"""Trajectory alignment: weighted monotonic matching, P/R/F1, harmful divergence."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import re
 
 from .canonical import (
     CanonicalAction, compute_action_cost, semantic_equivalent,
-    canonicalize_steps, assign_effect_labels, _comparison_actions, DEFAULT_TOKEN_RATE,
+    canonicalize_steps, assign_effect_labels, _ComparisonAction, _comparison_actions, DEFAULT_TOKEN_RATE,
 )
 
 
@@ -41,7 +41,7 @@ def _session_duration_s(raw: dict) -> float | None:
 
 
 # ---------------------------------------------------------------------------
-# Greedy forward-match alignment
+# Weighted monotonic alignment
 # ---------------------------------------------------------------------------
 
 def align_trajectories(
@@ -90,6 +90,27 @@ def align_trajectories(
             "extra": [j for j, _ in cmp_non_reason],
         }
 
+    def orientation_key(rows: list[tuple[int, CanonicalAction]]) -> tuple:
+        # Choose one direction for DP ties, independent of which run the
+        # caller names the reference. Equal matched total costs can have
+        # different recall/precision weights, so a directional up/left tie
+        # would otherwise still change F1 when the arguments are swapped.
+        # Include the fields used by semantic_equivalent, fuzzy reduction and
+        # cost weighting; source ids and step indices do not affect matching.
+        return tuple((
+            a.action_type, a.target, a.effect_label, compute_action_cost(a, token_rate),
+            isinstance(a, _ComparisonAction), getattr(a, "_working_directory", ""),
+            a.args.get("command") if isinstance(a.args.get("command"), str) else "",
+        ) for _, a in rows)
+
+    if orientation_key(cmp_non_reason) < orientation_key(ref_non_reason):
+        reverse = align_trajectories(compared, reference, fuzzy_commands, token_rate)
+        return {
+            "matched_pairs": [(j, i) for i, j in reverse["matched_pairs"]],
+            "unrecovered": reverse["extra"],
+            "extra": reverse["unrecovered"],
+        }
+
     # Precompute match matrix to avoid redundant semantic_equivalent calls
     match = [[False] * m for _ in range(n)]
     for i in range(n):
@@ -100,8 +121,8 @@ def align_trajectories(
 
     # A matched pair is credited with both actions' costs, exactly as
     # compute_alignment_metrics weighs recall and precision (counts when either
-    # side has no cost data). Maximising that keeps the matching, and so the
-    # F1 score, the same whichever run is the reference; ties keep more pairs.
+    # side has no cost data). Ties keep more pairs, then the fixed orientation
+    # above makes the matching independent of the caller's reference choice.
     ref_cost = [compute_action_cost(a, token_rate) for _, a in ref_non_reason]
     cmp_cost = [compute_action_cost(a, token_rate) for _, a in cmp_non_reason]
     if sum(ref_cost) == 0 or sum(cmp_cost) == 0:

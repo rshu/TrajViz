@@ -23,14 +23,20 @@ PATCH = (
     "*** End Patch\n"
 )
 FILES = ["src/a.py", "src/b.py", "tests/test_b.py"]
-FORMS = {
-    "custom tool": {"type": "custom_tool_call", "name": "apply_patch", "input": PATCH},
-    "function tool": {"type": "function_call", "name": "apply_patch", "arguments": json.dumps({"input": PATCH})},
-    "shell argv": {"type": "function_call", "name": "shell",
-                   "arguments": json.dumps({"command": ["apply_patch", PATCH]})},
-    "shell heredoc": {"type": "function_call", "name": "shell",
-                      "arguments": json.dumps({"command": ["bash", "-lc", f"apply_patch <<'EOF'\n{PATCH}EOF"]})},
-}
+
+
+def _forms(patch: str) -> dict[str, dict]:
+    return {
+        "custom tool": {"type": "custom_tool_call", "name": "apply_patch", "input": patch},
+        "function tool": {"type": "function_call", "name": "apply_patch", "arguments": json.dumps({"input": patch})},
+        "shell argv": {"type": "function_call", "name": "shell",
+                       "arguments": json.dumps({"command": ["apply_patch", patch]})},
+        "shell heredoc": {"type": "function_call", "name": "shell",
+                          "arguments": json.dumps({"command": ["bash", "-lc", f"apply_patch <<'EOF'\n{patch}EOF"]})},
+    }
+
+
+FORMS = _forms(PATCH)
 _USAGE = {"input_tokens": 100, "cached_input_tokens": 40, "output_tokens": 30,
           "reasoning_output_tokens": 0, "total_tokens": 130}
 
@@ -108,6 +114,39 @@ def test_awe_projection_lists_every_patched_file(tmp_path, form):
     projected = project_native(_rollout(tmp_path, *_call("c1", FORMS[form])), "codex", "case", verify_source=False)
     [call] = [step for step in projected.steps if step.type == "tool_call"]
     assert call.files == FILES
+
+
+@pytest.mark.parametrize("form", FORMS)
+def test_a_moved_file_keeps_both_paths_and_the_other_patch_targets(tmp_path, form):
+    from agent_trajviz.awe.native import project_native
+    from agent_trajviz.converge.canonical import canonicalize_steps
+
+    patch = (
+        "*** Begin Patch\n"
+        "*** Update File: src/old.py\n*** Move to: src/new.py\n@@\n-x = 1\n+x = 2\n"
+        "*** Update File: src/other.py\n@@\n-y = 1\n+y = 2\n"
+        "*** End Patch\n"
+    )
+    paths = ["src/old.py", "src/new.py", "src/other.py"]
+    run = _rollout(tmp_path, *_call("rename", _forms(patch)[form]))
+    [call] = _writes(run)
+    assert call["input"]["file_path"] == paths[0]
+    assert call["input"]["file_paths"] == paths
+    assert [row["path"] for row in run.view("file_interactions").data["interactions"]
+            if row["type"] == "write"] == paths
+    projected = project_native(run, "codex", "case", verify_source=False)
+    [projected_call] = [step for step in projected.steps if step.type == "tool_call"]
+    assert projected_call.files == paths
+
+    patch_step = next(step for step in run.steps if step["tool_calls"])
+    # The export fixture omits tool timing; also exercise cost conservation
+    # with a measured latency on the converted call.
+    timed_step = {**patch_step, "tool_calls": [{**call, "duration_ms": 901}]}
+    actions = canonicalize_steps([timed_step])
+    writes = [action for action in actions if action.action_type == "FILE_WRITE"]
+    assert [action.target for action in writes] == paths
+    assert sum(action.cost.token_share for action in writes) == patch_step["tokens"]["total"]
+    assert sum(action.cost.latency_ms for action in writes) == 901
 
 
 def test_rereading_a_file_the_patch_rewrote_is_not_redundant(tmp_path):

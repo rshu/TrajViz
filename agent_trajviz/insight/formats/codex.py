@@ -639,10 +639,11 @@ def _build_codex_tool_input(
         return {"file_path": operands[-1] if operands else "", "command": cmd}
 
     elif tool_name in ("Write",):
-        # Extract file path from: sed -i, cat >, patch, git apply
+        # Extract file path from: sed -i, cat >, patch, git apply. A moved
+        # patch touches its Update File source and its Move to destination.
         patch_files = list(dict.fromkeys(
             path.strip() for path in re.findall(
-                r"^\*\*\* (?:Add|Update|Delete) File: (.+)$",
+                r"^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$",
                 cmd,
                 flags=re.MULTILINE,
             ) if path.strip()

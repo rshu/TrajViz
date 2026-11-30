@@ -139,13 +139,71 @@ def _merge_messages(records: list[dict]) -> list[dict]:
     seen_records: set[str] = set()
     merged = []
     latest_ms = None
+    pending_requests: dict[str, list[dict] | None] = {}
+
+    def captured_request_start(record: dict, msg: dict) -> int | None:
+        """Pair a capture only with an unambiguous response in this stream.
+
+        Request ids and parent UUIDs, when present, constrain the match. With
+        neither, one pending request is sufficient; concurrent captures are
+        ambiguous and must not be paired simply by taking the newest stamp.
+        """
+        sid = as_text(record.get("sessionId"))
+        pending = pending_requests.get(sid)
+        if pending is None:
+            return None
+        ids = {as_text(source.get("requestId")) for source in (record, msg)} - {""}
+        if len(ids) > 1:
+            return None  # Conflicting response identities cannot prove a pair.
+        parent = as_text(record.get("parentUuid"))
+        matches = []
+        for capture in pending:
+            identity = as_text(capture.get("id")) or as_text(capture.get("requestId"))
+            captured_parent = as_text(capture.get("parentUuid"))
+            if ids and identity not in ids:
+                continue
+            if (parent and captured_parent and parent != captured_parent
+                    and parent not in {identity, as_text(capture.get("uuid"))}):
+                continue
+            matches.append(capture)
+        if len(matches) != 1:
+            # Without a response identity, an ambiguous set cannot safely be
+            # carried over and reassigned to a later response either.
+            if not ids:
+                pending_requests.pop(sid, None)
+            return None
+        chosen = matches[0]
+        pending.remove(chosen)
+        return _timestamp(chosen)
+
     for raw_index, record in enumerate(_ordered(records)):
-        # The newest timestamp of any earlier record (a prompt, tool result or
-        # api-request capture): when a new response's request was made.
+        kind = record.get("type")
+        sid = as_text(record.get("sessionId"))
+        stamp = _timestamp(record)
+        if kind == "api-request":
+            if stamp is not None:
+                pending = pending_requests.setdefault(sid, [])
+                if pending is None:
+                    continue
+                # Pairing is optional timing evidence. Bound ambiguous pending
+                # captures rather than scanning an arbitrarily large set for
+                # each response in an imported file; a turn boundary resets it.
+                if len(pending) >= 128:
+                    pending_requests[sid] = None
+                    continue
+                identity = (as_text(record.get("id")) or as_text(record.get("requestId")),
+                            stamp, as_text(record.get("parentUuid")))
+                if not any((as_text(item.get("id")) or as_text(item.get("requestId")),
+                            _timestamp(item), as_text(item.get("parentUuid"))) == identity for item in pending):
+                    pending.append(record)
+            continue  # Timing evidence only, never a conversation turn.
+        # A preceding transcript stamp is a fallback when no captured request
+        # can be paired. Capture stamps never replace this fallback implicitly.
         prior_ms, stamp = latest_ms, _timestamp(record)
         if stamp is not None:
             latest_ms = stamp
-        kind = record.get("type")
+        if kind == "user" or (kind == "system" and record.get("subtype") == "compact_boundary"):
+            pending_requests.pop(sid, None)
         if kind == "system" and record.get("subtype") == "compact_boundary":
             key = as_text(record.get("uuid")) or _signature(record)
             if key not in seen_records:
@@ -171,10 +229,11 @@ def _merge_messages(records: list[dict]) -> list[dict]:
             # replay changes its message ID. Do not turn it into a second step.
             key = uuid_groups.setdefault(uuid, key)
         if key not in groups:
+            captured_ms = captured_request_start(record, msg) if role == "assistant" else None
             entry = {"record": dict(record), "content": [],
                      "raw_index": record.get("_source_index", raw_index),
                      "first_ms": _timestamp(record), "last_ms": _timestamp(record),
-                     "request_ms": prior_ms,
+                     "request_ms": captured_ms if captured_ms is not None else prior_ms,
                      "block_times": {}, "pieces": {}, "role": role,
                      "usage": None, "finish": "", "model": ""}
             groups[key] = entry
@@ -348,7 +407,7 @@ def convert_claude_code_events(events: list[dict], *, source_path: str | None = 
                     original, source_path=stream_path, raw_index=record["_source_index"],
                     session_id=as_text(record.get("sessionId")) or root_sid, agent_id=own_agent,
                 ))
-            if kind in ("user", "assistant", "system"):
+            if kind in ("user", "assistant", "system", "api-request"):
                 target.setdefault(own_agent, []).append(record)
             # Parent tool-result records often carry the child's native ID even
             # when no progress events were retained.

@@ -43,12 +43,15 @@ change the public API (the names exported from `agent_trajviz`).
   as a list or null no longer breaks views, exports, reports or comparisons.
 - Claude Code generation throughput counts the wait between a request and its
   first saved block as generation rather than idle time, so `gen tok/s` is no
-  longer overstated.
+  longer overstated. Recorded request timestamps take precedence over earlier
+  user messages, keeping preparation before the request out of generation time.
 - Converge alignment maximises matched cost, the weight its recall and
-  precision use, so alignment F1 no longer changes when the runs are swapped.
+  precision use, and resolves equal-cost ties consistently, so alignment F1 no
+  longer changes when the runs are swapped.
 - A Codex `apply_patch` that touches several files counts as a write to each
-  of them in file views, pattern detectors, Converge and AWE, and the JSON
-  function-tool form no longer records the patch text as a file path.
+  of them, including both paths of a renamed file, in file views, pattern
+  detectors, Converge and AWE. The JSON function-tool form no longer records
+  the patch text as a file path.
 
 ## [0.7.1] - 2026-11-25
 
