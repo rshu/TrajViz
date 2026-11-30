@@ -643,7 +643,7 @@ def export_json(
     *source* is a loaded trajectory (all of its views, or those in *only*) or
     a mapping of views such as :func:`comparison_views` returns. For a
     trajectory, ``trajectory.json`` holds :meth:`Trajectory.to_dict` with the
-    raw export, so the directory reloads with :func:`load`. The
+    raw export, so ``<directory>/trajectory.json`` reloads with :func:`load`. The
     directory is created if needed; existing files of the same names are
     replaced atomically per file. View ids must be valid export filenames and
     cannot collide with ``index`` or ``trajectory``. Output cannot replace
