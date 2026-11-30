@@ -27,7 +27,7 @@ _FIXTURE = (
 
 # Every tab the composer builds. A tab that stops reaching the browser takes its
 # whole feature with it and raises nothing, so the set is asserted explicitly.
-EXPECTED_MAIN_TABS = {"Overview", "Patterns", "AWE", "Comparison", "Workflow", "Prompt Evolution", "Raw Data"}
+EXPECTED_MAIN_TABS = {"Overview", "Tasks", "Patterns", "AWE", "Comparison", "Workflow", "Prompt Evolution", "Raw Data"}
 EXPECTED_TABS = EXPECTED_MAIN_TABS | {
     "Trajectory", "Saved runs & evaluation",
     "Case evidence", "Provenance graph", "Symptoms", "Recommendations", "Reports & discovery",
@@ -230,6 +230,8 @@ class LoadButtonTests(unittest.TestCase):
                 self.assertTrue(packed["state_steps"], "load produced no steps")
                 self.assertTrue(packed["workflow_html"].strip())
                 self.assertTrue(packed["raw_json"].strip())
+                self.assertNotIn("Task inspection is unavailable", packed["session_tasks_html"])
+                self.assertNotIn("Load a session to review", packed["session_tasks_html"])
 
     def test_a_missing_file_reports_an_error_instead_of_raising(self):
         """The Load button must survive a bad path: the UI has no other recovery."""
@@ -241,6 +243,7 @@ class LoadButtonTests(unittest.TestCase):
         value = banner.get("value") if isinstance(banner, dict) else banner
         self.assertTrue(str(value or "").strip(), "a failed load must say so")
         self.assertEqual(packed["state_steps"], [])
+        self.assertIn("Load a session to review", packed["session_tasks_html"])
 
 
 if __name__ == "__main__":

@@ -7,6 +7,13 @@ change the public API (the names exported from `agent_trajviz`).
 
 ## [Unreleased]
 
+### Added
+
+- Inspect Tasks with reconciled usage, cached input, recorded file and test
+  evidence, outcome distinctions, and visible follow-up guidance.
+- Export the same task evidence through the `session_tasks` JSON view and the
+  dashboard, with source-linked records and explicit missing observations.
+
 ## [0.7.2] - 2026-11-30
 
 ### Security

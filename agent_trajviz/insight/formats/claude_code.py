@@ -17,6 +17,14 @@ from .common import _iso_to_epoch_ms, as_text
 from .sniff import _looks_like_claude_code_events
 
 
+_USAGE_FIELDS = {
+    "input_tokens": "Input Tokens",
+    "output_tokens": "Output Tokens",
+    "cache_read_input_tokens": "Cache Read",
+    "cache_creation_input_tokens": "Cache Write",
+}
+
+
 def _cc_token_value(value: object) -> int | float:
     """Accept finite reported token counts without coercing malformed values."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -308,7 +316,8 @@ def _parts(entry: dict, results: dict[str, dict]) -> list[dict]:
         if kind == "tool_result":
             continue
         if kind == "text":
-            parts.append({"type": "text", "text": as_text(item.get("text"))})
+            part = {"type": "text", "text": as_text(item.get("text"))}
+            parts.append(part)
         elif kind == "thinking":
             parts.append({"type": "reasoning", "text": as_text(item.get("thinking"))})
         elif kind == "redacted_thinking":
@@ -339,6 +348,12 @@ def _parts(entry: dict, results: dict[str, dict]) -> list[dict]:
             })
         else:
             parts.append({"type": as_text(kind), "raw": item})
+    if entry["role"] == "user" and any(entry["record"].get(key) is True
+                                      for key in ("isMeta", "isCompactSummary")):
+        # These flags describe the whole generated message, including image
+        # or document context. Its attachments are not a new user submission.
+        for part in parts:
+            part["synthetic"] = True
     return parts
 
 
@@ -523,6 +538,19 @@ def convert_claude_code_events(events: list[dict], *, source_path: str | None = 
                                       cwd=as_text(record.get("cwd")), text_preview=preview,
                                       session_id=as_text(record.get("sessionId")) or root_sid,
                                       source_path=as_text(record.get("_source_path")))
+                if entry["role"] == "assistant":
+                    usage = entry["usage"] or {}
+                    missing = [label for key, label in _USAGE_FIELDS.items()
+                               if type(usage.get(key)) not in (int, float)
+                               or not math.isfinite(usage[key]) or usage[key] < 0]
+                    total_observed = "Input Tokens" not in missing and "Output Tokens" not in missing
+                    step["_token_total_observed"] = total_observed
+                    if "Cache Read" in missing:
+                        # Keep the normalized count separate from evidence that
+                        # the source reported it.
+                        step["_cache_read_observed"] = False
+                    if not total_observed:
+                        step["_metrics_unavailable_fields"] = ["Total Tokens", *missing]
                 boundaries = [entry["last_ms"]] + [p.get("time_end") for p in step["tool_calls"]]
                 finish_ms = max((ts for ts in boundaries if ts is not None), default=None)
                 if finish_ms is not None and entry["first_ms"] is not None and finish_ms > entry["first_ms"]:
@@ -541,6 +569,8 @@ def convert_claude_code_events(events: list[dict], *, source_path: str | None = 
                 step["parent_agent_id"] = as_text(agent_info.get("parent_agent_id"))
                 step["parent_session_id"] = as_text(agent_info.get("parent_session_id")) or root_sid
                 step["session_title"] = as_text(agent_info.get("description"))
+                if agent_info.get("spawned_by"):
+                    step["_spawn_call_id"] = agent_info["spawned_by"]
             steps.append(step)
 
     def agent_depth(agent: str) -> int:

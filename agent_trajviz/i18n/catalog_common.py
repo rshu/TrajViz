@@ -1,7 +1,8 @@
 """Simplified Chinese for shared dashboard controls and chart chrome."""
 
 ZH_CN = {
-    "Overview": "概览", "Workflow": "工作流", "Comparison": "对比", "Raw Data": "原始数据",
+    "Overview": "概览", "Workflow": "工作流", "Comparison": "对比", "Raw Data": "原始数据", "Tasks": "任务",
+    "Download task evidence JSON": "下载任务证据 JSON",
     "Raw": "原始数据", "Views": "视图", "Patterns": "模式", "Trajectory": "轨迹",
     "Saved runs & evaluation": "已保存的运行与评估",
     "Reference-based attribution (optional)": "参考归因（可选）",

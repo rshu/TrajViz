@@ -72,6 +72,8 @@ class LoadSessionTests(unittest.TestCase):
         self.assertTrue(packed["state_raw"])
         self.assertTrue(packed["overview_kpi_html"])
         self.assertTrue(packed["raw_json"])
+        self.assertIn("Load a session", empty["session_tasks_html"])
+        self.assertNotEqual(packed["session_tasks_html"], empty["session_tasks_html"])
 
     def test_duplicate_packer_keys_are_rejected(self):
         from agent_trajviz.insight.ui.load import merge_packer_dicts
@@ -88,7 +90,7 @@ class LoadSessionTests(unittest.TestCase):
         tab_units = [unit for unit in LOAD_UNITS if unit.module is not None]
         self.assertEqual(
             [unit.name for unit in tab_units],
-            ["upload", "overview_tab", "patterns_tab", "workflow_tab", "raw_tab"],
+            ["upload", "overview_tab", "tasks_tab", "patterns_tab", "workflow_tab", "raw_tab"],
         )
         for unit in tab_units:
             self.assertTrue(callable(unit.module.pack_load))

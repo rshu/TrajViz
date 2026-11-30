@@ -286,7 +286,10 @@ def _parse_parts(parts_raw: list) -> tuple[list, list, int, bool, str]:
                 "diff_content": patch_raw.get("diff", patch_raw.get("diff_content", "")),
             })
         else:
-            parts.append({"type": ptype, "raw": p})
+            # Presence markers (images/files and future content types) retain
+            # declared generated-context provenance just like text parts.
+            parts.append({"type": ptype, "raw": p,
+                          **({"synthetic": bool(p["synthetic"])} if "synthetic" in p else {})})
 
     return parts, tool_calls, errors, has_reasoning, text_preview or synthetic_text_preview
 
@@ -468,8 +471,15 @@ def complete_steps(steps: Iterable[Any]) -> list[dict]:
         step["index"] = position
         if not isinstance(step.get("raw_index"), int) or isinstance(step.get("raw_index"), bool):
             step["raw_index"] = position
-        step["tokens"], missing = _complete_tokens(step.get("tokens"))
+        given_tokens = step.get("tokens")
+        step["tokens"], missing = _complete_tokens(given_tokens)
         step.setdefault("_metrics_unavailable_fields", missing)
+        reported_total = usable_token_count(given_tokens.get("total")) if isinstance(given_tokens, Mapping) else None
+        # Persist provenance even on an empty row so completing it again
+        # cannot mistake its normalized zero for an explicitly reported one.
+        step.setdefault("_token_total_observed", reported_total is not None or not any(
+            label in missing for label in ("Total Tokens", "Input Tokens", "Output Tokens")
+        ))
         calls = step.get("tool_calls")
         calls = [tc for tc in calls if isinstance(tc, dict)] if isinstance(calls, list) else []
         for tc in calls:
