@@ -26,8 +26,11 @@ from .api import (
     write_report,
 )
 from .errors import LoadError, MissingExtraError, PluginError, ReportError, TrajVizError
-from .model import Step, TokenUsage, ToolCall
-from .plugins import Format
+from .model import (
+    AdapterDeclarations, AdapterInfo, FieldEvidence, ImportMember, ImportRecordCounts,
+    ImportReport, ImportSource, SourceRef, Step, TokenUsage, ToolCall,
+)
+from .plugins import ADAPTER_API_VERSION, Format, ParseResult
 from .views import (
     VIEW_CATALOG,
     VIEWS_SCHEMA_VERSION,
@@ -49,16 +52,26 @@ __version__ = "0.7.2"
 logging.getLogger(__name__).addHandler(logging.NullHandler())
 
 __all__ = [
+    "ADAPTER_API_VERSION",
+    "AdapterDeclarations",
+    "AdapterInfo",
     "FORMATS",
     "SCHEMA_VERSION",
     "VIEWS_SCHEMA_VERSION",
     "VIEW_CATALOG",
     "Format",
+    "FieldEvidence",
+    "ImportMember",
+    "ImportRecordCounts",
+    "ImportReport",
+    "ImportSource",
     "LoadError",
     "MissingExtraError",
     "PluginError",
+    "ParseResult",
     "ReportError",
     "Step",
+    "SourceRef",
     "TokenUsage",
     "ToolCall",
     "Trajectory",

@@ -13,6 +13,15 @@ change the public API (the names exported from `agent_trajviz`).
   evidence, outcome distinctions, and visible follow-up guidance.
 - Export the same task evidence through the `session_tasks` JSON view and the
   dashboard, with source-linked records and explicit missing observations.
+- Inspect portable import provenance in Raw Data or the `import_report` API
+  view, including consumed source members, adapter revisions, and known omissions.
+- Use versioned custom-format declarations and rich parser results while
+  retaining existing iterable parser callbacks.
+
+### Fixed
+
+- Preserve native Codex session families inside bounded ZIP uploads without
+  discovering sibling files outside the archive.
 
 ## [0.7.2] - 2026-11-30
 

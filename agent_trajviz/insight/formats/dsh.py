@@ -15,6 +15,7 @@ from typing import Any
 from ...errors import LoadError
 from .common import as_text, decode_session_text
 from .parse import _JSONL_LINE_RE, _normalize_payload, _parse_trajectory_text
+from ..import_report import manifest_member
 
 # DeepSeek Harness tools are lowercase with JSON-string arguments. Map them
 # onto the Claude Code / OpenCode vocabulary so file-interaction charts,
@@ -785,8 +786,11 @@ def _dsh_child_events_from_text(text: str, label: str) -> tuple[list[dict], str 
     return events, f"Sub-agent log {label}: {dropped} malformed {noun} skipped."
 
 
-def _dsh_read_event_list(path: str, *, source_hashes: dict[str, str] | None = None) -> tuple[list[dict], str | None]:
+def _dsh_read_event_list(path: str, *, source_hashes: dict[str, str] | None = None,
+                         source_members: dict[str, dict] | None = None,
+                         member_name: str | None = None) -> tuple[list[dict], str | None]:
     label = _dsh_child_label(path)
+    data = None
     try:
         from .dsh_native import decode_dsh_native_bytes
 
@@ -796,8 +800,19 @@ def _dsh_read_event_list(path: str, *, source_hashes: dict[str, str] | None = No
         if source_hashes is not None:
             source_hashes[path] = hashlib.sha256(data).hexdigest()
     except (OSError, UnicodeDecodeError, LoadError) as exc:
+        if source_members is not None:
+            source_members[path] = manifest_member(member_name or label, "child", data=data,
+                                                   status="skipped", reason="unreadable")
         return [], f"Sub-agent log {label} could not be read ({type(exc).__name__}); it is missing from this view."
-    return _dsh_child_events_from_text(text, label)
+    events, warning = _dsh_child_events_from_text(text, label)
+    if source_members is not None:
+        header = _dsh_session_header(events)
+        source_members[path] = manifest_member(
+            member_name or label, "child", data=data, payload=events if not warning else None,
+            session_id=header.get("id"), parent_id=header.get("parentSession"),
+            status="included" if events else "skipped", reason="malformed_records" if warning else None,
+        )
+    return events, warning
 
 
 def _fill_message_completion_times(messages: list[dict]) -> None:
@@ -937,6 +952,7 @@ def _convert_dsh_to_internal(
     child_logs: list[tuple[str | None, list[dict]]]
     child_hashes: dict[str, str] = {}
     hashes_by_path: dict[str, str] = {}
+    source_members: dict[str, dict] = {}
     if child_event_lists is None:
         origin = session.get("origin")
         parent_session = session.get("parentSession")
@@ -946,7 +962,9 @@ def _convert_dsh_to_internal(
 
         if (isinstance(version, int) and not isinstance(version, bool) and version >= 4
                 and source_path and looks_like_native_dsh_source(source_path, b"")):
-            discovered, child_hashes, warnings = discover_native_dsh_children(events, source_path)
+            discovered, child_hashes, warnings = discover_native_dsh_children(
+                events, source_path, source_members=source_members,
+            )
             child_logs = list(discovered)
             load_warnings.extend(warnings)
         else:
@@ -956,7 +974,15 @@ def _convert_dsh_to_internal(
                 source_path,
                 allow_export_root=not is_child_log,
             ):
-                child_events, warning = _dsh_read_event_list(path, source_hashes=hashes_by_path)
+                from pathlib import Path
+
+                try:
+                    member_name = Path(path).relative_to(Path(source_path).parent).as_posix() if source_path else None
+                except ValueError:
+                    member_name = None
+                child_events, warning = _dsh_read_event_list(
+                    path, source_hashes=hashes_by_path, source_members=source_members, member_name=member_name,
+                )
                 if warning:
                     load_warnings.append(warning)
                 child_logs.append((path, child_events))
@@ -967,6 +993,8 @@ def _convert_dsh_to_internal(
     child_logs = _dsh_keep_descendant_children(session_id, child_logs)
     sub_agent_ids: set[str] = set()
     merged_sources: list[tuple[str, str]] = []
+    source_positions = {id(child): position for position, child in enumerate(child_event_lists or [])}
+    merged_positions = []
     for child_path, child_events in child_logs:
         if not child_events:
             continue
@@ -981,6 +1009,8 @@ def _convert_dsh_to_internal(
             sub_agent_ids.add(child_id)
         # Only a child whose messages are merged reports its failed requests.
         load_warnings.extend(child_failures)
+        if id(child_events) in source_positions:
+            merged_positions.append(source_positions[id(child_events)])
         if child_path:
             # Recorded only AFTER the dedupe above, so the list names the files
             # whose events actually reach `messages` — nothing else.
@@ -998,6 +1028,11 @@ def _convert_dsh_to_internal(
                 if info is not None and not info.get("sessionTitle"):
                     info["sessionTitle"] = child_title
         messages.extend(child_messages)
+
+    merged_paths = {path for _, path in merged_sources}
+    for path, member in source_members.items():
+        if member["status"] == "included" and path not in merged_paths:
+            member.update(status="skipped", reason="unrelated_or_duplicate_session")
 
     messages.sort(key=_dsh_message_sort_key)
     if not (isinstance(session.get("version"), int) and session["version"] >= 4):
@@ -1078,6 +1113,8 @@ def _convert_dsh_to_internal(
             str(_dsh_session_header(child).get("id", "")): child for _, child in child_logs
         }}} if isinstance(session.get("version"), int) and session["version"] >= 4 else {}),
         "_dsh_child_hashes": child_hashes,
+        "_import_members": list(source_members.values()),
+        "_import_child_positions": merged_positions,
         # Files merged into the trajectory above, besides the one the loader
         # read. The loader pops this and folds it into the content identity
         # (`_source_sha256`); nothing downstream of that sees the key.
@@ -1225,7 +1262,8 @@ def _read_zip_member(archive: zipfile.ZipFile, member: str) -> bytes:
 _ZIP_MEMBER_ERRORS = (KeyError, RuntimeError, zipfile.BadZipFile, OSError, EOFError, zlib.error)
 
 
-def _parse_zip_member_events(archive: zipfile.ZipFile, member: str) -> list[dict]:
+def _parse_zip_member_events(archive: zipfile.ZipFile, member: str,
+                              source_members: list[dict] | None = None) -> list[dict]:
     # Every failure mode of a single member degrades to "no events" here, which
     # the callers turn into a clean `_error` for the parent and a skipped child;
     # one escaping would break the never-raise ingest contract over one damaged
@@ -1233,29 +1271,52 @@ def _parse_zip_member_events(archive: zipfile.ZipFile, member: str) -> list[dict
     try:
         raw = _read_zip_member(archive, member)
     except _ZIP_MEMBER_ERRORS:
+        if source_members is not None:
+            source_members.append(manifest_member(member, "parent", status="skipped", reason="unreadable"))
         return []
     try:
         text = decode_session_text(raw)
     except UnicodeDecodeError:
+        if source_members is not None:
+            source_members.append(manifest_member(member, "parent", data=raw, status="skipped", reason="invalid_encoding"))
         return []
     payload, err = _parse_trajectory_text(text, member)
     if err:
+        if source_members is not None:
+            source_members.append(manifest_member(member, "parent", data=raw, status="skipped", reason="invalid_json"))
         return []
+    source_records = len(payload) if isinstance(payload, list) else None
     payload = _normalize_payload(payload, member)
     if isinstance(payload, list):
-        return [event for event in payload if isinstance(event, dict)]
+        events = [event for event in payload if isinstance(event, dict)]
+        if source_members is not None:
+            header = _dsh_session_header(events)
+            source_members.append(manifest_member(member, "parent", data=raw, records=source_records,
+                                                  session_id=header.get("id"), parent_id=header.get("parentSession")))
+        return events
     return []
 
 
-def _parse_zip_child_events(archive: zipfile.ZipFile, member: str) -> tuple[list[dict], str | None]:
+def _parse_zip_child_events(archive: zipfile.ZipFile, member: str,
+                             source_members: list[dict] | None = None) -> tuple[list[dict], str | None]:
     """A child member's events plus a warning, with the same tolerance as on disk."""
     label = _dsh_child_label(member)
+    raw = None
     try:
         raw = _read_zip_member(archive, member)
         text = decode_session_text(raw)
     except (*_ZIP_MEMBER_ERRORS, UnicodeDecodeError) as exc:
+        if source_members is not None:
+            source_members.append(manifest_member(member, "child", data=raw, status="skipped", reason="unreadable"))
         return [], f"Sub-agent log {label} could not be read ({type(exc).__name__}); it is missing from this view."
-    return _dsh_child_events_from_text(text, label)
+    events, warning = _dsh_child_events_from_text(text, label)
+    if source_members is not None:
+        header = _dsh_session_header(events)
+        source_members.append(manifest_member(member, "child", data=raw, payload=events if not warning else None,
+                                              session_id=header.get("id"), parent_id=header.get("parentSession"),
+                                              status="included" if events else "skipped",
+                                              reason="malformed_records" if warning else None))
+    return events, warning
 
 
 @dataclass(frozen=True)
@@ -1265,6 +1326,8 @@ class DshZipContents:
     parent_events: list[dict]
     child_event_lists: list[list[dict]] | None
     child_warnings: tuple[str, ...] = ()
+    parent_members: tuple[dict, ...] = ()
+    child_members: tuple[dict, ...] = ()
 
 
 def parse_dsh_zip(file_path: str, *, data: bytes | None = None) -> DshZipContents | dict:
@@ -1284,11 +1347,13 @@ def parse_dsh_zip(file_path: str, *, data: bytes | None = None) -> DshZipContent
         budget = [0]
         if _zip_member_over_budget(archive, parent_member, budget):
             return {"_error": f"Zip member too large: {parent_member}"}
-        events = _parse_zip_member_events(archive, parent_member)
+        parent_sources = []
+        events = _parse_zip_member_events(archive, parent_member, parent_sources)
         if not events:
             return {"_error": f"Could not parse {parent_member} from zip."}
         child_lists: list[list[dict]] | None
         warnings: list[str] = []
+        child_sources = []
         if child_members:
             child_lists = []
             if len(child_members) > _DSH_ZIP_MAX_CHILD_MEMBERS:
@@ -1299,11 +1364,17 @@ def parse_dsh_zip(file_path: str, *, data: bytes | None = None) -> DshZipContent
             for _child_id, member in child_members[:_DSH_ZIP_MAX_CHILD_MEMBERS]:
                 if _zip_member_over_budget(archive, member, budget):
                     warnings.append(f"Sub-agent log {_dsh_child_label(member)} exceeds the zip size limit; skipped.")
+                    child_sources.append(manifest_member(member, "child", status="skipped", reason="size_limit"))
                     continue
-                child_events, warning = _parse_zip_child_events(archive, member)
+                member_sources = []
+                child_events, warning = _parse_zip_child_events(archive, member, member_sources)
                 if warning:
                     warnings.append(warning)
                 child_lists.append(child_events)
+                entry = member_sources[0]
+                entry["_child_position"] = len(child_lists) - 1
+                child_sources.append(entry)
         else:
             child_lists = None
-    return DshZipContents(parent_events=events, child_event_lists=child_lists, child_warnings=tuple(warnings))
+    return DshZipContents(parent_events=events, child_event_lists=child_lists, child_warnings=tuple(warnings),
+                          parent_members=tuple(parent_sources), child_members=tuple(child_sources))

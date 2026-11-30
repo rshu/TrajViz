@@ -82,7 +82,11 @@ class RoundTripTests(unittest.TestCase):
         run = tv.load(RUNS[0])
         again = tv.Trajectory.from_dict(json.loads(json.dumps(run.to_dict())))
         self.assertEqual(json.dumps(again.steps, sort_keys=True), json.dumps(run.steps, sort_keys=True))
-        self.assertEqual(again.raw, {})
+        # Lightweight exports retain inert import provenance, not the native
+        # transcript/request records kept by include_raw=True.
+        self.assertEqual(again.import_report, run.import_report)
+        self.assertEqual(set(again.raw), {"_saved_import_report"})
+        self.assertNotIn("raw", again.to_dict())
 
     def test_a_document_from_another_layout_is_refused(self):
         data = tv.load(RUNS[0]).to_dict()

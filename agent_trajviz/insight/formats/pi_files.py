@@ -13,6 +13,7 @@ from .common import decode_session_text
 from .parse import _normalize_payload, _parse_trajectory_text
 from .pi import _pi_extract_usage
 from .sniff import _detect_event_stream_format
+from ..import_report import manifest_member
 
 
 def pi_session_usage(events: list) -> dict[str, Any]:
@@ -125,7 +126,8 @@ def select_pi_branch(events: list) -> tuple[list, dict[str, Any], list[str]]:
     return [event for event in events if isinstance(event, dict) and event.get("type") == "session"] + selected, context, warnings
 
 
-def parse_pi_zip(file_path: str, *, data: bytes | None = None) -> list | dict | None:
+def parse_pi_zip(file_path: str, *, data: bytes | None = None,
+                 source_members: list[dict] | None = None) -> list | dict | None:
     """Read one Pi session without extracting ZIP members or following forks."""
     try:
         with zipfile.ZipFile(io.BytesIO(data) if data is not None else file_path) as archive:
@@ -142,12 +144,22 @@ def parse_pi_zip(file_path: str, *, data: bytes | None = None) -> list | dict | 
                 raw = _read_member(archive, info, budget)
                 payload, error = _parse_trajectory_text(decode_session_text(raw), str(path))
                 if error:
+                    if source_members is not None:
+                        source_members.append(manifest_member(str(path), "data", data=raw,
+                                                              status="skipped", reason="invalid_json"))
                     continue
                 payload = _normalize_payload(payload, str(path))
                 if isinstance(payload, list) and _detect_event_stream_format(payload) == "pi":
                     sessions.append(payload)
+                    if source_members is not None:
+                        header = next((row for row in payload if isinstance(row, dict) and row.get("type") == "session"), {})
+                        source_members.append(manifest_member(str(path), "parent", data=raw, payload=payload,
+                                                              session_id=header.get("id"), parent_id=header.get("parentSession")))
                     if len(sessions) > 1:
                         return {"_error": "Zip contains multiple Pi sessions; upload one session at a time."}
+                elif source_members is not None:
+                    source_members.append(manifest_member(str(path), "data", data=raw, payload=payload,
+                                                          status="skipped", reason="not_native_pi_session"))
             return sessions[0] if sessions else None
     except (OSError, UnicodeError, ValueError, RuntimeError, zipfile.BadZipFile, EOFError, zlib.error) as exc:
         return {"_error": f"Could not read Pi session zip: {exc}"}

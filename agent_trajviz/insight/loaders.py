@@ -11,6 +11,8 @@ import logging
 from pathlib import Path
 from typing import Any
 
+from .import_report import builtin_adapter, manifest_member, portable_name, record_count, stamp_file_import
+
 from .formats.claude_code import convert_claude_code_events
 from .formats.claude_files import (
     ClaudeSessionFiles,
@@ -83,6 +85,7 @@ def _convert_codex_events(payload: list, *, source_path: str | None = None) -> d
         payload, source_path=source_path or "", child_event_lists=bundle.children, child_warnings=bundle.warnings,
     )
     result["_codex_child_hashes"] = bundle.child_hashes
+    result["_import_members"] = bundle.members
     result["_input_files"] = [source_path, *(child["source_path"] for child in bundle.children.values()
                                             if isinstance(child, dict) and child.get("source_path"))]
     return result
@@ -126,6 +129,7 @@ def _convert_claude_events(payload: list, *, source_path: str | None = None) -> 
         payload, source_path=source_path, child_event_lists=bundle.children, child_warnings=bundle.warnings,
     )
     result["_claude_code_child_hashes"] = bundle.child_hashes
+    result["_import_members"] = bundle.members
     result["_input_files"] = [source_path, *(child["source_path"] for child in bundle.children.values()
                                             if isinstance(child, dict) and child.get("source_path"))]
     return result
@@ -310,11 +314,40 @@ def _load_zip_trajectory(file_path: str, format_hint: str | None, source_sha: st
         result["_source_path"] = file_path
         result["_input_files"] = [str(Path(file_path).resolve())]
         result["_source_sha256"] = source_sha
+        stamp_file_import(result, format_id="claude_code", source_path=file_path, source_sha=source_sha,
+                          adapter=builtin_adapter("claude_code"), container="archive", members=[
+                              manifest_member(portable_name(file_path), "container", sha256=source_sha,
+                                              byte_size=len(source_data) if source_data is not None else None),
+                              *claude.members,
+                          ])
         return result
     if not is_dsh:
+        from .formats.codex_files import parse_codex_zip
+
+        codex = parse_codex_zip(file_path, data=source_data)
+        if isinstance(codex, dict):
+            return codex
+        if codex is not None:
+            if format_hint in FORMAT_LABELS and format_hint != "codex":
+                return _format_mismatch_error(format_hint, "codex")
+            result = _convert_codex_to_internal(
+                codex.events, source_path=f"{file_path}!/{codex.parent_member}",
+                child_event_lists=codex.children, child_warnings=codex.warnings,
+            )
+            result["_source_path"] = file_path
+            result["_input_files"] = [str(Path(file_path).resolve())]
+            result["_source_sha256"] = source_sha
+            stamp_file_import(result, format_id="codex", source_path=file_path, source_sha=source_sha,
+                              adapter=builtin_adapter("codex"), container="archive", members=[
+                                  manifest_member(portable_name(file_path), "container", sha256=source_sha,
+                                                  byte_size=len(source_data) if source_data is not None else None),
+                                  *codex.members,
+                              ])
+            return result
         from .formats.pi_files import parse_pi_zip
 
-        pi = parse_pi_zip(file_path, data=source_data)
+        pi_members = []
+        pi = parse_pi_zip(file_path, data=source_data, source_members=pi_members)
         if isinstance(pi, dict):
             return pi
         if isinstance(pi, list):
@@ -324,6 +357,12 @@ def _load_zip_trajectory(file_path: str, format_hint: str | None, source_sha: st
             result["_source_path"] = file_path
             result["_input_files"] = [str(Path(file_path).resolve())]
             result["_source_sha256"] = source_sha
+            stamp_file_import(result, format_id="pi", source_path=file_path, source_sha=source_sha,
+                              adapter=builtin_adapter("pi"), container="archive", members=[
+                                  manifest_member(portable_name(file_path), "container", sha256=source_sha,
+                                                  byte_size=len(source_data) if source_data is not None else None),
+                                  *pi_members,
+                              ])
             return result
     if not isinstance(parsed, DshZipContents):
         return parsed
@@ -334,23 +373,40 @@ def _load_zip_trajectory(file_path: str, format_hint: str | None, source_sha: st
     if reason == "mismatch":
         return _format_mismatch_error(hint or "", detected)
     if fmt != "dsh":
-        result = _apply_format(events, fmt, source_path=file_path)
+        # An archive's fallback decoder must never discover filesystem siblings
+        # using the outer ZIP filename as a native-session path.
+        result = _apply_format(events, fmt)
     else:
         result = _convert_dsh_to_internal(
             events,
             source_path=file_path,
-            child_event_lists=parsed.child_event_lists,
+            child_event_lists=parsed.child_event_lists or [],
             child_warnings=list(parsed.child_warnings),
         )
     # Zip members carry no path, so this is always empty here; drop it so the
     # internal-only key never reaches the raw dict. The archive's own bytes
     # already cover every merged member.
     result.pop("_dsh_merged_sources", None)
+    result.pop("_import_members", None)
+    merged_positions = set(result.pop("_import_child_positions", [])) if fmt == "dsh" else set()
     if "_error" in result:
         return result
     result["_source_path"] = file_path
     result["_input_files"] = [str(Path(file_path).resolve())]
     result["_source_sha256"] = source_sha
+    member_sources = list(parsed.parent_members)
+    for original in parsed.child_members:
+        member = dict(original)
+        position = member.pop("_child_position", None)
+        if member["status"] == "included" and position not in merged_positions:
+            member.update(status="skipped", reason="not_merged_by_adapter")
+        member_sources.append(member)
+    stamp_file_import(result, format_id=fmt, source_path=file_path, source_sha=source_sha,
+                      adapter=builtin_adapter(fmt), container="archive", members=[
+                          manifest_member(portable_name(file_path), "container", sha256=source_sha,
+                                          byte_size=len(source_data) if source_data is not None else None),
+                          *member_sources,
+                      ])
     return result
 
 
@@ -391,6 +447,8 @@ def read_payload(file_path: str) -> tuple[Any, str | None, str | None]:
 _LOADER_STAMPED_KEYS = (
     "_dsh_merged_sources", "_dsh_child_hashes", "_claude_code_child_hashes", "_codex_child_hashes",
     "_source_file_sha256", "_source_merged_count",
+    "_import_manifest", "_import_members", "_saved_import_report", "_adapter_declarations",
+    "_import_child_positions",
 )
 
 
@@ -456,6 +514,7 @@ def _load_trajectory_unguarded(file_path: str, format_hint: str | None = None) -
         with open(file_path, "rb") as f:
             data = f.read()
         source_sha = _sha256_bytes(data)
+        file_sha = source_sha
     except OSError as exc:
         return {"_error": str(exc)}
 
@@ -476,6 +535,7 @@ def _load_trajectory_unguarded(file_path: str, format_hint: str | None = None) -
     if parse_error:
         return {"_error": parse_error}
 
+    source_records = record_count(payload)
     payload = _normalize_payload(payload, file_path)
     if isinstance(payload, dict):
         for key in _LOADER_STAMPED_KEYS:
@@ -491,6 +551,8 @@ def _load_trajectory_unguarded(file_path: str, format_hint: str | None = None) -
     dsh_child_hashes = result.pop("_dsh_child_hashes", None)
     claude_children = result.pop("_claude_code_child_hashes", None)
     codex_children = result.pop("_codex_child_hashes", None)
+    import_members = result.pop("_import_members", [])
+    result.pop("_import_child_positions", None)
     if "_error" in result:
         return result
     # The resolved selection is authoritative even when the input lacked the
@@ -529,6 +591,16 @@ def _load_trajectory_unguarded(file_path: str, format_hint: str | None = None) -
     # canonical real export to still have these bytes at diagnosis time
     # (TOCTOU guard — never diagnose bytes the UI isn't showing).
     result["_source_sha256"] = source_sha
+    info = result.get("info") if isinstance(result.get("info"), dict) else {}
+    metadata = result.get("metadata") if isinstance(result.get("metadata"), dict) else {}
+    parent_id = info.get("id") or metadata.get("session_id")
+    stamp_file_import(result, format_id=fmt, source_path=file_path, source_sha=file_sha,
+                      adapter=builtin_adapter(fmt), members=[
+                          manifest_member(portable_name(file_path), "parent", sha256=file_sha,
+                                          byte_size=len(data), records=source_records, session_id=parent_id,
+                                          parent_id=_recorded_parent_identity(payload, fmt)),
+                          *import_members,
+                      ])
     return result
 
 
@@ -557,6 +629,21 @@ def _sha256_bytes(data: bytes) -> str:
     import hashlib
 
     return hashlib.sha256(data).hexdigest()
+
+
+def _recorded_parent_identity(payload: Any, fmt: str) -> str | None:
+    """A declared parent reference, never a source path to discover or open."""
+    if not isinstance(payload, list):
+        return None
+    if fmt == "codex":
+        from .formats.codex_files import parent_thread_id, session_meta
+
+        return parent_thread_id(session_meta(payload)) or None
+    if fmt in {"pi", "dsh"}:
+        header = next((event for event in payload if isinstance(event, dict) and event.get("type") == "session"), {})
+        value = header.get("parentSession")
+        return value if isinstance(value, str) and value else None
+    return None
 
 
 def _stamp_otlp_identity(raw: dict) -> None:

@@ -35,6 +35,8 @@ class ApiSurfaceTests(unittest.TestCase):
             "compare_runs", "label_comparison_views", "label_views", "run_group_views",
             "Format", "PluginError", "load_plugins", "register_format", "register_view",
             "view_schema", "view_schemas", "list_sessions",
+            "ADAPTER_API_VERSION", "AdapterDeclarations", "AdapterInfo", "FieldEvidence", "ImportMember",
+            "ImportRecordCounts", "ImportReport", "ImportSource", "ParseResult", "SourceRef",
         ]))
         for name in tv.__all__:
             self.assertTrue(hasattr(tv, name), name)
@@ -71,13 +73,14 @@ class ApiSurfaceTests(unittest.TestCase):
         }
         for name, signature in methods.items():
             self.assertEqual(str(inspect.signature(getattr(tv.Trajectory, name))), signature, name)
-        self.assertEqual([f.name for f in dataclasses.fields(tv.Format)], ["key", "label", "parse", "detect"])
+        self.assertEqual([f.name for f in dataclasses.fields(tv.Format)],
+                         ["key", "label", "parse", "detect", "adapter_api_version", "adapter_version", "dialect", "capabilities"])
 
     def test_the_trajectory_fields_are_the_pinned_ones(self):
         self.assertEqual([f.name for f in dataclasses.fields(tv.Trajectory)],
                          ["format", "steps", "source", "sha256", "warnings", "tokens_estimated", "raw"])
         for member in ("format_label", "metrics", "health", "agents", "context_pressure", "views", "view",
-                       "to_dict", "from_dict", "from_steps"):
+                       "to_dict", "from_dict", "from_steps", "import_report"):
             self.assertTrue(hasattr(tv.Trajectory, member), member)
 
     def test_every_error_is_a_trajviz_error(self):

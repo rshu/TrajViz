@@ -14,6 +14,7 @@ from typing import Any
 
 from ...errors import LoadError
 from .otlp import MAX_RECORDS, OtlpCapture, decode_otlp_bytes, deduplicate_capture, looks_like_otlp_payload
+from ..import_report import builtin_adapter, manifest_member, stamp_file_import
 
 MAX_MEMBER_BYTES = 64 * 1024 * 1024
 MAX_TOTAL_BYTES = 256 * 1024 * 1024
@@ -157,10 +158,12 @@ def _read_local_member(base: Path, name: PurePosixPath, budget: list[int], label
             os.close(descriptor)
 
 
-def _bundle_capture(manifest: dict, manifest_data: bytes, files: list[tuple[str, str, bytes]]) -> OtlpCapture:
+def _bundle_capture(manifest: dict, manifest_data: bytes, files: list[tuple[str, str, bytes]], *,
+                    manifest_name: str = "<manifest>", container: str = "file") -> OtlpCapture:
     capture = OtlpCapture(raw={"manifest": manifest, "profile": manifest["profile"], "requests": [], "source_files": []})
     digest = hashlib.sha256(b"agent-trajviz-otlp-bundle-v1\n")
     consumed = [("<manifest>", manifest_data)]
+    source_members = [manifest_member(manifest_name, "manifest", data=manifest_data, payload=manifest)]
     for logical_name, label, data in files:
         member = decode_otlp_bytes(data, label)
         # The manifest specifies each file's signal. Mixing signals into either
@@ -171,6 +174,9 @@ def _bundle_capture(manifest: dict, manifest_data: bytes, files: list[tuple[str,
         capture.raw["requests"].extend(member.raw["requests"])
         capture.raw["source_files"].append(label)
         consumed.append((logical_name, data))
+        member_name = label.split("!/", 1)[1] if container == "archive" and "!/" in label else logical_name
+        source_members.append(manifest_member(member_name, "data", data=data,
+                                              records=len(member.raw["requests"])))
         if len(capture.spans) + len(capture.logs) > MAX_RECORDS:
             raise _error("OTLP record limit exceeded", label, "size_limit")
     for name, data in sorted(consumed):
@@ -180,6 +186,9 @@ def _bundle_capture(manifest: dict, manifest_data: bytes, files: list[tuple[str,
         digest.update(len(data).to_bytes(8, "big"))
         digest.update(data)
     capture.sha256 = digest.hexdigest()
+    stamp_file_import(capture.raw, format_id="otlp", source_path=manifest_name, source_sha=capture.sha256,
+                      adapter=builtin_adapter("otlp", dialect="claude_code"), members=source_members,
+                      container=container)
     return deduplicate_capture(capture)
 
 
@@ -196,7 +205,7 @@ def _directory_capture(manifest_path: Path, initial: bytes | None = None) -> Otl
         if path == manifest_path:
             raise _error("An OTLP manifest cannot list itself as telemetry", str(manifest_path))
         files.append((name, str(path), _read_local_member(manifest_path.parent, relative, budget, str(manifest_path))))
-    capture = _bundle_capture(manifest, data, files)
+    capture = _bundle_capture(manifest, data, files, manifest_name=manifest_path.name)
     capture.raw["_input_files"] = [str(manifest_path.resolve()), *(str(Path(label).resolve()) for _, label, _ in files)]
     return capture
 
@@ -266,7 +275,7 @@ def _zip_from_file(path: Path, archive_file: Any) -> OtlpCapture:
                 if member == manifest_name:
                     raise _error("An OTLP manifest cannot list itself as telemetry", str(path))
                 files.append((name, f"{path}!/{member}", read(member)))
-            return _bundle_capture(manifest, manifest_data, files)
+            return _bundle_capture(manifest, manifest_data, files, manifest_name=str(manifest_name), container="archive")
 
 
 def read_otlp_capture(path: str | Path) -> OtlpCapture:
@@ -291,6 +300,9 @@ def read_otlp_capture(path: str | Path) -> OtlpCapture:
     if isinstance(payload, dict) and payload.get("type") == _BUNDLE_TYPE:
         return _directory_capture(source, data)
     capture = decode_otlp_bytes(data, str(source))
+    stamp_file_import(capture.raw, format_id="otlp", source_path=str(source), source_sha=capture.sha256,
+                      byte_size=len(data), payload=capture.raw["requests"],
+                      adapter=builtin_adapter("otlp", dialect="claude_code"))
     capture.raw["_input_files"] = [str(source.resolve())]
     return capture
 
