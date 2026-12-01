@@ -185,6 +185,10 @@ history, and download or reopen the review JSON for the exact recording.
 Reviewer aliases are locally declared. Withdrawal keeps prior note revisions.
 Python can inspect a review using `run.view("review_notes", notes=document)`.
 
+In **Tasks → Review intent segments**, label exact steps within a recorded
+request. Segment usage and unreviewed usage reconcile to the original task
+totals. Save an intent review JSON to reopen the labels on the same session.
+
 In **Workflow → Review extract**, stage selected user or assistant text
 from one or more steps, preview the result, and download a text-only JSON
 extract. Common credential patterns are masked. Review the remaining text for

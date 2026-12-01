@@ -210,7 +210,7 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
         execution_panel.bind(workflow.execution, shared, workflow.navigation_state, load_events)
         usage_latency_panel.bind(overview.usage_latency, shared, workflow.navigation_state, load_events)
         charges_panel.bind(overview.usage_latency.charges, shared, workflow.navigation_state, overview.usage_latency.group_by)
-        tasks_tab.bind(tasks, shared, load_events, language=upload_refs.language)
+        tasks_tab.bind(tasks, shared, load_events, language=upload_refs.language, navigation=workflow.navigation_state)
         raw_tab.bind(raw, shared, load_events)
         views_tab.bind(views, shared, load_events)
         prompt_tab.bind(prompt, shared, load_events, language=upload_refs.language)
@@ -631,7 +631,7 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
                             const sourceEpoch = a.getAttribute('data-execution-epoch') ??
                                 a.getAttribute('data-usage-latency-epoch') ?? a.getAttribute('data-charges-epoch') ??
                                 a.getAttribute('data-wait-accounting-epoch') ?? a.getAttribute('data-review-notes-epoch') ??
-                                a.getAttribute('data-artifact-epoch') ?? a.getAttribute('data-workflow-bookmark-epoch');
+                                a.getAttribute('data-artifact-epoch') ?? a.getAttribute('data-workflow-bookmark-epoch') ?? a.getAttribute('data-task-intent-epoch');
                             const focus = e.detail === 0 ? window.tvWorkflowFocusIntent('detail') : undefined;
                             window.tvRequestWorkflowNavigation(
                                 match[1] === 'step' ? 'index' : 'position', Number(match[2]), {...focus, sourceEpoch}

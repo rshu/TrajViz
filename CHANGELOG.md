@@ -9,6 +9,9 @@ change the public API (the names exported from `agent_trajviz`).
 
 ### Added
 
+- Review intent segments within recorded tasks, with source-bound positions
+  and usage reconciled to the original task ledger.
+
 - Bookmark exact Workflow steps and save or reopen bookmark JSON for the same
   recording.
 

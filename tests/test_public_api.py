@@ -48,6 +48,8 @@ class ApiSurfaceTests(unittest.TestCase):
             "prepare_analysis_bundle", "read_analysis_bundle",
             "ReviewExtract", "ReviewExtractError", "prepare_review_extract", "review_extract_fields",
             "review_extract_schema",
+            "TaskIntents", "TaskIntentsError", "build_task_intent_review", "create_task_intents", "read_task_intents",
+            "remove_task_intent_segment", "save_task_intent_segment", "task_intents_schema", "validate_task_intents",
             "WorkflowBookmarks", "WorkflowBookmarksError", "create_workflow_bookmarks", "read_workflow_bookmarks",
             "remove_workflow_bookmark", "save_workflow_bookmark", "validate_workflow_bookmarks", "workflow_bookmarks_schema",
         ]))
@@ -76,6 +78,16 @@ class ApiSurfaceTests(unittest.TestCase):
             "load_plugins": "() -> 'list[str]'",
             "request_capture_schema": "() -> 'dict[str, Any]'",
             "task_definitions_schema": "() -> 'dict[str, Any]'",
+            "create_task_intents": "(run: 'Trajectory') -> 'TaskIntents'",
+            "validate_task_intents": "(run: 'Trajectory', doc: 'TaskIntents | Mapping[str, Any]') -> 'TaskIntents'",
+            "read_task_intents": "(run: 'Trajectory', data: 'bytes') -> 'TaskIntents'",
+            "save_task_intent_segment": "(run: 'Trajectory', doc: 'TaskIntents | Mapping[str, Any]', *, "
+                                        "prompt_position: 'int', step_positions: 'Sequence[int]', title: 'str', "
+                                        "segment_id: 'str | None' = None) -> 'TaskIntents'",
+            "remove_task_intent_segment": "(run: 'Trajectory', doc: 'TaskIntents | Mapping[str, Any]', *, "
+                                           "segment_id: 'str') -> 'TaskIntents'",
+            "build_task_intent_review": "(run: 'Trajectory', doc: 'TaskIntents | Mapping[str, Any]') -> 'dict[str, Any]'",
+            "task_intents_schema": "() -> 'dict[str, Any]'",
             "recommendation_validation_links_schema": "() -> 'dict[str, Any]'",
             "review_notes_schema": "() -> 'dict[str, Any]'",
             "analysis_bundle_manifest_schema": "() -> 'dict[str, Any]'",
