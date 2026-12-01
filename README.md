@@ -184,7 +184,8 @@ Use `tv.pricing_schemas()` for the input formats.
 
 **Workflow** lets you search the complete recording, page through matching
 steps, and open the selected step's details. Evidence links and the execution
-timeline can jump directly to a step.
+timeline can jump directly to a step. Use the arrow keys, Home, and End to
+move between step controls. Press Enter or Space to open the focused step.
 
 In **Workflow → Artifacts**, find recorded image, audio, video, and file
 references at their original steps. Select a local PNG, JPEG, or UTF-8 text
