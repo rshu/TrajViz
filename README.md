@@ -171,6 +171,10 @@ Open **Recorded playback** in Workflow to scrub or step through the current
 filter at a chosen cadence. Recorded user turns provide chapter jumps. Sessions
 with comparable recorded timestamps also support timestamp order.
 
+Use **Workflow → Bookmarks** to save exact steps, rename them, and jump back.
+Download bookmark JSON to reopen the list with the same recording. Python
+supports `create_workflow_bookmarks()` and `read_workflow_bookmarks()`.
+
 In **Workflow → Artifacts**, find recorded image, audio, video, and file
 references at their original steps. Select a local PNG, JPEG, or UTF-8 text
 file to preview it alongside a reference. Python exposes the recorded inventory

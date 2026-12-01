@@ -40,6 +40,10 @@ from .insight.review_notes import (
 )
 from .insight.task_definitions import TaskDefinitionsError, task_definitions_schema
 from .insight.wait_capture import wait_capture_schema
+from .insight.workflow_bookmarks import (
+    WorkflowBookmarks, WorkflowBookmarksError, create_workflow_bookmarks, read_workflow_bookmarks,
+    remove_workflow_bookmark, save_workflow_bookmark, validate_workflow_bookmarks, workflow_bookmarks_schema,
+)
 from .model import (
     AdapterDeclarations, AdapterInfo, FieldEvidence, ImportMember, ImportRecordCounts,
     ImportReport, ImportSource, SourceRef, Step, TokenUsage, ToolCall,
@@ -142,5 +146,13 @@ __all__ = [
     "view_schema",
     "view_schemas",
     "wait_capture_schema",
+    "WorkflowBookmarks",
+    "WorkflowBookmarksError",
+    "create_workflow_bookmarks",
+    "read_workflow_bookmarks",
+    "remove_workflow_bookmark",
+    "save_workflow_bookmark",
+    "validate_workflow_bookmarks",
+    "workflow_bookmarks_schema",
     "write_report",
 ]

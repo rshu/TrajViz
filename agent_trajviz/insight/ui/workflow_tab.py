@@ -16,7 +16,7 @@ from ..presenters.workflow import (
 from ..rendering import AGENT_ALL_FILTER, render_filter_chips, workflow_agent_chip_options
 from ..session import LoadedSession
 from ..workflow_navigation import resolve_navigation
-from . import artifacts_panel, execution_panel, playback_panel, review_extract_panel, review_notes_panel
+from . import artifacts_panel, bookmarks_panel, execution_panel, playback_panel, review_extract_panel, review_notes_panel
 from .shared import SharedState, is_latest_run, safe_callback
 
 WORKFLOW_JS = r"""
@@ -396,6 +396,7 @@ class WorkflowRefs:
     review_notes: review_notes_panel.NotesRefs
     artifacts: artifacts_panel.ArtifactRefs
     review_extract: review_extract_panel.ExtractRefs
+    bookmarks: bookmarks_panel.BookmarkRefs
 
 
 def layout() -> WorkflowRefs:
@@ -405,6 +406,7 @@ def layout() -> WorkflowRefs:
         artifacts = artifacts_panel.layout()
         review_extract = review_extract_panel.layout()
         playback_panel.layout()
+        bookmarks = bookmarks_panel.layout()
         with gr.Row(equal_height=True, elem_classes=["wf-toolbar"]):
             wf_toc_toggle = gr.Button("TOC", variant="secondary", scale=0, min_width=50)
             wf_view_mode = gr.Radio(
@@ -446,7 +448,7 @@ def layout() -> WorkflowRefs:
         wf_count_html, toc_html, workflow_html, detail_html, detail_store,
         navigation_state, navigation_request, previous_window, next_window,
         previous_step, next_step, reveal_step, position, go,
-        execution, review_notes, artifacts, review_extract,
+        execution, review_notes, artifacts, review_extract, bookmarks,
     )
 
 
@@ -457,6 +459,7 @@ def load_slots(refs: WorkflowRefs) -> dict:
         **review_notes_panel.load_slots(refs.review_notes),
         **artifacts_panel.load_slots(refs.artifacts),
         **review_extract_panel.load_slots(refs.review_extract),
+        **bookmarks_panel.load_slots(refs.bookmarks),
         **{key: getattr(refs, key) for key in (
             "wf_view_mode", "wf_filter_chips_html", "wf_filter_hidden", "wf_search",
             "wf_count_html", "toc_html", "workflow_html", "detail_store", "detail_html",
@@ -497,6 +500,7 @@ def pack_load(session: LoadedSession | None = None, *, dark: bool = False, banne
         **review_notes_panel.pack_load(session.run if session else None, page["navigation_state"]),
         **artifacts_panel.pack_load(session.run if session else None),
         **review_extract_panel.pack_load(session.run if session else None),
+        **bookmarks_panel.pack_load(session.run if session else None),
         **_page_outputs(page), "wf_view_mode": "Cards", "wf_filter_chips_html": render_filter_chips(active, agent_options=options),
         "wf_filter_hidden": ",".join(active), "wf_search": "", "navigation_request": "",
     }
@@ -641,3 +645,4 @@ def bind(refs: WorkflowRefs, shared: SharedState, *, language=None, load_events=
     field_language = language if language is not None else gr.State("en")
     artifacts_panel.bind(refs.artifacts, shared, refs.navigation_state, field_language)
     review_extract_panel.bind(refs.review_extract, shared, refs.navigation_state, field_language, load_events)
+    bookmarks_panel.bind(refs.bookmarks, shared, refs.navigation_state, field_language, load_events)
