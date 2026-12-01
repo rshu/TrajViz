@@ -42,6 +42,8 @@ class ApiSurfaceTests(unittest.TestCase):
             "wait_capture_schema", "RequestCaptureError", "request_capture_schema",
             "TaskDefinitionsError", "task_definitions_schema",
             "RecommendationValidationError", "recommendation_validation_links_schema",
+            "ReviewNotes", "ReviewNotesError", "create_review_notes", "read_review_notes_file",
+            "review_notes_schema", "revise_review_note", "validate_review_notes",
         ]))
         for name in tv.__all__:
             self.assertTrue(hasattr(tv, name), name)
@@ -69,6 +71,7 @@ class ApiSurfaceTests(unittest.TestCase):
             "request_capture_schema": "() -> 'dict[str, Any]'",
             "task_definitions_schema": "() -> 'dict[str, Any]'",
             "recommendation_validation_links_schema": "() -> 'dict[str, Any]'",
+            "review_notes_schema": "() -> 'dict[str, Any]'",
         }
         for name, signature in pinned.items():
             self.assertEqual(str(inspect.signature(getattr(tv, name))), signature, name)
