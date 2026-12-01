@@ -103,7 +103,7 @@ def _change_row(row: Mapping[str, Any]) -> tuple[str, ...]:
     return "<br>".join(subject), result, _owner(row), _source_links(row)
 
 
-def _test_row(row: Mapping[str, Any]) -> tuple[str, ...]:
+def _test_facts(row: Mapping[str, Any]) -> str:
     process = row["process"]
     code = process.get("exit_code")
     results = [text("Exit code {code}", code=code) if type(code) is int else text("Exit code not recorded")]
@@ -117,6 +117,10 @@ def _test_row(row: Mapping[str, Any]) -> tuple[str, ...]:
                            ("xfailed", "{count} expected failures"), ("xpassed", "{count} unexpected passes")):
             if type(counts.get(key)) is int and counts[key] > 0:
                 results.append(text(label, count=counts[key]))
+    elif summary.get("reason") == "conflicting_summary_and_tests":
+        results.append(text("The runner summary conflicts with explicit test records."))
+    elif summary.get("reason") == "conflicting_recorded_tests":
+        results.append(text("Recorded test details conflict."))
     else:
         results.append(text("Runner summary not attributable"))
     tests = row["typed_tests"]
@@ -130,6 +134,14 @@ def _test_row(row: Mapping[str, Any]) -> tuple[str, ...]:
             more = "<p>" + text("{count} more test records", count=total - len(named)) + "</p>" if total > len(named) else ""
             label = f"<details><summary>{label}</summary><ul>{items}</ul>{more}</details>"
         results.append(label)
+        if summary.get("status") != "reported":
+            failed = sum(item["status"] in {"failed", "error"} for item in named)
+            if failed:
+                results.append(text("Recorded failures or errors shown · {count}", count=failed))
+    return "<br>".join(results)
+
+
+def _revision_facts(row: Mapping[str, Any]) -> str:
     revision = row["revision_binding"]
     if revision["status"] == "recorded_clean_revision":
         revision_label = text("Recorded clean revision") + "<br>" + _code(revision.get("revision"))
@@ -140,7 +152,11 @@ def _test_row(row: Mapping[str, Any]) -> tuple[str, ...]:
         reasons = [_REVISION_REASONS[code] for code in revision["reason_codes"] if code in _REVISION_REASONS]
         if reasons:
             revision_label += "<br>" + text(reasons[0])
-    return _code(row["command"]), "<br>".join(results), revision_label, _owner(row), _source_links(row)
+    return revision_label
+
+
+def _test_row(row: Mapping[str, Any]) -> tuple[str, ...]:
+    return _code(row["command"]), _test_facts(row), _revision_facts(row), _owner(row), _source_links(row)
 
 
 def render_repository_evidence(report: Mapping[str, Any]) -> str:

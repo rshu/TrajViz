@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Reviewed recommendation validation links",
+  "description": "Explicit reviewer associations between findings and recorded checks in one pinned trajectory.",
+  "type": "object",
+  "required": [
+    "type",
+    "schema_version",
+    "source",
+    "links"
+  ],
+  "properties": {
+    "type": {
+      "const": "agent-trajviz-recommendation-validation-links"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "source": {
+      "type": "object",
+      "required": [
+        "snapshot_sha256",
+        "step_count"
+      ],
+      "properties": {
+        "snapshot_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "step_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "additionalProperties": false
+    },
+    "links": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "finding_id",
+          "verification_id"
+        ],
+        "properties": {
+          "finding_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "pattern": "^(?![\\s\\S]*[\\u0000-\\u001F\\u007F\\uD800-\\uDFFF])\\S(?:[\\s\\S]*\\S)?$"
+          },
+          "verification_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "pattern": "^(?![\\s\\S]*[\\u0000-\\u001F\\u007F\\uD800-\\uDFFF])\\S(?:[\\s\\S]*\\S)?$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "maxItems": 100,
+      "uniqueItems": true
+    }
+  },
+  "additionalProperties": false
+}
