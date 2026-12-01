@@ -25,6 +25,8 @@
       "properties": {
         "snapshot_sha256": {
           "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
           "pattern": "^[a-f0-9]{64}$"
         },
         "step_count": {
