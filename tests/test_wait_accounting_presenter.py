@@ -303,7 +303,7 @@ def test_every_extractor_reason_is_localized_owned_prose():
     from agent_trajviz.insight.wait_observations import REASON_CODES
     from agent_trajviz.insight.presenters.wait_accounting import LABELS
     translated = {**catalog(), **ZH_CN}
-    for code in REASON_CODES:
+    for code in (*REASON_CODES, "incomplete_join_outcome"):
         assert code in LABELS, code
         assert LABELS[code] in translated, code
 

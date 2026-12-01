@@ -95,6 +95,7 @@ LABELS = {
     "contradictory_prerequisite_semantics": "Prerequisite semantics conflict", "ambiguous_satisfied_prerequisite": "The satisfied prerequisite is ambiguous",
     "no_source_to_sink_path": "No source-to-sink path is recorded", "unclassified_elapsed_gap": "The path has an unclassified time gap",
     "blocking_continuation_not_recorded": "A blocking continuation is not recorded", "wait_outcome_unknown": "Wait outcome is unknown",
+    "incomplete_join_outcome": "A join outcome is incomplete",
     "missing_wait_window": "A positioned wait window is missing", "owner_timing_incomplete": "Owner timing is incomplete",
     "same_owner_execution_overlaps_wait": "The owner executes during the recorded wait", "conflicting_owner_blocking_state": "Owner blocking states conflict",
 }

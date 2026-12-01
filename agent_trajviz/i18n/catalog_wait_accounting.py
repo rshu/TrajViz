@@ -32,6 +32,7 @@ ZH_CN = {
     "All targets": "全部目标",
     "Any target": "任一目标",
     "Join semantics": "汇合条件",
+    "A join outcome is incomplete": "汇合结果不完整",
     "Wait evidence": "等待证据",
     "Wait ID": "等待 ID",
     "Owning context": "所属上下文",
