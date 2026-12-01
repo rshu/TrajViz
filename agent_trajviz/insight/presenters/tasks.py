@@ -357,6 +357,8 @@ def _task_html(task: dict, number: int, links: _TaskLinks) -> str:
 
 def build_tasks_html(run, report: dict) -> str:
     """Render the same immutable task report exposed by the public JSON view."""
+    from .task_review import render_reviewed_groups
+
     indices = Counter(step.get("index") for step in run.steps if type(step.get("index")) is int)
     links = _TaskLinks(len(run.steps), {step["index"]: position for position, step in enumerate(run.steps)
                                       if type(step.get("index")) is int and indices[step["index"]] == 1})
@@ -391,5 +393,7 @@ def build_tasks_html(run, report: dict) -> str:
     )
     return (f"{_STYLE}{_CSS}<section class='awe-inspection session-tasks' id='session-tasks-start' data-task-count='{len(tasks)}'>"
             f"<p>{intro}</p><div class='task-ledger'>{ledger}</div>{_breakdown(report.get('usage_breakdown'))}"
-            f"<p class='task-coverage'>{note}</p>"
+            + render_reviewed_groups(run, report)
+            + ("<h2>" + text("Original request units") + "</h2>" if report.get("reviewed") is not None else "")
+            + f"<p class='task-coverage'>{note}</p>"
             f"<nav class='task-nav' {attrs('Tasks', attribute='aria-label')}>{navigation}</nav>{task_html}</section>")
