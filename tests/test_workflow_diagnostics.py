@@ -142,14 +142,30 @@ def test_native_codex_requires_unambiguous_call_result_evidence():
     assert build_workflow_diagnostics(run)["rows"] == []
     for position, step in enumerate(run.steps[1:], 1):
         call = step["tool_calls"][0]
-        call["tool_id"] = f"call-{position}"
+        identity, scope = f"call-{position}", step.get("session_id") or "controlled-root"
+        call["tool_id"] = identity
+        call_ref = {"raw_index": position * 2, "session_id": scope, "call_id": identity}
+        result_ref = {**call_ref, "raw_index": position * 2 + 1}
+        call["metadata"]["field_evidence"] = {
+            field: field_evidence("observed", basis="controlled", source_refs=[ref])
+            for field, ref in (("tool_inputs", call_ref), ("tool_outputs", result_ref), ("tool_outcomes", result_ref))
+        }
         call["metadata"]["_execution_evidence"] = execution_evidence(producer="codex", profile="codex_native_v1", relations=[
-            {"kind": "call_result", "target": {"kind": "call", "id": f"call-{position}"},
+            {"kind": "call_result", "target": {"kind": "call", "id": identity, "scope_id": scope, "raw_index": position * 2},
              "basis": "controlled", "profile": "codex_call_result_v1", "action": "call_result", "status": "observed",
-             "source_refs": [{"raw_index": position * 2}, {"raw_index": position * 2 + 1}], "blocking_prerequisite": False}])
+             "source_refs": [call_ref, result_ref], "blocking_prerequisite": False}])
     assert build_workflow_diagnostics(run)["rows"][0]["operation_count"] == 3
-    run.steps[3]["tool_calls"][0]["metadata"]["_execution_evidence"]["relations"] = []
-    assert build_workflow_diagnostics(run)["rows"] == []
+    graph = run.view("execution_evidence").data
+    assert sum(edge["kind"] == "call_result" for edge in graph["relations"]) == 3
+
+    portable = run.to_dict(include_raw=True)
+    relations = portable["steps"][3]["tool_calls"][0]["metadata"]["_execution_evidence"]["relations"]
+    relations[0]["target"]["scope_id"] = "foreign-owner"
+    reloaded = tv.Trajectory.from_dict(portable)
+    report = build_workflow_diagnostics(reloaded)
+    assert report["rows"] == [] and report["coverage"]["known_outcomes"] == 2
+    assert report["coverage"]["known_outputs"] == 2
+    assert sum(edge["kind"] == "call_result" for edge in reloaded.view("execution_evidence").data["relations"]) == 2
 
 
 def test_different_native_telemetry_traces_do_not_merge():

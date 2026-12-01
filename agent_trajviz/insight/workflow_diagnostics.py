@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from .._json_contracts import SnapshotDigest, copy_json
 from ..tool_vocab import WRITE_TOOL_NAMES
-from .execution_capture import validate_execution_evidence
+from .execution_capture import matching_codex_result_fields
 from .execution_evidence import _reference, _refs
 from .native_evidence import get_field_evidence, is_copied_context, is_deterministic_step
 from .task_evidence import evidence_context
@@ -74,20 +74,6 @@ def _fact(call, field, format_id):
         call = {**call, "metadata": {key: value for key, value in metadata.items() if key != "_otel"}}
     fact = get_field_evidence(call, field, tool=True)
     return fact
-
-
-def _exact_result(call, format_id):
-    if format_id != "codex":
-        return True
-    metadata = call.get("metadata") if isinstance(call.get("metadata"), dict) else {}
-    try:
-        capture = validate_execution_evidence(metadata.get("_execution_evidence"))
-    except (TypeError, ValueError):
-        return False
-    identity = call.get("tool_id")
-    return (isinstance(identity, str) and bool(identity) and capture["producer"] == "codex"
-            and capture["profile"] == "codex_native_v1" and any(
-                item["kind"] == "call_result" and item["target"]["id"] == identity for item in capture["relations"]))
 
 
 def _command(call):
@@ -228,8 +214,8 @@ def build_workflow_diagnostics(run: Trajectory, *, offset: int = 0, limit: int =
             processed += 1
             indexed_tools += 1
             facts = {field: _fact(call, field, run.format) for field in ("tool_inputs", "tool_outputs", "tool_outcomes")}
-            exact = _exact_result(call, run.format)
-            known = {field: facts[field]["status"] in _KNOWN and (field == "tool_inputs" or exact) for field in facts}
+            exact = matching_codex_result_fields(call, facts=facts) if run.format == "codex" else facts.keys()
+            known = {field: facts[field]["status"] in _KNOWN and (field == "tool_inputs" or field in exact) for field in facts}
             coverage["known_inputs"] += known["tool_inputs"]
             coverage["known_outputs"] += known["tool_outputs"]
             coverage["known_outcomes"] += known["tool_outcomes"]
