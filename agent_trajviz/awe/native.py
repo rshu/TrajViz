@@ -196,8 +196,8 @@ def project_native(run, agent: str, instance_id: str, *, verify_source: bool = T
                     if key in inp:
                         args[key] = inp[key]
             if action in {t.EDIT, t.WRITE}:
-                args.update(ad._edit_content_args(inp.get("old_string", inp.get("oldText")),
-                            inp.get("new_string", inp.get("newText", inp.get("content")))))
+                args.update(ad._edit_content_args(ad._first_text(inp.get("old_string"), inp.get("oldString"), inp.get("oldText")),
+                            ad._first_text(inp.get("new_string"), inp.get("newString"), inp.get("newText"), inp.get("content"))))
             if "apply_patch" in name:
                 body = command or inp.get("patch") or inp.get("input") or ""
                 if isinstance(body, str):

@@ -247,6 +247,12 @@ def _session_tasks(run: Trajectory, a: Analysis, *, definitions: Mapping[str, An
     return analyze_session_tasks(run, definitions=definitions)
 
 
+def _repository_evidence(run: Trajectory, a: Analysis, *, offset: int = 0, limit: int = 100) -> dict[str, Any]:
+    from .insight.repository_evidence import build_repository_evidence
+
+    return build_repository_evidence(run, offset=offset, limit=limit)
+
+
 def _field_evidence(run: Trajectory, a: Analysis, step_position: int = 0) -> dict[str, Any]:
     from .insight.evidence import field_evidence_view
 
@@ -386,6 +392,13 @@ _SPECS: dict[str, _Spec] = {
         "summary", "Session tasks",
         "Recorded user-turn tasks with reconciled token usage, file and test evidence, outcomes and visible follow-up.",
         _session_tasks, {"definitions": "optional snapshot-pinned reviewed task group definitions"}),
+    "repository_evidence": _Spec(
+        "summary", "Repository and verification evidence",
+        "Recorded changes and tests with exact Workflow references, request ownership and explicit verification lineage.",
+        _repository_evidence, {
+            "offset": "Zero-based row offset within each evidence table (default 0).",
+            "limit": "Maximum rows per evidence table, from 1 to 200 (default 100).",
+        }),
     "metrics": _Spec(
         "summary", "Session metrics",
         "Every session metric: tokens by field, timing and latency, throughput, tool use and failures, "
@@ -721,6 +734,10 @@ def build_view(run: Trajectory, analysis: Analysis, view_id: str, options: Mappi
             "status": "partial" if data.get("tasks") else "unavailable",
             "basis": "recorded_turns_with_derived_task_evidence", "fields": {},
         }
+    elif view_id == "repository_evidence":
+        available = data["window"]["total_changes"] or data["window"]["total_tests"]
+        availability = {"status": "partial" if available else "unavailable",
+                        "basis": "recorded_change_and_verification_evidence", "fields": {}}
     elif view_id == "execution_evidence":
         availability = {
             "status": "partial" if data["scope"]["total_nodes"] else "unavailable",
