@@ -142,9 +142,11 @@ class TaskIntents:
         object.__setattr__(self, "sha256", hashlib.sha256(payload).hexdigest())
 
     def to_dict(self) -> dict[str, Any]:
+        """Return an independent copy of the snapshot-bound review document."""
         return cast("dict[str, Any]", _plain(self.document))
 
     def to_json_bytes(self) -> bytes:
+        """Return canonical UTF-8 JSON bytes for restoring the review."""
         return self._payload
 
     def __deepcopy__(self, memo: dict[int, Any]) -> TaskIntents:
@@ -200,6 +202,7 @@ def create_task_intents(run: Trajectory) -> TaskIntents:
 
 
 def validate_task_intents(run: Trajectory, doc: TaskIntents | Mapping[str, Any]) -> TaskIntents:
+    """Check the snapshot pin and verify ownership of every selected position."""
     selected = _coerce(doc)
     _, units, owners, digest = _context(run)
     return _validate(run, selected, units, owners, digest)
@@ -251,6 +254,7 @@ def save_task_intent_segment(
 def remove_task_intent_segment(
     run: Trajectory, doc: TaskIntents | Mapping[str, Any], *, segment_id: str,
 ) -> TaskIntents:
+    """Remove the given segment from a matching review, returning a new document."""
     _check(_identifier(segment_id), "invalid_task_intent_id")
     selected = validate_task_intents(run, doc)
     data = selected.to_dict()
@@ -332,5 +336,6 @@ def build_task_intent_review(run: Trajectory, doc: TaskIntents | Mapping[str, An
 
 
 def task_intents_schema() -> dict[str, Any]:
+    """Return the packaged JSON Schema for a saved intent review."""
     resource = files("agent_trajviz").joinpath("schemas", "review", "task_intents.schema.json")
     return cast("dict[str, Any]", json.loads(resource.read_text(encoding="utf-8")))
