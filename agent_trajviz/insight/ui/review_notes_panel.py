@@ -98,7 +98,7 @@ def load_slots(refs: NotesRefs) -> dict:
 
 def pack_load(run=None, navigation=None) -> dict:
     enabled = run is not None
-    state = {"base": id(run) if run is not None else None, "epoch": (navigation or {}).get("epoch", ""), "review_id": uuid4().hex,
+    state = {"base": id(run) if run is not None else None, "epoch": (navigation or {}).get("epoch", ""), "review_id": None,
              "document": None, "draft": None, "imported": None, "selected": "", "offset": 0,
              "history_offset": 0, "next_offset": None, "history_next_offset": None,
              "filter": None, "include_withdrawn": False, "visible": [], "locale": "en"}
@@ -118,7 +118,8 @@ def bind(refs: NotesRefs, shared, navigation, *, language=None, load_events=()):
     def pack(values):
         return tuple(values.get(key, gr.skip()) for key in fields)
     def current(run, state):
-        return validate_review_notes(run, state["document"]) if state["document"] is not None else create_review_notes(run, review_id=state["review_id"])
+        return (validate_review_notes(run, state["document"]) if state["document"] is not None
+                else create_review_notes(run, review_id=uuid4().hex))
     def selected(state):
         return next((note for note in (state.get("document") or {}).get("notes", []) if note["id"] == state["selected"]), None)
     def refresh(run, state):
@@ -166,7 +167,9 @@ def bind(refs: NotesRefs, shared, navigation, *, language=None, load_events=()):
                 actual = validate_review_notes(run, state["document"]).sha256 if state["document"] else None
                 if not draft or draft["base_sha"] != actual or draft["alias"] != alias or draft["body"] != body:
                     raise ValueError("preview_required")
-                state.update(document=validate_review_notes(run, draft["document"]).to_dict(), selected=draft["note_id"], draft=None, history_offset=0)
+                candidate = validate_review_notes(run, draft["document"])
+                state.update(document=candidate.to_dict(), review_id=candidate.document["review_id"],
+                             selected=draft["note_id"], draft=None, history_offset=0)
                 values = refresh(run, state)
                 values.update(save=gr.update(interactive=False), preview_html="", status=present.status("Saved a local note revision."))
             elif action == "withdraw":
