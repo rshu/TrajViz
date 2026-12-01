@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from urllib.parse import urljoin
 
+import gradio as gr
 from gradio_client import Client
 import httpx
 import pytest
@@ -71,8 +72,8 @@ def test_bundle_preview_cannot_open_changed_bytes_or_replace_current_run(tasks_d
     assert staged["analysis-bundle-open"]["interactive"] is True
     target = Path(file_data["path"])
     target.write_bytes(target.read_bytes() + b"trailing-data")
-    failed = _session_review(app, client, "open_verified_analysis_bundle", values)
-    assert "could not be opened" in failed["analysis-bundle-import-status"]
+    with pytest.raises(gr.Error, match="could not be opened"):
+        _session_review(app, client, "open_verified_analysis_bundle", values)
     assert _download(app, client)[2] == untouched
     assert _session_review(app, client, "inspect_bundle_upload", values)["analysis-bundle-open"]["interactive"] is False
 

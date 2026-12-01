@@ -203,7 +203,7 @@ def layout() -> ComparisonRefs:
     )
 
 
-def bind(refs: ComparisonRefs, shared: SharedState, upload: UploadRefs) -> None:
+def bind(refs: ComparisonRefs, shared: SharedState, upload: UploadRefs, *, load_events: tuple) -> None:
     @safe_callback("Run group scorecard")
     def on_run_group_scorecard(files, format_hint, dark, overview_run):
         """Build an N-run scorecard; Overview trajectory is the baseline."""
@@ -383,17 +383,7 @@ def bind(refs: ComparisonRefs, shared: SharedState, upload: UploadRefs) -> None:
         outputs=[refs.cmp_report_html, refs.cmp_phase_count_chart, refs.cmp_phase_duration_chart, refs.cmp_status_html],
     )
 
-    # One trigger only: choosing a file re-clicks Load in the browser rather
-    # than running a second load (see `load.bind_load`).
-    upload.load_btn.click(
-        fn=_reset_comparison,
-        outputs=[
-            refs.cmp_status_html,
-            refs.rg_scorecard_html,
-            refs.rg_agent_timeline_chart,
-            refs.rg_behavior_html,
-            refs.cmp_report_html,
-            refs.cmp_phase_count_chart,
-            refs.cmp_phase_duration_chart,
-        ],
-    )
+    for event in load_events:
+        event.success(fn=_reset_comparison, outputs=[refs.cmp_status_html, refs.rg_scorecard_html,
+            refs.rg_agent_timeline_chart, refs.rg_behavior_html, refs.cmp_report_html,
+            refs.cmp_phase_count_chart, refs.cmp_phase_duration_chart], api_name=False)

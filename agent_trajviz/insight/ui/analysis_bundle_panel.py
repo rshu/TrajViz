@@ -10,7 +10,7 @@ from typing import Any
 import gradio as gr
 
 from ...analysis_bundle import BundleError, prepare_analysis_bundle, read_analysis_bundle
-from ...i18n import normalize_language
+from ...i18n import normalize_language, translate
 from ..presenters.analysis_bundle import render_preview, status
 from ..session import session_from_run
 from . import review_notes_panel
@@ -167,7 +167,6 @@ def bind(refs: BundleRefs, shared, workflow, *, slots, language, prior_load_even
 
     def open_verified_analysis_bundle(value, state, old_run, dark, locale, request: gr.Request):
         session = getattr(request, "session_hash", None)
-        skipped = {component: gr.skip() for component in bundle_load_outputs}
         try:
             path = _uploaded_path(value)
             if (not state or state.get("path") != str(path) or state.get("previous_run") != id(old_run)
@@ -181,15 +180,14 @@ def bind(refs: BundleRefs, shared, workflow, *, slots, language, prior_load_even
             packed.update(review_notes_panel.pack_load(run, packed["navigation_state"], notes=bundle.notes,
                                                       locale=normalize_language(locale)))
             if not is_latest_run(session, old_run):
-                return skipped
+                raise ValueError("bundle_preview_stale")
             record_latest_run(session, run)
             reset_export = dict(zip(export_fields, clear_export(request), strict=True))
             return {**{slots[key]: packed[key] for key in slots}, **reset_export, **dict.fromkeys(options, False),
                     refs.import_status: status("Opened the verified recording and any included review notes."),
                     refs.opened: gr.update(interactive=False), refs.import_state: {}, refs.prepare: gr.update(interactive=True)}
         except (BundleError, ValueError, OSError, KeyError):
-            return {**skipped, refs.import_status: status("The bundle changed or could not be opened. Preview it again."),
-                    refs.opened: gr.update(interactive=False), refs.import_state: {}}
+            raise gr.Error(translate("The bundle changed or could not be opened. Preview it again.", normalize_language(locale))) from None
 
     refs.upload.change(clear_import, outputs=import_fields, **concurrency)
     refs.inspect.click(inspect_bundle_upload, inputs=[refs.upload, shared.state_run], outputs=import_fields, **concurrency)
