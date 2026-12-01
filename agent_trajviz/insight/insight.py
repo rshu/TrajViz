@@ -201,7 +201,7 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
         trajectory_inspection.bind(inspection, shared, load_events)
         awe_tab.bind(awe, app, allow_server_paths=allow_server_paths, language=upload_refs.language)
         comparison_tab.bind(comparison, shared, upload_refs)
-        workflow_tab.bind(workflow, shared)
+        workflow_tab.bind(workflow, shared, language=upload_refs.language, load_events=load_events)
         execution_panel.bind(workflow.execution, shared, workflow.navigation_state, load_events)
         usage_latency_panel.bind(overview.usage_latency, shared, workflow.navigation_state, load_events)
         charges_panel.bind(overview.usage_latency.charges, shared, workflow.navigation_state, overview.usage_latency.group_by)
@@ -601,7 +601,7 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
                             e.preventDefault();
                             const sourceEpoch = a.getAttribute('data-execution-epoch') ??
                                 a.getAttribute('data-usage-latency-epoch') ?? a.getAttribute('data-charges-epoch') ??
-                                a.getAttribute('data-wait-accounting-epoch');
+                                a.getAttribute('data-wait-accounting-epoch') ?? a.getAttribute('data-review-notes-epoch');
                             window.tvRequestWorkflowNavigation(
                                 match[1] === 'step' ? 'index' : 'position', Number(match[2]), {sourceEpoch}
                             );

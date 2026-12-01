@@ -9,6 +9,9 @@ change the public API (the names exported from `agent_trajviz`).
 
 ### Added
 
+- Add Workflow review notes with exact source positions, explicit reviewer aliases,
+  revision history, and offline JSON import and export.
+
 - Review suggested checks, acceptance observations and links to recorded
   verification in Overview Diagnostics.
 

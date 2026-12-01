@@ -32,6 +32,10 @@ from .insight.pricing_terms import (
 )
 from .insight.recommendation_validation import RecommendationValidationError, recommendation_validation_links_schema
 from .insight.request_capture import RequestCaptureError, request_capture_schema
+from .insight.review_notes import (
+    ReviewNotes, ReviewNotesError, create_review_notes, read_review_notes_file, review_notes_schema,
+    revise_review_note, validate_review_notes,
+)
 from .insight.task_definitions import TaskDefinitionsError, task_definitions_schema
 from .insight.wait_capture import wait_capture_schema
 from .model import (
@@ -110,6 +114,13 @@ __all__ = [
     "register_view",
     "recommendation_validation_links_schema",
     "request_capture_schema",
+    "ReviewNotes",
+    "ReviewNotesError",
+    "create_review_notes",
+    "read_review_notes_file",
+    "review_notes_schema",
+    "revise_review_note",
+    "validate_review_notes",
     "run_group_views",
     "task_definitions_schema",
     "view_schema",

@@ -112,6 +112,43 @@ class SchemaTests(unittest.TestCase):
         for path in RUNS:
             self.assertValid(tv.load(path).views(), path.name)
 
+    def test_review_view_validates_source_bound_history_and_body_free_withdrawal(self):
+        run = tv.Trajectory.from_steps(EDGE_RUNS["chat"])
+        notes = tv.create_review_notes(run, review_id="local-review")
+        notes = tv.revise_review_note(run, notes, note_id="step-note", reviewer="local reviewer",
+                                      timestamp="2026-01-01T00:00:00Z", step_position=1, body="可见的审查笔记")
+        notes = tv.revise_review_note(run, notes, note_id="step-note", reviewer="local reviewer",
+                                      timestamp="2026-01-01T00:01:00Z", withdraw=True)
+        view = run.view("review_notes", notes=notes, include_withdrawn=True, history_note_id="step-note")
+        self.assertValid({"review_notes": view}, "source-bound history")
+        self.assertNotIn("body", view.data["rows"][0])
+        self.assertEqual(view.data["history"]["rows"][0]["body"], "可见的审查笔记")
+        self.assertEqual(run.view("review_notes").data["rows"], [])
+
+    def test_review_exports_protect_consumed_sidecar_and_hardlink_aliases(self):
+        run = tv.Trajectory.from_steps(EDGE_RUNS["chat"])
+        notes = tv.create_review_notes(run, review_id="protect-review")
+        original = json.dumps(notes.to_dict())
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for filename in ("review_notes.json", "index.json"):
+                target = root / filename
+                target.write_text(original, encoding="utf-8")
+                loaded = tv.read_review_notes_file(target)
+                view = run.view("review_notes", notes=tv.validate_review_notes(run, loaded))
+                with self.assertRaisesRegex(ValueError, "overwrite input source"):
+                    tv.export_json(dict(review_notes=view), root)
+                self.assertEqual(target.read_text(encoding="utf-8"), original)
+                self.assertNotIn(str(root), view.to_json())
+                target.unlink()
+            source = root / "source-notes.json"
+            source.write_text(original, encoding="utf-8")
+            (root / "review_notes.json").hardlink_to(source)
+            view = run.view("review_notes", notes=tv.read_review_notes_file(source))
+            with self.assertRaisesRegex(ValueError, "overwrite input source"):
+                tv.export_json({"review_notes": view}, root)
+            self.assertEqual(source.read_text(encoding="utf-8"), original)
+
     def test_edge_case_runs_validate_with_every_option(self):
         made = {name: tv.Trajectory.from_steps(steps) for name, steps in EDGE_RUNS.items()}
         for name, run in made.items():

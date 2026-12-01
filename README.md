@@ -166,6 +166,11 @@ Use `tv.pricing_schemas()` for the input formats.
 steps, and open the selected step's details. Evidence links and the execution
 timeline can jump directly to a step.
 
+In **Workflow → Review notes**, attach a note to the selected step, inspect its
+history, and download or reopen the review JSON for the exact recording.
+Reviewer aliases are locally declared. Withdrawal keeps prior note revisions.
+Python can inspect a review using `run.view("review_notes", notes=document)`.
+
 To inspect a growing native JSONL session, launch
 `agent-trajviz --live-session /path/to/session.jsonl` locally and select
 **Refresh live source**. Each refresh opens a complete snapshot. A partial
