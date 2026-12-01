@@ -9,6 +9,9 @@ change the public API (the names exported from `agent_trajviz`).
 
 ### Added
 
+- Support keyboard navigation and focus restoration in the Workflow step list,
+  with localized selection announcements and reduced-motion support.
+
 - Inspect recorded artifact references from Workflow, with explicitly selected
   local PNG, JPEG, and UTF-8 text previews.
 

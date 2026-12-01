@@ -287,9 +287,13 @@ def workflow_selection_detail(steps: list[dict], position: int | None, *, hidden
     """Render just the selected original row, with an explicit display bound."""
     if position is None or not 0 <= position < len(steps):
         return DETAIL_PLACEHOLDER
+    heading = (
+        "<h3 id='wf-selected-step-heading' class='wf-detail-heading' tabindex='-1'>"
+        + ui_text("Workflow position {position}", position=position) + "</h3>"
+    )
     if hidden:
         return (
-            "<div id='wf-detail-content'><div data-wf-hidden-msg='1' class='wf-count'>"
+            "<div id='wf-detail-content'>" + heading + "<div data-wf-hidden-msg='1' class='wf-count'>"
             f"<p>{ui_text('Selected step is hidden by the current filters')}</p>"
             f"<p>{ui_text('Adjust the filters to show it again.')}</p></div></div>"
         )
@@ -303,7 +307,7 @@ def workflow_selection_detail(steps: list[dict], position: int | None, *, hidden
         f"<p class='wf-count'>{ui_text('Displayed content is shortened. The saved trajectory is unchanged.')}</p>"
         if shortened else ""
     )
-    return f"<div id='wf-detail-content' data-selected-position='{position}'>{note}{detail}</div>"
+    return f"<div id='wf-detail-content' data-selected-position='{position}'>{heading}{note}{detail}</div>"
 
 
 def build_workflow_page(
@@ -334,10 +338,11 @@ def build_workflow_page(
         projected, shortened = bounded_display_step(steps[position], budget=2_000)
         projected["_wf_display_shortened"] = shortened
         visible.append(projected)
-    cards = render_workflow_html(visible, expanded=expanded, context_steps=steps, positions=positions)
-    collapsed = "toc-hidden" in (current_toc or "")
-    toc = render_toc_sidebar(visible, collapsed=collapsed, positions=positions)
     selected = window["selected_position"]
+    cards = render_workflow_html(visible, expanded=expanded, context_steps=steps, positions=positions,
+                                 selected_position=selected)
+    collapsed = "toc-hidden" in (current_toc or "")
+    toc = render_toc_sidebar(visible, collapsed=collapsed, positions=positions, selected_position=selected)
     index = steps[selected].get("index") if selected is not None else None
     counts = Counter(row.get("index") for row in steps if type(row.get("index")) is int)
     legacy = type(index) is int and index == selected and counts[index] == 1
@@ -359,7 +364,13 @@ def build_workflow_page(
         start=window["offset"] + 1 if positions else 0, end=window["stop"],
         matches=window["total"], total=len(steps),
     )
-    count_html = f"<div class='wf-count' role='status' aria-live='polite'>{count}</div>"
+    selection = ""
+    if selected is not None:
+        message = ("Selected Workflow position {position} is hidden by the current filters."
+                   if window["selected_hidden"] else "Selected Workflow position {position}.")
+        selection = (" <span id='wf-selected-step-announcement'>"
+                     + ui_text(message, position=selected) + "</span>")
+    count_html = f"<div class='wf-count' role='status' aria-live='polite'>{count}{selection}</div>"
     if error:
         count_html += f"<div class='wf-count' role='alert'>{ui_text('The requested step is unavailable or ambiguous.')}</div>"
     response = (

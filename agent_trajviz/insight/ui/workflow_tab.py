@@ -236,26 +236,52 @@ WORKFLOW_JS = r"""
                                 return window.tvNavigateWorkflow('position', position, opts || {});
                             }
                             window.tvSelectWorkflowCard = selectCard;
+                            var stepControl = '.wf-select-step, .toc-entry[data-step-position]';
+                            function moveStepControl(control, key) {
+                                var group = control.matches('.wf-select-step')
+                                    ? '#wf-window .wf-select-step'
+                                    : '#wf-toc-container .toc-entry[data-step-position]';
+                                var buttons = Array.from(document.querySelectorAll(group));
+                                var index = buttons.indexOf(control);
+                                if (index < 0) return false;
+                                var next = {ArrowUp:index - 1, ArrowDown:index + 1, Home:0, End:buttons.length - 1}[key];
+                                if (!Number.isInteger(next)) return false;
+                                var target = buttons[Math.max(0, Math.min(next, buttons.length - 1))];
+                                buttons.forEach(function(button) { button.tabIndex = button === target ? 0 : -1; });
+                                target.focus();
+                                return true;
+                            }
                             if (!window.__wfSelectionEventsAttached) {
                                 window.__wfSelectionEventsAttached = true;
                                 document.addEventListener('click', function(e) {
+                                    var control = e.target.closest(stepControl);
+                                    if (control) {
+                                        var mode = control.matches('.wf-select-step') ? 'card' : 'toc';
+                                        var intent = e.detail === 0 ? window.tvWorkflowFocusIntent?.(mode) : undefined;
+                                        selectCard(control, intent);
+                                        return;
+                                    }
                                     var card = e.target.closest('.wf-card[data-step-position]');
                                     if (!card || e.target.closest('a,button,input,textarea,summary')) return;
                                     selectCard(card);
                                 });
                                 document.addEventListener('keydown', function(e) {
-                                    var tag = (e.target.tagName || '').toLowerCase();
-                                    if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target.isContentEditable) return;
+                                    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
                                     if (typeof window.tvActiveMainTab === 'function' && window.tvActiveMainTab() !== 'Workflow') return;
-                                    if (e.key === 'Enter' && e.target.matches?.('.wf-card[data-step-position]')) {
-                                        e.preventDefault(); selectCard(e.target); return;
+                                    var control = e.target.matches?.(stepControl) ? e.target : null;
+                                    if (control && moveStepControl(control, e.key)) {
+                                        e.preventDefault(); return;
                                     }
                                     if (e.key !== 'j' && e.key !== 'k') return;
+                                    if (e.target.isContentEditable ||
+                                        (!control && e.target.closest?.('a,button,input,textarea,select,summary,[contenteditable]'))) return;
                                     var meta = window.__wfNavigation;
                                     if (!meta) return;
                                     var target = e.key === 'j' ? meta.next_position : meta.previous_position;
                                     if (target == null) return;
-                                    e.preventDefault(); window.tvNavigateWorkflow('position', target);
+                                    var mode = control && (control.matches('.wf-select-step') ? 'card' : 'toc');
+                                    e.preventDefault();
+                                    window.tvNavigateWorkflow('position', target, mode ? window.tvWorkflowFocusIntent?.(mode) : undefined);
                                 });
                             }
                             function applyWorkflowNavigation() {
@@ -283,7 +309,6 @@ WORKFLOW_JS = r"""
                                 document.querySelectorAll('.wf-card[data-step-position]').forEach(function(card) {
                                     var active = Number(card.dataset.stepPosition) === meta.selected_position;
                                     card.classList.toggle('wf-active', active);
-                                    card.setAttribute('aria-pressed', String(active));
                                 });
                                 var options = window.__wfPendingNavigation[meta.request_id];
                                 delete window.__wfPendingNavigation[meta.request_id];
@@ -313,6 +338,10 @@ WORKFLOW_JS = r"""
                                     }
                                     var detailPanel = document.querySelector('#wf-detail-panel')?.closest('.detail-panel');
                                     if (detailPanel) detailPanel.scrollTop = 0;
+                                    var newerPending = Object.keys(window.__wfPendingNavigation).some(
+                                        function(key) { return Number(key) > meta.request_id; }
+                                    );
+                                    if (!newerPending) window.tvRestoreWorkflowFocus?.(options, card);
                                 }
                                 if (newLoad || previous.selected_position !== meta.selected_position) {
                                     document.dispatchEvent(new CustomEvent('trajviz:selection', {detail:{

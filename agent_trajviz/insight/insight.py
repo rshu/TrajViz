@@ -376,6 +376,30 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
                                 + (window.tvWorkflowLocation() !== null ? '' : window.location.hash)
                         );
                     };
+                    if (!window.__wfFocusEventsAttached) {
+                        window.__wfFocusEventsAttached = true;
+                        const changedFocus = () => { window.__wfFocusRevision = (window.__wfFocusRevision || 0) + 1; };
+                        document.addEventListener('focusin', changedFocus);
+                        document.addEventListener('pointerdown', changedFocus);
+                    }
+                    window.tvWorkflowFocusIntent = function (focusTarget) {
+                        return {focusTarget, focusRevision: window.__wfFocusRevision || 0};
+                    };
+                    window.tvRestoreWorkflowFocus = function (options, card) {
+                        if (options.focusRevision !== (window.__wfFocusRevision || 0)) return;
+                        let control;
+                        if (options.focusTarget === 'detail') {
+                            control = document.getElementById('wf-selected-step-heading');
+                        } else if (options.focusTarget === 'toc' && card) {
+                            control = document.querySelector('#wf-toc-container .toc-entry[data-step-position="' +
+                                card.dataset.stepPosition + '"]');
+                        } else if (options.focusTarget === 'card') {
+                            control = card?.querySelector('.wf-select-step');
+                        }
+                        if (!control) return;
+                        control.focus({preventScroll: true});
+                        control.scrollIntoView({behavior: 'auto', block: 'nearest'});
+                    };
                     window.tvFocusWorkflowCard = function (card, opts) {
                         if (!card) return;
                         opts = opts || {};
@@ -397,7 +421,7 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
                         } else {
                             card.click();
                         }
-                        if (!flash) return;
+                        if (!flash || reducedMotion) return;
                         card.classList.add('wf-flash');
                         if (card.__tvFlashTimer) clearTimeout(card.__tvFlashTimer);
                         card.__tvFlashTimer = setTimeout(() => {
@@ -608,8 +632,9 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
                                 a.getAttribute('data-usage-latency-epoch') ?? a.getAttribute('data-charges-epoch') ??
                                 a.getAttribute('data-wait-accounting-epoch') ?? a.getAttribute('data-review-notes-epoch') ??
                                 a.getAttribute('data-artifact-epoch');
+                            const focus = e.detail === 0 ? window.tvWorkflowFocusIntent('detail') : undefined;
                             window.tvRequestWorkflowNavigation(
-                                match[1] === 'step' ? 'index' : 'position', Number(match[2]), {sourceEpoch}
+                                match[1] === 'step' ? 'index' : 'position', Number(match[2]), {...focus, sourceEpoch}
                             );
                         };
                         document.addEventListener('click', window.__tvStepLinkHandler);
