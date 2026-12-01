@@ -9,6 +9,7 @@ from urllib.request import urlopen
 
 from gradio_client import Client, handle_file
 from jsonschema import Draft202012Validator
+from test_view_schemas import _strict
 import pytest
 
 import agent_trajviz as tv
@@ -55,7 +56,7 @@ def test_scoped_timing_capture_roundtrips_and_can_be_detached():
     Draft202012Validator(schema).validate(capture)
     attached = run.with_wait_capture(capture)
     view = attached.view("wait_accounting").to_dict()
-    Draft202012Validator(tv.view_schema("wait_accounting")).validate(view)
+    Draft202012Validator(_strict(tv.view_schema("wait_accounting"))).validate(view)
     data = view["data"]
     assert data["critical_path"]["duration_ns"] == 10
     assert data["parallel"]["elapsed_union_ns"] == 10

@@ -295,6 +295,7 @@
             }
           },
           "if": {
+            "additionalProperties": true,
             "properties": {
               "status": {
                 "const": "qualified"
@@ -302,6 +303,7 @@
             }
           },
           "then": {
+            "additionalProperties": true,
             "properties": {
               "profile_scope": {
                 "type": "object"
@@ -325,6 +327,7 @@
             }
           },
           "else": {
+            "additionalProperties": true,
             "properties": {
               "elapsed_union_ns": {
                 "type": "null"
@@ -706,6 +709,7 @@
         "capture_complete"
       ],
       "if": {
+        "additionalProperties": true,
         "properties": {
           "status": {
             "const": "qualified"
@@ -713,6 +717,7 @@
         }
       },
       "then": {
+        "additionalProperties": true,
         "properties": {
           "duration_ns": {
             "type": "integer",
@@ -727,6 +732,7 @@
         }
       },
       "else": {
+        "additionalProperties": true,
         "properties": {
           "duration_ns": {
             "type": "null"
