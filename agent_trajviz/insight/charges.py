@@ -5,11 +5,10 @@ from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Context, Decimal, Inexact, Rounded, localcontext
-import hashlib
-import math
 from typing import TYPE_CHECKING, Any, TypedDict, cast
 from weakref import ref as weakref_ref
 
+from .._json_contracts import SnapshotDigest
 from ..errors import TrajVizError
 from .execution_evidence import _freeze, _plain, _safe_reference, build_execution_index
 from .native_evidence import get_field_evidence
@@ -115,65 +114,6 @@ def _sum(values: Sequence[str | None]) -> str | None:
         return _money(sum(numbers, Decimal(0))) if numbers else None
 
 
-class _Digest:
-    """Length-framed incremental hashing avoids duplicating transcript bodies."""
-
-    def __init__(self) -> None:
-        self.hash = hashlib.sha256()
-        self.bytes = 0
-        self.nodes = 0
-        self.active: set[int] = set()
-
-    def write(self, value: bytes) -> None:
-        self.bytes += len(value)
-        if self.bytes > MAX_HASH_BYTES:
-            raise ChargesError("snapshot_limit")
-        self.hash.update(value)
-
-    def add(self, value: Any, depth: int = 0) -> None:
-        self.nodes += 1
-        if self.nodes > MAX_HASH_NODES or depth > 64:
-            raise ChargesError("snapshot_limit")
-        if value is None:
-            self.write(b"N;")
-        elif type(value) is bool:
-            self.write(b"T;" if value else b"F;")
-        elif type(value) is int:
-            size = max(1, (value.bit_length() + 7) // 8)
-            if size > MAX_HASH_BYTES - self.bytes:
-                raise ChargesError("snapshot_limit")
-            self.write(b"I" + str(size).encode() + (b"-" if value < 0 else b"+"))
-            self.write(abs(value).to_bytes(size, "big"))
-        elif type(value) is float:
-            self.write(b"D" + (value.hex() if math.isfinite(value) else "nan" if math.isnan(value) else "+inf" if value > 0 else "-inf").encode() + b";")
-        elif isinstance(value, str):
-            if len(value) > MAX_HASH_BYTES - self.bytes:
-                raise ChargesError("snapshot_limit")
-            self.write(b"S" + str(len(value)).encode() + b":")
-            for start in range(0, len(value), 4096):
-                self.write(value[start:start + 4096].encode("utf-8", "surrogatepass"))
-        elif isinstance(value, (Mapping, list, tuple)):
-            identity = id(value)
-            if identity in self.active:
-                raise ChargesError("invalid_snapshot")
-            self.active.add(identity)
-            try:
-                self.write((b"M" if isinstance(value, Mapping) else b"L") + str(len(value)).encode() + b":")
-                if isinstance(value, Mapping):
-                    if any(not isinstance(key, str) for key in value):
-                        raise ChargesError("invalid_snapshot")
-                    for key in sorted(value):
-                        self.add(key, depth + 1)
-                        self.add(value[key], depth + 1)
-                else:
-                    for item in value:
-                        self.add(item, depth + 1)
-            finally:
-                self.active.remove(identity)
-        else:
-            raise ChargesError("invalid_snapshot")
-
-
 def _identity(step: Mapping[str, Any], reference: Mapping[str, Any], format_id: str) -> dict[str, Any]:
     candidate = step.get("_pricing_identity")
     try:
@@ -258,7 +198,7 @@ def _classify_observations(observations: list[dict[str, Any]], member_hashes: Ma
         # A native monetary location, not a displayed amount or a reused ID.
         refs = [_stable_ref(ref, member_hashes) for ref in fact["source_refs"]]
         if refs and any(ref.get("json_pointer") is not None or ref.get("raw_index") is not None for ref in refs):
-            digest = _Digest()
+            digest = SnapshotDigest(max_bytes=MAX_HASH_BYTES, max_nodes=MAX_HASH_NODES, error_type=ChargesError)
             digest.add([fact["basis"], fact["scope_identity"], refs])
             locations[digest.hash.hexdigest()].append(number)
     for code, families in (("recorded_alias_overlap", overlap), ("duplicate_recorded_location", locations)):
@@ -284,7 +224,7 @@ def build_charges_index(run: Trajectory) -> ChargesIndex:
     members = run.import_report.get("members", ())
     member_hashes: dict[str, str] = {member["id"]: cast("str", member["sha256"]) for member in members
                      if isinstance(member, Mapping) and isinstance(member.get("id"), str) and isinstance(member.get("sha256"), str)}
-    digest = _Digest()
+    digest = SnapshotDigest(max_bytes=MAX_HASH_BYTES, max_nodes=MAX_HASH_NODES, error_type=ChargesError)
     digest.add("charges_usage_snapshot_v1")
     atoms = []
     observations = []

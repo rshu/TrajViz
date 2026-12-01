@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 import os
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cached_property
 from pathlib import Path
 from types import MappingProxyType
@@ -31,6 +31,8 @@ if TYPE_CHECKING:
     from .insight.charges import ChargesIndex
     from .insight.execution_evidence import ExecutionIndex
     from .insight.usage_latency import UsageLatencyIndex
+    from .insight.wait_capture import WaitCapture
+    from .insight.wait_observations import WaitObservationIndex
     from .views import View
 
 #: Supported formats: format id (as in :attr:`Trajectory.format`) -> display name.
@@ -183,6 +185,7 @@ class Trajectory:
     tokens_estimated: bool = False
     #: The converted export the steps came from (format-specific; for advanced use).
     raw: dict[str, Any] = field(default_factory=dict, repr=False)
+    _wait_capture: WaitCapture | None = field(default=None, init=False, repr=False)
 
     @property
     def format_label(self) -> str:
@@ -228,6 +231,44 @@ class Trajectory:
         from .insight.charges import build_charges_index
 
         return build_charges_index(self)
+
+    @cached_property
+    def _wait_observation_index(self) -> WaitObservationIndex:
+        from .insight.wait_observations import build_wait_observations
+
+        return build_wait_observations(self._execution_index)
+
+    @property
+    def wait_capture_snapshot_sha256(self) -> str:
+        """Identity a separate timing recorder must use for these exact steps."""
+        from .insight.wait_binding import wait_capture_snapshot_sha256
+
+        return wait_capture_snapshot_sha256(self)
+
+    @property
+    def wait_capture(self) -> dict[str, Any] | None:
+        """A defensive copy of the explicitly attached timing capture, if any."""
+        return self._wait_capture.to_dict() if self._wait_capture is not None else None
+
+    def with_wait_capture(self, capture: Mapping[str, Any] | None) -> Trajectory:
+        """Return this recording with validated timing evidence, or detach it with None.
+
+        Only the supported monotonic capture profile qualifies timing for its
+        declared scope. The claim is structurally checked against these steps.
+        This method performs no source reads and does not modify the recording.
+        """
+        if capture is None and self._wait_capture is None:
+            return self
+        from .insight.native_evidence import is_copied_context
+        from .insight.wait_capture import decode_wait_capture
+
+        validated = None if capture is None else decode_wait_capture(
+            capture, expected_snapshot_sha256=self.wait_capture_snapshot_sha256, step_count=len(self.steps),
+            copied_positions={position for position, step in enumerate(_plain(self.steps)) if is_copied_context(step)},
+        )
+        result = replace(self)
+        object.__setattr__(result, "_wait_capture", validated)
+        return result
 
     @property
     def metrics(self) -> dict[str, Any]:
@@ -292,6 +333,7 @@ class Trajectory:
         to reload with :meth:`from_dict` or :func:`load` to identical views.
         Lightweight exports retain a recorded session duration when available.
         They also preserve recorded charge evidence and its original currency and scope.
+        Attached monotonic wait captures travel in both full and lightweight exports.
         """
         from .views import _jsonable
 
@@ -310,8 +352,10 @@ class Trajectory:
         if include_raw:
             data["raw"] = {key: value for key, value in self.raw.items() if key not in {
                 "_input_files", "_import_manifest", "_import_members", "_saved_import_report", "_adapter_declarations", "_format_label",
-                "_atif_parsed_steps", "_charge_evidence",
+                "_atif_parsed_steps", "_charge_evidence", "wait_capture",
             }}
+        if self._wait_capture is not None:
+            data["wait_capture"] = self._wait_capture.to_dict()
         if isinstance(charge_evidence := self.raw.get("_charge_evidence"), dict):
             data["charge_evidence"] = charge_evidence
         if isinstance(self.raw.get("_otel"), dict):
@@ -363,6 +407,7 @@ class Trajectory:
         for key in ("_saved_import_report", "_import_manifest", "_import_members", "_adapter_declarations"):
             raw.pop(key, None)
         raw.pop("_charge_evidence", None)
+        raw.pop("wait_capture", None)
         if "charge_evidence" in data:
             raw["_charge_evidence"] = _restore_charge_evidence(
                 data["charge_evidence"], fmt, "invalid trajectory", aggregate=True,
@@ -413,7 +458,7 @@ class Trajectory:
             if report["source"]["format"] != fmt:
                 raise ValueError("import report source format does not match the trajectory")
             raw["_saved_import_report"] = restore_import_report(report, normalized_steps=len(steps))
-        return cls(
+        run = cls(
             format=fmt,
             steps=list(steps),
             source=data.get("source"),
@@ -422,6 +467,11 @@ class Trajectory:
             tokens_estimated=bool(data.get("tokens_estimated")),
             raw=raw,
         )
+        if "wait_capture" not in data:
+            return run
+        if not isinstance(data["wait_capture"], Mapping):
+            raise ValueError("invalid trajectory: expected an attached timing capture object")
+        return run.with_wait_capture(data["wait_capture"])
 
     @classmethod
     def from_steps(

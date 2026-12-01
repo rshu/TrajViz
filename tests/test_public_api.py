@@ -39,6 +39,7 @@ class ApiSurfaceTests(unittest.TestCase):
             "ImportRecordCounts", "ImportReport", "ImportSource", "ParseResult", "SourceRef",
             "PricingPeriod", "PricingReceipt", "PricingRule", "PricingTerms", "PricingTermsError",
             "load_pricing_input", "load_pricing_terms", "pricing_schemas", "pricing_terms_schema",
+            "wait_capture_schema",
         ]))
         for name in tv.__all__:
             self.assertTrue(hasattr(tv, name), name)
@@ -79,10 +80,11 @@ class ApiSurfaceTests(unittest.TestCase):
                          ["key", "label", "parse", "detect", "adapter_api_version", "adapter_version", "dialect", "capabilities"])
 
     def test_the_trajectory_fields_are_the_pinned_ones(self):
-        self.assertEqual([f.name for f in dataclasses.fields(tv.Trajectory)],
+        self.assertEqual([f.name for f in dataclasses.fields(tv.Trajectory) if f.init],
                          ["format", "steps", "source", "sha256", "warnings", "tokens_estimated", "raw"])
         for member in ("format_label", "metrics", "health", "agents", "context_pressure", "views", "view",
-                       "to_dict", "from_dict", "from_steps", "import_report"):
+                       "to_dict", "from_dict", "from_steps", "import_report", "wait_capture",
+                       "wait_capture_snapshot_sha256", "with_wait_capture"):
             self.assertTrue(hasattr(tv.Trajectory, member), member)
 
     def test_every_error_is_a_trajviz_error(self):

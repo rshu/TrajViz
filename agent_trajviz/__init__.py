@@ -30,6 +30,7 @@ from .insight.pricing_receipts import PricingReceipt, load_pricing_input
 from .insight.pricing_terms import (
     PricingPeriod, PricingRule, PricingTerms, PricingTermsError, load_pricing_terms, pricing_schemas, pricing_terms_schema,
 )
+from .insight.wait_capture import wait_capture_schema
 from .model import (
     AdapterDeclarations, AdapterInfo, FieldEvidence, ImportMember, ImportRecordCounts,
     ImportReport, ImportSource, SourceRef, Step, TokenUsage, ToolCall,
@@ -104,5 +105,6 @@ __all__ = [
     "run_group_views",
     "view_schema",
     "view_schemas",
+    "wait_capture_schema",
     "write_report",
 ]

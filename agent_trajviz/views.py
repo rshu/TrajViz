@@ -299,6 +299,13 @@ def _charges(
     return dict(build_charges(run, group_by=group_by, offset=offset, limit=limit, terms=terms, bindings=bindings))
 
 
+def _wait_accounting(run: Trajectory, a: Analysis, *, focus_position: int | None = None,
+                     offset: int = 0, limit: int = 100) -> dict[str, Any]:
+    from .insight.wait_accounting import build_wait_accounting
+
+    return dict(build_wait_accounting(run, focus_position=focus_position, offset=offset, limit=limit))
+
+
 def _failure_chains(run: Trajectory, a: Analysis) -> dict[str, Any]:
     return {"metrics": a.chain_metrics, "chains": a.failure_chains}
 
@@ -329,6 +336,14 @@ _SPECS: dict[str, _Spec] = {
             "focus_position": "Optional zero-based step position for a focused window of operations.",
             "offset": "Zero-based operation offset for paging without a focused step (default 0).",
             "limit": "Maximum operations to return, from 1 to 200 (default 200).",
+        }),
+    "wait_accounting": _Spec(
+        "table", "Wait observations",
+        "Recorded wait requests, returned observations and separate timing measures with source and qualification evidence.",
+        _wait_accounting, {
+            "focus_position": "Optional zero-based step position for wait requests or results linked to a recorded step.",
+            "offset": "Zero-based offset in the selected wait observations (default 0).",
+            "limit": "Maximum rows to return, from 1 to 200 (default 100).",
         }),
     "usage_latency": _Spec(
         "table", "Usage and latency",
@@ -691,6 +706,11 @@ def build_view(run: Trajectory, analysis: Analysis, view_id: str, options: Mappi
             "status": "partial" if data["scope"]["total_nodes"] else "unavailable",
             "basis": "captured_operations_and_recorded_relations", "fields": {},
         }
+    elif view_id == "wait_accounting":
+        available = (data["window"]["total"] or data.get("timing_capture") is not None
+                     or any(quantity["value"] is not None for quantity in data["recorded_categories"].values()))
+        availability = {"status": "partial" if available else "unavailable",
+                        "basis": "recorded_wait_evidence_and_timing_qualification", "fields": {}}
     elif view_id == "usage_latency":
         quantities = (data["usage"]["known_tokens"], data["usage"]["estimates"], *data["latency"].values())
         availability = {
