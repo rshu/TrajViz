@@ -360,3 +360,15 @@ def test_bundled_schema_getter_returns_independent_closed_schema():
     assert schema["additionalProperties"] is False
     schema["additionalProperties"] = True
     assert extract.review_extract_schema()["additionalProperties"] is False
+
+
+@pytest.mark.parametrize("marker", [[], {}, "", 0])
+def test_falsey_malformed_compaction_markers_are_withheld(marker):
+    run = tv.Trajectory.from_steps([{
+        "role": "assistant", "is_compaction_checkpoint": marker,
+        "parts": [{"type": "text", "text": "Withheld checkpoint text"}],
+    }])
+    assert tv.review_extract_fields(run, 0)["fields"] == []
+    with pytest.raises(tv.ReviewExtractError) as err:
+        tv.prepare_review_extract(run, fields=[(0, 0)])
+    assert err.value.code == "review_extract_field_not_eligible"

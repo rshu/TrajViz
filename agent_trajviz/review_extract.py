@@ -62,7 +62,7 @@ def _check(condition: bool, code: str = "invalid_review_extract_selection") -> N
 
 def _restricted(owner: Mapping[str, Any]) -> bool:
     flags = ("hidden", "redacted", "encrypted", "inherited", "is_copied_context", "synthetic",
-             "derived_from_text_preview")
+             "derived_from_text_preview", "is_compaction_checkpoint")
     # Malformed nonboolean visibility flags are not permission to share.
     if any(key in owner and owner[key] is not False and owner[key] is not None for key in flags):
         return True
@@ -87,7 +87,7 @@ def _step_parts(run: Trajectory, position: int) -> tuple[Mapping[str, Any], list
 
 
 def _eligible_text(step: Mapping[str, Any], part: Any) -> str | None:
-    if step.get("role") not in ("user", "assistant") or step.get("is_compaction_checkpoint"):
+    if step.get("role") not in ("user", "assistant"):
         return None
     if not isinstance(part, Mapping) or part.get("type") != "text":
         return None

@@ -389,8 +389,9 @@ def build(output: Path, docs_root: Path | None = None, *, package_root: Path | N
     recommendations = ('<h2 id="recommendation-schemas">Reviewed recommendation links</h2><ul>'
                        '<li><a href="../schema/recommendations/validation_links.json">'
                        '<code>validation_links</code></a></li></ul>') if recommendation_schemas else ""
-    review = ('<h2 id="review-schemas">Offline review notes schema</h2><ul>'
-              '<li><a href="../schema/review/review_notes.json"><code>review_notes</code></a></li></ul>') if review_schemas else ""
+    review = ('<h2 id="review-schemas">Offline review schemas</h2><ul>'
+              + "".join(f'<li><a href="../schema/review/{name}.json"><code>{html.escape(name)}</code></a></li>'
+                        for name in sorted(review_schemas)) + "</ul>") if review_schemas else ""
     bundles = ('<h2 id="bundle-schemas">Portable analysis bundle manifest</h2><ul>'
                '<li><a href="../schema/bundles/analysis_bundle_manifest.json">'
                '<code>analysis_bundle_manifest</code></a></li></ul>') if bundle_schemas else ""
