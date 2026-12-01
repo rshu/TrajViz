@@ -9,6 +9,9 @@ change the public API (the names exported from `agent_trajviz`).
 
 ### Added
 
+- Preview and export explicitly selected message text as a review extract.
+  Mask common credential patterns before preparing the downloadable JSON.
+
 - Support keyboard navigation and focus restoration in the Workflow step list,
   with localized selection announcements and reduced-motion support.
 

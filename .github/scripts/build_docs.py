@@ -348,6 +348,8 @@ def build(output: Path, docs_root: Path | None = None, *, package_root: Path | N
     recommendation_schemas = ({"validation_links": package.recommendation_validation_links_schema()}
                               if hasattr(package, "recommendation_validation_links_schema") else {})
     review_schemas = {"review_notes": package.review_notes_schema()} if hasattr(package, "review_notes_schema") else {}
+    if hasattr(package, "review_extract_schema"):
+        review_schemas["review_extract"] = package.review_extract_schema()
     bundle_schemas = ({"analysis_bundle_manifest": package.analysis_bundle_manifest_schema()}
                       if hasattr(package, "analysis_bundle_manifest_schema") else {})
     for folder, entries in (("library", collection_schemas), ("pricing", pricing_schemas), ("timing", timing_schemas),
