@@ -161,8 +161,10 @@ def _ref(context: dict[str, Any], event: Any, tool: dict[str, Any], *, result: b
         if refs:
             common = {key: refs[0][key] for key in keys if key in refs[0]
                       and all(key in ref and ref[key] == refs[0][key] for ref in refs)}
-            for key in keys:
+            for key in ("trajectory_id", "json_pointer", "member_id"):
                 reference.pop(key, None)
+            for key in ("raw_index", "message_id", "session_id", "call_id"):
+                reference[key] = common.get(key)
             reference.update(common)
         else:
             reference["raw_index"] = None

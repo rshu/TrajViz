@@ -105,7 +105,8 @@ def test_conflicting_result_coordinates_do_not_select_a_first_receipt_or_retarge
     reference = row["result_source_ref"]
     assert reference["step_position"] == 1
     assert reference["tool_call_index"] == 0 and reference["part_index"] == 0
-    assert reference.get("raw_index") is None and reference["member_id"] == "same"
+    assert all(reference[key] is None for key in ("raw_index", "message_id", "session_id"))
+    assert reference["call_id"] == "recorded-edit" and reference["member_id"] == "same"
 
 
 def test_conflicting_native_result_identities_do_not_promote_result_or_inverse():
