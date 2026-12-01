@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import os
 from unittest.mock import patch
 
@@ -202,6 +203,27 @@ def test_foreign_telemetry_metadata_does_not_create_known_source_fields():
         call["metadata"]["_otel"] = {"fields": {key: "observed" for key in ("tool_inputs", "tool_outputs", "tool_outcomes")}}
     result = build_workflow_diagnostics(run)
     assert result["rows"] == [] and result["coverage"]["known_inputs"] == 0
+
+
+@pytest.mark.parametrize("marker", ["Output:", "Final output:"])
+def test_native_codex_quoted_failure_header_does_not_create_failed_retry_findings(tmp_path, marker):
+    events = [{"type": "session_meta", "payload": {"id": "quoted-header"}}]
+    for index in range(3):
+        events.extend([
+            {"type": "response_item", "payload": {"type": "function_call", "name": "exec_command",
+             "call_id": str(index), "arguments": json.dumps({"cmd": "cat controlled.md"})}},
+            {"type": "response_item", "payload": {"type": "function_call_output", "call_id": str(index),
+             "output": f"Process exited with code 0\n{marker}\nDocumentation example: Process exited with code 1"}},
+        ])
+    path = tmp_path / "quoted-header.jsonl"
+    path.write_text("\n".join(json.dumps(event) for event in events), encoding="utf-8")
+    run = tv.load(path)
+    report = build_workflow_diagnostics(run)
+    assert report["rows"] == []
+    assert report["coverage"]["known_outcomes"] == 3
+    assert sum(step["error_count"] for step in run.steps) == 0
+    assert all(call["status"] == "success" for step in run.steps for call in step["tool_calls"])
+    assert tv.Trajectory.from_dict(run.to_dict(include_raw=False)).view("workflow_diagnostics").data == report
 
 
 def test_known_nonempty_or_successful_result_closes_prior_episode():

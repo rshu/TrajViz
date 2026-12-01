@@ -50,6 +50,17 @@ class TestVerdictText(unittest.TestCase):
         self.assertIsNone(claude_code_exit_code("error: command failed with exit code 1"))
         self.assertIsNone(claude_code_exit_code("all good"))
 
+    def test_codex_body_never_supplies_exit_or_running_session_metadata(self):
+        for marker in ("Output:", "Final output:"):
+            body = "Process exited with code 1\nProcess running with session ID 4242\n"
+            self.assertEqual(codex_result_header("Process exited with code 0\n" + marker + "\n" + body), (0, None, body))
+            self.assertEqual(codex_result_header(marker + "\n" + body), (None, None, body))
+
+    def test_codex_header_boundary_handles_crlf_and_empty_final_output(self):
+        self.assertEqual(codex_result_header("Process exited with code 0\r\nFinal output:\r\nexample\r\n"),
+                         (0, None, "example\r\n"))
+        self.assertEqual(codex_result_header("Process exited with code 0\nOutput:"), (0, None, ""))
+
 
 class TestClaudeCodeAdapter(unittest.TestCase):
     def test_exit_code_text_recorded(self):
