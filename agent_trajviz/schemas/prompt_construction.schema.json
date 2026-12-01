@@ -178,6 +178,39 @@
               },
               "evidence_quality": {
                 "$ref": "#/$defs/evidence_quality"
+              },
+              "capture_basis": {
+                "const": "recorded_client_json"
+              },
+              "step_position": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "known_fields": {
+                "type": "array",
+                "uniqueItems": true,
+                "maxItems": 4,
+                "items": {
+                  "enum": [
+                    "system",
+                    "tools",
+                    "messages",
+                    "parameters"
+                  ]
+                }
+              },
+              "omitted_fields": {
+                "type": "array",
+                "uniqueItems": true,
+                "maxItems": 4,
+                "items": {
+                  "enum": [
+                    "system",
+                    "tools",
+                    "messages",
+                    "parameters"
+                  ]
+                }
               }
             },
             "additionalProperties": true,
@@ -251,8 +284,7 @@
             },
             "step_position": {
               "type": "integer",
-              "minimum": 0,
-              "description": "Zero-based position in the full normalized trajectory when the boundary is tied to a recorded step."
+              "minimum": 0
             },
             "timestamp_ms": {
               "type": [
@@ -552,7 +584,10 @@
                   "type": "boolean"
                 },
                 "estimated_token_delta": {
-                  "type": "integer"
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
                 },
                 "added_components": {
                   "type": "array",
@@ -701,13 +736,28 @@
                   ],
                   "properties": {
                     "system": {
-                      "type": "boolean"
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
                     },
                     "tools": {
-                      "type": "boolean"
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
                     },
                     "messages": {
-                      "type": "boolean"
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "parameters": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
                     }
                   }
                 },
@@ -730,6 +780,33 @@
                     "string",
                     "null"
                   ]
+                },
+                "parameter_changes": {
+                  "type": "array",
+                  "description": "Settings differences when both parameter objects are recorded. The known flag distinguishes key presence from an explicit null value.",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "name",
+                      "before_known",
+                      "after_known",
+                      "before",
+                      "after"
+                    ],
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "before_known": {
+                        "type": "boolean"
+                      },
+                      "after_known": {
+                        "type": "boolean"
+                      },
+                      "before": {},
+                      "after": {}
+                    }
+                  }
                 }
               }
             },
@@ -984,6 +1061,100 @@
             },
             "evidence_quality": {
               "$ref": "#/$defs/evidence_quality"
+            },
+            "capture_basis": {
+              "const": "recorded_client_json"
+            },
+            "known_fields": {
+              "type": "array",
+              "uniqueItems": true,
+              "maxItems": 4,
+              "items": {
+                "enum": [
+                  "system",
+                  "tools",
+                  "messages",
+                  "parameters"
+                ]
+              }
+            },
+            "omitted_fields": {
+              "type": "array",
+              "uniqueItems": true,
+              "maxItems": 4,
+              "items": {
+                "enum": [
+                  "system",
+                  "tools",
+                  "messages",
+                  "parameters"
+                ]
+              }
+            },
+            "field_availability": {
+              "type": "object",
+              "required": [
+                "system",
+                "tools",
+                "messages",
+                "parameters"
+              ],
+              "properties": {
+                "system": {
+                  "enum": [
+                    "recorded",
+                    "unavailable",
+                    "redacted"
+                  ]
+                },
+                "tools": {
+                  "enum": [
+                    "recorded",
+                    "unavailable",
+                    "redacted"
+                  ]
+                },
+                "messages": {
+                  "enum": [
+                    "recorded",
+                    "unavailable",
+                    "redacted"
+                  ]
+                },
+                "parameters": {
+                  "enum": [
+                    "recorded",
+                    "unavailable",
+                    "redacted"
+                  ]
+                }
+              }
+            },
+            "parameter_source": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "additionalProperties": true
+            },
+            "provider": {
+              "type": "string"
+            },
+            "response": {
+              "type": "object",
+              "properties": {
+                "response_id": {
+                  "type": "string"
+                },
+                "status_code": {
+                  "type": "integer",
+                  "minimum": 100,
+                  "maximum": 599
+                },
+                "finish_reason": {
+                  "type": "string"
+                }
+              }
             }
           },
           "additionalProperties": true
@@ -1227,6 +1398,32 @@
           },
           "additionalProperties": false,
           "description": "Presentation order is chronological only when all boundary clocks are present and agree with each context's recorded lineage."
+        },
+        "evidence_source": {
+          "enum": [
+            "captured",
+            "trajectory"
+          ]
+        },
+        "capture": {
+          "type": "object",
+          "required": [
+            "id",
+            "profile",
+            "sha256"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "profile": {
+              "const": "trajviz_client_json_v1"
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
         }
       },
       "additionalProperties": true
@@ -1576,6 +1773,9 @@
           "items": {
             "type": "string"
           }
+        },
+        "provider_request_verified": {
+          "const": false
         }
       },
       "additionalProperties": true

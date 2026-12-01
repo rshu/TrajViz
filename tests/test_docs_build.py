@@ -141,6 +141,7 @@ def test_full_public_site_build_has_all_exports_schemas_and_no_source(tmp_path):
     assert report["pricing_schemas"] == len(tv.pricing_schemas()) == 2
     assert report["timing_schemas"] == 1
     assert json.loads((output / "schema/timing/wait_capture.json").read_text()) == tv.wait_capture_schema()
+    assert json.loads((output / "schema/capture/request_capture.json").read_text()) == tv.request_capture_schema()
     for page in ("index.html", "guides.html", "awe.html"):
         text = (output / page).read_text(encoding="utf-8")
         assert 'href="api/agent_trajviz/awe.html"' in text
@@ -173,6 +174,7 @@ def test_full_public_site_build_has_all_exports_schemas_and_no_source(tmp_path):
     assert "../schema/pricing/pricing_terms.json" in catalog
     assert "../schema/pricing/pricing_bindings.json" in catalog
     assert "../schema/timing/wait_capture.json" in catalog
+    assert "../schema/capture/request_capture.json" in catalog
     assert "../api/agent_trajviz/library.html" in catalog
     assert "Search" in (output / "api/search.js").read_text() or (output / "api/search.js").stat().st_size > 100
 

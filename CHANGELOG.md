@@ -9,6 +9,9 @@ change the public API (the names exported from `agent_trajviz`).
 
 ### Added
 
+- Attach saved client request JSON in Prompt Evolution and compare recorded
+  settings and content along explicit request lineages.
+
 - Review recorded waits and attach a snapshot-pinned monotonic timing capture
   for scoped execution overlap, blocked time and critical-path accounting.
 

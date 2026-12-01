@@ -436,17 +436,20 @@ def _measurable(value: Any) -> tuple[Any, bool]:
 def _components(detail: dict) -> tuple[list[dict], dict]:
     from .prompt_components import enrich_component, record_tool_associations
 
+    captured = detail.get("capture_basis") == "recorded_client_json"
     components, seen, totals = [], Counter(), {"system": 0, "tools": 0, "messages": 0}
     associations: dict = {}
     tool_counts = Counter(tool.get("name") for tool in detail.get("tools", [])
                           if isinstance(tool, dict) and isinstance(tool.get("name"), str))
     partial = bool(detail.get("missing_references") or detail.get("unsupported_fields")
-                   or detail.get("scope") != "recorded_request")
+                   or detail.get("scope") != "recorded_request" or detail.get("omitted_fields"))
     for field, kind in (("system", "system"), ("tools", "tool"), ("messages", "message")):
         values = detail.get(field, [])
         values = values if isinstance(values, list) else [values] if values else []
         for position, value in enumerate(values):
-            fingerprint = hashlib.sha256((kind + ":" + _json_text(value)).encode()).hexdigest()[:20]
+            encoded = (json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+                       if captured else _json_text(value))
+            fingerprint = hashlib.sha256((kind + ":" + encoded).encode()).hexdigest()[:20]
             seen[fingerprint] += 1
             component_id = f"{kind}:{fingerprint}:{seen[fingerprint]}"
             measurable, omitted = _measurable(value)
@@ -460,6 +463,10 @@ def _components(detail: dict) -> tuple[list[dict], dict]:
                 label = str(value["section"])
             label = label or f"{role or kind} {position + 1}"
             identity = None
+            if captured:
+                from .prompt_captured import component_identity
+
+                identity = component_identity(kind, value, detail, tool_counts)
             if detail.get("scope") == "native_prompt_state" and str(detail.get("id", "")).startswith("pi:"):
                 if kind == "system" and isinstance(value, dict) and isinstance(value.get("section"), str):
                     identity = f"pi:system:{value['section']}"
@@ -492,6 +499,10 @@ def _previous_row(rows: list[dict], selected: dict) -> dict | None:
         return None
     identity = (selected.get("session_id"), selected.get("agent_id"))
     previous_id = selected.get("previous_request_id")
+    if selected.get("capture_basis") == "recorded_client_json":
+        # Capture validation already checked source order and matching lineage.
+        # A branch neighbor alone is not a saved predecessor.
+        return next((row for row in rows[:position] if row.get("id") == previous_id), None)
     branch = selected.get("branch_id")
     for row in reversed(rows[:position]):
         if (row.get("session_id"), row.get("agent_id")) != identity:
@@ -523,6 +534,16 @@ def _changes(selected: dict, previous: dict | None, *, estimated_candidates: boo
                                if "components" in previous else _components(previous))
     after, after_estimate = ((selected["components"], selected["token_estimate"])
                              if "components" in selected else _components(selected))
+    groups = {"system": "system", "tools": "tool", "messages": "message"}
+    captured = selected.get("capture_basis") == "recorded_client_json"
+    comparable = (set(previous["known_fields"]) & set(selected["known_fields"])) if captured else set(groups)
+    if captured:
+        if not comparable:
+            return {"available": False, "previous_request_id": previous["id"],
+                    "reason": "The saved requests have no fields recorded in both snapshots."}
+        kinds = {kind for field, kind in groups.items() if field in comparable}
+        before = [item for item in before if item["kind"] in kinds]
+        after = [item for item in after if item["kind"] in kinds]
     before_ids, after_ids = [part["id"] for part in before], [part["id"] for part in after]
     before_set, after_set = set(before_ids), set(after_ids)
     retained = before_set & after_set
@@ -538,15 +559,15 @@ def _changes(selected: dict, previous: dict | None, *, estimated_candidates: boo
                               "before_id": old["id"], "after_id": part["id"],
                               "before": old["content"], "after": part["content"],
                               "estimated_token_delta": part["estimated_tokens"] - old["estimated_tokens"]})
-    return {"available": True, "previous_request_id": previous["id"], **candidate_basis,
+    result = {"available": True, "previous_request_id": previous["id"], **candidate_basis,
             "added": [value for value in after_ids if value not in before_set],
             "removed": [value for value in before_ids if value not in after_set],
             "added_components": [_brief_component(part) for part in after if part["id"] not in before_set],
             "removed_components": [_brief_component(part) for part in before if part["id"] not in after_set],
             "retained": len(retained),
             "rewritten_components": rewritten,
-            "groups_changed": {field: _json_text(previous.get(field, [])) != _json_text(selected.get(field, []))
-                               for field in ("system", "tools", "messages")},
+            "groups_changed": {field: (_json_text(previous.get(field, [])) != _json_text(selected.get(field, []))
+                                       if field in comparable else None) for field in groups},
             "order_changed": [value for value in before_ids if value in retained]
             != [value for value in after_ids if value in retained],
             "estimated_token_delta": after_estimate["total"] - before_estimate["total"],
@@ -555,6 +576,21 @@ def _changes(selected: dict, previous: dict | None, *, estimated_candidates: boo
                        if estimated_candidates else
                        "Changes in recorded request/state components, not evidence of model attention or causal influence. "
                        "Added/removed IDs identify changed content; proven rewrites also appear in both lists.")}
+    if captured:
+        from .prompt_captured import parameter_changes
+
+        result["groups_changed"] = {
+            field: json.dumps(previous[field], sort_keys=True) != json.dumps(selected[field], sort_keys=True)
+            if field in comparable else None for field in (*groups, "parameters")
+        }
+        result.update(evidence="captured", basis="recorded_client_predecessor", lineage_verified=True,
+                      reason="Only fields recorded in both saved client requests are compared.",
+                      parameter_changes=parameter_changes(previous["parameters"], selected["parameters"])
+                      if "parameters" in comparable else [])
+        # A difference over unequal or partial component populations would be misleading.
+        if before_estimate["partial"] or after_estimate["partial"] or not set(groups) <= comparable:
+            result["estimated_token_delta"] = None
+    return result
 
 
 def _token_count(value: Any) -> int | None:
@@ -652,7 +688,10 @@ def _evolution(rows: list[dict], steps: list[dict]) -> list[dict]:
             step = None
         if step is not None and row.get("agent_id") and step.get("agent") != row["agent_id"]:
             step = None
-        occupancy, basis = _observed_prompt(step)
+        # The response anchor can represent multiple calls or retries. A match
+        # alone cannot bind normalized step usage to this saved request.
+        occupancy, basis = ((None, None) if row.get("capture_basis") == "recorded_client_json"
+                            else _observed_prompt(step))
         context_id = row.get("context_id")
         if not isinstance(context_id, str) or not context_id:
             context_id = "native:" + ":".join(quote(str(value or ""), safe="") for value in (
@@ -717,7 +756,7 @@ def _composition_history(data: dict, load: Callable[[str], dict] | None,
 
 
 def inspect_prompt_construction(raw: dict, steps: list[dict], request_id: str | None = None,
-                                *, format_name: str = "") -> dict:
+                                *, format_name: str = "", capture=None, evidence_source: str = "auto") -> dict:
     """Inspect native request evidence or explicit transcript candidates.
 
     A missing id selects the latest boundary in the returned request order:
@@ -728,6 +767,9 @@ def inspect_prompt_construction(raw: dict, steps: list[dict], request_id: str | 
     """
     if request_id is not None and not isinstance(request_id, str):
         raise TypeError("request_id must be a string or None")
+    if evidence_source not in ("auto", "captured", "trajectory"):
+        raise ValueError("Unknown prompt evidence source")
+    use_capture = evidence_source == "captured" or (evidence_source == "auto" and capture is not None)
     inspect: Callable[..., dict] = _inspect_transcript
     if isinstance(raw.get("_claude_prompt_records"), list) and raw["_claude_prompt_records"]:
         from .prompt_claude import inspect_claude
@@ -738,8 +780,14 @@ def inspect_prompt_construction(raw: dict, steps: list[dict], request_id: str | 
 
         inspect = inspect_pi
     detail_cache: dict = {}
-    data = inspect(raw, steps, request_id, detail_cache=detail_cache)
+    if use_capture:
+        from .prompt_captured import inspect_captured
+
+        data = inspect_captured(capture, steps, request_id, detail_cache=detail_cache)
+    else:
+        data = inspect(raw, steps, request_id, detail_cache=detail_cache)
     data = dict(data)
+    data["evidence_source"] = "captured" if use_capture else "trajectory"
     data["requests"], data["request_order"] = _order_requests(data.get("requests", []))
     selected = data.get("selected_request")
     if request_id is None and data["requests"] and isinstance(selected, dict):

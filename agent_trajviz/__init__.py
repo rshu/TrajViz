@@ -30,6 +30,7 @@ from .insight.pricing_receipts import PricingReceipt, load_pricing_input
 from .insight.pricing_terms import (
     PricingPeriod, PricingRule, PricingTerms, PricingTermsError, load_pricing_terms, pricing_schemas, pricing_terms_schema,
 )
+from .insight.request_capture import RequestCaptureError, request_capture_schema
 from .insight.wait_capture import wait_capture_schema
 from .model import (
     AdapterDeclarations, AdapterInfo, FieldEvidence, ImportMember, ImportRecordCounts,
@@ -80,6 +81,7 @@ __all__ = [
     "PricingTermsError",
     "ParseResult",
     "ReportError",
+    "RequestCaptureError",
     "Step",
     "SourceRef",
     "TokenUsage",
@@ -102,6 +104,7 @@ __all__ = [
     "pricing_terms_schema",
     "register_format",
     "register_view",
+    "request_capture_schema",
     "run_group_views",
     "view_schema",
     "view_schemas",

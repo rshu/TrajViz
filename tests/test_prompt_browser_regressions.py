@@ -69,12 +69,16 @@ def _private_callback(app, client, name, *, selection=None, language="en"):
             inputs.append(None)
         elif isinstance(component, gr.Radio):
             inputs.append(language)
+        elif getattr(component, "elem_id", None) == "prompt-evidence-source":
+            inputs.append("auto")
         else:
             inputs.append(selection)
     values = asyncio.run(app.process_api(
         fn, inputs, state=app.state_holder[client.session_hash],
         request=gr.Request(session_hash=client.session_hash), session_hash=client.session_hash))["data"]
-    return [value.model_dump() if hasattr(value, "model_dump") else value for value in values]
+    # Existing checks inspect the six prompt-view outputs, which follow the
+    # new attachment controls/state in the atomic callback result.
+    return [value.model_dump() if hasattr(value, "model_dump") else value for value in values[-6:]]
 
 
 def test_served_prompt_click_bridge_rebinds_without_loading_indicator_starvation(served_prompt_app):

@@ -15,6 +15,7 @@ EVENT_LABELS = {
     "system_section_updated": "Instruction section rewritten",
     "system_section_removed": "Instruction section removed",
     "system_changed": "System instructions changed",
+    "parameters_changed": "Request parameters changed",
     "tool_added": "Tool added", "tool_updated": "Tool definition rewritten", "tool_removed": "Tool removed",
     "tools_changed": "Tool definitions changed",
     "context_edit": "Context edited", "compaction": "Context compacted", "branch_summary": "Branch summarized",
@@ -38,6 +39,8 @@ def event_label(event: dict) -> str:
 
 def _lane(event: dict) -> str:
     kind = event.get("kind", "")
+    if kind == "parameters_changed":
+        return "Parameters"
     if kind.startswith("tool_") or kind in {"tools_changed", "transcript_tool_result"}:
         return "Tools"
     if kind.startswith("system_") or kind in {"system_changed", "prompt_shape_recorded",
@@ -75,7 +78,8 @@ def evolution_chart(data: dict, selected_id: str, language: str = "en"):
     # A different session or axis meaning must reset Plotly's interaction state.
     catalog = [[row.get(key) for key in ("id", "session_id", "agent_id", "branch_id", "context_id")] for row in rows]
     revision = hashlib.sha256(json.dumps(catalog, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()[:20]
-    ui_revision = f"prompt-evolution:{int(measured)}:{int(composed)}:{revision}"
+    parameters = any(event.get("kind") == "parameters_changed" for row in rows for event in row.get("prompt_events", []))
+    ui_revision = f"prompt-evolution:{int(measured)}:{int(composed)}:{int(parameters)}:{revision}"
     panel_count = 1 + int(measured) + int(composed)
     composition_row = 1 + int(measured)
     events_row = panel_count
@@ -159,7 +163,10 @@ def evolution_chart(data: dict, selected_id: str, language: str = "en"):
             figure.add_annotation(x=1, y=axis.domain[1], xref="paper", yref="paper", xanchor="right",
                                   yshift=18, showarrow=False, text=note,
                                   font={"size": 9, "color": "#64748b"})
-    lanes = {name: [] for name in ("Request sequence", "Instructions", "Tools", "Context edits / compaction")}
+    lane_names = ["Request sequence", "Instructions", "Tools", "Context edits / compaction"]
+    if parameters:
+        lane_names.insert(3, "Parameters")
+    lanes = {name: [] for name in lane_names}
     for row in rows:
         grouped: dict[str, list[str]] = defaultdict(list)
         grouped["Request sequence"] = []
@@ -183,7 +190,7 @@ def evolution_chart(data: dict, selected_id: str, language: str = "en"):
     for lane, points in lanes.items():
         if not points:
             continue
-        color = {"Request sequence": "#64748b", "Instructions": "#7c3aed", "Tools": "#0891b2",
+        color = {"Request sequence": "#64748b", "Instructions": "#7c3aed", "Tools": "#0891b2", "Parameters": "#be123c",
                  "Context edits / compaction": "#d97706"}[lane]
         trace = go.Scatter(
             x=[row["order"] for row, _ in points], y=[translate(lane, language)] * len(points),
@@ -200,6 +207,7 @@ def evolution_chart(data: dict, selected_id: str, language: str = "en"):
         else:
             figure.add_trace(trace)
     height = 720 if panel_count == 3 else 520 if composed else 380 if measured else 230
+    height += 40 if parameters else 0
     top = 85 if ordering else 50 if composed else 24
     bottom = 170 if composed else 46
     figure.update_layout(
