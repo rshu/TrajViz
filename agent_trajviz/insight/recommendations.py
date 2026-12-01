@@ -103,7 +103,8 @@ def build_diagnostic_recommendations(
         from .recommendation_validation import validate_recommendation_links
         reviewed = validate_recommendation_links(run, validation_links, findings=findings)
     associations: dict[str, list[dict[str, Any]]] = {}
-    for link in reviewed["links"] if reviewed else ():
+    review_links = reviewed["links"] if reviewed else ()
+    for link in review_links:
         associations.setdefault(link["finding_id"], []).append(link)
     selected = findings[offset:offset + limit]
     rows = [_proposal(finding, diagnostic["scope"]["snapshot_sha256"]) for finding in selected]
@@ -123,7 +124,7 @@ def build_diagnostic_recommendations(
         "rules": {"profile": "workflow_observations_v1", "version": 1, "rule_count": len(_RULES)},
         "coverage": {"diagnostic_findings": len(findings), "proposals": len(findings),
                      "findings_truncated": diagnostic["scope"]["findings_truncated"],
-                     "linked_findings": len(associations), "linked_attempts": sum(map(len, associations.values())),
+                     "linked_findings": len(associations), "linked_attempts": len({link["verification_id"] for link in review_links}),
                      "unlinked_proposals": len(findings) - len(associations),
                      "executed_proposals": 0, "efficacy_established": 0},
         "rows": rows,

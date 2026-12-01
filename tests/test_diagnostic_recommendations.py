@@ -109,6 +109,18 @@ def test_off_page_reviewed_finding_preserves_whole_recording_link_coverage():
     assert second["rows"][0]["validation"]["linked_attempts"] == 1
 
 
+def test_one_recorded_attempt_can_be_linked_to_two_findings():
+    run = controlled_workflow_run()
+    receipt = linked_observation(run)
+    receipt["links"].extend(linked_observation(run, finding_number=0)["links"])
+    whole = build_diagnostic_recommendations(run, validation_links=receipt)
+    assert whole["coverage"]["linked_findings"] == 2
+    assert whole["coverage"]["linked_attempts"] == 1
+    assert [row["validation"]["linked_attempts"] for row in whole["rows"]] == [1, 1]
+    for offset in range(2):
+        assert build_diagnostic_recommendations(run, validation_links=receipt, offset=offset, limit=1)["coverage"] == whole["coverage"]
+
+
 def test_reviewed_link_is_revalidated_against_current_recording_and_closed_input():
     from agent_trajviz.insight.recommendation_validation import RecommendationValidationError
     run = controlled_workflow_run()
