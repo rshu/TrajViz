@@ -9,6 +9,9 @@ change the public API (the names exported from `agent_trajviz`).
 
 ### Added
 
+- Inspect recorded artifact references from Workflow, with explicitly selected
+  local PNG, JPEG, and UTF-8 text previews.
+
 - Preview and exchange verified analysis bundles for offline replay, with
   explicit selection of saved captures, native metadata, and review notes.
 
