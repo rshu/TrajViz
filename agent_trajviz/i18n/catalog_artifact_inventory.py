@@ -1,6 +1,11 @@
 """Workflow artifact inventory and local preview labels."""
 
 ZH_CN = {
+    "Preview bundled artifact": "预览包中的产物",
+    "No bundled preview is available for this reference.": "分析包中没有此引用的预览。",
+    "Preview included in this bundle.": "预览来自此分析包。",
+    "Bundled artifact preview": "分析包中的产物预览",
+    "Original file checksum recorded in bundle": "分析包中记录的原文件校验值",
     "Artifacts": "附件",
     "Filter by Workflow position": "按工作流位置筛选",
     "Inspect recorded references": "查看已记录的引用",

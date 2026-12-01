@@ -261,7 +261,8 @@ def test_open_replays_previewed_bytes_once_without_a_second_preview(tmp_path, mo
     privacy, decode = module._privacy, module._decode
     monkeypatch.setattr(module, "_privacy", lambda *args: scans.append(args) or privacy(*args))
     monkeypatch.setattr(module, "_decode", lambda data, *, maximum: decodes.append(maximum) or decode(data, maximum=maximum))
-    opened, opened_notes = module._open_verified_bundle(selected, archive_sha256=previewed.physical_report["sha256"])
+    opened, opened_notes, artifacts = module._open_verified_bundle(selected, archive_sha256=previewed.physical_report["sha256"])
+    assert not artifacts.previews
     assert scans == [] and decodes.count(module._MAX_RECORDING) == 1
     assert opened.to_dict(include_raw=True) == expected and opened_notes.to_dict() == notes.to_dict()
     # The replay keeps the consumed archive's export protection.

@@ -42,7 +42,7 @@ def render_references(rows: list[dict[str, Any]], *, epoch: str) -> str:
     return ''.join(parts)
 
 
-def render_selected(preview: ArtifactPreview) -> str:
+def render_selected(preview: ArtifactPreview, *, bundled: bool = False) -> str:
     if preview.status != "ready":
         message = {"unsupported_preview": "This file type has no local preview.",
                    "invalid_bytes": "The selected file could not be decoded.",
@@ -50,11 +50,17 @@ def render_selected(preview: ArtifactPreview) -> str:
                    "type_mismatch": "The selected file has a different media type."}.get(
                        preview.status, "The selected file could not be previewed.")
         return status(message)
-    parts = ['<section class="artifact-selected">', '<p>', text("Selected local file"), ' · <code>',
-             html.escape(preview.sniffed_mime or ""), '</code> · ',
-             text("{size} bytes", size=preview.original_byte_size), '</p><p>',
-             text("This selection is associated with the reference in this browser."), '</p><p>',
-             text("Selected file checksum"), ' <code>', html.escape(preview.original_sha256 or ""), '</code></p>']
+    label = "Bundled artifact preview" if bundled else "Selected local file"
+    association = "Preview included in this bundle." if bundled else "This selection is associated with the reference in this browser."
+    checksum = "Original file checksum recorded in bundle" if bundled else "Selected file checksum"
+    size = preview.original_byte_size
+    if bundled:
+        size = len(preview.preview_bytes or (preview.text or "").encode("utf-8"))
+    parts = ['<section class="artifact-selected">', '<p>', text(label), ' · <code>',
+             html.escape((preview.preview_mime if bundled else preview.sniffed_mime) or ""), '</code> · ',
+             text("{size} bytes", size=size), '</p><p>',
+             text(association), '</p><p>',
+             text(checksum), ' <code>', html.escape(preview.original_sha256 or ""), '</code></p>']
     if preview.preview_mime == "image/png" and preview.preview_bytes is not None:
         data = base64.b64encode(preview.preview_bytes).decode("ascii")
         parts.extend(('<img src="data:image/png;base64,', data, '" ',

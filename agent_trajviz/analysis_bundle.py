@@ -11,10 +11,12 @@ from dataclasses import dataclass, field
 from hashlib import sha256
 import json
 from os import PathLike
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, cast
 
 from .api import SCHEMA_VERSION, TRAJECTORY_TYPE, Trajectory
 from .errors import TrajVizError
+from .insight.artifact_preview import ArtifactPreview
 from .insight.review_notes import ReviewNotes, _ReadReviewNotes, review_snapshot_sha256, validate_review_notes
 from ._json_contracts import copy_json
 from ._redact import redact
@@ -195,16 +197,20 @@ def _preview(manifest: Mapping[str, Any], run: Trajectory, recording: Mapping[st
     pin = review_snapshot_sha256(run)
     members = [{key: member[key] for key in ("id", "name", "role", "byte_size", "sha256")} for member in manifest["members"]]
     selection = dict(manifest["selection"])
+    assets = [{"id": member["id"], "media_type": member["media_type"],
+               "step_position": member["source_binding"]["step_position"], **member["derivative"]}
+              for member in manifest["members"] if member["role"] == "artifact_preview"]
+    artifact_preview = {"artifact_previews": assets} if assets else {}
     origin = run.sha256
     origin = origin if isinstance(origin, str) and len(origin) == 64 and all(c in "0123456789abcdef" for c in origin) else None
-    return {"schema_version": 1, "source": {"snapshot_sha256": pin, "format": run.format if run.format in _KNOWN_FORMATS else "custom",
+    return {"schema_version": manifest["schema_version"], "source": {"snapshot_sha256": pin, "format": run.format if run.format in _KNOWN_FORMATS else "custom",
             "step_count": len(run.steps), "origin_sha256": origin}, "selection": selection,
         "selection_sha256": _digest({"selection": selection, "snapshot": pin, "members": members,
-                                    "omissions": manifest["omissions"]}), "members": members,
+                                    "omissions": manifest["omissions"], **artifact_preview}), "members": members,
         "archive": {"sha256": sha256(archive_bytes).hexdigest(), "byte_size": len(archive_bytes)},
         "replay": {"profile": selection["profile"], "native_metadata": "included" if selection["raw"] else "omitted",
                    "guarantee": "selected_components_same_version" if selection["raw"] else "canonical_without_native_metadata"},
-        "privacy": _privacy(recording, notes), "omissions": [dict(value) for value in manifest["omissions"]],
+        "privacy": _privacy(recording, notes), "omissions": [dict(value) for value in manifest["omissions"]], **artifact_preview,
         "limitations": ["credential_scan_is_heuristic", "retained_text_tool_io_paths_and_charges_may_be_private",
                         "component_omission_does_not_remove_matching_recorded_text", "withdrawal_keeps_prior_note_revisions",
                         "hash_consistency_is_not_authentication", "field_rewriting_is_not_applied"]}
@@ -244,14 +250,23 @@ class BundlePlan:
         return cast("dict[str, Any]", json.loads(self._manifest_bytes))
 
 
+@dataclass(frozen=True)
+class _BundleArtifacts:
+    previews: Mapping[str, ArtifactPreview] = field(repr=False)
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> _BundleArtifacts:
+        return self
+
+
 @dataclass(frozen=True, init=False)
 class AnalysisBundle:
-    """Verified portable recording and optional source-bound reviewer notes."""
+    """Verified portable recording with selected notes and artifact previews."""
     _recording_bytes: bytes = field(repr=False)
     _manifest_bytes: bytes = field(repr=False)
     _preview_bytes: bytes = field(repr=False)
     _physical_bytes: bytes = field(repr=False)
     notes: ReviewNotes | None = field(repr=False)
+    _artifacts: _BundleArtifacts = field(repr=False)
     _input_sources: tuple[str, ...] = field(default=(), repr=False)
 
     def __init__(self) -> None:
@@ -259,10 +274,11 @@ class AnalysisBundle:
 
     @staticmethod
     def _owned(recording: bytes, manifest: bytes, preview: bytes, physical: bytes, notes: ReviewNotes | None,
-               input_sources: tuple[str, ...]) -> AnalysisBundle:
+               input_sources: tuple[str, ...], artifacts: Mapping[str, ArtifactPreview]) -> AnalysisBundle:
         result = object.__new__(AnalysisBundle)
         for key, value in (("_recording_bytes", recording), ("_manifest_bytes", manifest), ("_preview_bytes", preview),
-                           ("_physical_bytes", physical), ("notes", notes), ("_input_sources", input_sources)):
+                           ("_physical_bytes", physical), ("notes", notes), ("_input_sources", input_sources),
+                           ("_artifacts", _BundleArtifacts(MappingProxyType(dict(artifacts))))):
             object.__setattr__(result, key, value)
         return result
 
@@ -287,19 +303,29 @@ class AnalysisBundle:
         """Return the bounded, value-free retained-content privacy preview."""
         return cast("dict[str, Any]", json.loads(self._preview_bytes))
 
+    def artifact(self, reference_id: str) -> ArtifactPreview | None:
+        """Return the verified derivative for an exact bundled reference ID."""
+        if not isinstance(reference_id, str):
+            raise TypeError("artifact reference ID must be a string")
+        return self._artifacts.previews.get(reference_id)
+
 
 def prepare_analysis_bundle(
     run: Trajectory, *, profile: str = "canonical", notes: ReviewNotes | Mapping[str, Any] | None = None,
     include_request_capture: bool = False, include_wait_capture: bool = False,
+    artifacts: Mapping[str, bytes] | None = None,
 ) -> BundlePlan:
     """Prepare exact selected components and inspect their retained data classes.
 
     Canonical mode omits native raw evidence. Recorded mode includes it. Saved
     client requests, qualified timing and reviewer notes require explicit
-    selection in either profile. This function performs no filesystem I/O.
+    selection in either profile. Supply artifact bytes explicitly by recorded
+    reference ID to include sanitized previews. Artifacts never resolve a
+    recorded locator. This function performs no filesystem I/O.
     """
     from . import __version__
     from ._analysis_bundle_archive import BundleArchiveError, build_bundle_archive
+    from ._bundle_artifacts import prepare_bundle_artifacts
     _check(isinstance(run, Trajectory) and isinstance(profile, str) and profile in {"canonical", "recorded"}, "invalid_bundle_selection")
     _check(type(include_request_capture) is bool and type(include_wait_capture) is bool, "invalid_bundle_selection")
     _check(len(run.steps) <= MAX_STEPS, "bundle_step_limit")
@@ -328,12 +354,18 @@ def prepare_analysis_bundle(
             descriptors.append({"id": "review_notes", "name": "review-notes.json", "role": "review_notes", "media_type": "application/json",
                 "byte_size": len(body), "sha256": sha256(body).hexdigest(), "document_type": "agent-trajviz-review-notes", "document_schema_version": 1,
                 "source_binding": dict(note_data["source"])})
+        asset_bytes, asset_descriptors = prepare_bundle_artifacts(run, replay, artifacts)
+        if asset_descriptors:
+            selection["artifact_previews"] = True
+            descriptors.extend(asset_descriptors)
+            members.update(asset_bytes)
         omissions = []
         for component in ("raw", "request_capture", "wait_capture", "review_notes"):
             if not selection[component]:
                 requested = include_request_capture if component == "request_capture" else include_wait_capture if component == "wait_capture" else False
                 omissions.append({"component": component, "reason": "profile_omission" if component == "raw" else "not_available" if requested else "not_selected"})
-        manifest = {"type": "agent-trajviz-analysis-bundle", "schema_version": 1, "producer": {"name": "agent-trajviz", "version": __version__},
+        manifest = {"type": "agent-trajviz-analysis-bundle", "schema_version": 2 if asset_descriptors else 1,
+            "producer": {"name": "agent-trajviz", "version": __version__},
             "primary_member": "recording", "members": descriptors, "selection": selection, "omissions": omissions}
         archive = build_bundle_archive(manifest, members)
         preview = _preview(manifest, replay, recording, note_data, archive)
@@ -346,8 +378,10 @@ def prepare_analysis_bundle(
 
 
 def _verified_bundle(archive: ArchiveRead) -> tuple[dict[str, Any], dict[str, Any], Trajectory,
-                                                    dict[str, Any] | None, ReviewNotes | None]:
+                                                    dict[str, Any] | None, ReviewNotes | None, _BundleArtifacts]:
     """Decode and check the components of one verified archive, once."""
+    from ._bundle_artifacts import read_bundle_artifacts
+
     manifest = copy_json(archive.manifest, name="bundle manifest", max_bytes=262_144, max_nodes=10_000, max_depth=16)
     recording = _decode(archive.members["recording.json"], maximum=_MAX_RECORDING)
     _check(recording.get("type") == TRAJECTORY_TYPE and type(recording.get("schema_version")) is int
@@ -367,7 +401,9 @@ def _verified_bundle(archive: ArchiveRead) -> tuple[dict[str, Any], dict[str, An
         assert note_data is not None
         descriptor = next(member for member in manifest["members"] if member["id"] == "review_notes")
         _check(descriptor["source_binding"] == note_data["source"], "bundle_notes_binding_mismatch")
-    return manifest, recording, run, note_data, notes
+    descriptors = [member for member in manifest["members"] if member["role"] == "artifact_preview"]
+    artifacts = _BundleArtifacts(MappingProxyType(read_bundle_artifacts(run, descriptors, archive.members)))
+    return manifest, recording, run, note_data, notes, artifacts
 
 
 def read_analysis_bundle(source: bytes | str | PathLike[str]) -> AnalysisBundle:
@@ -375,21 +411,23 @@ def read_analysis_bundle(source: bytes | str | PathLike[str]) -> AnalysisBundle:
     from ._analysis_bundle_archive import BundleArchiveError, read_bundle_archive
     try:
         archive = read_bundle_archive(source)
-        manifest, recording, run, note_data, notes = _verified_bundle(archive)
+        manifest, recording, run, note_data, notes, artifacts = _verified_bundle(archive)
         preview = _preview(manifest, run, recording, note_data, b"")
         preview["archive"] = {"sha256": archive.sha256, "byte_size": archive.byte_size}
         physical = {"sha256": archive.sha256, "byte_size": archive.byte_size, "integrity": "verified",
                     "authentication": "not_established", "members": preview["members"]}
         return AnalysisBundle._owned(archive.members["recording.json"], _json_bytes(manifest, maximum=262_144),
                                      _json_bytes(preview, maximum=1_048_576), _json_bytes(physical, maximum=262_144),
-                                     notes, archive.input_sources)
+                                     notes, archive.input_sources, artifacts.previews)
     except BundleError:
         raise
     except (BundleArchiveError, ValueError, TypeError, KeyError, OverflowError, RecursionError, UnicodeError) as exc:
         raise BundleError(getattr(exc, "code", "invalid_bundle_components")) from None
 
 
-def _open_verified_bundle(source: bytes | str | PathLike[str], *, archive_sha256: str) -> tuple[Trajectory, ReviewNotes | None]:
+def _open_verified_bundle(source: bytes | str | PathLike[str], *, archive_sha256: str) -> tuple[
+    Trajectory, ReviewNotes | None, _BundleArtifacts,
+]:
     """Replay the archive bytes a preview verified, without building that preview again.
 
     The selected file is read and hashed again. Other bytes raise
@@ -399,10 +437,10 @@ def _open_verified_bundle(source: bytes | str | PathLike[str], *, archive_sha256
     try:
         archive = read_bundle_archive(source)
         _check(archive.sha256 == archive_sha256, "source_changed")
-        _manifest, _recording, run, _note_data, notes = _verified_bundle(archive)
+        _manifest, _recording, run, _note_data, notes, artifacts = _verified_bundle(archive)
     except BundleError:
         raise
     except (BundleArchiveError, ValueError, TypeError, KeyError, OverflowError, RecursionError, UnicodeError) as exc:
         raise BundleError(getattr(exc, "code", "invalid_bundle_components")) from None
     object.__setattr__(run, "_artifact_input_sources", archive.input_sources)
-    return run, notes
+    return run, notes, artifacts

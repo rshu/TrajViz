@@ -1,4 +1,4 @@
-"""Fixed-file, bounded portable analysis ZIPs; no extraction or path discovery."""
+"""Closed-member, bounded portable analysis ZIPs with no extraction."""
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Mapping
@@ -30,7 +30,14 @@ MAX_EXPANDED_BYTES = 268_435_456
 MAX_COMPRESSION_RATIO = 1000
 MAX_JSON_NODES = 8_000_000
 MAX_JSON_DEPTH = 64
+MAX_ARTIFACT_PREVIEWS = 8
+MAX_ARTIFACT_PREVIEW_BYTES = 4_194_304
+MAX_ARTIFACT_PREVIEW_TOTAL_BYTES = 16_777_216
+MAX_ORIGINAL_ARTIFACT_BYTES = 8_388_608
 _NAMES = ("manifest.json", "recording.json", "review-notes.json")
+_NAME_BYTES = frozenset(name.encode("ascii") for name in _NAMES)
+_ARTIFACT_NAME = re.compile(rb"artifacts/[0-9a-f]{32}\.(?:png|txt)\Z")
+_ARTIFACT_ID = re.compile(r"artifact:[0-9a-f]{32}\Z")
 _COMPONENTS = {"raw", "request_capture", "wait_capture", "review_notes"}
 _SHA = re.compile(r"[0-9a-f]{64}\Z")
 _CODES = frozenset({"not_local_bundle", "source_unavailable", "source_changed", "bundle_size_limit", "invalid_zip",
@@ -233,6 +240,35 @@ def _text(value: Any) -> bool:
             and all(ord(char) >= 32 and ord(char) != 127 and not 0xD800 <= ord(char) <= 0xDFFF for char in value))
 
 
+def _artifact_descriptor(member: dict[str, Any], fields: set[str]) -> None:
+    _need(set(member) == fields | {"source_binding", "derivative"}, "invalid_manifest")
+    identifier = member["id"]
+    _need(isinstance(identifier, str) and _ARTIFACT_ID.fullmatch(identifier) is not None, "invalid_manifest")
+    image = member["media_type"] == "image/png"
+    extension, transform = ("png", "metadata_free_png") if image else ("txt", "masked_utf8_preview")
+    _need((image or member["media_type"] == "text/plain")
+          and member["name"] == "artifacts/" + identifier.removeprefix("artifact:") + "." + extension
+          and member["document_type"] == "agent-trajviz-artifact-preview"
+          and type(member["document_schema_version"]) is int and member["document_schema_version"] == 1,
+          "invalid_manifest")
+    _need(type(member["byte_size"]) is int and 0 <= member["byte_size"] <= MAX_ARTIFACT_PREVIEW_BYTES, "member_size_limit")
+    _need(isinstance(member["sha256"], str) and _SHA.fullmatch(member["sha256"]) is not None, "invalid_manifest")
+    binding = member["source_binding"]
+    _need(isinstance(binding, dict) and set(binding) == {"snapshot_sha256", "step_count", "step_position"}, "invalid_manifest")
+    _need(isinstance(binding["snapshot_sha256"], str) and _SHA.fullmatch(binding["snapshot_sha256"]) is not None
+          and type(binding["step_count"]) is int and 1 <= binding["step_count"] <= 100_000
+          and type(binding["step_position"]) is int and 0 <= binding["step_position"] < binding["step_count"], "invalid_manifest")
+    derivative = member["derivative"]
+    _need(isinstance(derivative, dict) and set(derivative) == {
+        "transform", "original_sha256", "original_byte_size", "text_truncated", "masked_matches"}, "invalid_manifest")
+    _need(derivative["transform"] == transform
+          and isinstance(derivative["original_sha256"], str) and _SHA.fullmatch(derivative["original_sha256"]) is not None
+          and type(derivative["original_byte_size"]) is int and 0 <= derivative["original_byte_size"] <= MAX_ORIGINAL_ARTIFACT_BYTES
+          and type(derivative["text_truncated"]) is bool
+          and type(derivative["masked_matches"]) is int and 0 <= derivative["masked_matches"] <= 2**53 - 1
+          and (not image or not derivative["text_truncated"] and derivative["masked_matches"] == 0), "invalid_manifest")
+
+
 def _manifest(value: Mapping[str, Any]) -> dict[str, Any]:
     try:
         data = copy_json(value, name="analysis bundle manifest", max_bytes=MAX_MANIFEST_BYTES, max_nodes=10000, max_depth=12)
@@ -240,22 +276,39 @@ def _manifest(value: Mapping[str, Any]) -> dict[str, Any]:
         raise BundleArchiveError("invalid_manifest") from None
     _need(isinstance(data, dict) and set(data) == {"type", "schema_version", "producer", "primary_member", "members", "selection", "omissions"}, "invalid_manifest")
     _need(data["type"] == "agent-trajviz-analysis-bundle" and type(data["schema_version"]) is int
-          and data["schema_version"] == 1, "unsupported_bundle_version")
+          and data["schema_version"] in {1, 2}, "unsupported_bundle_version")
+    with_assets = data["schema_version"] == 2
     producer = data["producer"]
     _need(isinstance(producer, dict) and set(producer) == {"name", "version"}
           and producer["name"] == "agent-trajviz" and _text(producer["version"]), "invalid_manifest")
     _need(data["primary_member"] == "recording", "invalid_manifest")
     selection = data["selection"]
-    _need(isinstance(selection, dict) and set(selection) == {"profile", *_COMPONENTS}, "invalid_manifest")
+    selection_keys = {"profile", *_COMPONENTS}
+    if with_assets:
+        selection_keys.add("artifact_previews")
+    _need(isinstance(selection, dict) and set(selection) == selection_keys, "invalid_manifest")
+    _need(not with_assets or selection["artifact_previews"] is True, "invalid_manifest")
     _need(isinstance(selection["profile"], str) and selection["profile"] in {"canonical", "recorded"}
           and all(type(selection[key]) is bool for key in _COMPONENTS)
           and selection["raw"] == (selection["profile"] == "recorded"), "invalid_manifest")
     members = data["members"]
-    _need(isinstance(members, list) and 1 <= len(members) <= 2, "invalid_manifest")
+    maximum = 2 + MAX_ARTIFACT_PREVIEWS if with_assets else 2
+    _need(isinstance(members, list) and 1 <= len(members) <= maximum, "invalid_manifest")
     seen: set[str] = set()
+    artifacts: set[str] = set()
+    asset_bytes = 0
+    original_bytes = 0
     fields = {"id", "name", "role", "media_type", "byte_size", "sha256", "document_type", "document_schema_version"}
     for member in members:
         _need(isinstance(member, dict), "invalid_manifest")
+        if member.get("role") == "artifact_preview":
+            _need(with_assets, "invalid_manifest")
+            _artifact_descriptor(member, fields)
+            _need(member["id"] not in artifacts, "duplicate_member")
+            artifacts.add(member["id"])
+            asset_bytes += member["byte_size"]
+            original_bytes += member["derivative"]["original_byte_size"]
+            continue
         notes = member.get("id") == "review_notes"
         expected = ("review_notes", "review-notes.json", "review_notes", "agent-trajviz-review-notes") if notes else (
             "recording", "recording.json", "canonical_trajectory", "agent-trajviz-trajectory")
@@ -274,6 +327,8 @@ def _manifest(value: Mapping[str, Any]) -> dict[str, Any]:
             _need(isinstance(binding["snapshot_sha256"], str) and _SHA.fullmatch(binding["snapshot_sha256"]) is not None
                   and type(binding["step_count"]) is int and 0 <= binding["step_count"] <= 100000, "invalid_manifest")
     _need(seen == ({"recording", "review_notes"} if selection["review_notes"] else {"recording"}), "member_set_mismatch")
+    _need(not with_assets or 1 <= len(artifacts) <= MAX_ARTIFACT_PREVIEWS, "member_set_mismatch")
+    _need(max(asset_bytes, original_bytes) <= MAX_ARTIFACT_PREVIEW_TOTAL_BYTES, "member_size_limit")
     omissions = data["omissions"]
     _need(isinstance(omissions, list) and len(omissions) <= 4, "invalid_manifest")
     absent: set[str] = set()
@@ -338,10 +393,12 @@ def _directory(data: bytes) -> list[tuple[str, int, int, int, int, int]]:
     end = data.rfind(b"PK\x05\x06", max(0, len(data) - 65557))
     _need(end >= 0 and end + 22 == len(data))
     _sig, disk, start_disk, disk_count, count, size, offset, comment = struct.unpack_from("<4s4H2IH", data, end)
-    _need(disk == start_disk == comment == 0 and disk_count == count and 2 <= count <= 3, "unsupported_zip")
+    _need(disk == start_disk == comment == 0 and disk_count == count and 2 <= count <= 3 + MAX_ARTIFACT_PREVIEWS, "unsupported_zip")
     _need(size != 0xFFFFFFFF and offset != 0xFFFFFFFF and offset + size == end, "unsupported_zip")
     rows = []
     names: set[str] = set()
+    artifact_count = 0
+    artifact_bytes = 0
     cursor = offset
     for _ in range(count):
         _need(cursor + 46 <= end)
@@ -352,7 +409,12 @@ def _directory(data: bytes) -> list[tuple[str, int, int, int, int, int]]:
               and extra == note == member_disk == 0 and internal in {0, 1}, "unsupported_zip")
         _need(cursor + 46 + nlen <= end)
         name_bytes = data[cursor + 46:cursor + 46 + nlen]
-        _need(name_bytes in {name.encode() for name in _NAMES}, "unsafe_member")
+        if name_bytes not in _NAME_BYTES:
+            _need(_ARTIFACT_NAME.fullmatch(name_bytes) is not None, "unsafe_member")
+            artifact_count += 1
+            artifact_bytes += expanded
+            _need(artifact_count <= MAX_ARTIFACT_PREVIEWS and expanded <= MAX_ARTIFACT_PREVIEW_BYTES
+                  and artifact_bytes <= MAX_ARTIFACT_PREVIEW_TOTAL_BYTES, "member_size_limit")
         name = name_bytes.decode("ascii")
         _need(name not in names, "duplicate_member")
         names.add(name)
@@ -378,7 +440,8 @@ def _directory(data: bytes) -> list[tuple[str, int, int, int, int, int]]:
 
 def _member(data: bytes, row: tuple[str, int, int, int, int, int]) -> bytes:
     name, local, payload, compressed, expanded, crc = row
-    limit = {"manifest.json": MAX_MANIFEST_BYTES, "recording.json": MAX_RECORDING_BYTES, "review-notes.json": MAX_NOTES_BYTES}[name]
+    limit = {"manifest.json": MAX_MANIFEST_BYTES, "recording.json": MAX_RECORDING_BYTES,
+             "review-notes.json": MAX_NOTES_BYTES}.get(name, MAX_ARTIFACT_PREVIEW_BYTES)
     _need(expanded <= limit, "member_size_limit")
     _need(expanded <= max(1, compressed) * MAX_COMPRESSION_RATIO, "compression_ratio_limit")
     method = struct.unpack_from("<H", data, local + 8)[0]
@@ -415,7 +478,7 @@ def _member(data: bytes, row: tuple[str, int, int, int, int, int]) -> bytes:
 
 
 def read_bundle_archive(source: bytes | str | os.PathLike[str]) -> ArchiveRead:
-    """Read exactly one selected snapshot, verify fixed member bytes, extract none."""
+    """Read one selected snapshot and verify all declared bytes without extracting."""
     data, inputs = _selected_bytes(source)
     try:
         rows = _directory(data)
@@ -439,7 +502,7 @@ def read_bundle_archive(source: bytes | str | os.PathLike[str]) -> ArchiveRead:
 
 
 def build_bundle_archive(manifest: Mapping[str, Any], members: Mapping[str, bytes]) -> bytes:
-    """Produce deterministic stored ZIP bytes with fixed metadata and file order."""
+    """Produce deterministic stored ZIP bytes with a closed member order."""
     selected = _manifest(manifest)
     _need(isinstance(members, Mapping) and set(members) == {item["name"] for item in selected["members"]}, "member_set_mismatch")
     for item in selected["members"]:
@@ -454,7 +517,7 @@ def build_bundle_archive(manifest: Mapping[str, Any], members: Mapping[str, byte
     _need(planned_size <= MAX_ARCHIVE_BYTES, "bundle_size_limit")
     target = io.BytesIO()
     with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_STORED, allowZip64=False) as archive:
-        for name in _NAMES:
+        for name in (*_NAMES, *sorted(set(payloads) - set(_NAMES))):
             if name in payloads:
                 info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
                 info.create_system = 3
