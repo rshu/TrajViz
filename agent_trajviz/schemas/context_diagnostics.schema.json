@@ -1,0 +1,444 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:agent-trajviz:view:context-diagnostics:2",
+  "title": "Context and cache diagnostics",
+  "description": "Source-linked prompt size and cache-read changes, and exact saved-component repetitions and removals across recorded checkpoints.",
+  "$comment": "The content evidence describes exact saved client values. Numeric series use compatible recorded boundaries. A change across a checkpoint does not attribute cause or semantic loss.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "id",
+    "title",
+    "kind",
+    "description",
+    "data"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 2
+    },
+    "id": {
+      "const": "context_diagnostics"
+    },
+    "title": {
+      "const": "Context and cache diagnostics"
+    },
+    "kind": {
+      "const": "table"
+    },
+    "description": {
+      "const": "Source-linked prompt size and cache-read changes, and exact saved-component repetitions and removals across recorded checkpoints."
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "available",
+        "evidence_source",
+        "metrics",
+        "content",
+        "findings"
+      ],
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "evidence_source": {
+          "enum": [
+            "captured",
+            "trajectory"
+          ]
+        },
+        "metrics": {
+          "$ref": "#/$defs/metrics"
+        },
+        "content": {
+          "$ref": "#/$defs/content"
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/finding"
+          },
+          "maxItems": 8
+        }
+      },
+      "additionalProperties": false
+    },
+    "availability": {
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "position": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "field": {
+      "enum": [
+        "system",
+        "tools",
+        "messages"
+      ]
+    },
+    "metrics": {
+      "type": "object",
+      "required": [
+        "selected",
+        "previous",
+        "comparable",
+        "prompt_delta",
+        "cache_read_delta"
+      ],
+      "properties": {
+        "selected": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/observation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "previous": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/observation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "comparable": {
+          "type": "boolean"
+        },
+        "prompt_delta": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cache_read_delta": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "observation": {
+      "type": "object",
+      "required": [
+        "step_position",
+        "prompt_tokens",
+        "prompt_basis",
+        "cache_read",
+        "fresh_input",
+        "cache_read_share",
+        "cache_basis"
+      ],
+      "properties": {
+        "step_position": {
+          "$ref": "#/$defs/position"
+        },
+        "prompt_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "prompt_basis": {
+          "enum": [
+            "recorded_context_occupancy",
+            "recorded_largest_request_in_step",
+            "recorded_atif_single_call_input",
+            "validated_recorded_input_and_cache_counts"
+          ]
+        },
+        "cache_read": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fresh_input": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cache_read_share": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cache_basis": {
+          "enum": [
+            null,
+            "recorded_atif_single_call_input",
+            "validated_recorded_input_and_cache_counts"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "content": {
+      "type": "object",
+      "required": [
+        "status",
+        "comparison",
+        "previous_position",
+        "checkpoints",
+        "total_checkpoints",
+        "checkpoint_status",
+        "repeated",
+        "cache_annotations"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "recorded",
+            "unavailable"
+          ]
+        },
+        "comparison": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/comparison"
+          },
+          "maxItems": 3
+        },
+        "previous_position": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/position"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "checkpoints": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/position"
+          },
+          "maxItems": 40
+        },
+        "total_checkpoints": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "checkpoint_status": {
+          "enum": [
+            "recorded",
+            "none_observed",
+            "ambiguous_owner",
+            "no_predecessor"
+          ]
+        },
+        "repeated": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/repetition"
+          },
+          "maxItems": 3
+        },
+        "cache_annotations": {
+          "type": "object",
+          "required": [
+            "status",
+            "present",
+            "count",
+            "protocol_support",
+            "reason"
+          ],
+          "properties": {
+            "status": {
+              "const": "unavailable"
+            },
+            "present": {
+              "type": "null"
+            },
+            "count": {
+              "type": "null"
+            },
+            "protocol_support": {
+              "const": "unknown"
+            },
+            "reason": {
+              "const": "capture_profile_has_no_cache_annotation_contract"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "comparison": {
+      "type": "object",
+      "required": [
+        "field",
+        "comparable",
+        "before",
+        "after",
+        "retained",
+        "removed",
+        "added"
+      ],
+      "properties": {
+        "field": {
+          "$ref": "#/$defs/field"
+        },
+        "comparable": {
+          "type": "boolean"
+        },
+        "before": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "after": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "retained": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "removed": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "added": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "repetition": {
+      "type": "object",
+      "required": [
+        "field",
+        "component_groups",
+        "extra_copies"
+      ],
+      "properties": {
+        "field": {
+          "$ref": "#/$defs/field"
+        },
+        "component_groups": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "extra_copies": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "finding": {
+      "type": "object",
+      "required": [
+        "kind",
+        "positions",
+        "field",
+        "amount"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "recorded_prompt_size_change",
+            "recorded_cache_read_change",
+            "exact_content_repeated",
+            "exact_content_removed_across_checkpoint"
+          ]
+        },
+        "positions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/position"
+          },
+          "maxItems": 3,
+          "minItems": 1
+        },
+        "field": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/field"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "amount": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

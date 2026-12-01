@@ -244,11 +244,12 @@ JSON with `run.with_request_capture(capture)`. Use
 with `run.with_request_capture(None)` before sharing an export without captured
 request content.
 
-Open **Context diagnostics** in the captured request’s **Changes** view to
-see exact content retained, removed, or added and any recorded compaction
-checkpoints between the two requests. The `context_lifetime` view reports
-where visible components occur along the saved request chain. Omitted fields
-break continuity, and counts describe exact recorded content only.
+Open **Context and cache diagnostics** under **Changes** to compare recorded
+prompt and cache-read counters at compatible boundaries. Attach saved client
+requests to see exact repetitions and content absent across a recorded
+compaction checkpoint. **Context diagnostics** shows the detailed content
+history for a saved request. The Python views are `context_diagnostics` and
+`context_lifetime`.
 
 Categories describe content independently of message roles: system prompt, tool
 definitions, rules, skills, MCP, subagent definitions, summarized conversation,
