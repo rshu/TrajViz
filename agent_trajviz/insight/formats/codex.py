@@ -5,6 +5,7 @@ import json
 import re
 import shlex
 
+from ...awe._engine.trajectory import _CODEX_EXIT_RE, _codex_result_parts
 from ..native_evidence import capture_step_fields, capture_tool_fields, field_evidence
 from ..execution_capture import MAX_RELATIONS, execution_evidence
 from ..shell_cmd import _command_operands, _read_operands, _search_operands, _shell_segments
@@ -213,14 +214,14 @@ def _codex_outcome_evidence(output: object, *, source_refs: list[dict]) -> dict:
         if depth > 8:
             continue
         if isinstance(value, str):
-            if re.search(r"(?i)\b(?:process )?exited with code\s+-?\d+", value):
-                return field_evidence("derived", basis="codex.recorded_exit_code", source_refs=source_refs)
             try:
                 decoded = json.loads(value)
             except (ValueError, RecursionError):
-                continue
+                decoded = None
             if isinstance(decoded, (dict, list)):
                 pending.append((decoded, depth + 1))
+            elif _CODEX_EXIT_RE.search(_codex_result_parts(value)[0]):
+                return field_evidence("derived", basis="codex.recorded_exit_code", source_refs=source_refs)
         elif isinstance(value, list):
             pending.extend((item, depth + 1) for item in value)
         elif isinstance(value, dict):
@@ -250,22 +251,26 @@ def _codex_tool_status(output: object) -> str:
     texts: list[str] = []
     exits: list[int] = []
     explicit_error = False
+    explicit_success = False
     while pending:
         value, depth = pending.pop()
         if depth > 8:
             continue
         if isinstance(value, str):
-            texts.append(value)
-            explicit_error |= bool(re.search(
-                r"(?im)^(?:script failed\b|error executing code:|failed to spawn code-mode host\b)",
-                value[:200],
-            ))
             try:
                 decoded = json.loads(value)
             except (ValueError, RecursionError):
-                continue
+                decoded = None
             if isinstance(decoded, (dict, list)):
                 pending.append((decoded, depth + 1))
+                continue
+            header, _body = _codex_result_parts(value)
+            texts.append(header)
+            exits.extend(int(code) for code in _CODEX_EXIT_RE.findall(header))
+            explicit_error |= bool(re.search(
+                r"(?im)^(?:script failed\b|error executing code:|failed to spawn code-mode host\b)",
+                header[:200],
+            ))
         elif isinstance(value, list):
             pending.extend((item, depth + 1) for item in value)
         elif isinstance(value, dict):
@@ -275,18 +280,17 @@ def _codex_tool_status(output: object) -> str:
                 if isinstance(candidate, int) and not isinstance(candidate, bool):
                     exits.append(candidate)
             explicit_error |= value.get("isError") is True
+            explicit_success |= value.get("isError") is False
             if value.get("type") in ("input_text", "output_text", "text"):
                 pending.append((value.get("text"), depth + 1))
             if isinstance(value.get("content"), list):
                 pending.append((value["content"], depth + 1))
     if explicit_error or any(exits):
         return "error"
-    if exits:
+    if exits or explicit_success:
         return "success"
     for text in texts:
         if re.search(r"(?i)\b(?:error:|traceback \(most recent call last\))", text[:200]):
-            return "error"
-        if any(int(code) != 0 for code in re.findall(r"(?i)exited with code\s+(-?\d+)", text)):
             return "error"
     return "success"
 
