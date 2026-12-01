@@ -178,17 +178,19 @@ def build_execution_gantt_chart(
     text always carries real times. Returns None when no step carries a
     creation timestamp — the caller hides the chart.
     """
-    valid = [s for s in steps if isinstance(s, dict) and not is_copied_context(s)]
-    timed = [s for s in valid if _epoch_ms(s.get("time_created_ms")) is not None]
+    valid = [(position, step) for position, step in enumerate(steps)
+             if isinstance(step, dict) and not is_copied_context(step)]
+    timed = [(position, step) for position, step in valid
+             if _epoch_ms(step.get("time_created_ms")) is not None]
     if not timed:
         return None
 
-    t0 = min(_epoch_ms(s["time_created_ms"]) for s in timed)
-    color_map, label_map, agent_id_of = bind_timeline_agents(valid)
+    t0 = min(_epoch_ms(s["time_created_ms"]) for _, s in timed)
+    color_map, label_map, agent_id_of = bind_timeline_agents([step for _, step in valid])
 
     # Lanes in palette order (main first); user prompts occupy no lane.
     lane_ids: list[str] = []
-    for s in timed:
+    for _, s in timed:
         if workflow_role(s) == "user":
             continue
         aid = agent_id_of(s)
@@ -203,16 +205,15 @@ def build_execution_gantt_chart(
     # before any trace is mapped onto the axis, and each series is one Bar
     # trace rather than one trace per step or tool call.
     spans: list[tuple[float, float]] = []
-    user_marks: list[tuple[float, str]] = []
+    user_marks: list[tuple[float, str, int]] = []
     recorded_marks: list[tuple[str, float, dict]] = []
-    positions = {id(step): position for position, step in enumerate(steps)}
-    step_bars: list[tuple[str, float, float, str]] = []
-    tool_bars: list[tuple[str, float, float, str]] = []
-    for s in timed:
+    step_bars: list[tuple[str, float, float, str, int]] = []
+    tool_bars: list[tuple[str, float, float, str, int]] = []
+    for position, s in timed:
         start_ms = _epoch_ms(s["time_created_ms"])
         if workflow_role(s) == "user":
             preview = str(s.get("text_preview") or "").strip().replace("\n", " ")
-            user_marks.append(((start_ms - t0) / 1000.0, preview[:80]))
+            user_marks.append(((start_ms - t0) / 1000.0, preview[:80], position))
             continue
         end_ms = _step_end_ms(s, start_ms)
         if end_ms is None or end_ms <= start_ms:
@@ -221,7 +222,7 @@ def build_execution_gantt_chart(
                 index = s.get("index") if type(s.get("index")) is int else None
                 recorded_marks.append((
                     _legend_label(agent_id_of(s), label_map), (start_ms - t0) / 1000.0,
-                    {"workflow_index": index, "step_position": positions[id(s)],
+                    {"workflow_index": index, "step_position": position,
                      "native_step_id": native.get("native_step_id"), "json_pointer": native.get("step_pointer"),
                      "trajectory_id": native.get("trajectory_id"), "session_id": native.get("session_id"),
                      "thread_id": s.get("thread_id")},
@@ -251,6 +252,7 @@ def build_execution_gantt_chart(
                 f"tools: {tools_line}<br>"
                 f"{tok:,} tokens"
             ),
+            position,
         ))
         for tc in s.get("tool_calls") or []:
             if not isinstance(tc, dict):
@@ -283,27 +285,29 @@ def build_execution_gantt_chart(
                     f"({tool_end_s - tool_start_s:.1f}s)"
                     f"{wait_note}"
                 ),
+                position,
             ))
-    axis = _IdleGapAxis(spans, [t for t, _ in user_marks], compress=axis_mode != GANTT_AXIS_WALLCLOCK)
+    axis = _IdleGapAxis(spans, [t for t, _, _ in user_marks], compress=axis_mode != GANTT_AXIS_WALLCLOCK)
     real_max = max((e for _, e in spans), default=0.0)
     if recorded_marks:
-        real_max = max(real_max, *(time for _, time, _ in recorded_marks), *(time for time, _ in user_marks))
+        real_max = max(real_max, *(time for _, time, _ in recorded_marks), *(time for time, _, _ in user_marks))
 
     fig = go.Figure()
 
-    def _add_bars(bars: list[tuple[str, float, float, str]], *, color: str, name: str) -> None:
+    def _add_bars(bars: list[tuple[str, float, float, str, int]], *, color: str, name: str) -> None:
         if not bars:
             return
         fig.add_trace(
             go.Bar(
-                y=[label for label, _, _, _ in bars],
-                x=[axis.map(end) - axis.map(start) for _, start, end, _ in bars],
-                base=[axis.map(start) for _, start, _, _ in bars],
+                y=[label for label, _, _, _, _ in bars],
+                x=[axis.map(end) - axis.map(start) for _, start, end, _, _ in bars],
+                base=[axis.map(start) for _, start, _, _, _ in bars],
                 orientation="h",
                 marker_color=color,
                 name=name,
                 legendgroup=name,
-                hovertext=[hover for _, _, _, hover in bars],
+                hovertext=[hover for _, _, _, hover, _ in bars],
+                customdata=[{"step_position": position} for _, _, _, _, position in bars],
                 hoverinfo="text",
             )
         )
@@ -327,14 +331,15 @@ def build_execution_gantt_chart(
         fig.add_trace(
             go.Scatter(
                 y=[_USER_LANE_LABEL] * len(user_marks),
-                x=[axis.map(t) for t, _ in user_marks],
+                x=[axis.map(t) for t, _, _ in user_marks],
                 mode="markers",
                 marker=dict(symbol="triangle-right", size=10, color=USER_MARKER_COLOR),
                 name=_USER_LEGEND,
                 hovertext=[
                     f"<b>User</b> at +{t:.1f}s<br>{html.escape(p)}"
-                    for t, p in user_marks
+                    for t, p, _ in user_marks
                 ],
+                customdata=[{"step_position": position} for _, _, position in user_marks],
                 hoverinfo="text",
             )
         )

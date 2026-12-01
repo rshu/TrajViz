@@ -44,10 +44,11 @@ def test_report_distinguishes_attempts_outcomes_and_escaped_reply():
     assert "Recorded write/edit targets" in result and "Recorded tool failures" in result
     assert "Exit code 1" in result and "1 failed" in result
     assert "Exit code 0" in result and "1 passed" in result
-    assert "tvGotoWorkflowStep(6)" in result and "tvGotoWorkflowStep(8)" in result
+    assert "href='#tv-position-2'" in result and "href='#tv-position-3'" in result
+    assert "href='#tv-position-8'" not in result
     assert "1,239 observed tokens" in result and "missing usage records" in result
     assert "Overnight candidate" in result and "pytest tests/test_integration.py -q" in result
-    assert "Resolve the recorded blocker" in result and "tvGotoWorkflowStep(12)" in result
+    assert "Resolve the recorded blocker" in result and "href='#tv-position-6'" in result
 
 
 @pytest.mark.parametrize("reply", [
@@ -72,19 +73,20 @@ def test_reads_latest_plan_and_does_not_suggest_an_attempted_check_again():
     assert "No recorded remaining work" in _render(*steps, _step(3, calls=[completed]))
 
 
-def test_late_prompt_is_textual_and_quoted_next_step_is_not_a_handoff(monkeypatch):
-    monkeypatch.setattr(tasks, "MAX_STEPS", 2)
+def test_late_prompt_beyond_old_render_cap_is_linked_and_quoted_next_step_is_not_a_handoff():
     result = _render(
         _step(0, "user", "Initial task"),
         _step(1, text="Example:\n```\nNext: run pytest tests/test_a.py\n```", total=0),
-        _step(2, "user", parts=[{"type": "image"}]),
-        _step(3, text="No work yet"),
+        *(_step(index) for index in range(2, 2001)),
+        _step(8000, "user", parts=[{"type": "image"}]),
+        _step(9000, text="No work yet"),
     )
     assert "0 observed tokens" in result and "Token usage unavailable" in result
     assert "Prompt text unavailable" in result
     assert "Overnight candidate" not in result and "No recorded remaining work" in result
-    assert "tvGotoWorkflowStep(1)" in result
-    assert "tvGotoWorkflowStep(2)" not in result and "Step 2" in result
+    assert "href='#tv-position-1'" in result
+    assert "href='#tv-position-2001'" in result and "Step 2001" in result
+    assert "href='#tv-position-8000'" not in result
 
 
 def test_child_reply_cannot_supply_a_task_handoff():
@@ -105,8 +107,8 @@ def test_same_command_in_plan_and_reply_uses_the_reply_citation():
         _step(2, text="Next: run `pytest tests/test_x.py -q`"),
     )
     assert "Overnight candidate" in result
-    assert "tvGotoWorkflowStep(1)" not in result
-    assert "run `pytest tests/test_x.py -q` <button" in result
+    assert "href='#tv-position-1'" not in result
+    assert "run `pytest tests/test_x.py -q` <a class='ai-step' href='#tv-position-2'" in result
     assert "Run pytest tests/test_x.py -q" not in result
 
 

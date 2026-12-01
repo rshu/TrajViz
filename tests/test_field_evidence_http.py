@@ -24,7 +24,7 @@ def test_served_selected_field_evidence_matches_api_and_schema(tasks_dashboard):
         detail = json.loads(result["field-evidence-json"])
         assert detail == run.view("field_evidence", step_position=position).data
         assert "data-tv-i18n-zh" in result["field-evidence-details"]
-        assert f"href='#tv-step-{detail['workflow_index']}'" in result["field-evidence-details"]
+        assert f"href='#tv-position-{position}'" in result["field-evidence-details"]
         jsonschema.validate({**run.view("field_evidence").to_dict(), "data": detail}, tv.view_schema("field_evidence"))
 
 

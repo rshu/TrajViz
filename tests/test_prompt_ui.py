@@ -54,6 +54,17 @@ def test_language_refresh_keeps_request_identity_and_literal_prompt():
     assert values[-1] == data["selected_request"]
 
 
+def test_prompt_boundary_uses_position_when_displayed_indexes_repeat():
+    from agent_trajviz.insight.prompt_construction import inspect_prompt_construction
+
+    steps = [{"role": "user", "index": 4}, {"role": "assistant", "index": 4}]
+    run = Run(inspect_prompt_construction({}, steps))
+    run.steps = steps
+    assert "href='#tv-position-1'" in prompt_tab.outputs(run)[2]
+    run.data["selected_request"].pop("step_position")
+    assert "#tv-step-4" not in prompt_tab.outputs(run)[2]
+
+
 def test_unload_or_failed_selection_clears_every_previous_prompt():
     values = prompt_tab.outputs(None)
     assert values[0]["value"] is None and values[-1] is None

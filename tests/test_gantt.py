@@ -113,6 +113,16 @@ class ExecutionGanttTests(unittest.TestCase):
     def test_empty_steps_returns_none(self):
         self.assertIsNone(build_execution_gantt_chart([]))
 
+    def test_source_positions_survive_skipped_rows_and_duplicate_indexes(self):
+        fig = build_execution_gantt_chart([
+            step(8, role="user", created_ms=10_000),
+            step(3),
+            step(8, created_ms=11_000, completed_ms=13_000,
+                 tool_calls=[tc("Read", start_ms=11_500, end_ms=12_000)]),
+        ])
+        positions = [trace.customdata[0]["step_position"] for trace in fig.data if trace.customdata]
+        self.assertEqual(positions, [2, 2, 0])
+
     def test_single_agent_sequential_steps_do_not_overlap(self):
         steps = [
             step(0, created_ms=10_000, completed_ms=12_000, total=100),

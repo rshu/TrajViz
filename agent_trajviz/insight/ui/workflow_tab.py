@@ -3,20 +3,22 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
+from uuid import uuid4
 
 import gradio as gr
 
 from ..presenters.workflow import (
     DETAIL_PLACEHOLDER,
     FILTER_CHIPS_DEFAULT,
-    build_filtered_workflow_outputs,
-    build_workflow_outputs,
+    build_workflow_page,
 )
-from ..rendering import render_filter_chips
+from ..rendering import AGENT_ALL_FILTER, render_filter_chips, workflow_agent_chip_options
 from ..session import LoadedSession
-from .shared import SharedState, safe_callback
+from ..workflow_navigation import resolve_navigation
+from .shared import SharedState, is_latest_run, safe_callback
 
-WORKFLOW_JS = """
+WORKFLOW_JS = r"""
                             /* Filter chip click handler (delegated, survives re-renders) */
                             window.__syncWorkflowFilters = function(bar) {
                                 if (!bar) return;
@@ -206,134 +208,131 @@ WORKFLOW_JS = """
                                 });
                             }
 
-                            /* Card click handler */
-                            function selectCard(card, opts) {
-                                if (!card) return;
+                            /* Server-owned selection: source coordinates never depend on mounted cards. */
+                            window.__wfPendingNavigation = window.__wfPendingNavigation || {};
+                            window.__wfNavigationSequence = window.__wfNavigationSequence || 0;
+                            window.tvNavigateWorkflow = function(kind, value, opts) {
+                                if (kind !== 'position' && kind !== 'index') return false;
+                                if (!Number.isSafeInteger(value) || value < 0) return false;
+                                var meta = window.__wfNavigation;
+                                if (!meta || !meta.epoch) return false;
                                 opts = opts || {};
-                                var pushHistory = opts.pushHistory !== false;
-                                document.querySelectorAll('.wf-card').forEach(function(c) {
-                                    c.classList.remove('wf-active');
+                                var seq = ++window.__wfNavigationSequence;
+                                window.__wfPendingNavigation[seq] = opts;
+                                Object.keys(window.__wfPendingNavigation).forEach(function(key) {
+                                    if (Number(key) < seq - 32) delete window.__wfPendingNavigation[key];
                                 });
-                                card.classList.add('wf-active');
-                                var idx = card.dataset.stepIdx;
-                                /* Push on user navigation so Back works; replace on load/restore.
-                                   Always include pathname+search so a <base href> or reverse-proxy
-                                   prefix cannot resolve '#step-N' to the site root. */
-                                if (idx != null) {
-                                    window.__wfSelectedStep = idx;
-                                    var targetHash = '#step-' + idx;
-                                    var histState = { tvTab: 'Workflow' };
-                                    var nextUrl = window.tvWorkflowStepUrl(idx);
-                                    if (pushHistory && window.location.hash !== targetHash) {
-                                        history.pushState(histState, '', nextUrl);
-                                    } else {
-                                        history.replaceState(histState, '', nextUrl);
-                                    }
-                                }
-                                var storeEl = document.querySelector('#wf-detail-store [data-b64]');
-                                var target = document.getElementById('wf-detail-content');
-                                if (!storeEl || !target) return;
-                                try {
-                                    var details = JSON.parse(atob(storeEl.dataset.b64));
-                                    if (details[idx] != null) {
-                                        target.innerHTML = details[idx];
-                                        var detailPanel = target.closest('.detail-panel');
-                                        if (detailPanel) detailPanel.scrollTop = 0;
-                                    }
-                                } catch(ex) { console.error('wf-click:', ex); }
+                                window.tvSetGradioText('#wf-navigation-request', JSON.stringify({
+                                    epoch: meta.epoch, kind: kind, value: value, request_id: seq
+                                }));
+                                return true;
+                            };
+                            function selectCard(card, opts) {
+                                if (!card) return false;
+                                var position = Number(card.dataset.stepPosition);
+                                if (!Number.isSafeInteger(position)) return false;
+                                return window.tvNavigateWorkflow('position', position, opts || {});
                             }
                             window.tvSelectWorkflowCard = selectCard;
-                            element.addEventListener('click', function(e) {
-                                selectCard(e.target.closest('.wf-card'));
-                            });
-
-                            /* Keyboard navigation: j/k for next/prev step */
-                            document.addEventListener('keydown', function(e) {
-                                var tag = (e.target.tagName || '').toLowerCase();
-                                if (tag === 'input' || tag === 'textarea' || e.target.isContentEditable) return;
-                                if (e.key !== 'j' && e.key !== 'k') return;
-                                var cards = Array.from(document.querySelectorAll('.wf-card'));
-                                if (!cards.length) return;
-                                var activeIdx = cards.findIndex(function(c) { return c.classList.contains('wf-active'); });
-                                var nextIdx;
-                                if (e.key === 'j') {
-                                    nextIdx = activeIdx < 0 ? 0 : Math.min(activeIdx + 1, cards.length - 1);
-                                } else {
-                                    nextIdx = activeIdx < 0 ? 0 : Math.max(activeIdx - 1, 0);
-                                }
-                                cards[nextIdx].scrollIntoView({behavior:'smooth', block:'center'});
-                                selectCard(cards[nextIdx]);
-                            });
-
-                            /* Deep link: on load, wait for the hashed card
-                               (Workflow HTML often arrives after js_on_load). */
-                            (function waitForDeepLink() {
-                                var hash = window.location.hash;
-                                var m = hash && hash.match(/^#step-(\\d+)$/);
-                                if (m) {
-                                    window.tvGotoWorkflowStep(Number(m[1]), { restore: true });
-                                }
-                            })();
-
-                            /* Hidden-selection watcher: when a re-render (filter,
-                               search, or label upload) removes the selected step's
-                               card, tell the user in the detail panel; when the
-                               card comes back, restore its detail. */
-                            if (!window.__wfHiddenStepObserverAttached) {
-                                window.__wfHiddenStepObserverAttached = true;
-                                var hiddenStepCheckPending = null;
-                                var checkSelectedStepVisible = function() {
-                                    hiddenStepCheckPending = null;
-                                    var target = document.getElementById('wf-detail-content');
-                                    if (!target) return;
-                                    if (target.querySelector('[data-wf-detail-placeholder]')) {
-                                        /* The app reset the detail panel (new trajectory
-                                           or label upload): the old selection is gone. */
-                                        window.__wfSelectedStep = null;
-                                        return;
+                            if (!window.__wfSelectionEventsAttached) {
+                                window.__wfSelectionEventsAttached = true;
+                                document.addEventListener('click', function(e) {
+                                    var card = e.target.closest('.wf-card[data-step-position]');
+                                    if (!card || e.target.closest('a,button,input,textarea,summary')) return;
+                                    selectCard(card);
+                                });
+                                document.addEventListener('keydown', function(e) {
+                                    var tag = (e.target.tagName || '').toLowerCase();
+                                    if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target.isContentEditable) return;
+                                    if (typeof window.tvActiveMainTab === 'function' && window.tvActiveMainTab() !== 'Workflow') return;
+                                    if (e.key === 'Enter' && e.target.matches?.('.wf-card[data-step-position]')) {
+                                        e.preventDefault(); selectCard(e.target); return;
                                     }
-                                    var idx = window.__wfSelectedStep;
-                                    if (idx == null) return;
-                                    var card = document.getElementById('wf-card-' + idx);
-                                    if (card) {
-                                        if (target.querySelector('[data-wf-hidden-msg]')) {
-                                            selectCard(card, { pushHistory: false });
-                                        }
-                                        return;
-                                    }
-                                    if (!document.querySelector('.wf-card')) return;
-                                    if (target.querySelector('[data-wf-hidden-msg]')) return;
-                                    target.innerHTML =
-                                        "<div data-wf-hidden-msg='1'" +
-                                        " style='padding:2em 1em;text-align:center;color:var(--ov-muted);'>" +
-                                        "<p style='font-size:15px;margin-bottom:0.5em;'>" +
-                                        "<span data-tv-i18n='Selected step is hidden by the current filters'>Selected step is hidden by the current filters</span></p>" +
-                                        "<p style='font-size:12px;'><span data-tv-i18n='Adjust the filters to show it again.'>Adjust the filters to show it again.</span></p>" +
-                                        "</div>";
-                                };
-                                new MutationObserver(function() {
-                                    if (hiddenStepCheckPending) return;
-                                    hiddenStepCheckPending = window.setTimeout(checkSelectedStepVisible, 120);
-                                }).observe(document.body, {childList: true, subtree: true});
+                                    if (e.key !== 'j' && e.key !== 'k') return;
+                                    var meta = window.__wfNavigation;
+                                    if (!meta) return;
+                                    var target = e.key === 'j' ? meta.next_position : meta.previous_position;
+                                    if (target == null) return;
+                                    e.preventDefault(); window.tvNavigateWorkflow('position', target);
+                                });
                             }
-
-                            /* Auto-select first assistant card if no hash link */
-                            setTimeout(function() {
-                                if (window.location.hash) return;
-                                var cards = document.querySelectorAll('.wf-card');
-                                for (var i = 0; i < cards.length; i++) {
-                                    var badges = cards[i].querySelectorAll('.wf-badge');
-                                    for (var j = 0; j < badges.length; j++) {
-                                        if (badges[j].dataset.wfRole === 'assistant') {
-                                            selectCard(cards[i], { pushHistory: false });
-                                            return;
-                                        }
-                                    }
+                            function applyWorkflowNavigation() {
+                                var node = document.querySelector('#wf-detail-store [data-wf-navigation]');
+                                if (!node) return;
+                                var raw = node.dataset.wfNavigation;
+                                if (window.__wfAppliedNavigation === raw) return;
+                                var meta;
+                                try { meta = JSON.parse(raw); } catch (_) { return; }
+                                var previous = window.__wfNavigation;
+                                window.__wfRetiredEpochs = window.__wfRetiredEpochs || [];
+                                if (window.__wfRetiredEpochs.indexOf(meta.epoch) >= 0) return;
+                                var newLoad = !previous || previous.epoch !== meta.epoch;
+                                if (newLoad && previous) {
+                                    window.__wfRetiredEpochs.push(previous.epoch);
+                                    window.__wfRetiredEpochs = window.__wfRetiredEpochs.slice(-32);
                                 }
-                                if (cards.length) selectCard(cards[0], { pushHistory: false });
-                            }, 600);
+                                if (!newLoad && (meta.request_id < previous.request_id ||
+                                    (meta.request_id === previous.request_id && meta.render_revision < previous.render_revision))) return;
+                                window.__wfAppliedNavigation = raw;
+                                window.__wfNavigation = meta;
+                                window.__wfNavigationSequence = Math.max(window.__wfNavigationSequence, meta.request_id);
+                                window.__wfSelectedPosition = meta.selected_position;
+                                window.__wfSelectedStep = meta.location_kind === 'index' ? String(meta.location_value) : null;
+                                document.querySelectorAll('.wf-card[data-step-position]').forEach(function(card) {
+                                    var active = Number(card.dataset.stepPosition) === meta.selected_position;
+                                    card.classList.toggle('wf-active', active);
+                                    card.setAttribute('aria-pressed', String(active));
+                                });
+                                var options = window.__wfPendingNavigation[meta.request_id];
+                                delete window.__wfPendingNavigation[meta.request_id];
+                                if (newLoad) {
+                                    window.__wfPendingNavigation = {};
+                                    var stepHash = /^#(?:step|position)-\d+$/.test(window.location.hash);
+                                    var priorCapture = !!window.__wfHasLoadedTrajectory;
+                                    if (priorCapture && stepHash) {
+                                        var clearedState = Object.assign({}, history.state || {});
+                                        delete clearedState.tvWorkflowEpoch;
+                                        history.replaceState(clearedState, '', window.location.pathname + window.location.search);
+                                    } else if (!priorCapture && meta.total_steps > 0 && stepHash) {
+                                        /* Deep link: initial empty state preserves a standalone URL for the first loaded run. */
+                                        window.tvRestoreWorkflowLocation?.();
+                                    }
+                                    if (meta.total_steps > 0) window.__wfHasLoadedTrajectory = true;
+                                } else if (!meta.error && meta.selected_position != null && (options || meta.action === 'step' || meta.action === 'go')) {
+                                    var staleOptions = options && options.generation != null && options.generation !== window.__tvWorkflowRequest;
+                                    var workflowActive = typeof window.tvActiveMainTab !== 'function' || window.tvActiveMainTab() === 'Workflow';
+                                    if (staleOptions || !workflowActive) return;
+                                    options = Object.assign({}, options || {}, {epoch:meta.epoch});
+                                    window.tvRecordWorkflowLocation?.(meta.location_kind, meta.location_value, options);
+                                    var card = document.querySelector('.wf-card[data-step-position="' + meta.selected_position + '"]');
+                                    if (card && !meta.selected_hidden) {
+                                        if (window.tvFocusWorkflowCard) window.tvFocusWorkflowCard(card, {select:false});
+                                        else card.scrollIntoView({block:'nearest', behavior:'auto'});
+                                    }
+                                    var detailPanel = document.querySelector('#wf-detail-panel')?.closest('.detail-panel');
+                                    if (detailPanel) detailPanel.scrollTop = 0;
+                                }
+                                if (newLoad || previous.selected_position !== meta.selected_position) {
+                                    document.dispatchEvent(new CustomEvent('trajviz:selection', {detail:{
+                                        epoch:meta.epoch, step_position:meta.selected_position,
+                                        workflow_index:meta.location_kind === 'index' ? meta.location_value : null
+                                    }}));
+                                }
+                            }
+                            /* Observe only the small response slot; never walk every card/detail on body mutations. */
+                            (function attachWorkflowResponseObserver(attempt) {
+                                var root = document.getElementById('wf-detail-store');
+                                if (!root) {
+                                    if (attempt < 40) setTimeout(function() {attachWorkflowResponseObserver(attempt+1);}, 100);
+                                    return;
+                                }
+                                if (!root.__wfNavigationObserver) {
+                                    root.__wfNavigationObserver = new MutationObserver(applyWorkflowNavigation);
+                                    root.__wfNavigationObserver.observe(root, {childList:true, subtree:true, attributes:true});
+                                }
+                                applyWorkflowNavigation();
+                            })(0);
                             """
-
 
 @dataclass
 class WorkflowRefs:
@@ -347,6 +346,15 @@ class WorkflowRefs:
     workflow_html: gr.HTML
     detail_html: gr.HTML
     detail_store: gr.HTML
+    navigation_state: gr.State
+    navigation_request: gr.Textbox
+    previous_window: gr.Button
+    next_window: gr.Button
+    previous_step: gr.Button
+    next_step: gr.Button
+    reveal_step: gr.Button
+    position: gr.Number
+    go: gr.Button
 
 
 def layout() -> WorkflowRefs:
@@ -354,147 +362,201 @@ def layout() -> WorkflowRefs:
         with gr.Row(equal_height=True, elem_classes=["wf-toolbar"]):
             wf_toc_toggle = gr.Button("TOC", variant="secondary", scale=0, min_width=50)
             wf_view_mode = gr.Radio(
-                ["Cards", "Expanded"],
-                value="Cards",
-                label="View",
-                scale=0,
-                min_width=150,
-                info="Expanded shows full step content inline",
+                ["Cards", "Expanded"], value="Cards", label="View", scale=0, min_width=150,
+                info="Expanded shows bounded step content inline",
             )
-            wf_filter_chips_html = gr.HTML(
-                render_filter_chips(),
-                elem_id="wf-filter-chips",
-            )
+            wf_filter_chips_html = gr.HTML(render_filter_chips(), elem_id="wf-filter-chips")
             wf_search = gr.Textbox(
-                label="Search",
-                placeholder="Filter by keyword...",
-                scale=1, min_width=0, elem_classes=["wf-toolbar-search"],
+                label="Search", placeholder="Filter by keyword...", scale=1, min_width=0,
+                elem_classes=["wf-toolbar-search"],
             )
-        # Hidden textbox that JS writes active filters into (comma-separated)
+        # Mounted bridges are hidden with local CSS, so JS can dispatch input events.
         wf_filter_hidden = gr.Textbox(
-            value=",".join(FILTER_CHIPS_DEFAULT),
-            # Keep the component mounted so the delegated chip handler
-            # can update it and trigger Gradio's input event.  Gradio
-            # omits visible=False components from the browser DOM.
-            visible=True,
-            elem_id="wf-filter-hidden",
+            value=",".join(FILTER_CHIPS_DEFAULT), visible=True, elem_id="wf-filter-hidden",
         )
-        wf_count_html = gr.HTML("")
-        with gr.Row(equal_height=False):
+        navigation_request = gr.Textbox(value="", label="Workflow navigation request", visible=True, elem_id="wf-navigation-request")
+        navigation_state = gr.State(None)
+        gr.HTML("<style>#wf-navigation-request{display:none!important}.toc-entry[type=button]{display:flex;width:100%;border:0;background:transparent;color:inherit;text-align:left;cursor:pointer}</style>")
+        wf_count_html = gr.HTML("", elem_id="wf-window-count")
+        with gr.Row(elem_classes=["wf-navigation-controls"]):
+            previous_window = gr.Button("Previous window", interactive=False, min_width=100)
+            next_window = gr.Button("Next window", interactive=False, min_width=100)
+            previous_step = gr.Button("Previous step", interactive=False, min_width=100)
+            next_step = gr.Button("Next step", interactive=False, min_width=100)
+            reveal_step = gr.Button("Reveal selected step", interactive=False, min_width=120)
+            position = gr.Number(label="Workflow position", value=0, precision=0, minimum=0, min_width=100)
+            go = gr.Button("Go to step", min_width=100)
+        with gr.Row(equal_height=False, elem_id="wf-window-layout"):
             with gr.Column(scale=0, min_width=150):
                 toc_html = gr.HTML("", elem_id="wf-toc-container")
             with gr.Column(scale=3, min_width=400):
-                workflow_html = gr.HTML(
-                    "<div style='padding:3em;color:var(--ov-muted);text-align:center;"
-                    "font-size:15px;'>Load a trajectory to see the step flow.</div>",
-                    js_on_load=WORKFLOW_JS,
-                )
+                workflow_html = gr.HTML("<div></div>", elem_id="wf-window", js_on_load=WORKFLOW_JS)
             with gr.Column(scale=2, min_width=300, elem_classes=["detail-panel"]):
-                detail_html = gr.HTML(
-                    DETAIL_PLACEHOLDER,
-                    elem_id="wf-detail-panel",
-                )
+                detail_html = gr.HTML(DETAIL_PLACEHOLDER, elem_id="wf-detail-panel")
+        # Small navigation response only; no hidden all-step content or source data.
         detail_store = gr.HTML("", elem_id="wf-detail-store")
     return WorkflowRefs(
-        wf_toc_toggle=wf_toc_toggle,
-        wf_view_mode=wf_view_mode,
-        wf_filter_chips_html=wf_filter_chips_html,
-        wf_search=wf_search,
-        wf_filter_hidden=wf_filter_hidden,
-        wf_count_html=wf_count_html,
-        toc_html=toc_html,
-        workflow_html=workflow_html,
-        detail_html=detail_html,
-        detail_store=detail_store,
+        wf_toc_toggle, wf_view_mode, wf_filter_chips_html, wf_search, wf_filter_hidden,
+        wf_count_html, toc_html, workflow_html, detail_html, detail_store,
+        navigation_state, navigation_request, previous_window, next_window,
+        previous_step, next_step, reveal_step, position, go,
     )
 
 
 def load_slots(refs: WorkflowRefs) -> dict:
-    """Named Gradio components filled by the load packer."""
+    """Named components filled atomically with each new load or clear."""
     return {
-        "wf_view_mode": refs.wf_view_mode,
-        "wf_filter_chips_html": refs.wf_filter_chips_html,
-        "wf_filter_hidden": refs.wf_filter_hidden,
-        "wf_count_html": refs.wf_count_html,
-        "toc_html": refs.toc_html,
-        "workflow_html": refs.workflow_html,
-        "detail_store": refs.detail_store,
-        "detail_html": refs.detail_html,
+        key: getattr(refs, key) for key in (
+            "wf_view_mode", "wf_filter_chips_html", "wf_filter_hidden", "wf_search",
+            "wf_count_html", "toc_html", "workflow_html", "detail_store", "detail_html",
+            "navigation_state", "navigation_request", "previous_window", "next_window",
+            "previous_step", "next_step", "reveal_step", "position",
+        )
+    }
+
+
+def _page_outputs(page: dict) -> dict:
+    state = page["navigation_state"]
+    return {
+        "workflow_html": page["workflow_html"], "wf_count_html": page["wf_count_html"],
+        "toc_html": page["toc_html"], "detail_html": page["detail_html"],
+        "detail_store": page["navigation_response"], "navigation_state": state,
+        "previous_window": gr.update(interactive=state["previous_offset"] is not None),
+        "next_window": gr.update(interactive=state["next_offset"] is not None),
+        "previous_step": gr.update(interactive=state["previous_position"] is not None),
+        "next_step": gr.update(interactive=state["next_position"] is not None),
+        "reveal_step": gr.update(interactive=state["selected_hidden"]),
+        "position": state["selected_position"] if state["selected_position"] is not None else 0,
     }
 
 
 def pack_load(session: LoadedSession | None = None, *, dark: bool = False, banner: str = "") -> dict:
-    """Named Workflow values for a load (empty when *session* is None)."""
+    """Initial bounded Workflow window over the complete loaded trajectory."""
     del dark, banner
-    if session is None:
-        return {
-            "wf_view_mode": "Cards",
-            "wf_filter_chips_html": render_filter_chips(),
-            "wf_filter_hidden": ",".join(FILTER_CHIPS_DEFAULT),
-            "wf_count_html": "",
-            "toc_html": "",
-            "workflow_html": "<div></div>",
-            "detail_store": "",
-            "detail_html": DETAIL_PLACEHOLDER,
-        }
-    wf = build_workflow_outputs(session.steps)
+    steps = session.run._analysis.steps if session and session.run else session.steps if session else []
+    options = workflow_agent_chip_options(steps)
+    active = list(FILTER_CHIPS_DEFAULT) + ([AGENT_ALL_FILTER] if options else [])
+    selected = next((i for i, step in enumerate(steps) if step.get("role") == "assistant"), 0 if steps else None)
+    page = build_workflow_page(
+        steps, epoch=uuid4().hex, filter_csv=",".join(active), selected_position=selected,
+        center_selection=True,
+    )
     return {
-        "wf_view_mode": "Cards",
-        "wf_filter_chips_html": wf["wf_chips"],
-        "wf_filter_hidden": wf["wf_filter_val"],
-        "wf_count_html": wf["wf_count"],
-        "toc_html": wf["toc_html_val"],
-        "workflow_html": wf["wf_html"],
-        "detail_store": wf["detail_store_val"],
-        "detail_html": DETAIL_PLACEHOLDER,
+        **_page_outputs(page), "wf_view_mode": "Cards", "wf_filter_chips_html": render_filter_chips(active, agent_options=options),
+        "wf_filter_hidden": ",".join(active), "wf_search": "", "navigation_request": "",
     }
 
 
 def bind(refs: WorkflowRefs, shared: SharedState) -> None:
-    state_steps = shared.state_steps
-    wf_view_mode = refs.wf_view_mode
-    wf_filter_hidden = refs.wf_filter_hidden
-    wf_search = refs.wf_search
-    toc_html = refs.toc_html
-    workflow_html = refs.workflow_html
-    wf_count_html = refs.wf_count_html
+    """Bind server-owned navigation; browser values are only validated intents."""
+    output_names = [
+        "workflow_html", "wf_count_html", "toc_html", "detail_html", "detail_store",
+        "navigation_state", "previous_window", "next_window", "previous_step", "next_step", "reveal_step", "position",
+    ]
+    outputs = [getattr(refs, name) for name in output_names]
+    inputs = [shared.state_run, refs.navigation_state, refs.wf_filter_hidden, refs.wf_search, refs.toc_html, refs.wf_view_mode]
+
+    def update(run, state, filter_csv, keyword, current_toc, view_mode, *, intent=None, action="filter", request=None):
+        if run is None or not isinstance(state, dict) or not is_latest_run(getattr(request, "session_hash", None), run):
+            return tuple(gr.skip() for _ in outputs)
+        state = dict(state)
+        steps = run._analysis.steps
+        selected, offset = state.get("selected_position"), state.get("offset", 0)
+        center, error = action == "filter", False
+        request_id = state.get("request_id", 0)
+        if action == "navigate":
+            if not isinstance(intent, dict) or intent.get("epoch") != state.get("epoch"):
+                return tuple(gr.skip() for _ in outputs)
+            seq = intent.get("request_id")
+            if type(seq) is not int or seq <= request_id:
+                return tuple(gr.skip() for _ in outputs)
+            request_id = seq
+            target = resolve_navigation(steps, kind=intent.get("kind"), value=intent.get("value"))
+            if target is None:
+                error = True
+            else:
+                selected, center = target, True
+        elif action in {"previous_window", "next_window"}:
+            offset = state.get("previous_offset" if action == "previous_window" else "next_offset")
+            if offset is None:
+                return tuple(gr.skip() for _ in outputs)
+        elif action in {"previous_step", "next_step"}:
+            selected = state.get("previous_position" if action == "previous_step" else "next_position")
+            if selected is None:
+                return tuple(gr.skip() for _ in outputs)
+            center, action = True, "step"
+        elif action == "go":
+            selected_target = resolve_navigation(steps, kind="position", value=intent)
+            if selected_target is None:
+                error = True
+            else:
+                selected, center = selected_target, True
+        elif action == "reveal":
+            center = True
+        page = build_workflow_page(
+            steps, epoch=state["epoch"], filter_csv=filter_csv, keyword=keyword,
+            selected_position=selected, offset=offset, center_selection=center,
+            expanded=str(view_mode) == "Expanded", current_toc=current_toc,
+            request_id=request_id, action=action, error=error, render_revision=state.get("render_revision", 0) + 1,
+        )
+        if not is_latest_run(getattr(request, "session_hash", None), run):
+            return tuple(gr.skip() for _ in outputs)
+        packed = _page_outputs(page)
+        return tuple(packed[name] for name in output_names)
+
+    @safe_callback("Workflow navigation")
+    def navigate(run, state, filter_csv, keyword, current_toc, view_mode, message, request: gr.Request):
+        try:
+            intent = json.loads(message) if isinstance(message, str) and len(message) <= 2_000 else None
+        except (ValueError, TypeError):
+            intent = None
+        return update(run, state, filter_csv, keyword, current_toc, view_mode, intent=intent, action="navigate", request=request)
 
     @safe_callback("Workflow filter")
-    def do_filter_workflow(steps, filter_csv, keyword, current_toc, view_mode):
-        """Re-render Workflow cards, count, and TOC with filters applied."""
-        return build_filtered_workflow_outputs(
-            steps, filter_csv, keyword, current_toc,
-            expanded=str(view_mode) == "Expanded",
-        )
+    def do_filter_workflow(run, state, filter_csv, keyword, current_toc, view_mode, request: gr.Request):
+        return update(run, state, filter_csv, keyword, current_toc, view_mode, request=request)
 
     @safe_callback("Workflow contents")
     def on_toc_toggle(current_toc):
-        """Toggle TOC sidebar visibility via CSS class."""
         if not current_toc:
             return current_toc
         if "toc-hidden" in current_toc:
             return current_toc.replace("toc-hidden", "").strip()
         return current_toc.replace("wf-toc-sidebar", "wf-toc-sidebar toc-hidden")
 
-    refs.wf_toc_toggle.click(
-        fn=on_toc_toggle,
-        inputs=[toc_html],
-        outputs=[toc_html],
+    refs.wf_toc_toggle.click(fn=on_toc_toggle, inputs=[refs.toc_html], outputs=[refs.toc_html])
+    event_options = {"concurrency_id": "workflow-navigation", "concurrency_limit": 1, "trigger_mode": "always_last"}
+    refs.navigation_request.change(
+        fn=navigate, inputs=[*inputs, refs.navigation_request], outputs=outputs,
+        api_name="workflow_navigate", **event_options,
     )
+    for component in (refs.wf_view_mode, refs.wf_filter_hidden, refs.wf_search):
+        component.change(fn=do_filter_workflow, inputs=inputs, outputs=outputs, **event_options)
 
-    filter_inputs = [state_steps, wf_filter_hidden, wf_search, toc_html, wf_view_mode]
-    wf_view_mode.change(
-        fn=do_filter_workflow,
-        inputs=filter_inputs,
-        outputs=[workflow_html, wf_count_html, toc_html],
-    )
-    wf_filter_hidden.change(
-        fn=do_filter_workflow,
-        inputs=filter_inputs,
-        outputs=[workflow_html, wf_count_html, toc_html],
-    )
-    wf_search.change(
-        fn=do_filter_workflow,
-        inputs=filter_inputs,
-        outputs=[workflow_html, wf_count_html, toc_html],
+    def bind_action(button, action):
+        @safe_callback("Workflow navigation")
+        def move(run, state, filter_csv, keyword, current_toc, view_mode, request: gr.Request):
+            return update(run, state, filter_csv, keyword, current_toc, view_mode, action=action, request=request)
+        button.click(fn=move, inputs=inputs, outputs=outputs, **event_options)
+
+    for button, action in ((refs.previous_window, "previous_window"), (refs.next_window, "next_window"),
+                           (refs.previous_step, "previous_step"), (refs.next_step, "next_step")):
+        bind_action(button, action)
+
+    @safe_callback("Workflow navigation")
+    def go(run, state, filter_csv, keyword, current_toc, view_mode, position, request: gr.Request):
+        return update(run, state, filter_csv, keyword, current_toc, view_mode, intent=position, action="go", request=request)
+    refs.go.click(fn=go, inputs=[*inputs, refs.position], outputs=outputs, **event_options)
+
+    @safe_callback("Workflow navigation")
+    def reveal(run, state, filter_csv, keyword, current_toc, view_mode, request: gr.Request):
+        if run is None or not isinstance(state, dict) or not is_latest_run(getattr(request, "session_hash", None), run):
+            return tuple(gr.skip() for _ in range(len(outputs) + 3))
+        steps = run._analysis.steps
+        options = workflow_agent_chip_options(steps)
+        active = list(FILTER_CHIPS_DEFAULT) + ([AGENT_ALL_FILTER] if options else [])
+        result = update(run, state, ",".join(active), "", current_toc, view_mode, action="reveal", request=request)
+        return (*result, ",".join(active), "", render_filter_chips(active, agent_options=options))
+    refs.reveal_step.click(
+        fn=reveal, inputs=inputs, outputs=[*outputs, refs.wf_filter_hidden, refs.wf_search, refs.wf_filter_chips_html], **event_options,
     )

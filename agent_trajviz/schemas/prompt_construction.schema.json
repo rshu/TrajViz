@@ -249,6 +249,11 @@
                 "null"
               ]
             },
+            "step_position": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Zero-based position in the full normalized trajectory when the boundary is tied to a recorded step."
+            },
             "timestamp_ms": {
               "type": [
                 "number",

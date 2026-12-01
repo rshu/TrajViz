@@ -8,8 +8,7 @@ from dataclasses import dataclass
 import gradio as gr
 
 from ...i18n import text
-from ..session import MAX_STEPS
-from .shared import SharedState
+from .shared import SharedState, is_latest_run
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +44,10 @@ def layout() -> InspectionRefs:
 
 def bind(refs: InspectionRefs, shared: SharedState, load_events) -> None:
     """Inspect after each load and clear old evidence when loading fails."""
-    def on_inspect_trajectory(run):
+    def on_inspect_trajectory(run, request: gr.Request | None = None):
+        session_hash = getattr(request, "session_hash", None)
+        if not is_latest_run(session_hash, run):
+            return gr.skip(), gr.skip(), gr.skip()
         if run is None or not getattr(run, "steps", None):
             return _EMPTY, ("<div class='attr-banner-sub'>" + text('No trajectory loaded.') + '</div>'), None
         try:
@@ -53,20 +55,19 @@ def bind(refs: InspectionRefs, shared: SharedState, load_events) -> None:
             from ...awe.inspection_render import inspection_html
 
             result = inspect_trajectory(run)
-            # Workflow renders a bounded prefix. Evidence from later rows remains
-            # readable, but must not link to a card that the dashboard did not draw.
-            displayed = dict(result)
-            displayed["workflow_indices"] = [
-                step["index"] for step in run.steps[:MAX_STEPS]
-                if type(step.get("index")) is int and step["index"] >= 0
-            ]
-            rendered = inspection_html(displayed, workflow_links=True)
+            # Exact normalized positions can open any row through Workflow's
+            # bounded navigation window, including evidence after its prefix.
+            rendered = inspection_html(result, workflow_links=True)
         except Exception:  # noqa: BLE001 -- clear stale evidence even on malformed plugin data
+            if not is_latest_run(session_hash, run):
+                return gr.skip(), gr.skip(), gr.skip()
             logger.exception("Trajectory inspection failed")
             return (
                 ("<div class='attr-banner' role='status'>" + text('Inspection could not be completed. Reload the session and try again; details are in the server log.') + '</div>'),
                 ("<div class='attr-banner-sub'>" + text('Inspection unavailable.') + '</div>'), None,
             )
+        if not is_latest_run(session_hash, run):
+            return gr.skip(), gr.skip(), gr.skip()
         status = (
             "<div class='attr-banner-sub' role='status'>"
             + text("Inspection complete — {count} recorded steps.", count=f"{len(run.steps):,}") + "</div>"

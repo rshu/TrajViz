@@ -56,6 +56,31 @@ def test_files_tests_and_agent_claim_are_independent_of_official_success():
     assert run.steps == before
 
 
+def test_task_subset_inspection_positions_do_not_escape_the_source_reference_contract():
+    run = _run(
+        _prompt("Initial task"),
+        _assistant(text="Initial reply"),
+        _prompt("Validate the follow-up"),
+        _assistant(_call("Bash", {"command": "pytest tests/test_later.py"},
+                         output="1 failed in 0.02s", code=1)),
+        _assistant(_call("Bash", {"command": "pytest tests/test_later.py"},
+                         output="1 passed in 0.02s")),
+    )
+    for row in run.steps:
+        row["index"] = 7
+    evidence = analyze_session_tasks(run)["tasks"][1]["evidence"]
+    private_coordinates = {"step_position", "result_step_position", "recovery_step_position", "step_positions"}
+    for row in [*evidence["tests"], *evidence["failures"], *evidence["recovery"]]:
+        assert not private_coordinates.intersection(row)
+    assert [row["source_ref"]["step_position"] for row in evidence["tests"]] == [3, 4]
+    assert [row["result_source_ref"]["step_position"] for row in evidence["tests"]] == [3, 4]
+    recovery = evidence["recovery"][0]
+    assert recovery["source_ref"]["step_position"] == 3
+    assert recovery["recovery_source_ref"]["step_position"] == 4
+    assert [ref["step_position"] for ref in recovery["source_refs"]] == [3, 4]
+    assert all(row["source_ref"]["workflow_index"] is None for row in evidence["tests"])
+
+
 def test_pending_results_and_empty_success_output_do_not_become_passed_tests():
     run = _run(
         _prompt("Run the tests"),

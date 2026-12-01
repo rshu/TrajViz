@@ -35,9 +35,11 @@ const popstates = [];
 const window = {
   location: new URL('https://fixture.invalid/proxy/dashboard?capture=public'),
   addEventListener: (name, callback) => { if (name === 'popstate') popstates.push(callback); },
-  tvSelectWorkflowCard: (card, options) => {
-    assert.equal(options.pushHistory, false);
-    selected.push(card.index);
+  tvNavigateWorkflow(kind, value, options) {
+    assert.equal(activeTab, 'Workflow');
+    if (kind === 'index' && value === 99) return;
+    selected.push(value);
+    window.tvRecordWorkflowLocation(kind, value, options);
   }
 };
 const wrapper = {querySelectorAll: selector => {
@@ -222,6 +224,32 @@ nestedTab.click();
 assert.equal(entries.length, 1);
 assert.equal(history.state, null);
 assert.equal(activeTab, 'Patterns');
+""",
+    "exact_positions_restore_without_guessing_duplicate_legacy_indexes": r"""
+window.tvRequestWorkflowNavigation('position', 2104);
+assert.equal(window.location.hash, '#position-2104');
+assert.equal(selected.at(-1), 2104);
+const length = entries.length;
+window.tvGotoWorkflowStep(99);
+assert.equal(entries.length, length);
+assert.equal(window.location.hash, '#position-2104');
+history.go(-1);
+assert.equal(activeTab, 'Patterns');
+history.go(1);
+assert.equal(activeTab, 'Workflow');
+assert.equal(selected.at(-1), 2104);
+assert.equal(entries.length, length);
+""",
+    "history_selection_from_replaced_recording_does_not_resolve": r"""
+window.__wfNavigation = {epoch: 'first-recording'};
+window.tvRequestWorkflowNavigation('position', 12);
+assert.equal(history.state.tvWorkflowEpoch, 'first-recording');
+history.go(-1);
+window.__wfNavigation = {epoch: 'replacement'};
+selected = [];
+history.go(1);
+assert.equal(window.location.hash, '');
+assert.deepEqual(selected, []);
 """,
     "programmatic_suppression_resets_when_click_throws": r"""
 const workflow = tabs.find(tab => tab.textContent === 'Workflow');

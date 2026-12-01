@@ -740,7 +740,7 @@ body, p, td, li { font-size: 13px; font-weight: 400; }
 
 /* ===== TOC sidebar ===== */
 .wf-toc-sidebar {
-    width: 140px; max-height: 70vh; overflow-y: auto;
+    width: 166px; max-width: 100%; max-height: 70vh; overflow-y: auto;
     position: sticky; top: 12px;
     background: var(--ov-nav-bg); border: 1px solid var(--ov-border);
     border-radius: 10px; padding: 8px 6px;
@@ -757,7 +757,17 @@ body, p, td, li { font-size: 13px; font-weight: 400; }
     font-size: 11px; transition: background 0.1s;
 }
 .toc-entry:hover { background: var(--ov-link-hover-bg); }
-.toc-num { font-weight: 700; color: var(--ov-text); min-width: 28px; }
+.toc-num { font-weight: 700; color: var(--ov-text); flex-shrink: 0; min-width: 4ch; }
+#wf-toc-container .toc-entry { padding-inline: 3px; }
+#wf-toc-container .toc-entry .wf-badge {
+    min-width: 0; font-size: 9px !important; padding-inline: 4px !important;
+    white-space: normal; overflow-wrap: anywhere;
+}
+.wf-navigation-controls > button { font-size: 13px; min-height: 40px; }
+#wf-window .wf-card:focus-visible,
+#wf-toc-container .toc-entry:focus-visible {
+    outline: 2px solid #1d4ed8; outline-offset: -2px;
+}
 
 /* ===== Upload row compact styling ===== */
 .upload-row {
@@ -2282,6 +2292,15 @@ html.tv-theme-dark {
         width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box;
     }
     .wf-toolbar > button { align-self: flex-start; }
+    .wf-navigation-controls { align-items: center !important; }
+    #wf-window-layout { flex-direction: column !important; }
+    #wf-window-layout > .column { width: 100%; min-width: 0 !important; }
+    #wf-window-layout > .detail-panel { order: -1; }
+    #wf-toc-container .wf-toc-sidebar:not(.toc-hidden) {
+        width: 100%; max-height: 9rem; display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+    }
+    #wf-toc-container .toc-title { grid-column: 1 / -1; }
 }
 """
 

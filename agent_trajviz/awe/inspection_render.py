@@ -27,6 +27,7 @@ _STYLE = """<style>
 .awe-inspection .ai-step{display:inline-block;font:12px/1.5 system-ui,sans-serif;vertical-align:middle;margin:2px 4px 2px 0;padding:2px 7px;border:1px solid var(--ov-border,#cbd5e1);border-radius:5px;background:var(--ov-card,#f7f9fc);color:var(--ov-text,#192331);white-space:nowrap;text-decoration:none}
 .awe-inspection button.ai-step,.trajectory-viz .awe-inspection button.ai-step{font:500 12px/1.5 system-ui,sans-serif;min-height:0;height:auto;padding:2px 7px;border:1px solid var(--ov-border,#cbd5e1);border-radius:5px;background:var(--ov-card,#f7f9fc);color:var(--ov-text,#192331);box-shadow:none;cursor:pointer}
 .awe-inspection button.ai-step:hover{border-color:#2563eb;color:#1d4ed8}.awe-inspection button.ai-step:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+.awe-inspection a.ai-step:hover{border-color:#2563eb;color:#1d4ed8}.awe-inspection a.ai-step:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
 .awe-inspection .ai-cited-steps{margin-top:5px}.awe-inspection .ai-cited-steps summary{font-size:12px;font-weight:500}
 .awe-inspection pre{font:12px/1.5 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;max-height:320px;overflow:auto;padding:9px;border-radius:6px;background:var(--ov-card,#f7f9fc);margin:6px 0;color:var(--ov-text,#192331)}
 .awe-inspection .ai-table-scroll{width:100%;max-width:100%;overflow-x:auto;overscroll-behavior-x:contain;margin-top:10px}
@@ -119,6 +120,38 @@ def _step(index: Any, allowed: set[int], workflow_links: bool) -> str:
     return f"<span class='ai-step'>{label}</span>"
 
 
+class _WorkflowLinks(set[int]):
+    """Legacy indices and exact positions have independent namespaces."""
+
+    def __init__(self, indices, positions):
+        super().__init__(indices)
+        self.positions = set(positions)
+
+
+def _position_step(position: Any, allowed: set[int], workflow_links: bool) -> str:
+    if type(position) is not int or position < 0:
+        return ""
+    label = text("Step {index}", index=position)
+    if workflow_links and position in getattr(allowed, "positions", set()):
+        return (f"<a class='ai-step' href='#tv-position-{position}' "
+                + attrs("Open Workflow step {index}", attribute="aria-label", index=position) + f">{label}</a>")
+    return f"<span class='ai-step'>{label}</span>"
+
+
+def _position_steps(value: Any, allowed: set[int], workflow_links: bool, *, limit: int | None = None,
+                    expandable: bool = False) -> str:
+    positions = _indices(value)
+    shown = positions if limit is None else positions[:limit]
+    body = "".join(_position_step(position, allowed, workflow_links) for position in shown)
+    if limit is not None and len(positions) > limit and expandable:
+        body += ("<details class='ai-cited-steps'><summary>" + text("All cited steps ({count})", count=len(positions))
+                 + "</summary><div class='ai-muted ai-small'>" + text("Additional cited steps") + "</div>"
+                 + "".join(_position_step(position, allowed, workflow_links) for position in positions[limit:]) + "</details>")
+    elif limit is not None and len(positions) > limit:
+        body += "<span class='ai-muted ai-small'>" + text("+{count} more", count=len(positions) - limit) + "</span>"
+    return body
+
+
 def _steps(value: Any, allowed: set[int], workflow_links: bool) -> str:
     return "".join(_step(index, allowed, workflow_links) for index in _indices(value))
 
@@ -138,6 +171,16 @@ def _limited_steps(value: Any, allowed: set[int], workflow_links: bool, limit: i
 
 
 def _row_steps(row: Mapping[str, Any], allowed: set[int], workflow_links: bool, *, limit: int | None = None) -> str:
+    if "step_position" in row or "step_positions" in row:
+        positions = _indices(row.get("step_positions"))
+        if type(row.get("step_position")) is int and row["step_position"] >= 0:
+            positions = list(dict.fromkeys([row["step_position"], *positions]))
+        body = _position_steps(positions, allowed, workflow_links, limit=limit, expandable=True)
+        body = body or ("<span class='ai-muted'>" + text("No mapped step") + "</span>")
+        result_position = row.get("result_step_position")
+        if type(result_position) is int and result_position >= 0 and result_position not in positions:
+            body += "<div class='ai-muted ai-small'>" + text("Result:") + " " + _position_step(result_position, allowed, workflow_links) + "</div>"
+        return body
     indices = _indices(row.get("step_indices"))
     if type(row.get("workflow_index")) is int and row["workflow_index"] >= 0:
         indices = list(dict.fromkeys([row["workflow_index"], *indices]))
@@ -241,7 +284,8 @@ def _finding(row: Mapping[str, Any], index: int, allowed: set[int], workflow_lin
 def inspection_html(result: dict, *, workflow_links: bool = True) -> str:
     """Render an inspection without deriving new verdicts or trusting raw step ids.
 
-    Clickable references require integer canonical indices in ``workflow_indices``.
+    Exact references use integer full-snapshot positions in ``workflow_positions``.
+    Older reports can still link unambiguous indices in ``workflow_indices``.
     Set ``workflow_links=False`` for an exported report without the live Workflow UI.
     Recorded strings are escaped, including JSON shown in collapsed details.
     """
@@ -252,7 +296,7 @@ def inspection_html(result: dict, *, workflow_links: bool = True) -> str:
                 "<div class='ai-panel'><h3>" + text("Inspect a loaded trajectory") + "</h3>"
                 f"<p>{reason}</p></div></section>")
 
-    allowed = set(_indices(data.get("workflow_indices")))
+    allowed = _WorkflowLinks(_indices(data.get("workflow_indices")), _indices(data.get("workflow_positions")))
     summary = data.get("summary") if isinstance(data.get("summary"), Mapping) else {}
     source = data.get("source") if isinstance(data.get("source"), Mapping) else {}
     outcome = data.get("outcome") if isinstance(data.get("outcome"), Mapping) else {}
@@ -270,7 +314,9 @@ def inspection_html(result: dict, *, workflow_links: bool = True) -> str:
     if findings:
         body += "<h4>" + text("What stands out") + "</h4><ul>" + "".join(
             f"<li>{_finding_title(finding)} "
-            + _limited_steps(finding.get("step_indices"), allowed, workflow_links, 4) + "</li>" for finding in findings[:3]) + "</ul>"
+            + (_position_steps(finding.get("step_positions"), allowed, workflow_links, limit=4)
+               if "step_positions" in finding else _limited_steps(finding.get("step_indices"), allowed, workflow_links, 4))
+            + "</li>" for finding in findings[:3]) + "</ul>"
         next_check = next((finding["next_check"] for finding in findings
                            if isinstance(finding.get("next_check"), str) and finding["next_check"].strip()), None)
         if next_check:
@@ -313,7 +359,8 @@ def inspection_html(result: dict, *, workflow_links: bool = True) -> str:
 
     recovery = _records(data.get("recovery"))
     rows = [[_row_steps(row, allowed, workflow_links), _pre(row.get("command")),
-             _escape(row.get("lifecycle")), _step(row.get("recovery_workflow_index"), allowed, workflow_links) or text("Not recorded"),
+             _escape(row.get("lifecycle")), (_position_step(row.get("recovery_step_position"), allowed, workflow_links)
+                 if "recovery_step_position" in row else _step(row.get("recovery_workflow_index"), allowed, workflow_links)) or text("Not recorded"),
              _pre(row.get("output_excerpt"))] for row in recovery]
     body += _details("Retries and later outcomes ({count})", "<p class='ai-muted'>" + text("A later command outcome describes the recording; it does not establish that the task was solved.") + "</p>" + _table(
         ["Steps", "Command", "Observed sequence", "Later outcome step", "Recorded context"], rows,

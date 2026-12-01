@@ -84,9 +84,9 @@ def step_evidence_html(data: dict) -> str:
         append_rows(call["fields"], {}, _literal(f"{call['tool_call_index']}: {call['tool_name']}") + " · ")
     headings = (("Field", "字段"), ("Evidence", "依据"), ("Normalized value", "规范化数值"), ("Basis and source", "方法和来源"))
     title = paired_text(f"Step position {data['step_position']}", f"步骤位置 {data['step_position']}")
-    index = data.get("workflow_index")
-    if isinstance(index, int) and not isinstance(index, bool):
-        title += f" · <a href='#tv-step-{index}'>" + paired_text("Open Workflow", "打开工作流") + "</a>"
+    position = data["step_position"]
+    if type(position) is int and position >= 0:
+        title += f" · <a href='#tv-position-{position}'>" + paired_text("Open Workflow", "打开工作流") + "</a>"
     note = paired_text(
         "Values use the normalized display model; text is a preview. Source coordinates point to the original saved evidence.",
         "数值使用规范化显示模型；文本为预览。来源坐标指向原始保存记录。",

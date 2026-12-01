@@ -709,8 +709,8 @@ def load_warnings_html(session: LoadedSession) -> str:
             + "</p>"
         )
         lines.append(f"<p style='{style}'>" + paired_text(
-            "Session totals, task usage and saved-source inspection include the complete recording; overview charts and the rendered Workflow are limited to the shown steps.",
-            "会话总量、任务用量和已保存源记录检查包含完整记录；概览图表和已渲染的工作流仅显示当前展示的步骤。",
+            "Session totals, task usage, and Workflow navigation cover the complete recording. This limit applies to overview charts.",
+            "会话总量、任务用量和工作流导航涵盖完整记录。此限制仅适用于概览图表。",
         ) + "</p>")
     raw = session.raw if isinstance(session.raw, dict) else {}
     if raw.get("_otel"):

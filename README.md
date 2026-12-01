@@ -124,6 +124,10 @@ supporting Workflow evidence. Download task evidence as JSON, or use
 `run.view("session_tasks").data` in Python. Missing usage and official task
 outcomes remain explicit; overnight guidance is advisory.
 
+**Workflow** lets you search the complete recording, page through matching
+steps, and open the selected step's details. Evidence links and the execution
+timeline can jump directly to a step.
+
 **Prompt Evolution** shows captured model requests and response-based transcript
 candidates:
 

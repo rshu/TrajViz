@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import html
 import json
 import os
+import re
 import socket
 from pathlib import Path
 from types import SimpleNamespace
@@ -81,6 +83,12 @@ def _open(app, client, searched):
     })
 
 
+def _workflow_state(response):
+    match = re.search(r"data-wf-navigation='([^']+)'", response["wf-detail-store"])
+    assert match is not None
+    return json.loads(html.unescape(match.group(1)))
+
+
 def test_catalog_hit_after_render_window_opens_full_usage_and_exact_inert_evidence(library_dashboard):
     setup = library_dashboard
     client = Client(setup.app.local_url, verbose=False)
@@ -90,10 +98,22 @@ def test_catalog_hit_after_render_window_opens_full_usage_and_exact_inert_eviden
     assert '<img src="https://example.invalid' not in table
     opened = _open(setup.app, client, searched)
     detail = opened["library-hit-detail"]
-    assert "step position 2104" in detail and "outside the rendered Workflow window" in detail
+    assert "step position 2104" in detail and "href='#tv-position-2104'" in detail
     assert "&lt;img" in detail and "#tv-step-2104" not in detail
     assert "21,030" in opened["session-tasks-report"]
-    assert "Session totals, task usage" in json.dumps(opened)
+    assert "Session totals, task usage, and Workflow navigation" in json.dumps(opened)
+    initial = _workflow_state(opened)
+    assert initial["selected_position"] == 1
+    destination = int(re.search(r"href='#tv-position-(\d+)'", detail).group(1))
+    jumped = _call(setup.app, client, "navigate", {
+        "wf-navigation-request": json.dumps({
+            "epoch": initial["epoch"], "kind": "position", "value": destination, "request_id": 1,
+        }),
+    })
+    assert _workflow_state(jumped)["selected_position"] == 2104
+    assert "LATE-HIT" in jumped["wf-detail-panel"]
+    assert "data-b64" not in json.dumps(jumped)
+    assert 0 < jumped["wf-window"].count("data-step-position=") <= 100
     _button, _url, tasks = _download(setup.app, client)
     assert tasks["data"]["usage"]["tokens"] == 21030
     assert len(tasks["data"]["tasks"]) == 2
