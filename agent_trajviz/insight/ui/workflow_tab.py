@@ -227,7 +227,7 @@ WORKFLOW_JS = r"""
                                     epoch: meta.epoch, kind: kind, value: value, request_id: seq
                                 }));
                                 if (!sent) delete window.__wfPendingNavigation[seq];
-                                return sent;
+                                return Boolean(sent);
                             };
                             function selectCard(card, opts) {
                                 if (!card) return false;
