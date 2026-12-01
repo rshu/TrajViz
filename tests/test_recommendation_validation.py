@@ -61,6 +61,15 @@ def test_packaged_input_schema_is_valid_and_independent():
         "snapshot_sha256", "step_count"]
 
 
+def test_snapshot_checksum_schema_also_rejects_trailing_newline():
+    run = controlled_workflow_run()
+    value = receipt(run)
+    value["source"]["snapshot_sha256"] += "\n"
+    assert not Draft202012Validator(validation.recommendation_validation_links_schema()).is_valid(value)
+    with pytest.raises(validation.RecommendationValidationError):
+        validation.validate_recommendation_links(run, value)
+
+
 @pytest.mark.parametrize("absence", ["running", "hidden"])
 def test_unobserved_result_is_a_linked_attempt_not_observed_check(absence):
     run = controlled_workflow_run()
