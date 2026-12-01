@@ -302,7 +302,7 @@ def _overlaps(nodes: list[dict[str, Any]]) -> dict[str, Any]:
 
 def build_execution_index(run: Trajectory) -> ExecutionIndex:
     """Index source-backed relationships once, without I/O or graph execution."""
-    from .execution_capture import validate_execution_evidence
+    from .execution_capture import matching_codex_result_fields, validate_execution_evidence
 
     # Private format metadata is inert in unrelated normalized formats.
     source_count = len(run.steps)
@@ -462,10 +462,10 @@ def build_execution_index(run: Trajectory) -> ExecutionIndex:
                       "participates_in_runtime": runtime, "operation_status": status or "unknown", "native_span": None})
             relation("contains", node_id, identity, basis="normalized_call_membership", refs=[call_ref])
             call_metadata = _mapping(call.get("metadata"))
-            call_capture = capture(call_metadata.get("_execution_evidence"), position, ti)
+            capture(call_metadata.get("_execution_evidence"), position, ti)
             output = get_field_evidence(call, "tool_outputs", tool=True)
-            exact_codex_result = any(item["kind"] == "call_result" for item in (call_capture or {}).get("relations", []))
-            if output["status"] in {"observed", "derived", "partial"} and (run.format != "codex" or exact_codex_result):
+            result_linked = run.format != "codex" or "tool_outputs" in matching_codex_result_fields(call)
+            if output["status"] in {"observed", "derived", "partial"} and result_linked:
                 result_id = f"result:{position}:{ti}"
                 if add_node({"id": result_id, "kind": "result", "context_id": cid, "label": "Recorded result group",
                              "source_ref": _refs(call_ref, output.get("source_refs"))[0], "source_ref_basis": "owning_tool",

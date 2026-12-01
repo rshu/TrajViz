@@ -5,6 +5,7 @@ truth. No fact in this first profile establishes a blocking prerequisite.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from .._json_contracts import copy_json
@@ -166,3 +167,51 @@ def execution_evidence(*, producer: str, profile: str, source_refs=(), relations
         "relations": list(relations), "spans": list(spans),
         "truncated": {"relations": 0, "spans": 0, "links": 0, "source_refs": 0, **(truncated or {})},
     })
+
+
+def _native_call_coordinate(ref: Mapping[str, Any]) -> tuple[str, int, str] | None:
+    scope, raw_index, call_id = ref.get("session_id"), ref.get("raw_index"), ref.get("call_id")
+    if not isinstance(scope, str) or not scope or type(raw_index) is not int or not isinstance(call_id, str) or not call_id:
+        return None
+    return scope, raw_index, call_id
+
+
+def matching_codex_result_fields(
+    call: dict[str, Any], *, facts: Mapping[str, Mapping[str, Any]] | None = None,
+) -> frozenset[str]:
+    """Find result fields whose native receipt agrees with the recorded call association."""
+    metadata = call.get("metadata")
+    identity = call.get("tool_id")
+    if not isinstance(metadata, Mapping) or not isinstance(identity, str) or not identity:
+        return frozenset()
+    try:
+        capture = validate_execution_evidence(metadata.get("_execution_evidence"))
+    except (TypeError, ValueError):
+        return frozenset()
+    if capture["producer"] != "codex" or capture["profile"] != "codex_native_v1":
+        return frozenset()
+
+    result_fields = ("tool_outputs", "tool_outcomes")
+    if facts is None:
+        from .native_evidence import get_field_evidence
+
+        facts = {field: get_field_evidence(call, field, tool=True) for field in ("tool_inputs", *result_fields)}
+    coordinates = {
+        field: {_native_call_coordinate(ref) for ref in fact.get("source_refs", ()) if isinstance(ref, Mapping)}
+        for field, fact in facts.items() if fact.get("status") in {"observed", "derived", "partial"}
+    }
+    matched: set[str] = set()
+    for relation in capture["relations"]:
+        if relation["kind"] != "call_result":
+            continue
+        call_ref, result_ref = (_native_call_coordinate(ref) for ref in relation["source_refs"])
+        if call_ref is None or result_ref is None:
+            continue
+        target = relation["target"]
+        expected = target.get("scope_id"), target.get("raw_index"), identity
+        if target.get("id") != identity or call_ref != expected or call_ref not in coordinates.get("tool_inputs", ()):
+            continue
+        if result_ref[0] != call_ref[0] or result_ref[1] <= call_ref[1] or result_ref[2] != identity:
+            continue
+        matched.update(field for field in result_fields if result_ref in coordinates.get(field, ()))
+    return frozenset(matched)

@@ -12,7 +12,7 @@ from ..awe._engine.diffutil import parse_unified_diff
 from ..awe._engine.trajectory import EDIT, PLAN, READ, SEARCH, WRITE
 from ..awe._engine.verification import tool_observations
 from ..awe.inspection import _projection
-from .execution_capture import validate_execution_evidence
+from .execution_capture import matching_codex_result_fields
 from .native_evidence import get_field_evidence, is_copied_context
 from .task_evidence import _recorded_outcome, evidence_context, source_reference
 
@@ -171,16 +171,6 @@ def _ref(context: dict[str, Any], event: Any, tool: dict[str, Any], *, result: b
     return reference
 
 
-def _exact_codex_result(tool: dict[str, Any]) -> bool:
-    metadata = tool.get("metadata")
-    try:
-        capture = validate_execution_evidence(metadata.get("_execution_evidence") if isinstance(metadata, Mapping) else None)
-    except (TypeError, ValueError):
-        return False
-    return (capture["producer"] == "codex" and capture["profile"] == "codex_native_v1"
-            and any(item["kind"] == "call_result" for item in capture["relations"]))
-
-
 def _conflicting_exit_codes(tool: dict[str, Any], result: Any) -> bool:
     metadata = tool.get("metadata")
     metadata = metadata if isinstance(metadata, Mapping) else {}
@@ -226,7 +216,8 @@ def build_repository_evolution(run: Trajectory) -> dict[str, Any]:
                 history.clear()
             continue
         coverage["change_attempts"] += 1
-        if run.format == "codex" and not _exact_codex_result(tool):
+        codex_fields = matching_codex_result_fields(tool) if run.format == "codex" else None
+        if codex_fields is not None and "tool_outputs" not in codex_fields:
             result = None
             status = "unknown"
             unavailable.add("result_not_exactly_linked")
@@ -237,7 +228,8 @@ def build_repository_evolution(run: Trajectory) -> dict[str, Any]:
         elif _conflicting_exit_codes(tool, result):
             status = "unknown"
             unavailable.add("conflicting_result_exit_codes")
-        elif get_field_evidence(tool, "tool_outcomes", tool=True)["status"] not in {"observed", "derived"}:
+        elif (get_field_evidence(tool, "tool_outcomes", tool=True)["status"] not in {"observed", "derived"}
+              or codex_fields is not None and "tool_outcomes" not in codex_fields):
             status = "unknown"
         else:
             status = _recorded_outcome(tool, result)
