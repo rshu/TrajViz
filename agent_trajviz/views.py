@@ -269,6 +269,16 @@ def _diagnostic_recommendations(
     return build_diagnostic_recommendations(run, offset=offset, limit=limit, validation_links=validation_links)
 
 
+def _artifact_inventory(
+    run: Trajectory, a: Analysis, *, step_position: int | None = None,
+    reference_id: str | None = None, offset: int = 0, limit: int = 100,
+) -> dict[str, Any]:
+    from .insight.artifact_inventory import build_artifact_inventory
+
+    return build_artifact_inventory(run, step_position=step_position, reference_id=reference_id,
+                                    offset=offset, limit=limit)
+
+
 def _review_notes(
     run: Trajectory, a: Analysis, *, notes: ReviewNotes | Mapping[str, Any] | None = None,
     offset: int = 0, limit: int = 100, include_withdrawn: bool = False, selected_position: int | None = None,
@@ -441,6 +451,15 @@ _SPECS: dict[str, _Spec] = {
             "offset": "Zero-based proposal offset (default 0).",
             "limit": "Maximum proposals to return, from 1 to 200 (default 100).",
             "validation_links": "Optional snapshot-bound reviewer links between findings and recorded verification attempts.",
+        }),
+    "artifact_inventory": _Spec(
+        "table", "Artifact references",
+        "Recorded media and file references with exact Workflow positions and availability.",
+        _artifact_inventory, {
+            "step_position": "Restrict the page to this exact loaded Workflow position.",
+            "reference_id": "Look up a reference ID independently of the current page.",
+            "offset": "Zero-based reference offset (default 0).",
+            "limit": "Maximum references to return, from 1 to 100 (default 100).",
         }),
     "review_notes": _Spec(
         "summary", "Review notes",
@@ -796,6 +815,12 @@ def build_view(run: Trajectory, analysis: Analysis, view_id: str, options: Mappi
     elif view_id == "workflow_diagnostics":
         availability = {"status": "partial" if data["scope"]["indexed_steps"] else "unavailable",
                         "basis": "recorded_structural_workflow_evidence", "fields": {}}
+    elif view_id == "artifact_inventory":
+        scope = data["scope"]
+        availability = {
+            "status": "partial" if scope["total_references"] or not scope["index_complete"] else "unavailable",
+            "basis": "recorded_artifact_references", "fields": {},
+        }
     elif view_id == "review_notes":
         availability = {"status": "partial" if data["scope"]["review_id"] is not None else "unavailable",
                         "basis": "local_reviewer_assertions", "fields": {}}
