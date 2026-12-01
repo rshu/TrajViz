@@ -94,10 +94,11 @@ def test_explicit_analyze_is_a_click_using_current_session_settings(panel, selec
     monkeypatch.setattr(sidebar, "analyze_loaded_trajectory", request)
     trigger = handlers["on_analyze_trajectory"]
     assert trigger.targets == [(refs.analysis_run._id, "click")]
+    assert trigger.inputs[0] is shared.state_run
     assert trigger.inputs[-1] is shared.state_settings
     # Analyze, follow-up ask, and CodeAgent "AI 深入分析" from an Overview issue card.
     assert len(model_events) == 3
-    result = trigger.fn([{"index": 0}], "packed evidence", selected)
+    result = trigger.fn(None, [{"index": 0}], "packed evidence", selected)
     request.assert_called_once_with(
         [{"index": 0}], brief="packed evidence", config=selected.config, language="German",
     )
@@ -109,7 +110,7 @@ def test_explicit_analyze_without_a_trajectory_does_not_request_a_model(panel, s
     _app, _refs, _shared, handlers, _events = panel
     request = Mock()
     monkeypatch.setattr(sidebar, "analyze_loaded_trajectory", request)
-    result = handlers["on_analyze_trajectory"].fn([], "", selected)
+    result = handlers["on_analyze_trajectory"].fn(None, [], "", selected)
     assert result[:2] == ("", [])
     assert "load a trajectory first" in result[2]
     request.assert_not_called()
@@ -122,7 +123,7 @@ def test_followup_submission_keeps_its_current_session_connection(panel, selecte
     monkeypatch.setattr(sidebar, "answer_question", request)
     trigger = handlers["on_analysis_ask"]
     assert trigger.targets == [(refs.analysis_input._id, "submit")]
-    assert trigger.fn("Why?", history, "packed evidence", selected) == (history, "")
+    assert trigger.fn(None, "Why?", history, "packed evidence", selected) == (history, "")
     request.assert_called_once_with(
         "Why?", history, "packed evidence", config=selected.config, language="German",
     )
@@ -150,7 +151,7 @@ def test_issue_question_and_reply_render_inert_in_the_chat(panel, selected, monk
     reply = [{"role": "user", "content": f"Title: {_HOSTILE}"}, {"role": "assistant", "content": _HOSTILE}]
     monkeypatch.setattr(sidebar, "answer_question", Mock(return_value=reply))
     rows = [{"kind": "error", "title": _HOSTILE, "detail": _HOSTILE, "steps": [1]}]
-    history, *_ = handlers["on_issue_ask"].fn("1", [], "packed evidence", [{"index": 0}], rows, selected)
+    history, *_ = handlers["on_issue_ask"].fn(None, "1", [], "packed evidence", [{"index": 0}], rows, selected)
     _assert_inert(history)
     assert "see fix" in history[1]["content"]
 
@@ -159,7 +160,7 @@ def test_followup_reply_renders_inert_in_the_chat(panel, selected, monkeypatch):
     _app, _refs, _shared, handlers, _events = panel
     reply = [{"role": "user", "content": "Why?"}, {"role": "assistant", "content": _HOSTILE}]
     monkeypatch.setattr(sidebar, "answer_question", Mock(return_value=reply))
-    history, _ = handlers["on_analysis_ask"].fn("Why?", [], "packed evidence", selected)
+    history, _ = handlers["on_analysis_ask"].fn(None, "Why?", [], "packed evidence", selected)
     _assert_inert(history)
 
 
