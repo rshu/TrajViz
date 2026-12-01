@@ -4,7 +4,9 @@ import math
 from datetime import datetime, UTC
 
 from .common import as_text
-from .opencode_v2 import normalize_opencode_v2
+from .opencode_v2 import _uses_native_opencode_records, normalize_opencode_v2
+from ..pricing_capture import capture_opencode_message, is_converter_charge_evidence
+from ..pricing_identity import capture_opencode_pricing, is_converter_pricing_identity
 
 
 def _opencode_ms_to_iso(ms: object) -> str:
@@ -119,7 +121,7 @@ def _parts_from_flat_message(message: dict) -> list:
     return []
 
 
-def _flat_message_to_internal(message: dict, session_id: str) -> dict:
+def _flat_message_to_internal(message: dict, session_id: str, *, raw_index: int = 0, capture_charges: bool = False) -> dict:
     metadata = message.get("metadata") if isinstance(message.get("metadata"), dict) else {}
     kind = message["type"]
     model_id, provider_id = _flat_model_ids(message, metadata)
@@ -151,10 +153,17 @@ def _flat_message_to_internal(message: dict, session_id: str) -> dict:
     cost = message.get("cost")
     if isinstance(cost, (int, float)) and not isinstance(cost, bool):
         info["cost"] = cost
+    if capture_charges:
+        evidence = capture_opencode_message(message, raw_index=raw_index, session_id=session_id, flat=True)
+        if evidence["facts"] or evidence["truncated_facts"]:
+            info["_charge_evidence"] = evidence
+        identity = capture_opencode_pricing(message, raw_index=raw_index, basis="opencode.desktop_model")
+        if identity is not None:
+            info["_pricing_identity"] = identity
     return {"info": info, "parts": _parts_from_flat_message(message)}
 
 
-def _normalize_flat_opencode_messages(raw: dict) -> None:
+def _normalize_flat_opencode_messages(raw: dict, *, capture_charges: bool = False) -> None:
     """Rewrite a desktop session export into the consolidator's message shape.
 
     No-op for exports that already use ``info`` + ``parts``. ``idle`` rows are
@@ -168,7 +177,7 @@ def _normalize_flat_opencode_messages(raw: dict) -> None:
     session = raw.get("info") if isinstance(raw.get("info"), dict) else {}
     session_id = as_text(session.get("id"))
     normalized: list = []
-    for message in messages:
+    for raw_index, message in enumerate(messages):
         if not isinstance(message, dict):
             continue
         if not _is_flat_opencode_message(message):
@@ -176,7 +185,7 @@ def _normalize_flat_opencode_messages(raw: dict) -> None:
             continue
         if message.get("type") == "idle":
             continue
-        normalized.append(_flat_message_to_internal(message, session_id))
+        normalized.append(_flat_message_to_internal(message, session_id, raw_index=raw_index, capture_charges=capture_charges))
     raw["messages"] = normalized
 
 
@@ -227,18 +236,42 @@ def _opencode_token_value(value: object) -> int | float:
     return value
 
 
-def _convert_opencode_metadata(raw: dict) -> dict:
+def _convert_opencode_metadata(raw: dict, *, capture_charges: bool = False) -> dict:
     """Populate metadata, timing, and output keys from OpenCode info structure.
 
     Mutates *raw* in place so that compute_metrics() and the session-detail
     renderer can read the standard fields.  Returns the same dict for convenience.
     """
-    normalize_opencode_v2(raw)
+    original_messages = raw.get("messages")
+    native_v2 = isinstance(original_messages, list) and any(
+        isinstance(message, dict) and "info" not in message and isinstance(message.get("type"), str)
+        for message in original_messages
+    ) and _uses_native_opencode_records(
+        original_messages, raw.get("info") if isinstance(raw.get("info"), dict) else {},
+    )
+    if isinstance(original_messages, list) and not native_v2:
+        for index, message in enumerate(original_messages):
+            if isinstance(message, dict) and isinstance(message.get("info"), dict):
+                if not capture_charges:
+                    message["info"].pop("_charge_evidence", None)
+                elif not is_converter_charge_evidence(message["info"].get("_charge_evidence")):
+                    evidence = capture_opencode_message(message, raw_index=index)
+                    message["info"].pop("_charge_evidence", None)
+                    if evidence["facts"] or evidence["truncated_facts"]:
+                        message["info"]["_charge_evidence"] = evidence
+                if not capture_charges:
+                    message["info"].pop("_pricing_identity", None)
+                elif not is_converter_pricing_identity(message["info"].get("_pricing_identity")):
+                    source_identity = capture_opencode_pricing(message["info"], raw_index=index, basis="opencode.message_model")
+                    message["info"].pop("_pricing_identity", None)
+                    if source_identity is not None:
+                        message["info"]["_pricing_identity"] = source_identity
+    normalize_opencode_v2(raw, capture_charges=capture_charges)
     info = raw.get("info", {})
     if not isinstance(info, dict):
         return raw
 
-    _normalize_flat_opencode_messages(raw)
+    _normalize_flat_opencode_messages(raw, capture_charges=capture_charges)
 
     time_info = info.get("time", {}) if isinstance(info.get("time"), dict) else {}
     created_ms = time_info.get("created")

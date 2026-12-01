@@ -135,16 +135,21 @@ def _convert_dsh_events(payload: list, *, source_path: str | None = None) -> dic
 
 def _convert_pi_events(payload: list, *, source_path: str | None = None) -> dict:
     from .formats.pi_files import normalize_pi_stream, pi_session_usage, select_pi_branch
+    from .pricing_capture import pi_all_branches_charges
 
     events, streamed, warnings = normalize_pi_stream(payload)
+    charge_summary = None
     if streamed:
         if not any(event.get("type") == "message" for event in events):
             return {"_error": "Pi JSON stream has no completed messages; load the native session JSONL or wait for message_end."}
         selected = events
         context = {"history_scope": "event_stream", "pi_session_usage": pi_session_usage(events)}
     else:
+        charge_summary = pi_all_branches_charges(events)
         selected, context, warnings = select_pi_branch(events)
     result = _convert_pi_to_internal(selected)
+    if charge_summary and (charge_summary["facts"] or charge_summary["truncated_facts"]):
+        result["_charge_evidence"] = charge_summary
     result["_pi_entries"] = payload
     if source_path:
         result["_input_files"] = [source_path]
@@ -334,7 +339,7 @@ def _apply_format(payload: Any, fmt: str, *, source_path: str | None = None) -> 
     if fmt == "cursor":
         return _convert_cursor_to_internal(payload)
     if fmt == "opencode":
-        return _convert_opencode_metadata(payload)
+        return _convert_opencode_metadata(payload, capture_charges=True)
     return {"_error": f"Unknown trajectory format: {fmt}"}
 
 
@@ -353,10 +358,14 @@ def _discard_native_evidence_claims(payload: object) -> None:
             if not isinstance(message, dict):
                 continue
             message.pop("_execution_evidence", None)
+            message.pop("_charge_evidence", None)
+            message.pop("_pricing_identity", None)
             info = message.get("info")
             if isinstance(info, dict):
                 info.pop("field_evidence", None)
                 info.pop("_execution_evidence", None)
+                info.pop("_charge_evidence", None)
+                info.pop("_pricing_identity", None)
             for part_key in ("parts", "content"):
                 parts = message.get(part_key)
                 for part in parts if isinstance(parts, list) else []:
@@ -530,7 +539,7 @@ _LOADER_STAMPED_KEYS = (
     "_source_file_sha256", "_source_merged_count",
     "_import_manifest", "_import_members", "_saved_import_report", "_adapter_declarations",
     "_import_child_positions",
-    "_execution_evidence",
+    "_execution_evidence", "_charge_evidence", "_pricing_identity",
 )
 
 
@@ -540,9 +549,17 @@ def _stamp_atif_member_refs(raw: dict, member_id: str) -> None:
     Embedded objects have JSON-pointer coordinates, not independent byte
     streams or files. The selected-file digest covers the complete tree.
     """
+    def stamp_charges(record: dict) -> None:
+        evidence = record.get("_charge_evidence")
+        if isinstance(evidence, dict):
+            for fact in evidence["facts"]:
+                fact["source_refs"] = [{**ref, "member_id": member_id} for ref in fact["source_refs"]]
+
+    stamp_charges(raw)
     for step in raw.get("_atif_parsed_steps", []):
         if not isinstance(step, dict):
             continue
+        stamp_charges(step)
         owners = [step]
         for call in step.get("tool_calls") or []:
             if isinstance(call, dict) and isinstance(call.get("metadata"), dict):

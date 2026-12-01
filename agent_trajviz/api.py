@@ -28,6 +28,7 @@ from .model import ImportReport, Step
 from .plugins import Format
 
 if TYPE_CHECKING:
+    from .insight.charges import ChargesIndex
     from .insight.execution_evidence import ExecutionIndex
     from .insight.usage_latency import UsageLatencyIndex
     from .views import View
@@ -65,6 +66,20 @@ def _restore_execution_sidecar(record: dict[str, Any], fmt: str, location: str) 
     except ValueError as exc:
         raise ValueError(f"{location}: invalid execution evidence") from exc
     return {**record, "_execution_evidence": evidence}
+
+
+def _restore_charge_evidence(value: Any, fmt: str, location: str, *, aggregate: bool) -> dict[str, Any]:
+    from .insight.pricing_capture import validate_charge_evidence
+
+    try:
+        evidence = validate_charge_evidence(value)
+        if evidence["producer"] != fmt:
+            raise ValueError("Charge evidence producer differs from the trajectory format.")
+        if any((fact["kind"] == "source_aggregate") != aggregate for fact in evidence["facts"]):
+            raise ValueError("Charge evidence scope differs from its recorded location.")
+    except ValueError as exc:
+        raise ValueError(f"{location}: invalid charge evidence") from exc
+    return evidence
 
 
 def _restore_execution_records(
@@ -126,6 +141,19 @@ def _exported_steps(value: list[Any], fmt: str) -> list[Step]:
             if "metadata" in call and not isinstance(call["metadata"], dict):
                 raise ValueError(f"{prefix}: tool metadata must be an object")
         step = _restore_execution_sidecar(step, fmt, prefix)
+        if "_charge_evidence" in step:
+            evidence = _restore_charge_evidence(step["_charge_evidence"], fmt, prefix, aggregate=False)
+            step = {**step, "_charge_evidence": evidence}
+        if "_pricing_identity" in step:
+            from .insight.pricing_identity import validate_pricing_identity
+
+            try:
+                if step["role"] != "assistant":
+                    raise ValueError("The recorded model identity belongs to an assistant response.")
+                identity = validate_pricing_identity(step["_pricing_identity"], fmt)
+            except ValueError as exc:
+                raise ValueError(f"{prefix}: invalid recorded model identity") from exc
+            step = {**step, "_pricing_identity": identity}
         parts = _restore_execution_records(step["parts"], fmt, f"{prefix} part", parts=True)
         calls = _restore_execution_records(step["tool_calls"], fmt, f"{prefix} tool call")
         if parts is not step["parts"] or calls is not step["tool_calls"]:
@@ -195,6 +223,12 @@ class Trajectory:
 
         return build_usage_latency_index(self)
 
+    @cached_property
+    def _charges_index(self) -> ChargesIndex:
+        from .insight.charges import build_charges_index
+
+        return build_charges_index(self)
+
     @property
     def metrics(self) -> dict[str, Any]:
         """Session metrics: tokens, timing, tool use, finish reasons, throughput."""
@@ -257,6 +291,7 @@ class Trajectory:
         native prompt-request/state evidence. Retaining it allows the result
         to reload with :meth:`from_dict` or :func:`load` to identical views.
         Lightweight exports retain a recorded session duration when available.
+        They also preserve recorded charge evidence and its original currency and scope.
         """
         from .views import _jsonable
 
@@ -275,8 +310,10 @@ class Trajectory:
         if include_raw:
             data["raw"] = {key: value for key, value in self.raw.items() if key not in {
                 "_input_files", "_import_manifest", "_import_members", "_saved_import_report", "_adapter_declarations", "_format_label",
-                "_atif_parsed_steps",
+                "_atif_parsed_steps", "_charge_evidence",
             }}
+        if isinstance(charge_evidence := self.raw.get("_charge_evidence"), dict):
+            data["charge_evidence"] = charge_evidence
         if isinstance(self.raw.get("_otel"), dict):
             # Retain evidence and selection metadata even in lightweight
             # exports, without copying raw span/log bodies or other sessions.
@@ -325,6 +362,11 @@ class Trajectory:
         # Only the validated public report is retained as origin metadata.
         for key in ("_saved_import_report", "_import_manifest", "_import_members", "_adapter_declarations"):
             raw.pop(key, None)
+        raw.pop("_charge_evidence", None)
+        if "charge_evidence" in data:
+            raw["_charge_evidence"] = _restore_charge_evidence(
+                data["charge_evidence"], fmt, "invalid trajectory", aggregate=True,
+            )
         raw.pop("_format_label", None)
         label = data.get("format_label")
         if fmt not in plugins._BUILT_IN and fmt != "ccsession" and isinstance(label, str) and label:

@@ -349,10 +349,10 @@ def _reconcile(session: Mapping[str, Any], partitions: Sequence[Mapping[str, Any
     return rows
 
 
-def build_usage_latency_index(run: Trajectory) -> UsageLatencyIndex:
+def build_usage_latency_index(run: Trajectory, *, execution_index: ExecutionIndex | None = None) -> UsageLatencyIndex:
     """Cache full-source reconciliation and compact atoms without model/file I/O."""
     task_ledger = build_task_usage_ledger(run)
-    execution: ExecutionIndex = run._execution_index
+    execution = execution_index if execution_index is not None else run._execution_index
     reference_context = {"steps": run.steps, "indices": Counter(row.get("index") for row in run.steps if type(row.get("index")) is int)}
     step_nodes = {node["source_ref"]["step_position"]: node for node in execution.nodes if node["kind"] == "step"}
     atoms: list[dict[str, Any]] = []

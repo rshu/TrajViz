@@ -270,6 +270,18 @@ def _step(document: dict, native: dict, index: int, source_path: str, unsupporte
                      "extra": native.get("extra"), "metrics": metrics, "reasoning_effort": effort}}
     if document["depth"]:
         row.update(parent_agent_id=document["parent_label"], parent_session_id=document["parent_session_id"] or "")
+    if metrics.get("cost_usd") is not None:
+        from ..pricing_capture import charge_evidence, recorded_charge
+
+        row["_charge_evidence"] = charge_evidence(producer="atif", facts=[recorded_charge(
+            metrics["cost_usd"], producer="atif", kind="source_step_charge", basis="atif.metrics.cost_usd",
+            accounting_scope="loaded_row", scope_identity={"session_id": document["session_id"],
+                "trajectory_id": document["trajectory_id"], "document_pointer": document["pointer"],
+                "message_id": str(native["step_id"])},
+            source_refs=[_ref(document, _pointer(metrics_pointer, "cost_usd"))],
+            currency="USD", currency_basis="native_profile", copied_context=native.get("is_copied_context") is True,
+            alias_status="distinct",
+        )])
     # One ATIF step remains one row. Calls/results are nested evidence, not
     # invented additional model generations.
     calls = native.get("tool_calls")
@@ -492,9 +504,23 @@ def _convert(raw: Any, source_path: str) -> dict:
     if len(unsupported_preview) < len(unsupported):
         warnings.add("Unsupported-field locations are shown as a bounded preview; the complete source document is retained.")
     root = documents[0]
+    from ..pricing_capture import charge_evidence, recorded_charge
+
+    summaries = []
+    for document in documents:
+        final = document["native"].get("final_metrics")
+        if isinstance(final, dict) and final.get("total_cost_usd") is not None:
+            summaries.append(recorded_charge(
+                final["total_cost_usd"], producer="atif", kind="source_aggregate", basis="atif.final_metrics.total_cost_usd",
+                accounting_scope="document_summary", scope_identity={"session_id": document["session_id"],
+                    "trajectory_id": document["trajectory_id"], "document_pointer": document["pointer"]},
+                source_refs=[_ref(document, _pointer(_pointer(document["pointer"], "final_metrics"), "total_cost_usd"))],
+                currency="USD", currency_basis="native_profile",
+            ))
     has_usage = any(evidence["status"] == "observed" for row in rows
                     for field, evidence in row["field_evidence"].items() if field.startswith("tokens."))
     return {"_atif_format": True, "_source_format": "atif", "_atif_parsed_steps": rows, "_atif_document": raw,
+            "_charge_evidence": charge_evidence(producer="atif", facts=summaries),
             "_atif_documents": [{"document_pointer": document["pointer"], "trajectory_id": document["trajectory_id"],
                                  "session_id": document["session_id"], "parent_document_pointer": document["parent_pointer"],
                                  "agent": document["agent"], "schema_version": document["native"]["schema_version"],

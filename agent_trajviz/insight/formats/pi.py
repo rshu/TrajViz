@@ -6,6 +6,8 @@ from collections.abc import Sequence
 from typing import Any
 
 from ..native_evidence import capture_step_fields, capture_tool_fields, field_evidence
+from ..pricing_capture import capture_pi_event, is_converter_charge_evidence
+from ..pricing_identity import is_converter_pricing_identity
 from .common import _iso_to_epoch_ms
 
 # Pi coding-agent tools use lowercase names and a `path` argument. Map them to
@@ -280,6 +282,14 @@ def _convert_pi_to_internal(events: list[dict]) -> dict:
                 reason="This display text is rendered from context, attachment, or control metadata rather than recorded response text.",
             )
         info["field_evidence"] = facts
+        charges = event.get("_charge_evidence")
+        if not is_converter_charge_evidence(charges):
+            charges = capture_pi_event(event, raw_index=raw_index, session_id=session.get("id") or "")
+        if charges["facts"] and (source_message.get("role") != "toolResult" or role == "tool"):
+            # Keep the ownership tag until the generic parser has verified it.
+            info["_charge_evidence"] = charges
+        if role == "assistant" and is_converter_pricing_identity(event.get("_pricing_identity")):
+            info["_pricing_identity"] = event["_pricing_identity"]
         messages.append({"info": info, "parts": parts})
 
     for raw_index, event in enumerate(events):
@@ -288,6 +298,10 @@ def _convert_pi_to_internal(events: list[dict]) -> dict:
         etype = event.get("type")
         ts = _pi_event_ts_ms(event)
         source_ref = _pi_source_ref(event, raw_index, session)
+        owned_charges = event.get("_charge_evidence")
+        if not is_converter_charge_evidence(owned_charges):
+            owned_charges = capture_pi_event(event, raw_index=raw_index, session_id=session.get("id") or "")
+        has_charge = bool(owned_charges["facts"])
 
         if etype == "session":
             session = event
@@ -330,7 +344,7 @@ def _convert_pi_to_internal(events: list[dict]) -> dict:
             elif etype == "branch_summary":
                 _append("assistant", ts, [{"type": "text", "text": event.get("summary") or "", "synthetic": True}],
                         tokens=tokens, extra=extra)
-            elif tokens:
+            elif tokens or has_charge:
                 _append("assistant", ts, [{"type": "step_finish", "name": "usage", "reason": event.get("kind") or ""}],
                         tokens=tokens, extra=extra)
             continue
@@ -450,7 +464,7 @@ def _convert_pi_to_internal(events: list[dict]) -> dict:
                 extra["finish"] = stop
             if not parts and stop in {"error", "aborted", "deferred", "pending"}:
                 parts = [{"type": "text", "text": f"[Response {stop}]"}]
-            if parts or tokens:
+            if parts or tokens or has_charge:
                 _append("assistant", created if created is not None else ts, parts, tokens=tokens, extra=extra)
                 # The outer timestamp is stamped by SessionManager when the
                 # settled message is persisted; nested timestamp starts it.
@@ -541,7 +555,7 @@ def _convert_pi_to_internal(events: list[dict]) -> dict:
                 )
                 messages[-1]["parts"].extend(_pi_nested_tool_parts(msg.get("nestedCalls"), call_id, source_refs=[result_ref]))
             tokens = _pi_extract_usage(msg.get("usage"))
-            if tokens:
+            if tokens or has_charge:
                 _append("tool", created if created is not None else ts,
                         [{"type": "step_finish", "name": "tool_usage", "reason": msg.get("toolName") or ""}],
                         tokens=tokens, extra={"id": f"{event.get('id') or call_id}:usage",
