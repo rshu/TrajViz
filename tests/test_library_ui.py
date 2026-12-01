@@ -113,7 +113,7 @@ def test_catalog_hit_after_render_window_opens_full_usage_and_exact_inert_eviden
     assert _workflow_state(jumped)["selected_position"] == 2104
     assert "LATE-HIT" in jumped["wf-detail-panel"]
     assert "data-b64" not in json.dumps(jumped)
-    assert 0 < jumped["wf-window"].count("data-step-position=") <= 100
+    assert 0 < jumped["wf-window"].count('class="wf-card"') <= 100
     _button, _url, tasks = _download(setup.app, client)
     assert tasks["data"]["usage"]["tokens"] == 21030
     assert len(tasks["data"]["tasks"]) == 2
