@@ -153,8 +153,12 @@ def _typed_preview(value: dict, call, result) -> dict:
             "reason": value.get("reason"), "conflicts": conflicts}
 
 
-def build_verification_lineage(run: Trajectory) -> dict[str, Any]:
-    """Inspect exact recorded test attempts without deriving official success."""
+def build_verification_lineage(run: Trajectory, *, include_evaluator_receipts: bool = False) -> dict[str, Any]:
+    """Inspect exact recorded test attempts without deriving official success.
+
+    The internal opt-in receipt projection adds result-side report identities.
+    Default output remains the recorded verification lineage contract.
+    """
     from ..awe.inspection import _projection
     from ..awe._engine.adapters import _recorded_verification_state
     from ..awe._engine.verification import verification_observations
@@ -176,6 +180,66 @@ def build_verification_lineage(run: Trajectory) -> dict[str, Any]:
             base["part_index"] = source["part_index"]
         facts = get_field_evidence(tool_for(event), field, tool=True)
         return _refs(base, facts.get("source_refs")) if base else []
+
+    def evaluator_receipt(call, result, state, typed, summary):
+        from .evaluator_receipt import validate_evaluator_receipt
+
+        if (result is None or call.observability != "observed" or result.observability != "observed"
+                or state["status"] in {"invalid", "conflicting"}
+                or typed["conflicts"] or "conflicting" in str(typed.get("reason"))
+                or "conflicting" in str(summary.get("reason"))):
+            return None
+        # The projection retains result ownership by canonical tool part. A
+        # later session completion or another tool part is not this result.
+        coordinates = ("step_position", "part", "tool_call_index")
+        if any(call.source_ref.get(key) != result.source_ref.get(key) for key in coordinates):
+            return None
+        tool = tool_for(result)
+        metadata = tool.get("metadata")
+        if not isinstance(metadata, dict):
+            return None
+        position = result.source_ref.get("step_position")
+        if type(position) is not int or not 0 <= position < len(steps) or is_copied_context(steps[position]):
+            return None
+        for owner in (steps[position], tool, metadata):
+            if any(owner.get(key) is True for key in ("hidden", "redacted", "encrypted")) or owner.get("observability") == "hidden":
+                return None
+        if any(key in owner for owner in (metadata, tool)
+               for key in ("verification_state_conflicts", "verification_tests_conflicts")):
+            return None
+        atif = metadata.get("_atif")
+        if metadata.get("is_copied_context") is True or isinstance(atif, dict) and atif.get("is_copied_context") is True:
+            return None
+        facts = {field: get_field_evidence(tool, field, tool=True) for field in ("tool_inputs", "tool_outputs")}
+        if any(fact["status"] not in {"observed", "derived"} for fact in facts.values()):
+            return None
+        # Explicit native identities may not contradict this canonical owner.
+        # Raw record offsets are deliberately not compared with Workflow rows.
+        call_id = tool.get("tool_id") or tool.get("id")
+        session_id = steps[position].get("session_id")
+        for fact in facts.values():
+            for ref in fact.get("source_refs", ()):
+                if ((call_id and ref.get("call_id") and ref["call_id"] != call_id)
+                        or (session_id and ref.get("session_id") and ref["session_id"] != session_id)):
+                    return None
+        if run.format == "codex" and "tool_outputs" not in matching_codex_result_fields(tool, facts=facts):
+            return None
+        # Receipt declarations in call input and stdout are never candidates.
+        native_state = metadata.get("verification_state")
+        receipt = validate_evaluator_receipt(native_state.get("scorer_receipt")) if isinstance(native_state, dict) else None
+        if receipt is None:
+            return None
+        for event in (call, result):
+            args = event.args or {}
+            if "verification_state_conflicts" in args:
+                return None
+            declared = args.get("verification_state")
+            if not isinstance(declared, dict):
+                continue
+            for key in ("repository_id", "base_revision", "patch_sha256", "report_sha256", "instance_id"):
+                if key in declared and declared[key] != receipt[key]:
+                    return None
+        return receipt
 
     # The native Codex converter can retain normalized output after an
     # ambiguous reused call ID. Its exact relation sidecar controls pairing.
@@ -251,6 +315,8 @@ def build_verification_lineage(run: Trajectory) -> dict[str, Any]:
             "official_result": {"status": "not_established", "basis": "recorded_evidence_only"},
             "reason_codes": list(binding["reason_codes"]),
         })
+        if include_evaluator_receipts:
+            rows[-1]["evaluator_receipt"] = evaluator_receipt(call, result, state, typed, summary)
     return {"schema_version": 1,
         "scope": {"total_source_steps": len(steps), "copied_steps_excluded": sum(is_copied_context(step) for step in steps),
                   "total_rows": len(observations), "returned_rows": len(rows), "rows_truncated": len(observations) - len(rows)},

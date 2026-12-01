@@ -189,6 +189,12 @@ In **Tasks → Review intent segments**, label exact steps within a recorded
 request. Segment usage and unreviewed usage reconcile to the original task
 totals. Save an intent review JSON to reopen the labels on the same session.
 
+Open **Tasks → Repository and verification → Evaluator report** to inspect a
+saved SWE-bench `report.json`. A matched result links to the recorded request,
+verification attempt, benchmark base revision, and patch hash. TrajViz matches
+the exact report bytes against a receipt in the recorded result. Python supports
+`inspect_swebench_report()` and `link_swebench_report()`.
+
 In **Workflow → Review extract**, stage selected user or assistant text
 from one or more steps, preview the result, and download a text-only JSON
 extract. Common credential patterns are masked. Review the remaining text for

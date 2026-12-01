@@ -50,6 +50,7 @@ class ApiSurfaceTests(unittest.TestCase):
             "review_extract_schema",
             "TaskIntents", "TaskIntentsError", "build_task_intent_review", "create_task_intents", "read_task_intents",
             "remove_task_intent_segment", "save_task_intent_segment", "task_intents_schema", "validate_task_intents",
+            "EvaluatorReportError", "inspect_swebench_report", "link_swebench_report", "swebench_result_receipt_schema",
             "WorkflowBookmarks", "WorkflowBookmarksError", "create_workflow_bookmarks", "read_workflow_bookmarks",
             "remove_workflow_bookmark", "save_workflow_bookmark", "validate_workflow_bookmarks", "workflow_bookmarks_schema",
         ]))
@@ -88,6 +89,9 @@ class ApiSurfaceTests(unittest.TestCase):
                                            "segment_id: 'str') -> 'TaskIntents'",
             "build_task_intent_review": "(run: 'Trajectory', doc: 'TaskIntents | Mapping[str, Any]') -> 'dict[str, Any]'",
             "task_intents_schema": "() -> 'dict[str, Any]'",
+            "inspect_swebench_report": "(data: 'bytes') -> 'dict[str, Any]'",
+            "link_swebench_report": "(run: 'Trajectory', data: 'bytes') -> 'dict[str, Any]'",
+            "swebench_result_receipt_schema": "() -> 'dict[str, Any]'",
             "recommendation_validation_links_schema": "() -> 'dict[str, Any]'",
             "review_notes_schema": "() -> 'dict[str, Any]'",
             "analysis_bundle_manifest_schema": "() -> 'dict[str, Any]'",

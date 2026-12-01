@@ -9,6 +9,9 @@ change the public API (the names exported from `agent_trajviz`).
 
 ### Added
 
+- Inspect saved SWE-bench evaluator reports and match exact report bytes to
+  recorded verification results and benchmark patch identities.
+
 - Compare recorded prompt and cache-read counters and inspect exact saved
   content changes across recorded compaction checkpoints in Prompt Evolution.
 
