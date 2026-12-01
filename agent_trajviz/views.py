@@ -253,6 +253,12 @@ def _repository_evidence(run: Trajectory, a: Analysis, *, offset: int = 0, limit
     return build_repository_evidence(run, offset=offset, limit=limit)
 
 
+def _workflow_diagnostics(run: Trajectory, a: Analysis, *, offset: int = 0, limit: int = 100) -> dict[str, Any]:
+    from .insight.workflow_diagnostics import build_workflow_diagnostics
+
+    return build_workflow_diagnostics(run, offset=offset, limit=limit)
+
+
 def _field_evidence(run: Trajectory, a: Analysis, step_position: int = 0) -> dict[str, Any]:
     from .insight.evidence import field_evidence_view
 
@@ -398,6 +404,13 @@ _SPECS: dict[str, _Spec] = {
         _repository_evidence, {
             "offset": "Zero-based row offset within each evidence table (default 0).",
             "limit": "Maximum rows per evidence table, from 1 to 200 (default 100).",
+        }),
+    "workflow_diagnostics": _Spec(
+        "table", "Workflow observations",
+        "Structural workflow phases and repeated recorded operations with exact source references and coverage.",
+        _workflow_diagnostics, {
+            "offset": "Zero-based finding offset (default 0).",
+            "limit": "Maximum findings to return, from 1 to 200 (default 100).",
         }),
     "metrics": _Spec(
         "summary", "Session metrics",
@@ -734,6 +747,9 @@ def build_view(run: Trajectory, analysis: Analysis, view_id: str, options: Mappi
             "status": "partial" if data.get("tasks") else "unavailable",
             "basis": "recorded_turns_with_derived_task_evidence", "fields": {},
         }
+    elif view_id == "workflow_diagnostics":
+        availability = {"status": "partial" if data["scope"]["indexed_steps"] else "unavailable",
+                        "basis": "recorded_structural_workflow_evidence", "fields": {}}
     elif view_id == "repository_evidence":
         available = data["window"]["total_changes"] or data["window"]["total_tests"]
         availability = {"status": "partial" if available else "unavailable",

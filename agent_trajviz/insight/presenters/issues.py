@@ -12,7 +12,7 @@ import re
 from dataclasses import asdict, dataclass
 from typing import cast, get_args
 
-from ...i18n import paired_text, text as ui_text
+from ...i18n import paired_text, text as ui_text, translate
 from ..context_usage import _explicit_compaction_events
 from ..issues import (  # noqa: F401  (re-exported: UI and judge import them here)
     Confidence,
@@ -208,6 +208,25 @@ def _issue_action_zh(issue: OverviewIssue) -> str:
     return _ISSUE_ACTION_FALLBACK_ZH.get(issue.kind, "")
 
 
+_OBSERVED_BOTTLENECK_TITLES = (
+    (r"Recorded gap before #(\d+) \(([\d.]+)s gap\)",
+     "Recorded gap before #{step} ({seconds}s gap)", ("step", "seconds")),
+    (r"Long recorded tool time: (.+) \(([\d.]+)s\)",
+     "Long recorded tool time: {label} ({seconds}s)", ("label", "seconds")),
+    (r"Long step with recorded context at #(\d+) \(([\d.]+)s\)",
+     "Long step with recorded context at #{step} ({seconds}s)", ("step", "seconds")),
+    (r"Long recorded step at #(\d+) \(([\d.]+)s\)",
+     "Long recorded step at #{step} ({seconds}s)", ("step", "seconds")),
+)
+
+
+def _observed_bottleneck_title(title: str) -> tuple[str, dict[str, str]] | None:
+    for pattern, template, names in _OBSERVED_BOTTLENECK_TITLES:
+        if match := re.fullmatch(pattern, title):
+            return template, dict(zip(names, match.groups(), strict=True))
+    return None
+
+
 def _issue_title_html(title: str) -> str:
     """Mark authored issue title templates while leaving error/file names intact.
 
@@ -215,6 +234,8 @@ def _issue_title_html(title: str) -> str:
     client-side localization. Dashboard cards still go through
     :func:`_localize_issue_text` for the CodeAgent Chinese presentation.
     """
+    if observed := _observed_bottleneck_title(title):
+        return ui_text(observed[0], **observed[1])
     for pattern, template, names in (
         (r"Context/cache bottleneck at #(\d+) \(([\d.]+)s\)",
          "Context/cache bottleneck at #{step} ({seconds}s)", ("step", "seconds")),
@@ -510,6 +531,20 @@ def _localize_issue_text(issue: OverviewIssue) -> tuple[str, str, str]:
         )
 
     if sid.startswith("bottleneck:"):
+        if observed := _observed_bottleneck_title(title):
+            detail = re.sub(r"Step (\d+):", r"第\1步：", detail)
+            for original, localized in (
+                ("model request elapsed", "模型请求耗时"),
+                ("unattributed step time", "未归因的步骤耗时"),
+                ("recorded gap before step (cause unknown)", "步骤前的记录间隔（原因未知）"),
+                ("executing tools", "用于执行工具"),
+                ("tool execution", "工具执行"),
+                (" total tokens", " 个令牌（总计）"),
+                ("[timing incomplete]", "［计时记录不完整］"),
+            ):
+                detail = detail.replace(original, localized)
+            return translate(observed[0], "zh-CN", **observed[1]), detail, translate(why, "zh-CN")
+
         m = re.match(r"Tool bottleneck: (.+) \((\d+(?:\.\d+)?)s\)$", title)
         if m:
             # Plain title: tool name + duration; the full command/target is in

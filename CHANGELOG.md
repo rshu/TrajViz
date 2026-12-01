@@ -9,6 +9,9 @@ change the public API (the names exported from `agent_trajviz`).
 
 ### Added
 
+- Inspect source-linked workflow phases, repeated empty searches and repeated
+  failed invocations in Overview Diagnostics.
+
 - Inspect recorded repository changes and verification evidence with exact
   Workflow and request references.
 
