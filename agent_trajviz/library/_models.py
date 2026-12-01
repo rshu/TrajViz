@@ -83,6 +83,9 @@ class CohortManifest(TypedDict):
 
 
 MATCH_FIELDS = frozenset({"task_id", "dataset", "repo_revision", "experiment_id", "variant_id", "trial_id"})
+TRIAL_MATCH_FIELDS = ("dataset", "task_id", "repo_revision", "experiment_id", "trial_id")
+TRIAL_METRICS = ("tokens", "cached_input", "session_duration_ns")
+TRIAL_COMPARISON_LIMIT = 20
 DEFAULT_LIMITS = {
     "max_files": 10_000, "max_directories": 20_000, "max_depth": 12,
     "max_total_bytes": 512 * 1024 * 1024, "max_text_bytes": 2 * 1024 * 1024,
@@ -109,7 +112,7 @@ def library_schema(name: str) -> dict[str, Any]:
 
 
 def library_schemas() -> dict[str, dict[str, Any]]:
-    """The four collection schemas; these are not single-trajectory views."""
+    """The collection schemas for indexing, cohorts, and matched comparisons."""
     return copy.deepcopy(_SCHEMAS)
 
 
@@ -242,6 +245,35 @@ _SCHEMAS["library_index_report"]["properties"].update({
     "entries": _array(_object({"entry_id": _UUID, "status": _S, "changed": {"type": "boolean"}}, ["entry_id", "status"]), 100000),
     "limits": _object({key: {"type": "integer", "minimum": 1} for key in DEFAULT_LIMITS}),
 })
+_TRIAL_PIN = _object({"entry_id": _UUID, "revision": _DIGEST, "locator": _MEMBER["properties"]["locator"]})
+_TRIAL_QUANTITY = _object({"value": {"type": ["number", "null"], "minimum": 0}, "basis": _S, "status": _S,
+    "eligible": _COUNT, "known": _COUNT, "complete": {"type": "boolean"}})
+_OUTCOME_UNKNOWN = {"const": "not_established"}
+_TRIAL_RUN = _object({"format": _S, "steps": _COUNT, "copied_steps_excluded": _COUNT,
+    "measurements": _object({metric: _TRIAL_QUANTITY for metric in TRIAL_METRICS}),
+    "repository": _object({key: _COUNT for key in ("change_attempts", "fragment_pairs", "hunks")}),
+    "verification": _object({key: _COUNT for key in ("test_runs", "matched_results", "revision_bound_runs")}),
+    "official_outcome": _OUTCOME_UNKNOWN})
+_TRIAL_SIDE = _object({"pin": _TRIAL_PIN, "status": _S, "recorded": {**_TRIAL_RUN, "type": ["object", "null"]}})
+_TRIAL_NUMBER = {"type": ["number", "null"]}
+_TRIAL_DELTA = _object({"value": _TRIAL_NUMBER, "known_subtotal_delta": _TRIAL_NUMBER,
+    "status": {"enum": ["complete_recorded_pair", "source_unavailable", "unavailable", "mismatched_timing_basis", "incomplete_coverage"]}})
+_TRIAL_DISTRIBUTION = _object({"eligible": _COUNT, "included": _COUNT, "excluded": _COUNT,
+    "minimum": _TRIAL_NUMBER, "median": _TRIAL_NUMBER, "maximum": _TRIAL_NUMBER})
+_TRIAL_EXCLUSION = _object({"pin": _TRIAL_PIN,
+    "reason": {"enum": ["missing_metadata", "other_variant", "ambiguous_slot", "missing_peer", "possible_duplicate"]},
+    "missing_fields": _array({"enum": sorted(MATCH_FIELDS)}, 6)})
+_TRIAL_PROPERTIES = {"cohort_id": _UUID, "cohort_name": _SHORT, "baseline": _SHORT, "candidate": _SHORT,
+    "match_fields": {"const": list(TRIAL_MATCH_FIELDS)},
+    "rows": _array(_object({"keys": _object({key: _SHORT for key in TRIAL_MATCH_FIELDS}), "baseline": _TRIAL_SIDE,
+        "candidate": _TRIAL_SIDE, "deltas": _object({metric: _TRIAL_DELTA for metric in TRIAL_METRICS})}), TRIAL_COMPARISON_LIMIT),
+    "window": _object({"offset": _COUNT, "limit": {"type": "integer", "minimum": 1, "maximum": TRIAL_COMPARISON_LIMIT},
+        "total_pairs": _COUNT, "returned": _COUNT, "next_offset": {"type": ["integer", "null"], "minimum": 0}}),
+    "coverage": _object({"pinned_members": _COUNT, "eligible_pairs": _COUNT, "excluded_members": _array(_TRIAL_EXCLUSION)}),
+    "distribution_scope": {"const": "current_window_complete_recorded_pairs"},
+    "distributions": _object({metric: _TRIAL_DISTRIBUTION for metric in TRIAL_METRICS}),
+    "limits": _object({key: _OUTCOME_UNKNOWN for key in ("statistical_independence", "causal_effect", "official_outcome")})}
+_SCHEMAS["library_trial_comparison"] = _schema("Library matched trial comparison", ["schema_version", *_TRIAL_PROPERTIES], _TRIAL_PROPERTIES)
 for _value in _SCHEMAS.values():
     _value["required"] = sorted(_value["required"])
 

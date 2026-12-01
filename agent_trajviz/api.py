@@ -922,6 +922,7 @@ def compare(reference: Trajectory | PathLike, compared: Trajectory | PathLike, *
         ref.raw, cmp.raw, _plain(ref.steps), _plain(cmp.steps),
         fuzzy_commands=fuzzy_commands, anchor_files=anchor_files,
         ref_path=ref.source or "", cmp_path=cmp.source or "",
+        ref_tokens_estimated=ref.tokens_estimated, cmp_tokens_estimated=cmp.tokens_estimated,
     )
 
 

@@ -11,6 +11,7 @@ from ..presenters import library as present
 from ..session import session_from_run
 from .load import empty_load_outputs, pack_load_outputs
 from .shared import record_latest_run
+from . import library_trials
 
 
 @dataclass
@@ -41,6 +42,7 @@ class LibraryRefs:
     group_save: Any
     group_summary: Any
     group_state: Any
+    trials: library_trials.TrialRefs
 
 
 def layout() -> LibraryRefs:
@@ -86,10 +88,11 @@ def layout() -> LibraryRefs:
             with gr.Row():
                 group_name = gr.Textbox(label="Run group name")
                 group_save = gr.Button("Save pinned group", scale=0)
+        trials = library_trials.layout()
     return LibraryRefs(panel, query, format_filter, model, project, source_state, include_stale,
                        search, refresh, previous, next_page, results, status, entry, hit, open_entry, forget,
                        detail, page_state, group_choices, group_add, group_clear, group_name, group_save,
-                       group_summary, group_state)
+                       group_summary, group_state, trials)
 
 
 def _filters(fmt, model, project, state):
@@ -282,4 +285,5 @@ def bind(refs: LibraryRefs, *, db_path: str, slots: dict[str, Any], state_dark):
             return _safe_error(exc)
 
     refs.group_save.click(save_library_group, inputs=[refs.group_name, refs.group_state], outputs=[refs.status])
-    return (event,)
+    trial_events = library_trials.bind(refs.trials, catalog=catalog, slots=slots, state_dark=state_dark)
+    return (event, *trial_events)

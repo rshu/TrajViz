@@ -1,0 +1,216 @@
+"""Explicit matched-cohort inspection through one configured local catalog."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+import gradio as gr
+
+from ..presenters import library_trials as present
+from ..session import session_from_run
+from .load import empty_load_outputs, pack_load_outputs
+from .shared import record_latest_run
+
+_PAGE = 10
+_GROUPS = 200
+
+
+@dataclass
+class TrialRefs:
+    refresh: Any
+    cohort: Any
+    baseline: Any
+    candidate: Any
+    analyze: Any
+    previous: Any
+    following: Any
+    pair: Any
+    open_baseline: Any
+    open_candidate: Any
+    report: Any
+    status: Any
+    state: Any
+
+
+def layout() -> TrialRefs:
+    with gr.Accordion("Matched trials", open=False, elem_id="library-trials-panel"):
+        gr.Markdown("Compare saved trial groups using their declared matching metadata and pinned source revisions.")
+        with gr.Row():
+            cohort = gr.Dropdown(label="Saved trial group", choices=[], interactive=True, elem_id="library-trials-cohort")
+            refresh = gr.Button("Load saved groups", size="sm", scale=0, elem_id="library-trials-refresh")
+        with gr.Row(elem_id="library-trials-controls"):
+            baseline = gr.Dropdown(label="Baseline variant", choices=[], interactive=False, elem_id="library-trials-baseline")
+            candidate = gr.Dropdown(label="Candidate variant", choices=[], interactive=False, elem_id="library-trials-candidate")
+            analyze = gr.Button("Compare matched trials", variant="primary", interactive=False, scale=0, elem_id="library-trials-analyze")
+        status = gr.HTML(present.status("Load saved groups and choose two declared variants."), elem_id="library-trials-status")
+        report = gr.HTML("", elem_id="library-trials-report")
+        with gr.Row():
+            previous = gr.Button("Previous trial page", interactive=False, size="sm", elem_id="library-trials-previous")
+            following = gr.Button("Next trial page", interactive=False, size="sm", elem_id="library-trials-next")
+        with gr.Row(elem_id="library-trials-open-controls"):
+            pair = gr.Dropdown(label="Matched pair on this page", choices=[], interactive=False, elem_id="library-trials-pair")
+            open_baseline = gr.Button("Open baseline recording", interactive=False, scale=0, elem_id="library-trials-open-baseline")
+            open_candidate = gr.Button("Open candidate recording", interactive=False, scale=0, elem_id="library-trials-open-candidate")
+        state = gr.State({})
+    return TrialRefs(refresh, cohort, baseline, candidate, analyze, previous, following, pair,
+                     open_baseline, open_candidate, report, status, state)
+
+
+def _error(exc) -> str:
+    code = getattr(exc, "code", "")
+    if code in {"changed_since_index", "stale_revision", "changed_during_read", "source_changed", "revision_mismatch"}:
+        return present.status("The pinned source changed. Review a refreshed recording before saving a new trial group.")
+    if code == "invalid_variant":
+        return present.status("Choose two different variants declared in the saved group.")
+    return present.status("The trial comparison or pinned recording is unavailable.")
+
+
+def bind(refs: TrialRefs, *, catalog, slots: dict[str, Any], state_dark) -> tuple:
+    """Accept only saved IDs and pins held in this browser's server-side state."""
+    output_names = ("cohort", "baseline", "candidate", "analyze", "previous", "following", "pair",
+                    "open_baseline", "open_candidate", "report", "status", "state")
+    outputs = [getattr(refs, key) for key in output_names]
+
+    def pack(values):
+        return tuple(values.get(key, gr.skip()) for key in output_names)
+
+    def clear(state, message):
+        return {"previous": gr.update(interactive=False), "following": gr.update(interactive=False),
+                "pair": gr.update(choices=[], value=None, interactive=False), "open_baseline": gr.update(interactive=False),
+                "open_candidate": gr.update(interactive=False), "report": "", "status": present.status(message), "state": state}
+
+    def list_trial_groups():
+        try:
+            groups = catalog().list_cohorts()
+            choices = [(str(group["name"])[:160], group["id"]) for group in groups[:_GROUPS]]
+            message = ("Showing the first 200 saved groups." if len(groups) > _GROUPS else
+                       "Choose a saved group to inspect its declared variants." if choices else "No saved trial groups in this catalog.")
+            values = clear({"groups": {identifier for _, identifier in choices}}, message)
+            values.update(cohort=gr.update(choices=choices, value=None), baseline=gr.update(choices=[], value=None, interactive=False),
+                          candidate=gr.update(choices=[], value=None, interactive=False), analyze=gr.update(interactive=False))
+            return pack(values)
+        except Exception as exc:
+            values = clear({}, "The trial comparison or pinned recording is unavailable.")
+            values.update(cohort=gr.update(choices=[], value=None), baseline=gr.update(choices=[], value=None, interactive=False),
+                          candidate=gr.update(choices=[], value=None, interactive=False), analyze=gr.update(interactive=False))
+            values["status"] = _error(exc)
+            return pack(values)
+
+    def select_trial_group(selected, state):
+        try:
+            if selected not in (state or {}).get("groups", set()):
+                return pack(clear({"groups": (state or {}).get("groups", set())}, "Choose a saved trial group."))
+            manifest = catalog().get_cohort(selected)
+            variants = sorted({member["metadata"]["variant_id"] for member in manifest["members"]
+                               if member["metadata"].get("variant_id")})
+            values = clear({"groups": state["groups"], "cohort_id": selected, "variants": set(variants)},
+                           "Choose two different variants declared in the saved group." if len(variants) >= 2
+                           else "This saved group needs at least two declared variants.")
+            values.update(baseline=gr.update(choices=variants, value=None, interactive=bool(variants)),
+                          candidate=gr.update(choices=variants, value=None, interactive=bool(variants)),
+                          analyze=gr.update(interactive=False))
+            return pack(values)
+        except Exception as exc:
+            values = clear({}, "The trial comparison or pinned recording is unavailable.")
+            values.update(baseline=gr.update(choices=[], value=None, interactive=False),
+                          candidate=gr.update(choices=[], value=None, interactive=False), analyze=gr.update(interactive=False))
+            values["status"] = _error(exc)
+            return pack(values)
+
+    def selection_matches(cohort, baseline, candidate, state):
+        return (isinstance(state, dict) and cohort == state.get("cohort_id") and baseline != candidate
+                and baseline in state.get("variants", set()) and candidate in state.get("variants", set()))
+
+    def show(cohort, baseline, candidate, state, *, offset):
+        if not selection_matches(cohort, baseline, candidate, state):
+            values = clear(state, "Choose two different variants declared in the saved group.")
+            values["analyze"] = gr.update(interactive=False)
+            return pack(values)
+        try:
+            report = catalog().compare_trials(cohort, baseline=baseline, candidate=candidate, offset=offset, limit=_PAGE)
+            window, rows = report["window"], report["rows"]
+            choices = [(f"{window['offset'] + number + 1} · {str(row['keys']['task_id'])[:100]} · {str(row['keys']['trial_id'])[:80]}", str(number))
+                       for number, row in enumerate(rows)]
+            first = rows[0] if rows else {}
+            return pack({"report": present.render_matched_trials(report), "status": "",
+                "previous": gr.update(interactive=window["offset"] > 0), "following": gr.update(interactive=window["next_offset"] is not None),
+                "pair": gr.update(choices=choices, value="0" if rows else None, interactive=bool(rows)),
+                "open_baseline": gr.update(interactive=bool(first) and first["baseline"]["status"] == "ready"),
+                "open_candidate": gr.update(interactive=bool(first) and first["candidate"]["status"] == "ready"),
+                "state": {**state, "report": report, "baseline": baseline, "candidate": candidate}})
+        except Exception as exc:
+            values = clear({key: value for key, value in state.items() if key != "report"},
+                           "The trial comparison or pinned recording is unavailable.")
+            values["status"] = _error(exc)
+            return pack(values)
+
+    def analyze_matched_trials(cohort, baseline, candidate, state):
+        return show(cohort, baseline, candidate, state, offset=0)
+
+    def page(cohort, baseline, candidate, state, *, following):
+        report = (state or {}).get("report")
+        if (not report or not selection_matches(cohort, baseline, candidate, state)
+                or baseline != state.get("baseline") or candidate != state.get("candidate")):
+            return pack(clear(state, "Compare again after changing the group or variants."))
+        offset = report["window"]["next_offset"] if following else max(0, report["window"]["offset"] - _PAGE)
+        return show(cohort, baseline, candidate, state, offset=offset) if offset is not None else pack({})
+
+    def previous_matched_trials(cohort, baseline, candidate, state):
+        return page(cohort, baseline, candidate, state, following=False)
+
+    def next_matched_trials(cohort, baseline, candidate, state):
+        return page(cohort, baseline, candidate, state, following=True)
+
+    def change_trial_variants(cohort, baseline, candidate, state):
+        retained = {key: value for key, value in (state or {}).items() if key not in {"report", "baseline", "candidate"}}
+        values = clear(retained, "Compare again after changing the group or variants.")
+        values["analyze"] = gr.update(interactive=selection_matches(cohort, baseline, candidate, retained))
+        return pack(values)
+
+    def row_for(selected, state):
+        report = (state or {}).get("report") or {}
+        return next((row for number, row in enumerate(report.get("rows", [])) if str(number) == selected), None)
+
+    def choose_trial_pair(selected, state):
+        row = row_for(selected, state)
+        return (gr.update(interactive=bool(row) and row["baseline"]["status"] == "ready"),
+                gr.update(interactive=bool(row) and row["candidate"]["status"] == "ready"))
+
+    def open_pin(cohort, baseline, candidate, selected, state, dark, request, *, side):
+        try:
+            if (not selection_matches(cohort, baseline, candidate, state) or baseline != state.get("baseline")
+                    or candidate != state.get("candidate")):
+                raise ValueError("stale_trial_selection")
+            row = row_for(selected, state)
+            if row is None or row[side]["status"] != "ready":
+                raise ValueError("unavailable_trial_selection")
+            pin = row[side]["pin"]
+            run = catalog().open(pin["entry_id"], expected_revision=pin["revision"])
+            packed = pack_load_outputs(session_from_run(run), dark=bool(dark))
+            note = present.status("Opened the exact pinned trial recording.")
+        except Exception as exc:
+            packed, note = empty_load_outputs(), _error(exc)
+        record_latest_run(getattr(request, "session_hash", None), packed.get("state_run"))
+        return {**{slots[key]: packed[key] for key in slots}, refs.status: note}
+
+    def open_trial_baseline(cohort, baseline, candidate, selected, state, dark=False, request: gr.Request | None = None):
+        return open_pin(cohort, baseline, candidate, selected, state, dark, request, side="baseline")
+
+    def open_trial_candidate(cohort, baseline, candidate, selected, state, dark=False, request: gr.Request | None = None):
+        return open_pin(cohort, baseline, candidate, selected, state, dark, request, side="candidate")
+
+    common = {"outputs": outputs, "concurrency_id": "library-trials", "trigger_mode": "always_last"}
+    refs.refresh.click(list_trial_groups, **common)
+    refs.cohort.input(select_trial_group, inputs=[refs.cohort, refs.state], **common)
+    inputs = [refs.cohort, refs.baseline, refs.candidate, refs.state]
+    for control, callback in ((refs.analyze, analyze_matched_trials), (refs.previous, previous_matched_trials),
+                              (refs.following, next_matched_trials)):
+        control.click(callback, inputs=inputs, **common)
+    for control in (refs.baseline, refs.candidate):
+        control.input(change_trial_variants, inputs=inputs, **common)
+    refs.pair.input(choose_trial_pair, inputs=[refs.pair, refs.state], outputs=[refs.open_baseline, refs.open_candidate],
+                    concurrency_id="library-trials")
+    open_inputs = [refs.cohort, refs.baseline, refs.candidate, refs.pair, refs.state, state_dark]
+    open_outputs = [*slots.values(), refs.status]
+    return tuple(control.click(callback, inputs=open_inputs, outputs=open_outputs, concurrency_id="library-trials")
+                 for control, callback in ((refs.open_baseline, open_trial_baseline), (refs.open_candidate, open_trial_candidate)))

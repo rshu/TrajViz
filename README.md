@@ -108,6 +108,11 @@ Opening an entry verifies its recorded revision. Registration without
 `--index-text` stores metadata only; forgetting an entry keeps its source files.
 The panel is available on local launches. Scripts can use
 `agent_trajviz.library.SessionLibrary` and its standalone JSON schemas.
+In **Session library → Matched trials**, choose a pinned group and two variants.
+Pairs require declared dataset, task, repository revision, experiment, and trial
+metadata. Set these fields with `agent-trajviz-library tag`. The report separates
+complete recorded deltas from partial usage subtotals. The same report is available
+through `agent-trajviz-library cohort compare`.
 **Raw Data** can download the complete normalized trajectory JSON even when
 the displayed preview is truncated.
 
