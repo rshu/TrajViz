@@ -35,6 +35,17 @@ def render_preview(preview: dict[str, Any]) -> str:
                       ' ', text("bytes"), '<br><code>', escaped(member["sha256"]), '</code></li>'))
     parts.append('</ul>')
     selection = preview["selection"]
+    if previews := preview.get("artifact_previews"):
+        parts.extend(("<p>", text("Bundled artifact previews ({count})", count=len(previews)), "</p><ul>"))
+        for asset in previews:
+            detail = (text("Metadata-free PNG preview. Visible pixels are retained.")
+                      if asset["transform"] == "metadata_free_png"
+                      else text("Text preview. Credential-shaped matches masked before clipping ({count}).", count=asset["masked_matches"]))
+            parts.extend(("<li>", text("Workflow position {position}", position=asset["step_position"]), " · ", detail))
+            if asset["text_truncated"]:
+                parts.extend((" ", text("The text preview was clipped.")))
+            parts.append("</li>")
+        parts.append("</ul>")
     parts.extend(('<p>', text("Native metadata included" if selection["raw"] else "Native metadata omitted"), '</p>'))
     omissions = {item["component"]: item["reason"] for item in preview["omissions"]}
     if selection["request_capture"] or omissions.get("request_capture") == "not_available":

@@ -9,6 +9,9 @@ change the public API (the names exported from `agent_trajviz`).
 
 ### Added
 
+- Include explicitly selected artifact previews in offline analysis bundles
+  with recorded reference links, metadata-free PNGs, and masked text previews.
+
 - Inspect saved SWE-bench evaluator reports and match exact report bytes to
   recorded verification results and benchmark patch identities.
 

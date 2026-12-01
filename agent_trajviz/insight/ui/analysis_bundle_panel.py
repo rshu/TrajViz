@@ -13,7 +13,8 @@ from ...analysis_bundle import BundleError, prepare_analysis_bundle, read_analys
 from ...i18n import normalize_language, translate
 from ..presenters.analysis_bundle import render_preview, status
 from ..session import session_from_run
-from . import review_notes_panel
+from . import artifacts_panel, review_notes_panel
+from .local_artifact_upload import LocalArtifactUpload
 from .load import pack_load_outputs
 from .shared import is_latest_run, record_latest_run
 from .upload import _TEMP_ANALYSIS_BUNDLE_PREFIX, _export_off, clear_staged_download, stage_gradio_download
@@ -40,6 +41,7 @@ class BundleRefs:
     request_capture: Any
     wait_capture: Any
     review_notes: Any
+    artifact_preview: Any
     prepare: Any
     export_preview: Any
     export_status: Any
@@ -51,8 +53,8 @@ def layout() -> BundleRefs:
     with gr.Accordion("Analysis bundles", open=False, elem_id="analysis-bundle-panel"):
         gr.HTML("<style>" + CSS + "</style>")
         with gr.Accordion("Open an analysis bundle", open=True):
-            upload = gr.File(label="Analysis bundle ZIP", file_types=[".zip"], type="filepath", height=92,
-                             elem_id="analysis-bundle-upload")
+            upload = LocalArtifactUpload(label="Analysis bundle ZIP", file_types=[".zip"], type="filepath", height=92,
+                                         elem_id="analysis-bundle-upload")
             with gr.Row():
                 inspect = gr.Button("Preview bundle", size="sm", elem_id="analysis-bundle-inspect")
                 opened = gr.Button("Open verified bundle", size="sm", variant="primary", interactive=False,
@@ -67,6 +69,8 @@ def layout() -> BundleRefs:
                 request_capture = gr.Checkbox(label="Include saved requests", elem_id="analysis-bundle-requests")
                 wait_capture = gr.Checkbox(label="Include saved timing capture", elem_id="analysis-bundle-timing")
                 review_notes = gr.Checkbox(label="Include applied review notes", elem_id="analysis-bundle-notes")
+            artifact_preview = gr.Checkbox(label="Include the selected Workflow artifact preview",
+                                           elem_id="analysis-bundle-artifact")
             with gr.Row():
                 prepare = gr.Button("Preview bundle export", size="sm", interactive=False, elem_id="analysis-bundle-prepare")
                 download = gr.DownloadButton("Download bundle ZIP", size="sm", interactive=False, elem_id="analysis-bundle-download")
@@ -74,7 +78,7 @@ def layout() -> BundleRefs:
             export_preview = gr.HTML("", elem_id="analysis-bundle-export-preview")
             export_state = gr.State({})
     return BundleRefs(upload, inspect, opened, import_preview, import_status, import_state, raw, request_capture,
-                      wait_capture, review_notes, prepare, export_preview, export_status, download, export_state)
+                      wait_capture, review_notes, artifact_preview, prepare, export_preview, export_status, download, export_state)
 
 
 def _uploaded_path(value: object) -> Path:
@@ -98,7 +102,7 @@ def _notes_sha(document: dict | None) -> str | None:
 def bind(refs: BundleRefs, shared, workflow, *, slots, language, prior_load_events):
     export_fields = (refs.export_preview, refs.export_status, refs.download, refs.export_state)
     import_fields = (refs.import_preview, refs.import_status, refs.opened, refs.import_state)
-    options = (refs.raw, refs.request_capture, refs.wait_capture, refs.review_notes)
+    options = (refs.raw, refs.request_capture, refs.wait_capture, refs.review_notes, refs.artifact_preview)
     concurrency = {"concurrency_id": "analysis-bundle", "api_name": False}
 
     def clear_export(request: gr.Request, message=""):
@@ -121,16 +125,21 @@ def bind(refs: BundleRefs, shared, workflow, *, slots, language, prior_load_even
         except (BundleError, ValueError, OSError):
             return "", status("The bundle could not be verified."), gr.update(interactive=False), {}
 
-    def preview_bundle_export(run, review_state, raw, requests, waits, notes, request: gr.Request):
+    def preview_bundle_export(run, review_state, raw, requests, waits, notes, artifact,
+                              artifact_state, reference, value, request: gr.Request):
         session = getattr(request, "session_hash", None)
         if run is None or not is_latest_run(session, run):
             return (gr.skip(),) * len(export_fields)
         document = (review_state or {}).get("document") if notes and (review_state or {}).get("base") == id(run) else None
         if notes and document is None:
             return clear_export(request, "Apply review notes before including them.")
+        if artifact and (not artifact_state or artifact_state.get("run_id") != id(run)
+                         or reference not in artifact_state.get("references", {}) or value is None):
+            return clear_export(request, "Choose a recorded reference and a local file in Workflow Artifacts.")
         try:
+            assets = {reference: artifacts_panel._selected_bytes(value)} if artifact else None
             plan = prepare_analysis_bundle(run, profile="recorded" if raw else "canonical", notes=document,
-                                           include_request_capture=bool(requests), include_wait_capture=bool(waits))
+                                           include_request_capture=bool(requests), include_wait_capture=bool(waits), artifacts=assets)
             content = plan.to_zip_bytes()
 
             def write_bundle(directory):
@@ -144,7 +153,7 @@ def bind(refs: BundleRefs, shared, workflow, *, slots, language, prior_load_even
             if not prepared.get("interactive"):
                 return clear_export(request, "The bundle could not be prepared.")
             return (render_preview(plan.preview()), status("Review these contents before downloading."), prepared,
-                    {"notes_sha256": _notes_sha(document)})
+                    {"notes_sha256": _notes_sha(document), "includes_artifact": bool(artifact)})
         except (BundleError, ValueError, OSError):
             return clear_export(request, "The bundle could not be prepared.")
 
@@ -155,6 +164,11 @@ def bind(refs: BundleRefs, shared, workflow, *, slots, language, prior_load_even
         previous = (export_state or {}).get("notes_sha256")
         if previous is not None and _notes_sha((notes or {}).get("document")) != previous:
             return clear_export(request, "The applied notes changed. Preview the bundle again.")
+        return (gr.skip(),) * len(export_fields)
+
+    def artifact_selection_changed(export_state, request: gr.Request):
+        if (export_state or {}).get("includes_artifact"):
+            return clear_export(request, "The selected artifact changed. Preview the bundle again.")
         return (gr.skip(),) * len(export_fields)
 
     def loaded_source_changed(run, request: gr.Request):
@@ -179,24 +193,29 @@ def bind(refs: BundleRefs, shared, workflow, *, slots, language, prior_load_even
             packed = pack_load_outputs(session_from_run(run), dark=bool(dark))
             packed.update(review_notes_panel.pack_load(run, packed["navigation_state"], notes=bundle.notes,
                                                       locale=normalize_language(locale)))
+            if bundle._artifacts.previews:
+                packed.update(artifacts_panel.pack_load(run, bundled={"run_id": id(run), "artifacts": bundle._artifacts}))
             if not is_latest_run(session, old_run):
                 raise ValueError("bundle_preview_stale")
             record_latest_run(session, run)
             reset_export = dict(zip(export_fields, clear_export(request), strict=True))
             return {**{slots[key]: packed[key] for key in slots}, **reset_export, **dict.fromkeys(options, False),
-                    refs.import_status: status("Opened the verified recording and any included review notes."),
+                    refs.import_status: status("Opened the verified recording and its included components."),
                     refs.opened: gr.update(interactive=False), refs.import_state: {}, refs.prepare: gr.update(interactive=True)}
         except (BundleError, ValueError, OSError, KeyError):
             raise gr.Error(translate("The bundle changed or could not be opened. Preview it again.", normalize_language(locale))) from None
 
     refs.upload.change(clear_import, outputs=import_fields, **concurrency)
     refs.inspect.click(inspect_bundle_upload, inputs=[refs.upload, shared.state_run], outputs=import_fields, **concurrency)
-    refs.prepare.click(preview_bundle_export, inputs=[shared.state_run, workflow.review_notes.state, *options],
+    refs.prepare.click(preview_bundle_export, inputs=[shared.state_run, workflow.review_notes.state, *options,
+                       workflow.artifacts.state, workflow.artifacts.reference, workflow.artifacts.upload],
                        outputs=export_fields, **concurrency)
     for option in options:
         option.input(bundle_options_changed, outputs=export_fields, **concurrency)
     workflow.review_notes.state.change(applied_notes_changed, inputs=[workflow.review_notes.state, refs.export_state],
                                        outputs=export_fields, **concurrency)
+    for component in (workflow.artifacts.reference, workflow.artifacts.upload):
+        component.change(artifact_selection_changed, inputs=refs.export_state, outputs=export_fields, **concurrency)
     for event in prior_load_events:
         event.success(loaded_source_changed, inputs=shared.state_run,
                       outputs=[*export_fields, *import_fields, *options, refs.prepare], **concurrency)

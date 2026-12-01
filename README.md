@@ -204,8 +204,12 @@ with explicit step and part coordinates.
 **Analysis bundles** let you preview and download a verified ZIP for offline
 replay, with optional review notes and saved captures. The preview shows which
 components and data classes are present. Message text, tool data, and paths may
-remain in a canonical bundle. Python supports `prepare_analysis_bundle()` and
-`read_analysis_bundle()`.
+remain in a canonical bundle. To include a local artifact preview, choose its
+recorded reference and file in **Workflow → Artifacts**, then enable it in the
+bundle export. Bundle previews use PNG with image metadata removed or literal
+UTF-8 text with common credential patterns masked. Open an included preview
+from the same reference after offline import. Python supports
+`prepare_analysis_bundle()` and `read_analysis_bundle()`.
 
 To inspect a growing native JSONL session, launch
 `agent-trajviz --live-session /path/to/session.jsonl` locally and select
