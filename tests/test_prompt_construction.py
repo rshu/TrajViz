@@ -400,7 +400,8 @@ def test_public_view_schema_options_and_normalized_export_roundtrip(tmp_path):
 
     run = replace(tv.Trajectory.from_steps([step(0, "user", "Task"), step(1, "assistant", "Done")]), raw=pi_raw())
     view = run.view("prompt_construction")
-    assert set(tv.VIEW_CATALOG["prompt_construction"]["options"]) == {"request_id"}
+    assert set(tv.VIEW_CATALOG["prompt_construction"]["options"]) == {"request_id", "evidence_source"}
+    assert run.view("prompt_construction", evidence_source="trajectory").data == view.data
     jsonschema.validate(json.loads(view.to_json()), tv.view_schema("prompt_construction"))
     request_id = view.data["requests"][0]["id"]
     assert run.view("prompt_construction", request_id=request_id).data["selected_request"]["id"] == request_id
