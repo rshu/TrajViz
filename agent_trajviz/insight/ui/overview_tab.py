@@ -42,7 +42,7 @@ from ..token_explain import build_token_step_panel_html
 from ..issue_judge import JUDGE_ISSUE_CAP, iter_judge_overview_issues
 from ..llm_config import request_reply_language, resolve_session_settings
 from ..session import LoadedSession, session_from_run
-from . import charges_panel, usage_latency_panel
+from . import charges_panel, usage_latency_panel, workflow_diagnostics_panel
 from .shared import SharedState, is_latest_run, safe_callback
 from .upload import (
     UploadRefs,
@@ -65,6 +65,7 @@ class OverviewRefs:
     tools_section: gr.Column
     agents_section: gr.Column
     diagnostics_section: gr.Column
+    workflow_observations: workflow_diagnostics_panel.WorkflowDiagnosticsRefs
     deep_dive_section: gr.Column
     labels_section: gr.Column
     issues_html: gr.HTML
@@ -284,6 +285,7 @@ def layout(overview_kpi_html: gr.HTML) -> OverviewRefs:
 
                 with gr.Column(visible=False) as diagnostics_section:
                     gr.HTML(render_section_guide("diagnostics_section"))
+                    workflow_observations = workflow_diagnostics_panel.layout()
                     diag_summary_html = gr.HTML("")
                     diag_file_chart = gr.Plot(
                         show_label=False,
@@ -325,6 +327,7 @@ def layout(overview_kpi_html: gr.HTML) -> OverviewRefs:
         tools_section=tools_section,
         agents_section=agents_section,
         diagnostics_section=diagnostics_section,
+        workflow_observations=workflow_observations,
         deep_dive_section=deep_dive_section,
         labels_section=labels_section,
         issues_html=issues_html,
@@ -373,6 +376,7 @@ def load_slots(refs: OverviewRefs) -> dict:
     return {
         **usage_latency_panel.load_slots(refs.usage_latency),
         **charges_panel.load_slots(refs.usage_latency.charges),
+        **workflow_diagnostics_panel.load_slots(refs.workflow_observations),
         "overview_kpi_html": refs.overview_kpi_html,
         "session_detail_html": refs.session_detail_html,
         "issues_html": refs.issues_html,
@@ -411,10 +415,11 @@ def pack_load(session: LoadedSession | None = None, *, dark: bool = False, banne
     del banner
     fig = empty_plotly_fig()
     export_off = _export_off()
-    usage_reset = {**usage_latency_panel.pack_load(session), **charges_panel.pack_load()}
+    view_resets = {**usage_latency_panel.pack_load(session), **charges_panel.pack_load(),
+                   **workflow_diagnostics_panel.pack_load(enabled=bool(session and session.run and session.run.steps))}
     if session is None:
         return {
-            **usage_reset,
+            **view_resets,
             "overview_kpi_html": gr.update(value="", visible=False),
             "session_detail_html": "",
             "issues_html": "",
@@ -460,7 +465,7 @@ def pack_load(session: LoadedSession | None = None, *, dark: bool = False, banne
     ch = build_chart_outputs(session, dark=dark)
     dg = build_diagnostics_outputs(session, dark=dark)
     return {
-        **usage_reset,
+        **view_resets,
         "overview_kpi_html": gr.update(value=ov["kpi_html"], visible=True),
         "session_detail_html": ov["session_detail"],
         "issues_html": ov["issues_html"],
@@ -687,6 +692,7 @@ def bind(
     language: gr.Radio | None = None,
     reply_language: gr.Dropdown | None = None,
 ) -> tuple:
+    workflow_diagnostics_panel.bind(refs.workflow_observations, shared)
     overview_section_names = OVERVIEW_SECTION_NAMES
     overview_sections = _resolve_overview_sections(refs)
 
