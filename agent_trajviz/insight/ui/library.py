@@ -70,7 +70,8 @@ def layout() -> LibraryRefs:
         with gr.Row(elem_id="library-actions"):
             entry = gr.Dropdown(label="Catalog entry", choices=[], interactive=True, scale=3, min_width=180)
             hit = gr.Dropdown(label="Matching step", choices=[], interactive=True, scale=2, min_width=180)
-            open_entry = gr.Button("Open selected session", variant="primary", scale=0, min_width=190)
+            open_entry = gr.Button("Open selected session", variant="primary", scale=0, min_width=190,
+                                   elem_id="library-open-session")
             forget = gr.Button("Forget selected entry", scale=0, min_width=190)
         gr.Markdown("Forget removes catalog metadata and searchable text. Source files are kept.")
         detail = gr.HTML("", elem_id="library-hit-detail")

@@ -310,6 +310,13 @@ def workflow_selection_detail(steps: list[dict], position: int | None, *, hidden
     return f"<div id='wf-detail-content' data-selected-position='{position}'>{heading}{note}{detail}</div>"
 
 
+def render_navigation_response(meta: dict) -> str:
+    from html import escape
+
+    return ("<div data-wf-navigation='" + escape(json.dumps(meta, separators=(",", ":")), quote=True)
+            + "' hidden></div>")
+
+
 def build_workflow_page(
     steps: list[dict], *, epoch: str, filter_csv: str, keyword: str = "",
     selected_position: int | None = None, offset: int = 0, limit: int = 100,
@@ -322,7 +329,6 @@ def build_workflow_page(
     are escaped by the existing card/detail renderers, never executable state.
     """
     from collections import Counter
-    from html import escape
 
     from ..workflow_navigation import build_workflow_window
 
@@ -370,15 +376,12 @@ def build_workflow_page(
                    if window["selected_hidden"] else "Selected Workflow position {position}.")
         selection = (" <span id='wf-selected-step-announcement'>"
                      + ui_text(message, position=selected) + "</span>")
-    count_html = f"<div class='wf-count' role='status' aria-live='polite'>{count}{selection}</div>"
+    live = "off" if action == "playback_tick" else "polite"
+    count_html = f"<div class='wf-count' role='status' aria-live='{live}'>{count}{selection}</div>"
     if error:
         count_html += f"<div class='wf-count' role='alert'>{ui_text('The requested step is unavailable or ambiguous.')}</div>"
-    response = (
-        "<div data-wf-navigation='" + escape(json.dumps(meta, separators=(",", ":")), quote=True)
-        + "' hidden></div>"
-    )
     return {
         "workflow_html": cards, "toc_html": toc, "wf_count_html": count_html,
         "detail_html": workflow_selection_detail(steps, selected, hidden=window["selected_hidden"]),
-        "navigation_state": meta, "navigation_response": response,
+        "navigation_state": meta, "navigation_response": render_navigation_response(meta),
     }

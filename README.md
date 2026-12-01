@@ -167,6 +167,10 @@ steps, and open the selected step's details. Evidence links and the execution
 timeline can jump directly to a step. Use the arrow keys, Home, and End to
 move between step controls. Press Enter or Space to open the focused step.
 
+Open **Recorded playback** in Workflow to scrub or step through the current
+filter at a chosen cadence. Recorded user turns provide chapter jumps. Sessions
+with comparable recorded timestamps also support timestamp order.
+
 In **Workflow → Artifacts**, find recorded image, audio, video, and file
 references at their original steps. Select a local PNG, JPEG, or UTF-8 text
 file to preview it alongside a reference. Python exposes the recorded inventory
