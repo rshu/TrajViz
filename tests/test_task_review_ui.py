@@ -288,6 +288,9 @@ def test_definitions_download_is_a_local_blob_without_a_server_file_route(editor
     assert "URL.createObjectURL" in source and "URL.revokeObjectURL" in source
     assert "fetch(" not in source and "/gradio_api/file" not in source
     assert editor[1].review.payload.visible is False
+    state = task_review.load_slots(editor[1].review)["tasks_review_state"]
+    assert isinstance(state, gr.State) and state.skip_api
+    assert isinstance(editor[1].review.members, gr.Dropdown)
 
 
 def test_served_uploaded_review_is_validated_before_staging_and_clears_on_load(tasks_dashboard, tmp_path):

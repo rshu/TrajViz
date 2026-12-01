@@ -58,11 +58,11 @@ def _shown_report(outputs, expected):
 
 
 def _server_run(app, client):
-    # The Tasks export consumes exactly the loaded run State. Reading that
-    # same per-browser State verifies that another client's request did not
-    # replace the session whose import report the dashboard displayed.
+    # The export takes the loaded trajectory first, followed by review state
+    # when the editor is present. These values are held on the server.
     function = _function(app, "prepare_tasks_download")
-    assert len(function.inputs) == 1 and isinstance(function.inputs[0], gr.State)
+    assert function.inputs and all(isinstance(component, gr.State) and component.skip_api
+                                   for component in function.inputs)
     return app.state_holder[client.session_hash][function.inputs[0]._id]
 
 
