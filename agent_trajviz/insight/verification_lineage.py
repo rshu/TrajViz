@@ -78,10 +78,10 @@ def _states(call, result, call_refs: list[dict], result_refs: list[dict]) -> dic
                         conflicts.append({"source": source, "fields": fields, "source_refs": refs})
     combined = {}
     for record in records:
-        for key, value in record["fields"].items():
-            if key in combined and combined[key] != value:
-                conflicts.append(record)
-            combined[key] = value
+        fields = record["fields"]
+        if any(key in combined and combined[key] != value for key, value in fields.items()):
+            conflicts.append(record)
+        combined.update(fields)
     return {"status": "invalid" if invalid else "conflicting" if conflicts else "recorded" if records else "not_recorded",
             "records": records, "conflicts": conflicts[:16]}
 
@@ -131,15 +131,21 @@ def _typed_preview(value: dict, call, result) -> dict:
     results = results if isinstance(results, list) else []
     conflicts = []
     for event in (call, result):
-        values = (event.args or {}).get("verification_tests_conflicts") if event is not None else None
-        if isinstance(values, list):
-            for record in values[:4]:
-                if isinstance(record, dict):
-                    try:
-                        conflicts.append(copy_json(record, name="typed verification conflict", max_bytes=32_768,
-                                                   max_nodes=1024, max_depth=5))
-                    except (TypeError, ValueError, OverflowError, RecursionError):
-                        pass
+        if event is None:
+            continue
+        args = event.args or {}
+        values = args.get("verification_tests_conflicts")
+        candidates = list(values[:4]) if isinstance(values, list) else []
+        if value.get("reason") == "conflicting_recorded_tests":
+            candidates.append(args.get("verification_tests"))
+        for record in candidates:
+            if not isinstance(record, dict):
+                continue
+            try:
+                conflicts.append(copy_json(record, name="typed verification conflict", max_bytes=32_768,
+                                           max_nodes=1024, max_depth=5))
+            except (TypeError, ValueError, OverflowError, RecursionError):
+                pass
     return {"status": "recorded" if value.get("status") == "recorded" else "unknown",
             "complete": value.get("complete") if type(value.get("complete")) is bool else None,
             "results": [{"test_id": row["test_id"][:4096], "status": row["status"]} for row in results[:MAX_TESTS]],
@@ -160,6 +166,7 @@ def _codex_exact(call: dict) -> bool:
 def build_verification_lineage(run: Trajectory) -> dict[str, Any]:
     """Inspect exact recorded test attempts without deriving official success."""
     from ..awe.inspection import _projection
+    from ..awe._engine.adapters import _recorded_verification_state
     from ..awe._engine.verification import verification_observations
 
     steps = list(run.steps)
@@ -185,6 +192,15 @@ def build_verification_lineage(run: Trajectory) -> dict[str, Any]:
     unlinked = set()
     for event in trajectory.steps:
         tool = tool_for(event)
+        if event.type in {"tool_call", "tool_result"}:
+            # Repository lineage reports each assertion at its actual scope.
+            # The broader AWE projection combines operation metadata for its
+            # own analyses. Keep input and result claims distinct here.
+            records = (tool.get("input"),) if event.type == "tool_call" else (tool.get("metadata"), tool)
+            for key in ("verification_state", "verification_state_conflicts",
+                        "verification_tests", "verification_tests_conflicts"):
+                event.args.pop(key, None)
+            event.args.update(_recorded_verification_state(*records))
         if event.type == "tool_call":
             facts = get_field_evidence(tool, "tool_inputs", tool=True)
             if facts["status"] not in {"observed", "derived", "partial"} and facts["basis"] != "unstamped_normalized_snapshot":
