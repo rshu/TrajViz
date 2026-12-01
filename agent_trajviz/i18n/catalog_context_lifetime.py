@@ -1,0 +1,25 @@
+"""Simplified Chinese wording for recorded context diagnostics."""
+
+ZH_CN = {
+    "Context diagnostics": "上下文诊断",
+    "No saved predecessor is available for this request.": "此请求没有可用的已保存前序请求。",
+    "No compaction checkpoint was recorded between these requests.": "这两个请求之间未记录压缩检查点。",
+    "The recording does not identify which request lineage owns these checkpoints.": "记录无法确定这些检查点所属的请求链。",
+    "Recorded compaction checkpoints between these requests": "这两个请求之间记录的压缩检查点",
+    "Open Workflow position {position}": "在工作流中打开位置 {position}",
+    "Showing {shown} of {total} recorded checkpoints.": "显示 {shown} 个检查点，共记录 {total} 个。",
+    "Saved predecessor": "已保存的前序请求",
+    "Exact recorded component changes": "已记录组件的精确变化",
+    "Changes count exact recorded content. A replacement or summary can preserve meaning.": "变化按记录中的原始内容统计。替换内容或摘要仍可能保留原意。",
+    "Observed across {count} saved requests on this lineage.": "在此请求链中的 {count} 个已保存请求中观察。",
+    "Earlier saved requests are outside this inspection window.": "更早的已保存请求超出本次检查范围。",
+    "Recorded content lifetime": "已记录内容的持续情况",
+    "Copies": "份数",
+    "First observed": "首次观察",
+    "Present": "存在",
+    "Absent": "缺失",
+    "Unknown": "未知",
+    "Consecutive": "连续存在",
+    "Retained": "保留",
+    "Showing {shown} of {total} component groups. The context_lifetime view has more rows.": "显示 {shown} 个组件组，共 {total} 个。context_lifetime 视图提供更多行。",
+}

@@ -643,7 +643,8 @@ def parse_steps(raw: dict) -> list[dict]:
         if peak is not None and peak >= 0:
             tokens["prompt_peak"] = peak
             peak_cached = _optional_token_count(tokens_info, "prompt_peak_cache_read")
-            tokens["prompt_peak_cache_read"] = peak_cached if peak_cached is not None and 0 <= peak_cached <= peak else 0
+            if peak_cached is not None and 0 <= peak_cached <= peak:
+                tokens["prompt_peak_cache_read"] = peak_cached
 
         t_created = safe_get(info, "time", "created", default=None)
         t_completed = safe_get(info, "time", "completed", default=None)

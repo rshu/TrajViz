@@ -705,11 +705,13 @@ def _convert_codex_to_internal(events: list[dict], *, source_path: str = "",
                     # step, not the sum the usage totals rightly keep.
                     request_prompt = token_delta["input"]
                     request_cached = token_delta["cache"]["read"]
+                    cache_recorded = (token_facts is not None
+                                      and token_facts["tokens.cache_read"]["status"] in {"observed", "derived"}
+                                      and 0 <= request_cached <= request_prompt)
+                    new_peak = current_tokens is None or request_prompt > current_tokens.get("prompt_peak", 0)
                     if current_tokens is None:
                         current_tokens = token_delta
                         current_token_evidence = token_facts
-                        current_tokens["prompt_peak"] = request_prompt
-                        current_tokens["prompt_peak_cache_read"] = request_cached
                     else:
                         if current_token_evidence is not None and token_facts is not None:
                             for key, fact in token_facts.items():
@@ -727,9 +729,6 @@ def _convert_codex_to_internal(events: list[dict], *, source_path: str = "",
                                             else None if status == "derived" else "Not every response counter or source reference is available."),
                                     source_refs=refs[:256],
                                 )
-                        if request_prompt > current_tokens.get("prompt_peak", 0):
-                            current_tokens["prompt_peak"] = request_prompt
-                            current_tokens["prompt_peak_cache_read"] = request_cached
                         # A displayed step may contain several model responses
                         # (for example commentary followed by a tool call). Each
                         # response has its own last_token_usage delta, so retain
@@ -737,6 +736,12 @@ def _convert_codex_to_internal(events: list[dict], *, source_path: str = "",
                         for field in ("total", "input", "output", "reasoning"):
                             current_tokens[field] += token_delta[field]
                         current_tokens["cache"]["read"] += token_delta["cache"]["read"]
+                    if new_peak:
+                        current_tokens["prompt_peak"] = request_prompt
+                        if cache_recorded:
+                            current_tokens["prompt_peak_cache_read"] = request_cached
+                        else:
+                            current_tokens.pop("prompt_peak_cache_read", None)
             elif msg_type == "task_complete":
                 _flush_message()
                 # Codex's own statement that the turn ended normally. Every

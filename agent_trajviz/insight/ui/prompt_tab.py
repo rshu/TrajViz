@@ -11,7 +11,7 @@ from typing import Any
 import gradio as gr
 
 from ...i18n import text, translate
-from . import prompt_capture, prompt_composition, prompt_text
+from . import context_lifetime, prompt_capture, prompt_composition, prompt_text
 from .prompt_evolution import event_label, evolution_chart
 from .shared import SharedState, is_latest_run
 
@@ -282,9 +282,15 @@ def outputs(run: Any, request_id: str | None = None, language: str = "en", *, ev
                 agent = translate("Subagent {agent}", language, agent=str(name)[:48])
             choices.append((f"#{index + 1} · {agent} · {scope}", row["id"]))
         figure = evolution_chart(data, detail["id"], language)
+        changes = _changes(detail)
+        # Client captures carry exact presence; transcript candidates stay in
+        # the Prompt inspector without an attributable lifetime claim.
+        if detail.get("capture_basis") == "recorded_client_json":
+            lifetime = run.view("context_lifetime", request_id=detail["id"]).data
+            changes = context_lifetime.render_context_lifetime(lifetime, detail) + changes
         return (gr.update(choices=choices, value=detail["id"], interactive=True),
                 gr.update(value=figure, visible=figure is not None), _summary(detail, run),
-                _components(detail, data.get("composition_history")), _changes(detail), detail)
+                _components(detail, data.get("composition_history")), changes, detail)
     except Exception:  # noqa: BLE001 -- never leave stale evidence from another loaded run
         logger.exception("Prompt construction inspection failed")
         return (empty[0], empty[1], "<div class='pc-note' role='status'>" + text(

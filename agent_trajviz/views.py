@@ -235,6 +235,12 @@ def _prompt_construction(run: Trajectory, a: Analysis, *, request_id: str | None
                                        capture=capture, evidence_source=evidence_source)
 
 
+def _context_lifetime(run: Trajectory, a: Analysis, *, request_id: str | None = None) -> dict[str, Any]:
+    from .insight.context_lifetime import build_context_lifetime
+
+    return build_context_lifetime(run, request_id=request_id)
+
+
 def _session_tasks(run: Trajectory, a: Analysis) -> dict[str, Any]:
     from .insight.tasks import analyze_session_tasks
 
@@ -477,6 +483,11 @@ _SPECS: dict[str, _Spec] = {
         {"request_id": "request id from `requests` (default: the latest boundary in request order; "
                        "recorded time when consistent, otherwise source order)",
          "evidence_source": "auto uses an attached capture when available; captured and trajectory choose explicitly"}),
+    "context_lifetime": _Spec(
+        "table", "Recorded context lifetime",
+        "Exact content presence and predecessor changes in saved client request snapshots, with recorded compaction checkpoints where attributable.",
+        _context_lifetime,
+        {"request_id": "saved client request ID (default: the last boundary in saved capture order)"}),
     "workflow": _Spec(
         "table", "Workflow",
         "One entry per step for a step browser: workflow role, what the step leads with, its agent, "
@@ -695,6 +706,9 @@ def build_view(run: Trajectory, analysis: Analysis, view_id: str, options: Mappi
                        and quality.get("content_complete") is not False else "partial"),
             "basis": selected.get("capture_basis") or selected.get("scope") or "prompt_evidence", "fields": {},
         }
+    elif view_id == "context_lifetime":
+        availability = {"status": "partial" if data["available"] else "unavailable",
+                        "basis": "exact_saved_client_content", "fields": {}}
     elif view_id == "import_report":
         availability = {"status": "partial", "basis": "loaded_import_provenance", "fields": {}}
     elif view_id == "field_evidence":

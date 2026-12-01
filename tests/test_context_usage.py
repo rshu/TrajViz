@@ -255,7 +255,7 @@ class BucketTests(unittest.TestCase):
         self.assertEqual(result["buckets"]["conversation"], 10)
         self.assertEqual(result["buckets"]["unattributed"], 9_990)
 
-    def test_residual_row_is_not_labeled_unattributed(self):
+    def test_residual_row_does_not_infer_hidden_definitions(self):
         steps = [
             _step(1, tokens=_tokens(inp=10_000), parts=[
                 {"type": "text", "text": _chars(10)},
@@ -264,8 +264,8 @@ class BucketTests(unittest.TestCase):
         result = context_usage_breakdown(steps)
         self.assertEqual(result["buckets"]["unattributed"], 9_990)
         html = format_context_usage_html(result)
-        self.assertIn("Harness system definitions (not included in log)", html)
-        self.assertNotIn("Unattributed", html)
+        self.assertIn("Unattributed context", html)
+        self.assertNotIn("Harness system definitions", html)
         self.assertNotIn("System + tools", html)
         self.assertNotIn("Estimated from logged text", html)
         self.assertNotIn("harness overhead", html)
@@ -433,8 +433,8 @@ class HtmlTests(unittest.TestCase):
             agent_key=PRESSURE_ALL_AGENTS,
         )
         self.assertIn("Conversations", html)
-        self.assertIn("Harness system definitions (not included in log)", html)
-        self.assertNotIn("Unattributed", html)
+        self.assertIn("Unattributed context", html)
+        self.assertNotIn("Harness system definitions", html)
         self.assertIn("% window", html)
         self.assertIn("% loaded", html)
         self.assertIn("% full", html)

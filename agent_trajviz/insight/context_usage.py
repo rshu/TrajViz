@@ -146,7 +146,8 @@ def _context_window_tokens(step: dict) -> int | None:
     if "context_window" not in tokens:
         return None
     window = tokens.get("context_window")
-    if isinstance(window, (int, float)) and not isinstance(window, bool) and window >= 0:
+    if (isinstance(window, (int, float)) and not isinstance(window, bool)
+            and math.isfinite(window) and window >= 0):
         return int(window)
     return None
 
@@ -220,30 +221,51 @@ def step_context_occupancy(step: dict) -> dict:
     :func:`agent_trajviz.insight.parser.infer_non_cache_input` so Claude Code
     (cache-exclusive input) and OpenCode (cache-excluded input) agree.
 
-    Formats whose per-step totals are the step's own tokens rather than the
-    loaded prompt (ICode) carry a resolved ``tokens.context_window``; it is
-    the source of truth for occupancy. Its content is prompt (cache-hit)
-    tokens, so fresh is zero.
+    An explicit ``context_window`` is a separate occupancy observation. It
+    does not identify the request's cache use or share the scope of per-step
+    billing counters. Unknown components remain None.
     """
     tokens = step.get("tokens") if isinstance(step.get("tokens"), dict) else {}
     window = _context_window_tokens(step)
     if window is not None:
-        return {"fresh": 0, "cache_read": window, "occupancy": window}
+        return {"fresh": None, "cache_read": None, "occupancy": window}
     peak = tokens.get("prompt_peak")
-    if isinstance(peak, (int, float)) and not isinstance(peak, bool) and peak >= 0:
+    if (isinstance(peak, (int, float)) and not isinstance(peak, bool)
+            and math.isfinite(peak) and peak >= 0):
         # The step merged several model responses; the window held one prompt
         # at a time, so occupancy is the largest one, not the summed usage.
-        cached = tokens.get("prompt_peak_cache_read") or 0
-        return {"fresh": int(peak - cached), "cache_read": int(cached), "occupancy": int(peak)}
+        cached = tokens.get("prompt_peak_cache_read")
+        if (isinstance(cached, (int, float)) and not isinstance(cached, bool)
+                and math.isfinite(cached) and 0 <= cached <= peak):
+            return {"fresh": int(peak - cached), "cache_read": int(cached), "occupancy": int(peak)}
+        return {"fresh": None, "cache_read": None, "occupancy": int(peak)}
     seg = step_token_segments(tokens)
     # Tokens written to the cache this turn were part of this turn's prompt
     # (Anthropic's cache_creation_input_tokens). Leaving them out made a Claude
     # Code first turn — which writes the whole system prompt to the cache —
     # read as a few tokens of occupancy.
     fresh = seg["fresh"] + seg["cache_write"]
+    def known(field: str) -> bool:
+        from .native_evidence import get_field_evidence
+
+        if field == "cache_read" and step.get("_cache_read_observed") is False:
+            return False
+        value = tokens.get(field)
+        if not (isinstance(value, (int, float)) and not isinstance(value, bool)
+                and math.isfinite(value) and value >= 0):
+            return False
+        evidence = get_field_evidence(step, f"tokens.{field}")
+        # Old normalized snapshots did not retain source-presence evidence.
+        # Preserve their explicit counters, but not a missing or stamped
+        # unavailable/estimated field padded by a parser.
+        return evidence["status"] in {"observed", "derived"} or (
+            evidence["basis"] == "unstamped_normalized_snapshot" and field in tokens
+        )
+
+    cache_known = known("cache_read")
     return {
-        "fresh": int(fresh),
-        "cache_read": int(seg["cache_read"]),
+        "fresh": int(fresh) if known("input") and cache_known else None,
+        "cache_read": int(seg["cache_read"]) if cache_known else None,
         "occupancy": int(fresh + seg["cache_read"]),
     }
 
@@ -533,15 +555,15 @@ def _splice_compaction_into_points(
         out.append({
             "step": step,
             "local_turn": src_before.get("local_turn", 0),
-            "fresh": src_before.get("fresh", 0),
-            "cache_read": src_before.get("cache_read", 0),
+            "fresh": None,
+            "cache_read": None,
             "occupancy": int(before),
         })
         out.append({
             "step": step,
             "local_turn": src_after.get("local_turn", 0),
-            "fresh": src_after.get("fresh", 0),
-            "cache_read": src_after.get("cache_read", 0),
+            "fresh": None,
+            "cache_read": None,
             "occupancy": int(after),
         })
     out.sort(key=lambda p: (p["step"], -int(p["occupancy"])))
@@ -753,7 +775,7 @@ def detect_compaction_events(steps: list[dict]) -> list[dict]:
         # turns (a large tool output followed by a short reply), so an
         # occupancy drop is just normal variance, not compaction.
         if not uses_snapshot and not any(
-            step_context_occupancy(step)["cache_read"] > 0
+            (step_context_occupancy(step)["cache_read"] or 0) > 0
             for _idx, _occ, step in points
         ):
             continue
@@ -1505,17 +1527,8 @@ def context_usage_breakdown(
 
 
 def residual_display_label(breakdown: dict) -> str:
-    """Legend name for billed occupancy that is not in the trajectory text.
-
-    When leftover dwarfs logged system/tool text, treat it as hidden harness
-    definitions; otherwise it is tokenizer drift or other unlogged prefix.
-    """
-    buckets = breakdown.get("buckets") or {}
-    leftover = int(buckets.get("unattributed") or 0)
-    logged_prefix = int(buckets.get("system") or 0) + int(buckets.get("tools") or 0)
-    if leftover > logged_prefix:
-        return "Harness system definitions (not included in log)"
-    return "Other (not included in log)"
+    """Name the residual without inferring which content was not recorded."""
+    return "Unattributed context"
 
 
 def usage_segments(breakdown: dict) -> list[dict]:
@@ -1546,6 +1559,8 @@ def usage_segments(breakdown: dict) -> list[dict]:
 
 def format_context_usage_html(breakdown: dict) -> str:
     """Stacked bar + legend for a :func:`context_usage_breakdown` result."""
+    from ..i18n import text as ui_text
+
     occupancy = int(breakdown.get("occupancy") or 0)
     window = breakdown.get("window_limit")
     has_window = isinstance(window, (int, float)) and window > 0
@@ -1606,7 +1621,7 @@ def format_context_usage_html(breakdown: dict) -> str:
         tokens = int(row.get("tokens") or 0)
         name = (
             f'<span class="ctx-usage-swatch" style="background:{html.escape(str(row["color"]))}"></span>'
-            f'{html.escape(str(row["label"]))}'
+            + (ui_text("Unattributed context") if row["key"] == "unattributed" else html.escape(str(row["label"])))
         )
         token_cell = html.escape(format_token_count(tokens))
         loaded_cell = html.escape(f'{row["loaded_pct"]:g}%')
