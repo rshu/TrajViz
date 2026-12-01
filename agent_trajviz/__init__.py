@@ -40,6 +40,10 @@ from .insight.review_notes import (
 )
 from .insight.task_definitions import TaskDefinitionsError, task_definitions_schema
 from .insight.wait_capture import wait_capture_schema
+from .insight.task_intents import (
+    TaskIntents, TaskIntentsError, build_task_intent_review, create_task_intents,
+    read_task_intents, remove_task_intent_segment, save_task_intent_segment, task_intents_schema, validate_task_intents,
+)
 from .insight.workflow_bookmarks import (
     WorkflowBookmarks, WorkflowBookmarksError, create_workflow_bookmarks, read_workflow_bookmarks,
     remove_workflow_bookmark, save_workflow_bookmark, validate_workflow_bookmarks, workflow_bookmarks_schema,
@@ -146,6 +150,15 @@ __all__ = [
     "view_schema",
     "view_schemas",
     "wait_capture_schema",
+    "TaskIntents",
+    "TaskIntentsError",
+    "build_task_intent_review",
+    "create_task_intents",
+    "read_task_intents",
+    "remove_task_intent_segment",
+    "save_task_intent_segment",
+    "task_intents_schema",
+    "validate_task_intents",
     "WorkflowBookmarks",
     "WorkflowBookmarksError",
     "create_workflow_bookmarks",
