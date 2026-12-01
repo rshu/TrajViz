@@ -165,6 +165,24 @@ def step_token_segments(tokens: dict) -> dict:
     )
 
 
+def _retained_visibility(value: Mapping[str, Any]) -> dict:
+    """Preserve explicit restrictions through native message normalization."""
+    flags: dict[str, Any] = {}
+    for owner in (value, value.get("metadata")):
+        if not isinstance(owner, Mapping):
+            continue
+        for key in ("hidden", "redacted", "encrypted", "inherited", "is_copied_context"):
+            if key in owner and owner[key] is not None and owner[key] is not False:
+                flags[key] = True
+        for key in ("observability", "visibility"):
+            status = owner.get(key)
+            if status is not None and status not in ("recorded", "visible", "public"):
+                flags[key] = status if isinstance(status, str) and status in (
+                    "hidden", "redacted", "encrypted", "inherited", "withheld", "private"
+                ) else "unknown"
+    return flags
+
+
 def _parse_parts(parts_raw: list) -> tuple[list, list, int, bool, str]:
     """Parse raw parts into structured parts, tool calls, error count, reasoning flag, and preview."""
     from .tool_failure import tool_call_failed
@@ -191,6 +209,7 @@ def _parse_parts(parts_raw: list) -> tuple[list, list, int, bool, str]:
                 "part_id": p.get("id", ""),
                 "session_id": p.get("sessionID", ""),
                 "message_id": p.get("messageID", ""),
+                **_retained_visibility(p),
             })
             if p.get("synthetic") and not synthetic_text_preview:
                 synthetic_text_preview = txt
@@ -542,7 +561,8 @@ def complete_steps(steps: Iterable[Any]) -> list[dict]:
             step["parts"] = [part for part in parts if isinstance(part, dict)] if isinstance(parts, list) else []
         if "parts" not in step:
             text = step.get("text_preview")
-            step["parts"] = ([{"type": "text", "text": text, "synthetic": False, "metadata": {}, "time": {},
+            step["parts"] = ([{"type": "text", "text": text, "synthetic": False,
+                               "metadata": {"derived_from_text_preview": True}, "time": {},
                                "part_id": "", "session_id": "", "message_id": ""}]
                              if isinstance(text, str) and text else []) + calls
         if not step.get("text_preview"):
@@ -691,6 +711,7 @@ def parse_steps(raw: dict) -> list[dict]:
             "parts": parts, "tool_calls": tool_calls,
             "tool_call_count": len(tool_calls), "error_count": errors,
             "has_reasoning": has_reasoning, "text_preview": text_preview,
+            **_retained_visibility(msg), **_retained_visibility(info),
             "finish": finish,
             "model_id": safe_get(info, "modelID", default=""),
             "provider_id": safe_get(info, "providerID", default=""),

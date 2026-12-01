@@ -1,0 +1,27 @@
+"""Workflow review extract controls and status messages."""
+
+ZH_CN = {
+    "Review extract": "核查摘录",
+    "Choose recorded message text to share. Preview the exact extract and review it for private content before downloading.": "选择要分享的已记录消息。下载前请预览摘录的完整内容，并检查其中是否含有私人信息。",
+    "Browse current step text": "查看当前步骤的文本",
+    "Previous text fields": "上一页文本字段",
+    "Next text fields": "下一页文本字段",
+    "Text fields": "文本字段",
+    "Stage fields on this page": "暂存本页所选字段",
+    "Clear staged fields": "清除暂存字段",
+    "Preview review extract": "预览核查摘录",
+    "Download review extract": "下载核查摘录",
+    "Text part {part} · {length} characters": "文本部分 {part} · {length} 个字符",
+    "{fields} fields · {redactions} credential-shaped matches masked": "{fields} 个字段 · 已遮盖 {redactions} 处疑似凭据",
+    "Review the selected text for private content before sharing.": "分享前请检查所选文本是否含有私人信息。",
+    "{count} fields staged · Browsing Workflow position {position}": "已暂存 {count} 个字段 · 正在查看工作流位置 {position}",
+    "{count} fields staged": "已暂存 {count} 个字段",
+    "This step's text fields could not be listed.": "无法列出此步骤的文本字段。",
+    "No eligible recorded text on this step.": "此步骤没有可选的已记录文本。",
+    "Browse the current step before changing its fields.": "请先查看当前步骤，再更改其字段。",
+    "The text field selection is invalid.": "所选文本字段无效。",
+    "Stage up to {limit} text fields.": "最多可暂存 {limit} 个文本字段。",
+    "Stage field changes before previewing.": "请先暂存字段更改，再预览。",
+    "Review extract ready.": "核查摘录已就绪。",
+    "The review extract could not be prepared.": "无法生成核查摘录。",
+}
