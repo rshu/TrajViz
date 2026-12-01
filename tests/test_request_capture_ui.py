@@ -47,6 +47,9 @@ class Run:
         return copy.deepcopy(self.capture)
     def with_request_capture(self, value):
         return Run(value)
+    def _bound_request_capture(self):
+        # These callback fixtures mock the attachment metadata only.
+        return None
     def view(self, name, **kwargs):
         if name == "context_lifetime":
             return SimpleNamespace(data={"available": False})

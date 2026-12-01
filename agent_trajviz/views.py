@@ -242,6 +242,13 @@ def _context_lifetime(run: Trajectory, a: Analysis, *, request_id: str | None = 
     return build_context_lifetime(run, request_id=request_id)
 
 
+def _context_diagnostic_view(run: Trajectory, a: Analysis, *, request_id: str | None = None,
+                             evidence_source: str = "auto") -> dict[str, Any]:
+    from .insight.context_diagnostics import _diagnostics
+
+    return _diagnostics(run, _prompt_construction(run, a, request_id=request_id, evidence_source=evidence_source))
+
+
 def _session_tasks(run: Trajectory, a: Analysis, *, definitions: Mapping[str, Any] | None = None) -> dict[str, Any]:
     from .insight.tasks import analyze_session_tasks
 
@@ -575,6 +582,12 @@ _SPECS: dict[str, _Spec] = {
         "Exact content presence and predecessor changes in saved client request snapshots, with recorded compaction checkpoints where attributable.",
         _context_lifetime,
         {"request_id": "saved client request ID (default: the last boundary in saved capture order)"}),
+    "context_diagnostics": _Spec(
+        "table", "Context and cache diagnostics",
+        "Source-linked prompt size and cache-read changes, and exact saved-component repetitions and removals across recorded checkpoints.",
+        _context_diagnostic_view,
+        {"request_id": "request ID from prompt_construction (default: the latest selected boundary)",
+         "evidence_source": "auto uses an attached capture when available; captured and trajectory choose explicitly"}),
     "workflow": _Spec(
         "table", "Workflow",
         "One entry per step for a step browser: workflow role, what the step leads with, its agent, "
@@ -796,6 +809,9 @@ def build_view(run: Trajectory, analysis: Analysis, view_id: str, options: Mappi
     elif view_id == "context_lifetime":
         availability = {"status": "partial" if data["available"] else "unavailable",
                         "basis": "exact_saved_client_content", "fields": {}}
+    elif view_id == "context_diagnostics":
+        availability = {"status": "partial" if data["available"] else "unavailable",
+                        "basis": "selected_recorded_context_evidence", "fields": {}}
     elif view_id == "import_report":
         availability = {"status": "partial", "basis": "loaded_import_provenance", "fields": {}}
     elif view_id == "field_evidence":

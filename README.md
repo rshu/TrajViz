@@ -293,11 +293,13 @@ must fit within 8 MiB. The serialized form uses `\uXXXX` escapes for non-ASCII
 characters. An oversized capture raises `tv.RequestCaptureError` with code
 `size_limit`.
 
-Open **Context diagnostics** in the captured request’s **Changes** view to
-see exact content retained, removed, or added and any recorded compaction
-checkpoints between the two requests. The `context_lifetime` view reports
-where visible components occur along the saved request chain. Omitted fields
-break continuity, and counts describe exact recorded content only.
+Open **Context and cache diagnostics** under **Changes** to compare recorded
+prompt and cache-read counters at compatible boundaries. With saved client
+requests attached, **Context diagnostics** reports exact content retained,
+removed, or added and any recorded compaction checkpoints between requests.
+The Python views are `context_diagnostics` and `context_lifetime`. The latter
+reports where visible components occur along the saved request chain. Omitted
+fields break continuity, and counts cover exact recorded content.
 When compaction records may be missing from the checkpoints, as with Codex
 compactions, Claude Code microcompaction or OpenCode tool-output pruning, the
 view reports `unmapped` instead of claiming that no compaction occurred.

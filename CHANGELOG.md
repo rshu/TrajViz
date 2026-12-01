@@ -9,6 +9,9 @@ change the public API (the names exported from `agent_trajviz`).
 
 ### Added
 
+- Compare recorded prompt and cache-read counters and inspect exact saved
+  content changes across recorded compaction checkpoints in Prompt Evolution.
+
 - Review intent segments within recorded tasks, with source-bound positions
   and usage reconciled to the original task ledger.
 
