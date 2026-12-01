@@ -85,7 +85,7 @@ def test_real_download_matches_preview_and_option_changes_disarm_it(tasks_dashbo
     first.write_text(json.dumps(source().to_dict()), encoding="utf-8")
     _load(app, client, first)
     before = _download(app, client)[2]
-    result = _session_review(app, client, "preview_bundle_export")
+    result = _session_review(app, client, "preview_bundle_export", {"analysis-bundle-requests": True, "analysis-bundle-timing": True})
     button = result["analysis-bundle-download"]
     assert button["interactive"] is True
     download = httpx.get(urljoin(app.local_url, button["value"]["url"]), timeout=30)
@@ -93,6 +93,8 @@ def test_real_download_matches_preview_and_option_changes_disarm_it(tasks_dashbo
     bundle = tv.read_analysis_bundle(download.content)
     assert len(bundle.run.steps) == 145 and bundle.notes is None
     assert bundle.physical_report["sha256"] in result["analysis-bundle-export-preview"]
+    assert "No saved client requests are available" in result["analysis-bundle-export-preview"]
+    assert "No saved timing capture is available" in result["analysis-bundle-export-preview"]
     edit = {"review-notes-reviewer": "local-reviewer", "review-notes-body": "Included only by explicit choice"}
     _session_review(app, client, "review_note_preview", edit)
     saved = _session_review(app, client, "review_note_save", edit)

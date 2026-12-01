@@ -36,9 +36,14 @@ def render_preview(preview: dict[str, Any]) -> str:
     parts.append('</ul>')
     selection = preview["selection"]
     parts.extend(('<p>', text("Native metadata included" if selection["raw"] else "Native metadata omitted"), '</p>'))
+    omissions = {item["component"]: item["reason"] for item in preview["omissions"]}
+    if selection["request_capture"] or omissions.get("request_capture") == "not_available":
+        parts.extend(('<p>', text("Saved client requests included" if selection["request_capture"] else "No saved client requests are available"), '</p>'))
+    if selection["wait_capture"] or omissions.get("wait_capture") == "not_available":
+        parts.extend(('<p>', text("Saved timing capture included" if selection["wait_capture"] else "No saved timing capture is available"), '</p>'))
     if privacy["notes"] is not None:
         notes = privacy["notes"]
-        parts.extend(('<p>', text("Review notes include {notes} notes, {revisions} revisions, and {bodies} retained bodies.",
+        parts.extend(('<p>', text("Review notes · Notes {notes} · Revisions {revisions} · Retained bodies {bodies}",
             notes=notes["total_notes"], revisions=notes["total_revisions"], bodies=notes["retained_bodies"]),
             ' ', text("Withdrawal keeps prior note revisions."), '</p>'))
     scan = privacy["scan"]
