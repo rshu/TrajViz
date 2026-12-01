@@ -120,15 +120,25 @@ def test_exact_revision_without_workspace_identity_stays_unbound():
 
 
 def test_state_records_keep_call_and_result_source_refs_separate():
-    call = _call(state={"revision": "a" * 40, "cwd": "/controlled", "dirty": False})
+    call = _call(input_state={"revision": "a" * 40, "cwd": "/controlled", "dirty": False},
+                 state={"revision": "b" * 40, "cwd": "/controlled", "dirty": False})
     call["metadata"]["field_evidence"] = {
         "tool_inputs": field_evidence("observed", basis="controlled_input", source_refs=[{"raw_index": 10}]),
         "tool_outputs": field_evidence("observed", basis="controlled_output", source_refs=[{"raw_index": 20}]),
     }
-    records = row(call)["verification_state"]["records"]
-    assert {record["source"] for record in records} == {"call", "result"}
-    for record in records:
-        assert [ref["raw_index"] for ref in record["source_refs"]] == ([10] if record["source"] == "call" else [20])
+    state = row(call)["verification_state"]
+    assert state["status"] == "conflicting"
+    assert {record["source"] for record in state["records"]} == {"call", "result"}
+    for record in state["records"] + state["conflicts"]:
+        from_call = record["source"] == "call"
+        assert [ref["raw_index"] for ref in record["source_refs"]] == ([10] if from_call else [20])
+        assert record["fields"]["revision"] == ("a" if from_call else "b") * 40
+
+
+def test_result_metadata_does_not_disguise_itself_as_call_input():
+    report = row(_call(state={"revision": "a" * 40, "cwd": "/controlled", "dirty": False}))
+    assert [record["source"] for record in report["verification_state"]["records"]] == ["result"]
+    assert report["revision_binding"]["status"] == "recorded_clean_revision"
 
 
 def test_native_codex_ambiguous_result_is_not_promoted_to_exact_verification(tmp_path):
