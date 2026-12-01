@@ -66,7 +66,7 @@ def _spawn_anchors(run: Trajectory, threads: list[tuple[str, str]]) -> dict[tupl
     call_links = defaultdict(set)
     parent_threads = defaultdict(set)
     for step, thread in zip(run.steps, threads, strict=True):
-        if not _is_child(step):
+        if is_copied_context(step) or not _is_child(step):
             continue
         sid, agent = thread
         parent_sid = step.get("parent_session_id")
@@ -82,8 +82,10 @@ def _spawn_anchors(run: Trajectory, threads: list[tuple[str, str]]) -> dict[tupl
         elif sid and not agent:
             sessions[sid].add(thread)
 
-    anchors = {}
+    anchors: dict[tuple[str, str], set[int]] = defaultdict(set)
     for position, step in enumerate(run.steps):
+        if is_copied_context(step):
+            continue
         caller = threads[position]
         for call in step.get("tool_calls") or []:
             if call.get("tool_id"):
@@ -101,7 +103,7 @@ def _spawn_anchors(run: Trajectory, threads: list[tuple[str, str]]) -> dict[tupl
             candidates = [target for target in targets if target != caller
                           and (not parent_threads[target] or caller in parent_threads[target])]
             if len(candidates) == 1:
-                anchors.setdefault(candidates[0], position)
+                anchors[candidates[0]].add(position)
 
     # Claude can record the launch call on a progress event even when the
     # normalized call itself has no child identifier.
@@ -119,15 +121,16 @@ def _spawn_anchors(run: Trajectory, threads: list[tuple[str, str]]) -> dict[tupl
         candidates = {pos for call_id in links for pos in tool_ids.get(call_id, set())
                       if threads[pos] != target and (not parent_threads[target]
                                                     or threads[pos] in parent_threads[target])}
-        if len(candidates) == 1:
-            anchors.setdefault(target, candidates.pop())
-    return anchors
+        anchors[target].update(candidates)
+    return {thread: next(iter(positions)) for thread, positions in anchors.items() if len(positions) == 1}
 
 
 def _parent_positions(steps: list[dict], threads: list[tuple[str, str]]) -> list[int | None]:
     """Resolve exact causal links, scoped to a native thread or OTLP trace."""
     identities = defaultdict(set)
     for position, (step, thread) in enumerate(zip(steps, threads, strict=True)):
+        if is_copied_context(step):
+            continue
         for key in ("id", "message_id"):
             if step.get(key):
                 identities[thread, step[key]].add(position)
@@ -160,6 +163,11 @@ def _empty_usage() -> dict[str, int]:
     }
 
 
+def _reported_component(step: dict, key: str) -> bool:
+    field = f"tokens.{key}"
+    return field_observed(step, field) and get_field_evidence(step, field)["status"] != "estimated"
+
+
 def _partial_tokens(step: dict) -> int | None:
     """Count a safe lower bound when only token components are available."""
     missing = step.get("_metrics_unavailable_fields") or []
@@ -171,7 +179,7 @@ def _partial_tokens(step: dict) -> int | None:
         fields["reasoning"] = "Reasoning Tokens"
     counts = [
         count for key, label in fields.items() if (otel or label not in missing)
-        and field_observed(step, f"tokens.{key}")
+        and _reported_component(step, key)
         and (count := usable_token_count(tokens.get(key))) is not None
     ]
     if not counts:
@@ -207,6 +215,8 @@ def _count_usage(step: dict, usage: dict[str, int], *, estimated: bool, format_i
     if estimated:
         usage["missing"] += 1
         return
+    if get_field_evidence(step, "tokens.total")["status"] == "estimated":
+        observed = False
     if total is not None and observed:
         usage["observed"] += 1
         usage["tokens"] += total
@@ -218,7 +228,7 @@ def _count_usage(step: dict, usage: dict[str, int], *, estimated: bool, format_i
 
     cached = usable_token_count(tokens.get("cache_read"))
     if (cached is not None and step.get("_cache_read_observed") is not False
-            and field_observed(step, "tokens.cache_read")
+            and _reported_component(step, "cache_read")
             and (isinstance(otel, dict) or "Cache Read" not in missing_fields)
             and (not observed or total is None or cached <= total)):
         # Cached input is already part of the total, including when the
@@ -264,12 +274,12 @@ def _usage_breakdown(steps: list[dict], *, estimated: bool) -> dict:
         total = usable_token_count(tokens.get("total"))
         total_known = (not estimated and total is not None and "Total Tokens" not in missing
                        and (atif_metadata(step) or step.get("_token_total_observed") is not False)
-                       and field_observed(step, "tokens.total"))
+                       and _reported_component(step, "total"))
         known = {}
         for name, key in names.items():
             count = usable_token_count(tokens.get(key))
             observed = (not estimated and key in tokens and labels[key] not in missing
-                        and field_observed(step, f"tokens.{key}")
+                        and _reported_component(step, key)
                         and (key != "cache_read" or step.get("_cache_read_observed") is not False)
                         and count is not None and (not total_known or count <= total))
             known[key] = count if observed else None
@@ -287,7 +297,7 @@ def _usage_breakdown(steps: list[dict], *, estimated: bool) -> dict:
     return {**rows, "basis": "reported_components", "components_additive": False}
 
 
-def analyze_session_tasks(run: Trajectory) -> dict:
+def build_task_usage_ledger(run: Trajectory, *, context: dict | None = None) -> dict:
     """Group normalized steps by genuine user turn and reconcile token totals.
 
     Positions index the loaded steps. Prompt indices are Workflow step IDs.
@@ -296,6 +306,10 @@ def analyze_session_tasks(run: Trajectory) -> dict:
     missing. Cached input is a component of the token subtotal with separate
     coverage. Estimates do not contribute to either reported count.
     """
+    from .task_evidence import evidence_context, source_reference, task_identity
+
+    if context is None:
+        context = evidence_context(run)
     steps = run.steps
     info = run.raw.get("info") or {}
     metadata = run.raw.get("metadata") or {}
@@ -355,15 +369,11 @@ def analyze_session_tasks(run: Trajectory) -> dict:
         )
         positions.append(position)
         _count_usage(step, usage, estimated=run.tokens_estimated, format_id=run.format)
-    from .task_evidence import build_task_evidence, evidence_context, source_reference, task_identity
-
-    context = evidence_context(run)
     for task, prompt_position in zip(tasks, prompt_positions, strict=True):
         task["stable_id"] = task_identity(context, prompt_position)
         task["stable_id_basis"] = context["stable_id_basis"]
         task["prompt_ref"] = source_reference(context, prompt_position)
         task["usage_breakdown"] = _usage_breakdown([steps[p] for p in task["step_positions"]], estimated=run.tokens_estimated)
-        task["evidence"] = build_task_evidence(run, task, context=context)
     return {
         "schema_version": 1, "boundary_basis": "recorded_user_turn", "source": context["source"],
         "tasks": tasks,
@@ -374,3 +384,14 @@ def analyze_session_tasks(run: Trajectory) -> dict:
         "usage_breakdown": _usage_breakdown(steps, estimated=run.tokens_estimated),
         "unassigned_usage_breakdown": _usage_breakdown([steps[p] for p in unassigned_positions], estimated=run.tokens_estimated),
     }
+
+
+def analyze_session_tasks(run: Trajectory) -> dict:
+    """Return the task ledger and the supporting recorded work for each task."""
+    from .task_evidence import build_task_evidence, evidence_context
+
+    context = evidence_context(run)
+    ledger = build_task_usage_ledger(run, context=context)
+    for task in ledger["tasks"]:
+        task["evidence"] = build_task_evidence(run, task, context=context)
+    return ledger

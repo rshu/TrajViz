@@ -328,7 +328,7 @@ def build_overview_kpi_html(
     p95_sub = (
         f"P95 {format_duration_seconds(p95)}"
         if isinstance(p95, (int, float)) and not isinstance(p95, bool)
-        else "P95 N/A"
+        else ui_text("P95 N/A")
     )
     user_steps = metrics.get("user_steps", 0)
     step_subtitle = ui_text("{assistant} assistant, {user} user", assistant=metrics.get('assistant_steps', 0), user=user_steps)
@@ -430,10 +430,11 @@ def build_overview_kpi_html(
                 f"<div style='font-size:11px;color:{vcolor};margin-top:2px;'>"
                 f"{_verdict_detail_html(detail)}</div>"
             )
+        value_html = ui_text("Unavailable") if label == "Wall-Clock" and value == "n/a" else html.escape(str(value))
         card_html.append(
             f"<div class='ov-kpi-card{extra_class}'{extra_style}{title_attr}{data_attr}{jump_attr}>"
             f"<div class='ov-kpi-label'{help_attr}>{ui_text(str(label))}</div>"
-            f"<div class='ov-kpi-value'>{html.escape(str(value))}</div>"
+            f"<div class='ov-kpi-value'>{value_html}</div>"
             f"{sub_block}"
             f"{extra_line}"
             f"{sparkline}"

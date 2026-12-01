@@ -3,11 +3,12 @@
 import math
 import statistics
 from collections.abc import Callable
+from typing import Literal, TypedDict
 
 from agent_trajviz.tool_vocab import SPAWN_TOOL_NAMES
 
 from .tool_failure import tool_call_failed
-from .native_evidence import is_copied_context, is_deterministic_step
+from .native_evidence import get_field_evidence, is_copied_context, is_deterministic_step
 from .telemetry_quality import (complete_field, evidence_quality, is_atif_step, is_evidence_step, measurement_step, usable_count)
 
 
@@ -459,8 +460,13 @@ def format_duration_seconds(seconds: float, *, fractional_under: float | None = 
 
 
 def wall_clock_fmt(metrics: dict) -> tuple[float, str]:
-    """Return (wall_seconds, formatted_string) for wall-clock time."""
-    wall = metrics["wall_clock"] if isinstance(metrics["wall_clock"], (int, float)) else metrics["total_duration"]
+    """Format a finite clock, retaining explicit missing values as unavailable.
+
+    Older callers without a ``wall_clock`` key retain their duration fallback.
+    An explicit ``None`` is evidence of absence, not permission to substitute a
+    numeric cumulative-duration placeholder.
+    """
+    wall = _finite_nonnegative(metrics.get("wall_clock") if "wall_clock" in metrics else metrics.get("total_duration"))
     if wall is None:
         return 0.0, "n/a"
     return wall, format_duration_seconds(wall)
@@ -1062,32 +1068,87 @@ def _compute_efficiency_stats(steps, message_rows, raw):
     }
 
 
-def session_wall_clock_seconds(
-    steps: list[dict],
-    timing: dict | None = None,
-) -> float | None:
-    """Calendar elapsed time for the session in seconds.
+class SessionWallClockEvidence(TypedDict):
+    seconds: float | None
+    evidence: Literal["derived", "estimated", "unavailable"]
+    basis: Literal["loader_total_duration", "recorded_timestamp_range", "reported_step_duration_sum", "timing_unavailable"]
+    clock_comparability: Literal["unknown"]
 
-    Prefers ``timing.total_duration`` from the loader when present. Otherwise
-    derives wall-clock from the span of step ``time_created_ms`` /
-    ``time_completed_ms``. That matters for multi-agent traces where summed
-    step durations double-count overlapping parent wait and child work.
-    """
-    steps = [step for step in steps if not is_copied_context(step)]
-    if isinstance(timing, dict):
-        td = timing.get("total_duration")
-        if isinstance(td, (int, float)) and not isinstance(td, bool) and td > 0:
-            return float(td)
-    stamps: list[float] = []
-    for s in steps:
-        for key in ("time_created_ms", "time_completed_ms"):
-            v = s.get(key)
-            if isinstance(v, (int, float)) and not isinstance(v, bool):
-                stamps.append(float(v))
-    if len(stamps) < 2:
+
+def _finite_nonnegative(value: object) -> float | None:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
         return None
-    span = (max(stamps) - min(stamps)) / 1000.0
-    return span if span > 0 else None
+    try:
+        number = float(value)
+    except (ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) and number >= 0 else None
+
+
+def _session_wall_clock_evidence(steps: list[dict], timing: dict | None, *, duration_fallback: bool) -> SessionWallClockEvidence:
+    active = [step for step in steps if not is_copied_context(step)]
+
+    def result(seconds, basis, evidence) -> SessionWallClockEvidence:
+        return {"seconds": seconds, "basis": basis, "evidence": evidence, "clock_comparability": "unknown"}
+
+    # A loader summary has no universal marker proving copied history was
+    # excluded. Prefer only active-row coordinates when history is present.
+    td = _finite_nonnegative(timing.get("total_duration")) if isinstance(timing, dict) else None
+    if len(active) == len(steps) and td is not None and td > 0:
+        return result(td, "loader_total_duration", "derived")
+    stamps: list[float] = []
+    for s in active:
+        for key in ("time_created_ms", "time_completed_ms"):
+            value = _finite_nonnegative(s.get(key))
+            if value is not None:
+                stamps.append(value)
+    if len(stamps) >= 2:
+        span = _finite_nonnegative((max(stamps) - min(stamps)) / 1000)
+        if span is not None:
+            return result(span, "recorded_timestamp_range", "derived")
+    if duration_fallback:
+        durations = []
+        for step in active:
+            if is_deterministic_step(step):
+                continue
+            value = _finite_nonnegative(step.get("duration"))
+            fact = get_field_evidence(step, "duration")
+            # Explicit usable zero is retained. Legacy positive durations may
+            # remain a compatibility estimate, but absent/default zero cannot
+            # become a timing observation merely because a sum starts at0.
+            usable = fact["status"] in {"observed", "derived"} or (
+                fact["status"] == "estimated" and value is not None and value > 0
+            )
+            legacy_positive = fact["basis"] == "unstamped_normalized_snapshot" and value is not None and value > 0
+            if value is not None and (usable or legacy_positive):
+                durations.append(value)
+        if durations:
+            total = _finite_nonnegative(sum(durations))
+            if total is not None:
+                return result(total, "reported_step_duration_sum", "estimated")
+    return result(None, "timing_unavailable", "unavailable")
+
+
+def session_wall_clock_evidence(steps: list[dict], timing: dict | None = None) -> SessionWallClockEvidence:
+    """Describe the finite session-envelope or compatibility-duration basis.
+
+    A timestamp range is source calendar span, not proof that clocks across
+    traces/agents are comparable. The duration-only fallback is an estimated
+    cumulative quantity which can overlap; callers must not label it measured
+    elapsed work. Missing evidence returns ``None``; source-backed zero remains
+    zero. Copied history never expands the current-session range.
+    """
+    return _session_wall_clock_evidence(steps, timing, duration_fallback=True)
+
+
+def session_wall_clock_seconds(steps: list[dict], timing: dict | None = None) -> float | None:
+    """Return the recorded calendar envelope, excluding duration-only sums.
+
+    Prefers a finite positive loader total when copied history is absent;
+    otherwise uses active-row timestamp endpoints, including an observed zero
+    range. No supported source establishes comparable clocks universally.
+    """
+    return _session_wall_clock_evidence(steps, timing, duration_fallback=False)["seconds"]
 
 
 TOKEN_FIELDS = ("total", "input", "output", "reasoning", "cache_read", "cache_write")
@@ -1182,7 +1243,10 @@ def compute_metrics(steps: list[dict], raw: dict, message_rows: list[dict] | Non
     timing = raw.get("timing", {}) if isinstance(raw.get("timing"), dict) else {}
     wall_clock = session_wall_clock_seconds(steps, timing)
     if wall_clock is None:
-        wall_clock = total_duration
+        # Keep the historical custom/native duration-sum compatibility value,
+        # including its empty0 placeholder. New evidence-aware UI/ledgers use
+        # session_wall_clock_evidence instead of treating it as a measurement.
+        wall_clock = _finite_nonnegative(total_duration)
 
     result = {
         "total_steps": len(steps),
@@ -1196,7 +1260,7 @@ def compute_metrics(steps: list[dict], raw: dict, message_rows: list[dict] | Non
         "token_unusable_steps": token_unusable,
         "input_tokens_unusable_steps": token_unusable.get("input", 0),
         **_compute_token_stats(total_tokens, total_duration, steps, message_rows, raw),
-        **_compute_tool_stats(steps, total_tokens["total"], message_rows, float(wall_clock)),
+        **_compute_tool_stats(steps, total_tokens["total"], message_rows, wall_clock or 0.0),
         **_compute_efficiency_stats(steps, message_rows, raw),
         **_compute_command_metrics(steps),
         **_compute_timing_metrics(steps),

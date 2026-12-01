@@ -511,7 +511,7 @@ def build_run_scorecard_row(
     pressure_series = context_pressure_series(steps, raw=raw)
     pressure = context_pressure_stats(pressure_series)
     has_context = any(agent.get("points") for agent in pressure_series.get("agents", []))
-    has_wall_time = any(_finite_number(metrics.get(key)) for key in ("wall_clock", "total_duration"))
+    has_wall_time = _finite_number(metrics.get("wall_clock", metrics.get("total_duration")))
     success_rate = metrics.get("tool_success_rate")
     fmt = fmt or detect_format(raw)
     rid = run_id or default_run_label(path) or "run"

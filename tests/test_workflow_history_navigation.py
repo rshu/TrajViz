@@ -251,6 +251,36 @@ history.go(1);
 assert.equal(window.location.hash, '');
 assert.deepEqual(selected, []);
 """,
+    "source_link_waits_for_workflow_mount_and_current_epoch": r"""
+reset('Overview');
+window.__wfNavigation = {epoch: 'unmounted-previous-recording'};
+let retries = 0;
+setTimeout = function(callback) {
+  retries += 1;
+  window.__wfNavigation = {epoch: 'current-recording'};
+  callback();
+};
+const navigate = window.tvNavigateWorkflow;
+let bridgeAttempts = 0;
+window.tvNavigateWorkflow = function(kind, value, options) {
+  if (++bridgeAttempts === 1) return false;
+  return navigate(kind, value, options);
+};
+window.tvRequestWorkflowNavigation('position', 2104, {sourceEpoch: 'current-recording'});
+assert.equal(activeTab, 'Workflow');
+assert.equal(retries, 2);
+assert.deepEqual(selected, [2104]);
+assert.equal(history.state.tvWorkflowEpoch, 'current-recording');
+""",
+    "retired_source_link_does_not_navigate": r"""
+reset('Overview');
+window.__wfNavigation = {epoch: 'current-recording'};
+window.__wfRetiredEpochs = ['replaced-recording'];
+window.tvRequestWorkflowNavigation('position', 4, {sourceEpoch: 'replaced-recording'});
+assert.equal(activeTab, 'Overview');
+assert.deepEqual(selected, []);
+assert.equal(window.location.hash, '');
+""",
     "programmatic_suppression_resets_when_click_throws": r"""
 const workflow = tabs.find(tab => tab.textContent === 'Workflow');
 workflow.fail = true;

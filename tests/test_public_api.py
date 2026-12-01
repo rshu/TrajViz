@@ -136,6 +136,17 @@ class LoadTests(unittest.TestCase):
         restored = tv.Trajectory.from_dict(document)
         self.assertEqual(restored.steps[0]["parts"][0]["metadata"], metadata)
 
+    def test_lightweight_replay_preserves_the_recorded_session_envelope(self):
+        run = tv.load(FIXTURES / "codex_current" / "root.jsonl")
+        document = json.loads(json.dumps(run.to_dict()))
+        self.assertNotIn("raw", document)
+        self.assertEqual(document["recorded_session_duration_s"], 9)
+        restored = tv.Trajectory.from_dict(document)
+        self.assertEqual(restored.metrics["wall_clock"], run.metrics["wall_clock"])
+        for invalid in (None, True, -1, 0, "9", float("inf")):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "invalid recorded session duration"):
+                tv.Trajectory.from_dict({**document, "recorded_session_duration_s": invalid})
+
     def test_unreadable_and_unknown_files_raise_load_error(self):
         with tempfile.TemporaryDirectory() as tmp:
             not_json = Path(tmp, "a.json")

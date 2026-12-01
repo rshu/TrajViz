@@ -9,6 +9,9 @@ change the public API (the names exported from `agent_trajviz`).
 
 ### Added
 
+- Inspect reconciled usage, separate timing metrics and measurement coverage
+  by task, context or operation in Overview and the `usage_latency` view.
+
 - Inspect recorded operations and delegation in Workflow or through the
   `execution_evidence` view, with exact source links and timing coverage.
 
@@ -34,6 +37,9 @@ change the public API (the names exported from `agent_trajviz`).
   retaining existing iterable parser callbacks.
 
 ### Fixed
+
+- Preserve recorded session timing in lightweight exports and display unavailable
+  wall-clock timing independently of measured zero.
 
 - Keep large raw-data previews valid JSON and distinguish previews from full
   source recordings. Recognize recorded zero usage without labelling it an estimate.

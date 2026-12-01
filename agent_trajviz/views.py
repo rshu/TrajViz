@@ -256,6 +256,21 @@ def _execution_evidence(
     ))
 
 
+def _usage_latency(
+    run: Trajectory,
+    a: Analysis,
+    *,
+    group_by: str = "task",
+    offset: int = 0,
+    limit: int = 100,
+) -> dict[str, Any]:
+    from .insight.usage_latency import build_usage_latency
+
+    return dict(build_usage_latency(
+        run, group_by=group_by, offset=offset, limit=limit, index=run._usage_latency_index,
+    ))
+
+
 def _failure_chains(run: Trajectory, a: Analysis) -> dict[str, Any]:
     return {"metrics": a.chain_metrics, "chains": a.failure_chains}
 
@@ -286,6 +301,14 @@ _SPECS: dict[str, _Spec] = {
             "focus_position": "Optional zero-based step position for a focused window of operations.",
             "offset": "Zero-based operation offset for paging without a focused step (default 0).",
             "limit": "Maximum operations to return, from 1 to 200 (default 200).",
+        }),
+    "usage_latency": _Spec(
+        "table", "Usage and latency",
+        "Reconciled captured token usage and separate timing measurements with coverage and exact source references.",
+        _usage_latency, {
+            "group_by": "Group by task, context or operation (default task).",
+            "offset": "Zero-based row offset in the selected group (default 0).",
+            "limit": "Maximum rows to return, from 1 to 200 (default 100).",
         }),
     "import_report": _Spec(
         "summary", "Import report",
@@ -628,6 +651,12 @@ def build_view(run: Trajectory, analysis: Analysis, view_id: str, options: Mappi
         availability = {
             "status": "partial" if data["scope"]["total_nodes"] else "unavailable",
             "basis": "captured_operations_and_recorded_relations", "fields": {},
+        }
+    elif view_id == "usage_latency":
+        quantities = (data["usage"]["known_tokens"], data["usage"]["estimates"], *data["latency"].values())
+        availability = {
+            "status": "partial" if any(quantity["value"] is not None for quantity in quantities) else "unavailable",
+            "basis": "reconciled_usage_and_separate_timing_evidence", "fields": {},
         }
     return View(view_id, spec.title, spec.kind, spec.description, data, availability)
 
