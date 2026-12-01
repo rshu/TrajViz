@@ -95,7 +95,8 @@ def test_recorded_and_modeled_are_separate_with_exact_tiny_positive_and_zero():
     before = copy.deepcopy(value)
     body = render_charges(value, epoch="recording")
     assert "Recorded amounts" in body and "Local modeled charges" in body
-    assert "neither is a verified invoice" in body
+    assert "Recorded amounts come from the session." in body
+    assert "Estimates use the selected rates and recorded token counts." in body
     assert "Currency not recorded" in body and "Not comparable" in body
     assert "&lt; 0.000001" in body and "0.000000000000000000000001" in body
     assert "<code>0</code>" in body and "Nonnegative flat-rate lower bound" in body
