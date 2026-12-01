@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from typing import TYPE_CHECKING
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any
 
 from agent_trajviz.tool_vocab import SPAWN_TOOL_NAMES
 
@@ -408,7 +409,7 @@ def build_task_usage_ledger(run: Trajectory, *, context: dict | None = None) -> 
     }
 
 
-def analyze_session_tasks(run: Trajectory) -> dict:
+def analyze_session_tasks(run: Trajectory, *, definitions: Mapping[str, Any] | None = None) -> dict:
     """Return the task ledger and the supporting recorded work for each task."""
     from .task_evidence import build_task_evidence, evidence_context
 
@@ -416,4 +417,8 @@ def analyze_session_tasks(run: Trajectory) -> dict:
     ledger = build_task_usage_ledger(run, context=context)
     for task in ledger["tasks"]:
         task["evidence"] = build_task_evidence(run, task, context=context)
+    if definitions is not None:
+        from .task_definitions import project_task_groups
+
+        ledger["reviewed"] = project_task_groups(run, ledger, definitions)
     return ledger

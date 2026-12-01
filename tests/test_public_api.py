@@ -40,6 +40,7 @@ class ApiSurfaceTests(unittest.TestCase):
             "PricingPeriod", "PricingReceipt", "PricingRule", "PricingTerms", "PricingTermsError",
             "load_pricing_input", "load_pricing_terms", "pricing_schemas", "pricing_terms_schema",
             "wait_capture_schema", "RequestCaptureError", "request_capture_schema",
+            "TaskDefinitionsError", "task_definitions_schema",
         ]))
         for name in tv.__all__:
             self.assertTrue(hasattr(tv, name), name)
@@ -65,6 +66,7 @@ class ApiSurfaceTests(unittest.TestCase):
             "view_schemas": "() -> 'dict[str, dict[str, Any]]'",
             "load_plugins": "() -> 'list[str]'",
             "request_capture_schema": "() -> 'dict[str, Any]'",
+            "task_definitions_schema": "() -> 'dict[str, Any]'",
         }
         for name, signature in pinned.items():
             self.assertEqual(str(inspect.signature(getattr(tv, name))), signature, name)
@@ -87,11 +89,11 @@ class ApiSurfaceTests(unittest.TestCase):
         for member in ("format_label", "metrics", "health", "agents", "context_pressure", "views", "view",
                        "to_dict", "from_dict", "from_steps", "import_report", "wait_capture",
                        "wait_capture_snapshot_sha256", "with_wait_capture", "request_capture",
-                       "request_capture_snapshot_sha256", "with_request_capture"):
+                       "request_capture_snapshot_sha256", "with_request_capture", "task_definitions_snapshot_sha256"):
             self.assertTrue(hasattr(tv.Trajectory, member), member)
 
     def test_every_error_is_a_trajviz_error(self):
-        for error in (tv.LoadError, tv.ReportError, tv.MissingExtraError, tv.PluginError, tv.RequestCaptureError):
+        for error in (tv.LoadError, tv.ReportError, tv.MissingExtraError, tv.PluginError, tv.RequestCaptureError, tv.TaskDefinitionsError):
             self.assertTrue(issubclass(error, tv.TrajVizError), error)
         self.assertTrue(issubclass(tv.MissingExtraError, ImportError))
         self.assertTrue(issubclass(tv.ReportError, ValueError))

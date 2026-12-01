@@ -327,6 +327,13 @@ class Trajectory:
         return capture
 
     @property
+    def task_definitions_snapshot_sha256(self) -> str:
+        """Exact normalized recording identity for reviewed task definitions."""
+        from .insight.task_definitions import task_definitions_snapshot_sha256
+
+        return task_definitions_snapshot_sha256(self)
+
+    @property
     def metrics(self) -> dict[str, Any]:
         """Session metrics: tokens, timing, tool use, finish reasons, throughput."""
         return self._analysis.metrics

@@ -74,6 +74,109 @@
         },
         "unassigned_usage_breakdown": {
           "$ref": "#/$defs/usage_breakdown"
+        },
+        "reviewed": {
+          "type": "object",
+          "required": [
+            "schema_version",
+            "basis",
+            "definitions_sha256",
+            "reviewed_units",
+            "automatic_units",
+            "automatic_unit_ids",
+            "groups"
+          ],
+          "properties": {
+            "schema_version": {
+              "const": 1
+            },
+            "basis": {
+              "const": "reviewed_request_groups"
+            },
+            "definitions_sha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "reviewed_units": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "automatic_units": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "automatic_unit_ids": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "uniqueItems": true
+            },
+            "groups": {
+              "type": "array",
+              "maxItems": 500,
+              "items": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "title",
+                  "basis",
+                  "prompt_positions",
+                  "member_ids",
+                  "step_positions",
+                  "usage",
+                  "usage_breakdown"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+                  },
+                  "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  },
+                  "basis": {
+                    "const": "user_reviewed_group"
+                  },
+                  "prompt_positions": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "uniqueItems": true,
+                    "minItems": 1,
+                    "maxItems": 10000
+                  },
+                  "member_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "uniqueItems": true,
+                    "minItems": 1,
+                    "maxItems": 10000
+                  },
+                  "step_positions": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "uniqueItems": true
+                  },
+                  "usage": {
+                    "$ref": "#/$defs/usage"
+                  },
+                  "usage_breakdown": {
+                    "$ref": "#/$defs/usage_breakdown"
+                  }
+                }
+              }
+            }
+          }
         }
       }
     },

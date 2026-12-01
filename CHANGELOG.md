@@ -9,6 +9,9 @@ change the public API (the names exported from `agent_trajviz`).
 
 ### Added
 
+- Review explicit task groups while preserving each recorded request unit
+  and reconciling its usage and evidence.
+
 - Refresh one explicitly selected local native JSONL session and inspect
   complete snapshots while the coding agent writes new records.
 
