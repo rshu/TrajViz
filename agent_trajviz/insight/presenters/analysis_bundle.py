@@ -1,0 +1,58 @@
+"""Render the bounded privacy preview for an explicit local bundle operation."""
+from __future__ import annotations
+
+import html
+from typing import Any
+
+from ...i18n import attrs, text
+
+_CLASSES = {
+    "recorded_text": "Recorded message and reasoning text", "tool_io": "Tool inputs and outputs",
+    "recorded_paths_and_source_labels": "Recorded paths and source labels", "native_raw_metadata": "Native metadata",
+    "captured_client_requests": "Saved client requests", "attached_timing": "Saved timing capture",
+    "recorded_charges": "Recorded charges", "review_note_history_and_aliases": "Review history and aliases",
+    "recorded_identifiers": "Recorded identifiers", "media_references": "Media references",
+    "retained_text_fields": "Retained text fields",
+}
+
+
+def status(message: str) -> str:
+    return '<p class="analysis-bundle-status" role="status">' + text(message) + "</p>"
+
+
+def render_preview(preview: dict[str, Any]) -> str:
+    def escaped(value: object) -> str:
+        return html.escape(str(value))
+
+    source, archive = preview["source"], preview["archive"]
+    privacy = preview["privacy"]
+    parts = ['<section class="analysis-bundle-preview">', '<p>',
+             text("{steps} recorded steps · {size} archive bytes", steps=source["step_count"], size=archive["byte_size"]),
+             '</p><p>', text("Archive checksum"), ' <code>', escaped(archive["sha256"]), '</code></p>',
+             '<ul ', attrs("Bundle members", attribute="aria-label"), '>']
+    for member in preview["members"]:
+        parts.extend(('<li><code>', escaped(member["name"]), '</code> · ', str(member["byte_size"]),
+                      ' ', text("bytes"), '<br><code>', escaped(member["sha256"]), '</code></li>'))
+    parts.append('</ul>')
+    selection = preview["selection"]
+    parts.extend(('<p>', text("Native metadata included" if selection["raw"] else "Native metadata omitted"), '</p>'))
+    if privacy["notes"] is not None:
+        notes = privacy["notes"]
+        parts.extend(('<p>', text("Review notes include {notes} notes, {revisions} revisions, and {bodies} retained bodies.",
+            notes=notes["total_notes"], revisions=notes["total_revisions"], bodies=notes["retained_bodies"]),
+            ' ', text("Withdrawal keeps prior note revisions."), '</p>'))
+    scan = privacy["scan"]
+    parts.extend(('<p>', text("Credential-shaped matches: {count}.", count=scan["candidate_matches"]),
+                  ' ', text("This scan is heuristic."), '</p>'))
+    if not scan["complete"]:
+        parts.extend(('<p>', text("The scan stopped at its configured bounds."), '</p>'))
+    parts.extend(('<details><summary>', text("Included data and scan details"), '</summary><ul>'))
+    for category in privacy["classes"]:
+        label = _CLASSES.get(category["id"])
+        parts.extend(('<li>', text(label) if label else escaped(category["id"]), ' · ', str(category["fields"]), ' ', text("fields"), '</li>'))
+    for match in scan["match_fields"]:
+        parts.extend(('<li><code>', escaped(match["path"]), '</code> · ', str(match["count"]), ' ', text("matches"), '</li>'))
+    if scan["match_fields_truncated"]:
+        parts.extend(('<li>', text("Additional match locations omitted."), '</li>'))
+    parts.append('</ul></details></section>')
+    return ''.join(parts)

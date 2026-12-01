@@ -202,6 +202,7 @@ class Trajectory:
     raw: dict[str, Any] = field(default_factory=dict, repr=False)
     _wait_capture: WaitCapture | None = field(default=None, init=False, repr=False)
     _request_capture: RequestCapture | None = field(default=None, init=False, repr=False)
+    _artifact_input_sources: tuple[str, ...] = field(default=(), init=False, repr=False)
 
     @property
     def format_label(self) -> str:
@@ -285,6 +286,7 @@ class Trajectory:
         result = replace(self)
         object.__setattr__(result, "_wait_capture", validated)
         object.__setattr__(result, "_request_capture", self._request_capture)
+        object.__setattr__(result, "_artifact_input_sources", self._artifact_input_sources)
         return result
 
     @property
@@ -316,6 +318,7 @@ class Trajectory:
         result = replace(self)
         object.__setattr__(result, "_request_capture", validated)
         object.__setattr__(result, "_wait_capture", self._wait_capture)
+        object.__setattr__(result, "_artifact_input_sources", self._artifact_input_sources)
         return result
 
     def _bound_request_capture(self) -> RequestCapture | None:

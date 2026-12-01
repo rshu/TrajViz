@@ -219,6 +219,8 @@ def write_report_file(
         if os.path.isdir(dest):
             dest = _free_report_path(dest, name, _source_sha(session))
         sources = [path for path in input_sources(session.path, session.raw) if os.path.isfile(path)]
+        if session.run is not None:
+            sources.extend(session.run._artifact_input_sources)
         ensure_output_does_not_overwrite(dest, sources, exc=ReportError)
     # Rendering can fail; do not allocate an unowned scratch directory first.
     html_out = build_report_html(session, dark=dark, inline_plotly=inline_plotly)

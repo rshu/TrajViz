@@ -9,11 +9,14 @@ change the public API (the names exported from `agent_trajviz`).
 
 ### Added
 
-- Compare explicitly matched, pinned library trials with recorded usage coverage,
-  elapsed time, repository changes and verification counts.
+- Preview and exchange verified analysis bundles for offline replay, with
+  explicit selection of saved captures, native metadata, and review notes.
 
 - Add Workflow review notes with exact source positions, explicit reviewer aliases,
   revision history, and offline JSON import and export.
+
+- Compare explicitly matched, pinned library trials with recorded usage coverage,
+  elapsed time, repository changes and verification counts.
 
 - Review suggested checks, acceptance observations and links to recorded
   verification in Overview Diagnostics.
