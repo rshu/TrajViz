@@ -145,6 +145,11 @@ phases, repeated empty searches and repeated failed calls. Rows link back to
 Workflow and describe recorded evidence and possible explanations. The paged
 Python view is `run.view("workflow_diagnostics")`.
 
+Open **Suggested checks** in Diagnostics for proposed observations and
+acceptance criteria. A reviewer can link an existing verification attempt to
+a finding. Use `run.view("diagnostic_recommendations", validation_links=links)`
+to inspect proposals and associations through Python.
+
 In **Overview → Summary → Usage and latency**, inspect captured token subtotals
 and coverage by task, context or operation. The view keeps estimates and
 overlapping timing categories separate and links each measurement to its

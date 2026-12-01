@@ -259,6 +259,15 @@ def _workflow_diagnostics(run: Trajectory, a: Analysis, *, offset: int = 0, limi
     return build_workflow_diagnostics(run, offset=offset, limit=limit)
 
 
+def _diagnostic_recommendations(
+    run: Trajectory, a: Analysis, *, offset: int = 0, limit: int = 100,
+    validation_links: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    from .insight.recommendations import build_diagnostic_recommendations
+
+    return build_diagnostic_recommendations(run, offset=offset, limit=limit, validation_links=validation_links)
+
+
 def _field_evidence(run: Trajectory, a: Analysis, step_position: int = 0) -> dict[str, Any]:
     from .insight.evidence import field_evidence_view
 
@@ -411,6 +420,14 @@ _SPECS: dict[str, _Spec] = {
         _workflow_diagnostics, {
             "offset": "Zero-based finding offset (default 0).",
             "limit": "Maximum findings to return, from 1 to 200 (default 100).",
+        }),
+    "diagnostic_recommendations": _Spec(
+        "summary", "Suggested checks",
+        "Source-linked rule proposals with acceptance observations and optional reviewer associations to recorded checks.",
+        _diagnostic_recommendations, {
+            "offset": "Zero-based proposal offset (default 0).",
+            "limit": "Maximum proposals to return, from 1 to 200 (default 100).",
+            "validation_links": "Optional snapshot-bound reviewer links between findings and recorded verification attempts.",
         }),
     "metrics": _Spec(
         "summary", "Session metrics",
@@ -747,6 +764,9 @@ def build_view(run: Trajectory, analysis: Analysis, view_id: str, options: Mappi
             "status": "partial" if data.get("tasks") else "unavailable",
             "basis": "recorded_turns_with_derived_task_evidence", "fields": {},
         }
+    elif view_id == "diagnostic_recommendations":
+        availability = {"status": "partial" if data["coverage"]["proposals"] else "unavailable",
+                        "basis": "rule_proposals_and_optional_reviewed_recorded_checks", "fields": {}}
     elif view_id == "workflow_diagnostics":
         availability = {"status": "partial" if data["scope"]["indexed_steps"] else "unavailable",
                         "basis": "recorded_structural_workflow_evidence", "fields": {}}

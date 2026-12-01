@@ -9,6 +9,9 @@ change the public API (the names exported from `agent_trajviz`).
 
 ### Added
 
+- Review suggested checks, acceptance observations and links to recorded
+  verification in Overview Diagnostics.
+
 - Inspect source-linked workflow phases, repeated empty searches and repeated
   failed invocations in Overview Diagnostics.
 
