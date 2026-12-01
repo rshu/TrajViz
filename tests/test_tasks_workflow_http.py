@@ -22,7 +22,12 @@ from test_task_evidence_e2e import build_mixed_codex_session
 
 def _function(app, name):
     matches = [fn for fn in app.fns.values() if getattr(fn.fn, "__name__", "") == name]
-    assert len(matches) == 1, name
+    # The same post-load handler can be wired to upload and catalog events.
+    # Require an identical callable and component contract before choosing its
+    # canonical endpoint; distinct functions sharing a name remain an error.
+    assert matches, name
+    assert len({(id(fn.fn), tuple(component._id for component in fn.inputs),
+                 tuple(component._id for component in fn.outputs)) for fn in matches}) == 1, name
     return matches[0]
 
 

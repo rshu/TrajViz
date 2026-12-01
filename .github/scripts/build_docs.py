@@ -6,6 +6,7 @@ import html
 from html.parser import HTMLParser
 import importlib
 import importlib.metadata
+import importlib.util
 import json
 from pathlib import Path
 import re
@@ -15,7 +16,7 @@ from collections.abc import Mapping
 from urllib.parse import unquote, urlsplit, urlunsplit
 
 PUBLIC_MODULES = ("agent_trajviz", "agent_trajviz.figures", "agent_trajviz.dashboard",
-                  "agent_trajviz.llm", "agent_trajviz.attribution", "agent_trajviz.awe")
+                  "agent_trajviz.llm", "agent_trajviz.attribution", "agent_trajviz.awe", "agent_trajviz.library")
 GUIDES = ("index", "quickstart", "guides", "data-reference", "awe")
 SOURCE_MODE = "readme"
 TEMPLATES = Path(__file__).resolve().parents[1] / "docs"
@@ -216,6 +217,9 @@ def _public_docs():
     for name in PUBLIC_MODULES:
         if legacy and name == "agent_trajviz.awe":
             continue
+        if name == "agent_trajviz.library" and importlib.util.find_spec(name) is None:
+            # Stable documentation can be built against an older released wheel.
+            continue
         imported = importlib.import_module(name)
         names = getattr(imported, "__all__", None)
         if not isinstance(names, (list, tuple)) or not all(isinstance(item, str) for item in names):
@@ -335,6 +339,12 @@ def build(output: Path, docs_root: Path | None = None, *, package_root: Path | N
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name):
             raise DocsError("Invalid schema filename in public API.")
         _write(output, f"schema/{name}.json", json.dumps(schema, indent=2, ensure_ascii=False, allow_nan=False) + "\n")
+    collection_schemas = (importlib.import_module("agent_trajviz.library").library_schemas()
+                          if "agent_trajviz.library" in modules else {})
+    for name, schema in collection_schemas.items():
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name):
+            raise DocsError("Invalid collection schema filename in public API.")
+        _write(output, f"schema/library/{name}.json", json.dumps(schema, indent=2, ensure_ascii=False, allow_nan=False) + "\n")
     rows = []
     for name, entry in package.VIEW_CATALOG.items():
         entry = _plain(entry)
@@ -347,17 +357,23 @@ def build(output: Path, docs_root: Path | None = None, *, package_root: Path | N
                     f'<td><a href="../schema/{name}.json">JSON schema</a></td></tr>')
     additional = "".join(f'<li><a href="../schema/{name}.json"><code>{html.escape(name)}</code></a></li>'
                          for name in sorted(set(schemas) - set(package.VIEW_CATALOG)))
+    collections = ("<h2 id=\"collection-schemas\">Local session library schemas</h2>"
+                   "<p>Collection records are separate from single-trajectory views. "
+                   '<a href="../api/agent_trajviz/library.html">Browse the library API</a>.</p><ul>'
+                   + "".join(f'<li><a href="../schema/library/{name}.json"><code>{html.escape(name)}</code></a></li>'
+                             for name in sorted(collection_schemas)) + "</ul>") if collection_schemas else ""
     body = (f'<h1 id="view-catalog">Views and JSON schemas</h1><p>{len(package.VIEW_CATALOG)} built-in views and '
             f'{len(schemas)} schemas from the installed public API, version {html.escape(version)}.</p>'
             '<p><a href="../data-reference.html">Read the data reference</a></p><div class="tv-table">'
             '<table><caption>Built-in trajectory views</caption><thead><tr><th>View ID</th><th>Title</th><th>Kind</th>'
             '<th>Description and options</th><th>Schema</th></tr></thead><tbody>' + "".join(rows) + '</tbody></table></div>'
-            '<h2 id="additional-schemas">Comparison, group and label schemas</h2><ul>' + additional + '</ul>')
+            '<h2 id="additional-schemas">Comparison, group and label schemas</h2><ul>' + additional + '</ul>' + collections)
     page = Path("data/views.html")
     _write(output, page, page_html(page, "Views and schemas", body, version, version_label, base_url))
     report = {"version": version, "version_label": version_label, "package": str(package_file),
               "source_mode": SOURCE_MODE,
               "api_modules": list(modules), "catalog_views": len(package.VIEW_CATALOG), "schemas": len(schemas),
+              "collection_schemas": len(collection_schemas),
               **check_site(output, allow_version_links=True)}
     _write(output, "build-info.json", json.dumps({key: value for key, value in report.items() if key != "package"}, indent=2) + "\n")
     if check_examples:

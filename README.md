@@ -93,6 +93,24 @@ agent-trajviz --json trajectory.json -o out/
 agent-trajviz --report trajectory.json -o report.html --inline-plotly
 ```
 
+For a persistent local session library, register selected recordings and opt in
+to storing visible message text for search:
+
+```bash
+agent-trajviz-library --db catalog.sqlite init
+agent-trajviz-library --db catalog.sqlite add-files trajectory.json --index-text
+agent-trajviz-library --db catalog.sqlite refresh
+agent-trajviz --library catalog.sqlite
+```
+
+The **Session library** source panel offers search, filters and pinned run groups.
+Opening an entry verifies its recorded revision. Registration without
+`--index-text` stores metadata only; forgetting an entry keeps its source files.
+The panel is available on local launches. Scripts can use
+`agent_trajviz.library.SessionLibrary` and its standalone JSON schemas.
+**Raw Data** can download the complete normalized trajectory JSON even when
+the displayed preview is truncated.
+
 Open `http://127.0.0.1:7860`, upload a `.json`, `.jsonl`, `.zstd` or `.zip` file,
 and select **Load Trajectory**. Compressed DeepSeek Harness logs need the
 `zstd` extra on Python 3.11–3.13. **Export HTML** saves an Overview, charts and

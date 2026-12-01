@@ -77,6 +77,16 @@ jobs:
         run: >-
           uv run --no-project --isolated --with "$(ls dist/*.whl)" python -I
           .github/scripts/check_evaluation_install.py
+      - name: Windows local session library from the installed wheel
+        if: runner.os == 'Windows'
+        run: >-
+          uv run --no-project --isolated --with "$(ls dist/*.whl)" python -I
+          .github/scripts/smoke_library_windows.py
+      - name: Windows source handle contracts
+        if: runner.os == 'Windows'
+        run: >-
+          uv run --no-project --isolated --with "$(ls dist/*.whl)" --with pytest
+          python -I -m pytest --noconftest tests/test_library_windows.py -q
 
   # The declared lower bounds are real: install the oldest allowed release of
   # every direct dependency, on the oldest and newest supported Python.
@@ -119,6 +129,8 @@ jobs:
           uv run --locked --with "mypy>=1.13" mypy --strict
           agent_trajviz/__init__.py agent_trajviz/api.py agent_trajviz/errors.py agent_trajviz/model.py
           agent_trajviz/views.py agent_trajviz/plugins.py
+          agent_trajviz/library/__init__.py agent_trajviz/library/_models.py
+          agent_trajviz/library/_index.py agent_trajviz/library/__main__.py
 
   # What a user installs: build the sdist and wheel, check their metadata, and
   # install the wheel into clean environments -- the core alone must pull in
@@ -152,6 +164,8 @@ jobs:
           assert set(tv.VIEW_CATALOG) <= set(schemas) and len(schemas) > len(tv.VIEW_CATALOG), len(schemas)
           PY
           /tmp/core/bin/agent-trajviz --version
+          /tmp/core/bin/agent-trajviz-library --version
+          /tmp/core/bin/python -I .github/scripts/smoke_core.py
           # Without the app extra the dashboard must refuse with exit 2 and a hint.
           status=0; /tmp/core/bin/agent-trajviz 2>/tmp/err.txt || status=$?
           test "$status" -eq 2 && grep -q 'agent-trajviz\[app\]' /tmp/err.txt

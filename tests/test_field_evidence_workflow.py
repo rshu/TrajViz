@@ -105,7 +105,7 @@ def test_large_raw_preview_is_bounded_valid_json_and_explicitly_incomplete():
     parsed = json.loads(text)
     assert parsed["preview_only"] is True
     assert parsed["original_characters"] > len(parsed["preview"])
-    assert "Download the original" in parsed["note"]
+    assert "Download complete trajectory JSON" in parsed["note"]
     assert len(text.encode("utf-8")) < 500_000
     assert raw == before
     assert json.loads(raw_json_text({"message": "complete"})) == {"message": "complete"}

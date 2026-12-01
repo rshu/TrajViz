@@ -1,0 +1,299 @@
+"""Versioned, JSON-ready contracts for the local session library."""
+from __future__ import annotations
+
+import copy
+from datetime import datetime
+import math
+import re
+from typing import Any, TypedDict
+
+from ..errors import TrajVizError
+from ..model import SourceRef
+
+
+class LibraryError(TrajVizError, ValueError):
+    """A library operation could not complete; ``code`` is machine readable."""
+
+    def __init__(self, message: str, *, code: str = "invalid_input") -> None:
+        super().__init__(message)
+        self.code = code
+
+
+class LibraryEntry(TypedDict):
+    schema_version: int
+    id: str
+    root_id: str
+    relative_source: str
+    selector: str | None
+    revision: str | None
+    origin_sha256: str | None
+    source_sha256: str | None
+    physical_digest: str | None
+    status: str
+    format: str | None
+    title: str
+    models: list[str]
+    providers: list[str]
+    agents: list[str]
+    native_session_ids: list[str]
+    project: str
+    source_time: dict[str, Any]
+    indexed_at: str | None
+    indexing: dict[str, Any]
+    summary: dict[str, Any]
+    match_metadata: dict[str, str]
+    warnings: list[str]
+
+
+class IndexReport(TypedDict):
+    schema_version: int
+    generation: int
+    complete: bool
+    counts: dict[str, int]
+    roots: list[dict[str, Any]]
+    entries: list[dict[str, Any]]
+    warnings: list[str]
+    limits: dict[str, int]
+
+
+class SearchPage(TypedDict):
+    schema_version: int
+    generation: int
+    query: dict[str, Any]
+    complete: bool
+    total_matches: int | None
+    facets: dict[str, list[dict[str, Any]]]
+    items: list[dict[str, Any]]
+    next_cursor: str | None
+    coverage: dict[str, Any]
+
+
+class CohortManifest(TypedDict):
+    type: str
+    schema_version: int
+    id: str
+    name: str
+    created_at: str
+    index_generation: int
+    query: dict[str, Any]
+    match_fields: list[str]
+    members: list[dict[str, Any]]
+    matching: dict[str, Any]
+    coverage: dict[str, Any]
+
+
+MATCH_FIELDS = frozenset({"task_id", "dataset", "repo_revision", "experiment_id", "variant_id", "trial_id"})
+DEFAULT_LIMITS = {
+    "max_files": 10_000, "max_directories": 20_000, "max_depth": 12,
+    "max_total_bytes": 512 * 1024 * 1024, "max_text_bytes": 2 * 1024 * 1024,
+    "max_chunk_bytes": 16 * 1024, "max_db_bytes": 1024 * 1024 * 1024,
+}
+
+
+def checked_limits(value: dict[str, Any] | None) -> dict[str, int]:
+    limits = dict(DEFAULT_LIMITS)
+    for key, number in (value or {}).items():
+        if key not in limits or type(number) is not int or number <= 0:
+            raise LibraryError("Library limits must be known positive integer values.")
+        limits[key] = number
+    if limits["max_chunk_bytes"] < 4:
+        raise LibraryError("max_chunk_bytes must be at least four bytes.")
+    return limits
+
+
+def library_schema(name: str) -> dict[str, Any]:
+    """Return one independent standalone library JSON Schema."""
+    if name not in _SCHEMAS:
+        raise KeyError(name)
+    return copy.deepcopy(_SCHEMAS[name])
+
+
+def library_schemas() -> dict[str, dict[str, Any]]:
+    """The four collection schemas; these are not single-trajectory views."""
+    return copy.deepcopy(_SCHEMAS)
+
+
+def _schema(title: str, required: list[str], properties: dict[str, Any]) -> dict[str, Any]:
+    return {"$schema": "https://json-schema.org/draft/2020-12/schema", "title": title,
+            "type": "object", "required": required, "properties": {
+                "schema_version": {"const": 1}, **properties}, "additionalProperties": False}
+
+
+_S = {"type": "string"}
+_N = {"type": ["string", "null"]}
+_O = {"type": "object"}
+_A = {"type": "array", "items": {"type": "object"}}
+_SS = {"type": "array", "items": _S}
+_SCHEMAS = {
+    "library_entry": _schema("Library entry", list(LibraryEntry.__required_keys__), {
+        "id": _S, "root_id": _S, "relative_source": _S, "selector": _N, "revision": _N,
+        "origin_sha256": _N, "source_sha256": _N, "physical_digest": _N,
+        "status": _S, "format": _N, "title": _S, "models": _SS,
+        "providers": _SS, "agents": _SS, "native_session_ids": _SS, "project": _S, "source_time": _O,
+        "indexed_at": _N, "indexing": _O, "summary": _O, "match_metadata": _O, "warnings": _SS,
+    }),
+    "library_index_report": _schema("Library index report", list(IndexReport.__required_keys__), {
+        "generation": {"type": "integer", "minimum": 0}, "complete": {"type": "boolean"},
+        "counts": _O, "roots": _A, "entries": _A, "warnings": _SS, "limits": _O,
+    }),
+    "library_search_page": _schema("Library search page", list(SearchPage.__required_keys__), {
+        "generation": {"type": "integer", "minimum": 0}, "query": _O, "complete": {"type": "boolean"},
+        "total_matches": {"type": ["integer", "null"], "minimum": 0}, "facets": _O,
+        "items": _A, "next_cursor": _N, "coverage": _O,
+    }),
+    "library_cohort_manifest": _schema("Pinned library cohort", list(CohortManifest.__required_keys__), {
+        "type": {"const": "agent-trajviz.cohort"}, "id": _S, "name": _S, "created_at": _S,
+        "index_generation": {"type": "integer", "minimum": 0}, "query": _O,
+        "match_fields": _SS, "members": _A, "matching": _O, "coverage": _O,
+    }),
+}
+
+# These standalone schemas validate collection contracts independently of the
+# single-run view catalog. In particular, imported cohort data stays bounded
+# data and never acquires authority through an unknown nested property.
+_COUNT = {"type": "integer", "minimum": 0}
+_DIGEST = {"type": "string", "pattern": "[0-9a-f]{64}"}
+_UUID = {"type": "string", "pattern": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"}
+_SHORT = {"type": "string", "minLength": 1, "maxLength": 512}
+_NULL_TIME = {"type": ["string", "null"], "format": "date-time"}
+
+
+def _object(properties: dict[str, Any], required: list[str] | None = None,
+            additional: bool | dict[str, Any] = False) -> dict[str, Any]:
+    return {"type": "object", "properties": properties,
+            "required": sorted(required if required is not None else properties),
+            "additionalProperties": additional}
+
+
+def _array(items: dict[str, Any], maximum: int = 500) -> dict[str, Any]:
+    return {"type": "array", "items": items, "maxItems": maximum}
+
+
+_SOURCE_TIME = _object({"started_at": _NULL_TIME, "finished_at": _NULL_TIME,
+                       "basis": {"enum": ["recorded", "unknown"]}})
+_INDEXING = _object({"enabled": {"type": "boolean"}, "profile": _SHORT,
+    "indexed_bytes": _COUNT, "eligible_bytes": {"type": ["integer", "null"], "minimum": 0},
+    "omitted_bytes": {"type": ["integer", "null"], "minimum": 0}, "text_complete": {"type": "boolean"},
+    "preview_only": {"type": "boolean"}, "chunks": _COUNT, "include_family": {"type": "boolean"},
+    "capture_policy": {"enum": ["root", "pinned"]}, "text_policy": _DIGEST,
+    "policy_restriction": {"type": "boolean"},
+    "limits": _object({key: {"type": "integer", "minimum": 1} for key in ("max_text_bytes", "max_chunk_bytes")})},
+    ["enabled", "profile", "indexed_bytes", "omitted_bytes", "text_complete"])
+_MATCH_METADATA = _object({key: _SHORT for key in sorted(MATCH_FIELDS)}, [])
+_ADAPTER = _object({key: {"type": ["string", "null"], "maxLength": 512}
+                    for key in ("id", "version", "dialect")})
+_FILE = _object({"relative_path": {"type": "string", "minLength": 1, "maxLength": 4096},
+                 "sha256": _DIGEST, "byte_size": _COUNT})
+_RECEIPT = _object({"physical_digest": _DIGEST, "selector": _N,
+    "selected": _object({"kind": {"enum": ["file", "directory"]},
+        "sha256": {"type": ["string", "null"], "pattern": "[0-9a-f]{64}"},
+        "byte_size": {"type": ["integer", "null"], "minimum": 0}}),
+    "consumed": _array(_FILE, 10000), "adapter": _ADAPTER})
+_SOURCE_REF = _object({key: {"type": ["string", "integer", "null"]}
+                       for key in SourceRef.__annotations__}, [])
+_HIT_REF = _object({"step_position": _COUNT, "workflow_index": {"type": ["integer", "null"]},
+    "part_index": {"type": ["integer", "null"], "minimum": 0}, "text_offset": _COUNT,
+    "source_refs": _array(_SOURCE_REF, 1000), "json_pointer": _N, "trajectory_id": _N},
+    ["step_position", "workflow_index", "part_index", "text_offset", "source_refs"])
+_HIT_REF["properties"]["omitted_source_refs"] = _COUNT
+_ENTRY_PROPERTIES = _SCHEMAS["library_entry"]["properties"]
+_ENTRY_PROPERTIES.update({"id": _UUID, "root_id": _UUID,
+    "revision": {"type": ["string", "null"], "pattern": "[0-9a-f]{64}"},
+    "origin_sha256": {"type": ["string", "null"], "pattern": "[0-9a-f]{64}"},
+    "source_sha256": {"type": ["string", "null"], "pattern": "[0-9a-f]{64}"},
+    "physical_digest": {"type": ["string", "null"], "pattern": "[0-9a-f]{64}"},
+    "status": {"enum": ["ready", "changed_since_index", "source_missing", "source_unreadable", "scope_unavailable",
+                         "parse_failed", "size_limited", "not_checked", "family_member"]},
+    "source_time": _SOURCE_TIME, "indexing": _INDEXING, "match_metadata": _MATCH_METADATA,
+    "indexed_at": _NULL_TIME,
+    "summary": _object({"steps": _COUNT, "runtime_steps": _COUNT, "tool_calls": _COUNT}, [])})
+_MEMBER = _object({"entry_id": _UUID, "revision": _DIGEST,
+    "locator": {"type": "string", "minLength": 1, "maxLength": 4096}, "selector": _N,
+    "root_label": _SHORT, "include_family": {"type": "boolean"}, "metadata": _MATCH_METADATA,
+    "metadata_basis": _object({key: {"enum": ["user_declared"]} for key in sorted(MATCH_FIELDS)}, []),
+    "source_receipt": _RECEIPT})
+_MEMBER["properties"]["root_id"] = _UUID
+_QUERY = _object({"text": {"type": "string", "maxLength": 512}, "filters": _O,
+                  "hash": _DIGEST, "effective_mode": {"enum": ["fts5_trigram", "bounded_literal"]}}, [])
+_MATCHING = _object({"eligible": _COUNT, "matched": _COUNT, "unmatched": _COUNT,
+    "missing_metadata": _array(_object({"entry_id": _UUID, "missing_fields": _array({"enum": sorted(MATCH_FIELDS)}, 6)})),
+    "conflicts": _array(_object({"keys": _MATCH_METADATA, "variant_id": _S, "entry_ids": _array(_UUID)})),
+    "groups": _array(_object({"keys": _MATCH_METADATA, "entry_ids": _array(_UUID),
+        "variant_counts": _object({}, [], _COUNT), "matched": {"type": "boolean"}})),
+    "possible_duplicates": _array(_array(_UUID)), "unknown_outcomes": _COUNT, "basis": _S})
+_SCHEMAS["library_cohort_manifest"]["properties"].update({
+    "id": _UUID, "name": _SHORT, "created_at": {"type": "string", "format": "date-time"},
+    "query": _QUERY, "members": {**_array(_MEMBER), "minItems": 1},
+    "match_fields": {**_array({"enum": sorted(MATCH_FIELDS)}, 6), "minItems": 1, "uniqueItems": True},
+    "matching": _MATCHING, "coverage": _object({"query_complete": {"const": True}, "pinned": {"const": True}}),
+})
+_SCHEMAS["library_search_page"]["properties"].update({"query": _QUERY,
+    "items": _array(_object({"entry": _SCHEMAS["library_entry"], "entry_id": _UUID,
+        "revision": {"type": ["string", "null"], "pattern": "[0-9a-f]{64}"}, "status": _ENTRY_PROPERTIES["status"],
+        "hits": _array(_object({"step_position": _COUNT, "part_index": {"type": ["integer", "null"], "minimum": 0},
+            "source_ref": _HIT_REF, "excerpt": _S}), 5)}), 100),
+    "facets": _object({key: _array(_object({"value": _N, "count": _COUNT}), 100000)
+                        for key in ("format", "model", "provider", "agent", "project", "status")}, []),
+    "coverage": _object({"eligible_entries": _COUNT, "metadata_only_entries": _COUNT, "text_scope": _S,
+        "include_inherited": {"type": "boolean"}, "freshness": _S, "reason": _S}, ["text_scope"]),
+})
+_SCHEMAS["library_index_report"]["properties"].update({
+    "counts": _object({key: _COUNT for key in ("enumerated", "ready", "unchanged", "updated", "missing", "skipped", "not_checked")}),
+    "entries": _array(_object({"entry_id": _UUID, "status": _S, "changed": {"type": "boolean"}}, ["entry_id", "status"]), 100000),
+    "limits": _object({key: {"type": "integer", "minimum": 1} for key in DEFAULT_LIMITS}),
+})
+for _value in _SCHEMAS.values():
+    _value["required"] = sorted(_value["required"])
+
+
+def validate_schema(value: Any, schema: dict[str, Any]) -> None:
+    """Validate the supported standalone contract vocabulary without extras."""
+    def fail() -> None:
+        raise LibraryError("The cohort manifest does not match its versioned contract.", code="invalid_manifest")
+
+    if "const" in schema and (type(value) is not type(schema["const"]) or value != schema["const"]):
+        fail()
+    if "enum" in schema and value not in schema["enum"]:
+        fail()
+    expected = schema.get("type")
+    types = expected if isinstance(expected, list) else [expected] if expected else []
+    if types and not any({"object": isinstance(value, dict), "array": isinstance(value, list),
+        "string": isinstance(value, str), "integer": type(value) is int, "number": type(value) in (int, float),
+        "boolean": type(value) is bool, "null": value is None}.get(kind, False) for kind in types):
+        fail()
+    if isinstance(value, dict):
+        properties = schema.get("properties", {})
+        if set(schema.get("required", [])) - value.keys():
+            fail()
+        for key, item in value.items():
+            if key in properties:
+                validate_schema(item, properties[key])
+            elif schema.get("additionalProperties") is False:
+                fail()
+            elif isinstance(schema.get("additionalProperties"), dict):
+                validate_schema(item, schema["additionalProperties"])
+    elif isinstance(value, list):
+        if len(value) > schema.get("maxItems", len(value)) or len(value) < schema.get("minItems", 0):
+            fail()
+        if schema.get("uniqueItems") and len({repr(item) for item in value}) != len(value):
+            fail()
+        for item in value:
+            validate_schema(item, schema.get("items", {}))
+    elif isinstance(value, str):
+        if len(value) > schema.get("maxLength", len(value)) or len(value) < schema.get("minLength", 0):
+            fail()
+        if "pattern" in schema and re.fullmatch(schema["pattern"], value) is None:
+            fail()
+        if schema.get("format") == "date-time":
+            try:
+                if datetime.fromisoformat(value.replace("Z", "+00:00")).tzinfo is None:
+                    fail()
+            except ValueError:
+                fail()
+    elif type(value) in (int, float):
+        try:
+            finite = math.isfinite(value)
+        except OverflowError:
+            finite = False
+        if not finite or value < schema.get("minimum", value) or value > schema.get("maximum", value):
+            fail()

@@ -1,5 +1,7 @@
 """Timeline measurements stay distinct from recorded prompt-change events."""
 
+import pytest
+
 from agent_trajviz.insight.ui.prompt_evolution import evolution_chart
 from agent_trajviz.insight.ui.prompt_tab import _changes
 
@@ -90,3 +92,49 @@ def test_generated_message_role_labels_are_translatable_outside_literal_code():
     literal = _component_label_html({"kind": "tool", "label": "User <script>"})
     assert literal == "<code>User &lt;script&gt;</code>"
     assert translate("Before rewrite", "zh-CN") == "改写前"
+
+
+@pytest.mark.parametrize("measured,composed,multiple_contexts", [
+    (False, False, False), (True, False, False), (False, True, False), (True, True, True),
+])
+def test_long_prompt_workflow_bounds_axis_ticks_without_dropping_points_or_selection(
+        measured, composed, multiple_contexts):
+    count = 2105
+    data = _data([100 + index if measured else None for index in range(count)])
+    # Missing/contradictory timestamps keep the source-order chart; composition
+    # with multiple contexts uses its separate, already bounded label array.
+    data["request_order"] = {"chronological": False}
+    for position, row in enumerate(data["evolution"]):
+        if composed:
+            row["composition"] = {"categories": [{"category": "conversation", "estimated_tokens": 10}],
+                                  "component_count": 1, "basis": "recorded text", "partial": False}
+        if multiple_contexts:
+            row.update(context_id="child" if position % 2 else "main", actor_kind="subagent" if position % 2 else "main")
+    selected = f"r{count - 1}"
+    chart = evolution_chart(data, selected)
+    for key in chart.layout:
+        if not key.startswith("xaxis"):
+            continue
+        axis = chart.layout[key]
+        if axis.tickmode == "array":
+            assert len(axis.tickvals) <= 12
+            assert axis.tickvals[-1] == count
+        else:
+            assert axis.tickmode == "auto" and axis.nticks == 12 and axis.dtick is None
+    sequence = next(trace for trace in chart.data if trace.name == "Request sequence")
+    assert list(sequence.x) == list(range(1, count + 1))
+    assert [item[0] for item in sequence.customdata] == [f"r{index}" for index in range(count)]
+    assert list(sequence.marker.line.width)[-1] == 2
+    assert all(shape.x0 == shape.x1 == count for shape in chart.layout.shapes)
+    assert any("Source order; chronology unavailable" in note.text for note in chart.layout.annotations)
+
+
+def test_sparse_workflow_orders_are_bounded_even_with_few_requests_and_short_axes_stay_unit_ticks():
+    sparse = _data([100, 200])
+    sparse["evolution"][1]["order"] = 10000
+    chart = evolution_chart(sparse, "r1")
+    assert chart.layout.xaxis.tickmode == "auto" and chart.layout.xaxis.dtick is None
+    assert chart.layout.xaxis2.nticks == 12
+    assert list(chart.data[0].x) == [1, 10000]
+    short = evolution_chart(_data([100, 200, 300]), "r2")
+    assert short.layout.xaxis.dtick == short.layout.xaxis2.dtick == 1

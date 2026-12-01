@@ -9,6 +9,7 @@ command line work.
 from __future__ import annotations
 
 import os
+import json
 import subprocess
 import sysconfig
 import tempfile
@@ -29,7 +30,7 @@ def _views(run: tv.Trajectory) -> dict[str, str]:
 def main() -> None:
     assert len(RUNS) >= 5, RUNS
     with tempfile.TemporaryDirectory() as tmp:
-        out = Path(tmp)
+        out = Path(tmp).resolve()
         loaded = []
         for path in RUNS:
             run = tv.load(path)
@@ -60,6 +61,27 @@ def main() -> None:
         assert len(list((out / "cli").glob("*.json"))) == len(tv.VIEW_CATALOG) + 2
         subprocess.run([command, "--schemas", str(out / "schemas")], check=True, capture_output=True)
         assert len(list((out / "schemas").glob("*.schema.json"))) == len(tv.view_schemas())
+        library_command = str(scripts / ("agent-trajviz-library.exe" if os.name == "nt" else "agent-trajviz-library"))
+        database = out / "catalog.sqlite"
+
+        def library_cli(*arguments: str):
+            result = subprocess.run([library_command, "--db", str(database), *arguments], check=True,
+                                    capture_output=True, text=True, encoding="utf-8")
+            envelope = json.loads(result.stdout)
+            assert envelope["ok"] and envelope["schema_version"] == 1 and not result.stderr
+            return envelope["data"]
+
+        source = out / "library-source.json"
+        source.write_text(json.dumps(tv.Trajectory.from_steps([
+            {"role": "user", "parts": [{"type": "text", "text": "Local library 中文 smoke"}]},
+            {"role": "assistant", "tokens": {"total": 12}, "parts": [{"type": "text", "text": "Recorded answer"}]},
+        ], format="opencode").to_dict()), encoding="utf-8")
+        library_cli("init")
+        library_cli("add-files", str(source), "--index-text")
+        assert library_cli("refresh")["counts"]["ready"] == 1
+        [entry] = library_cli("search", "中文")["items"]
+        reopened = library_cli("open", entry["entry_id"], "--revision", entry["revision"])
+        assert len(reopened["steps"]) == 2
     print(f"core smoke passed: {len(RUNS)} runs, {len(tv.VIEW_CATALOG)} views each")
 
 

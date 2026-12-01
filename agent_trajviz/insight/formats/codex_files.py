@@ -12,6 +12,7 @@ import zipfile
 import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
+from ..._fileio import allow_family_directory, open_source, source_read_scope, walk_source_tree
 
 from .parse import _parse_trajectory_text
 from ..import_report import manifest_member
@@ -97,6 +98,13 @@ def read_codex_events(path: Path, *, base: Path | None = None) -> tuple[list, by
         raise ValueError("rollout is not a regular file")
     if before.st_size > MAX_MEMBER_BYTES:
         raise ValueError("rollout size limit exceeded")
+    if source_read_scope() is not None:
+        with open_source(path, max_bytes=MAX_MEMBER_BYTES) as handle:
+            data = handle.read(MAX_MEMBER_BYTES + 1)
+        events, error = _parse_trajectory_text(data.decode("utf-8-sig"), str(path))
+        if error or not isinstance(events, list) or not session_meta(events):
+            raise ValueError(error or "not a native Codex rollout")
+        return events, data
     directories = []
     try:
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
@@ -159,6 +167,8 @@ def discover_codex_children(events: list, source_path: str) -> CodexSessionFiles
     source = Path(source_path)
     tree = source.with_suffix("") / "subagents"
     base = source.parent
+    if not allow_family_directory(tree):
+        return bundle
     if any(path.is_symlink() for path in (tree, tree.parent)):
         bundle.warnings.append("Symlinked Codex subagent tree was skipped.")
         return bundle
@@ -169,7 +179,7 @@ def discover_codex_children(events: list, source_path: str) -> CodexSessionFiles
     inspected = 0
     directory_count = 0
     if tree.is_dir():
-        for current, dirs, files in os.walk(tree, followlinks=False):
+        for current, dirs, files in walk_source_tree(tree, max_depth=MAX_DEPTH, max_directories=MAX_CHILDREN * 2):
             directory_count += 1
             if directory_count > MAX_CHILDREN * 2:
                 bundle.warnings.append("Codex child directory count limit reached.")

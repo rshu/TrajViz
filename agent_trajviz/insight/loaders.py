@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 from typing import Any
+from .._fileio import open_source
 
 from .import_report import builtin_adapter, manifest_member, portable_name, record_count, stamp_file_import
 
@@ -500,7 +501,7 @@ def read_payload(file_path: str) -> tuple[Any, str | None, str | None]:
     Selected sources are limited to 256 MiB before decode, hash, or parsing.
     """
     try:
-        with open(file_path, "rb") as f:
+        with open_source(file_path, max_bytes=MAX_SELECTED_SOURCE_BYTES) as f:
             data = read_selected_bytes(f)
     except OSError as exc:
         return None, None, str(exc)
@@ -614,7 +615,7 @@ def _load_trajectory_unguarded(file_path: str, format_hint: str | None = None) -
         return {"_error": path_error}
 
     try:
-        with open(file_path, "rb") as f:
+        with open_source(file_path, max_bytes=MAX_SELECTED_SOURCE_BYTES) as f:
             data = read_selected_bytes(f)
         if len(data) > MAX_SELECTED_SOURCE_BYTES:
             return {"_error": _selected_source_size_error(), "_error_code": "size_limit"}
@@ -804,7 +805,7 @@ def _dsh_tree_sha256(
             h.update(key.encode() + b"\x00" + child_sha.encode() + b"\n")
             continue
         try:
-            with open(path, "rb") as f:
+            with open_source(path, max_bytes=MAX_SELECTED_SOURCE_BYTES) as f:
                 child_sha = _sha256_bytes(f.read())
         except OSError:
             # It parsed moments ago; if it has since vanished the identity must

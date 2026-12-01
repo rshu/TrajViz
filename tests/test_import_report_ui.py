@@ -174,7 +174,7 @@ def test_builtin_explanations_translate_without_changing_report_or_custom_notes(
 def test_empty_load_and_missing_run_clear_all_import_slots():
     empty = raw_tab.pack_load()
     assert set(empty) == {"raw_json", "import_details_html", "import_report_json", "field_evidence_summary",
-                          "field_evidence_position", "field_evidence_details", "field_evidence_json"}
+                          "field_evidence_position", "field_evidence_details", "field_evidence_json", "raw_trajectory_export"}
     assert empty["raw_json"] == empty["import_report_json"] == ""
     assert "Load a session to inspect" in empty["import_details_html"]
     missing_run = raw_tab.pack_load(SimpleNamespace(run=None, raw={"existing": "raw"}))

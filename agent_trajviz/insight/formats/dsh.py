@@ -717,11 +717,14 @@ def _dsh_child_paths_in_subagents_dir(
     ``_DSH_CHILD_WALK_MAX_DEPTH`` so a parent export that stores deeper
     delegations still merges.
     """
+    from ..._fileio import allow_family_directory, source_directory_entries, source_read_scope
+    if not allow_family_directory(sub_root):
+        return []
     if _depth > _DSH_CHILD_WALK_MAX_DEPTH or not os.path.isdir(sub_root):
         return []
     paths: list[str] = []
     try:
-        names = sorted(os.listdir(sub_root))
+        names = sorted(name for name, _ in source_directory_entries(sub_root, max_entries=1024)) if source_read_scope() is not None else sorted(os.listdir(sub_root))
     except OSError:
         return []
     seen: set[str] = set()
@@ -785,7 +788,8 @@ def _dsh_export_dir_names(session_id: str) -> list[str]:
 def _dsh_jsonl_session_id(path: str) -> str:
     """Session id from the first JSONL line, or empty if it is not a DSH header."""
     try:
-        with open(path, "rb") as handle:
+        from ..._fileio import open_source
+        with open_source(path) as handle:
             encoding = "utf-16" if handle.peek(2).startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
             with io.TextIOWrapper(handle, encoding=encoding) as text:
                 line = text.readline(65536)
@@ -836,6 +840,9 @@ def _dsh_discover_child_log_paths(
     sibling ``subagents/`` tree, from zip members, or from an explicit
     ``TRAJVIZ_DSH_EXPORT_ROOT`` on this host (parent logs only).
     """
+    from ..._fileio import source_read_scope
+    if source_read_scope() is not None:
+        allow_export_root = False
     paths = _dsh_sibling_child_paths(source_path)
     if paths:
         return paths
@@ -896,7 +903,8 @@ def _dsh_read_event_list(path: str, *, source_hashes: dict[str, str] | None = No
     try:
         from .dsh_native import decode_dsh_native_bytes
 
-        with open(path, "rb") as handle:
+        from ..._fileio import open_source
+        with open_source(path) as handle:
             data = handle.read()
         text = decode_session_text(decode_dsh_native_bytes(data, path))
         if source_hashes is not None:

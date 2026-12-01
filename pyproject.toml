@@ -69,6 +69,7 @@ agent-trajviz-converge = "agent_trajviz.converge.cli:main"
 agent-trajviz-collect = "agent_trajviz.collect.__main__:main"
 agent-trajviz-label = "agent_trajviz.labeling.labeler:main"
 agent-trajviz-awe = "agent_trajviz.awe.__main__:main"
+agent-trajviz-library = "agent_trajviz.library.__main__:main"
 
 [project.urls]
 Homepage = "https://github.com/rshu/TrajViz"
@@ -128,7 +129,7 @@ testpaths = ["tests"]
 pythonpath = ["."]
 
 [tool.mypy]
-# CI checks the six public modules explicitly under --strict. Follow internal
+# CI checks the public modules explicitly under --strict. Follow internal
 # implementation imports for their types without checking those modules as
 # additional strict targets.
 follow_imports = "silent"

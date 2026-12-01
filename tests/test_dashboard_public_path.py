@@ -125,6 +125,9 @@ class LoadPathTests(unittest.TestCase):
         self.assertEqual(len(session.shown.steps), 5)
         self.assertEqual(len(session.run.steps), session.steps_total)
         self.assertEqual(len(session.shown.view("token_usage").data["steps"]), 5)
+        self.assertEqual(session.metrics, session.run.metrics)
+        self.assertEqual(session.agent_summaries, session.run.agents)
+        self.assertEqual(session.verdicts, session.run.health)
 
     def test_undetectable_and_mismatched_files_keep_their_messages(self):
         from agent_trajviz.insight.session import LoadError, load_session

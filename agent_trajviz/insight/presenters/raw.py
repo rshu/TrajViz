@@ -14,7 +14,7 @@ def raw_json_text(raw: dict) -> str:
         raw_str = json.dumps({
             "preview_only": True,
             "original_characters": len(raw_str),
-            "note": "Preview only. Download the original file from the upload panel for complete source data.",
+            "note": "Preview only. Use Download complete trajectory JSON for every normalized step and preserved source data. Keep the source file for its original bytes.",
             "preview": raw_str[:80_000],
         }, indent=2, ensure_ascii=False)
     return raw_str

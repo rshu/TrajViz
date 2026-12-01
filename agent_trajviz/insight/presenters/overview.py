@@ -41,7 +41,7 @@ from .issues import (
     prepare_overview_issues,
 )
 
-from ..session import MAX_STEPS, LoadedSession
+from ..session import LoadedSession
 from ..telemetry_quality import field_observed, is_atif_step, measurement_step
 
 if TYPE_CHECKING:
@@ -700,13 +700,18 @@ def load_warnings_html(session: LoadedSession) -> str:
     style = "color:#d97706;font-size:13px;margin:0 0 4px;"
     lines: list[str] = []
     if session.truncated:
-        extra = session.steps_total - MAX_STEPS
+        visible = len(session.steps)
+        extra = session.steps_total - visible
         lines.append(
             f"<p style='{style}'>&#9888; "
             + ui_text("Showing first {limit} of {total} steps ({truncated} truncated).",
-                      limit=f"{MAX_STEPS:,}", total=f"{session.steps_total:,}", truncated=f"{extra:,}")
+                      limit=f"{visible:,}", total=f"{session.steps_total:,}", truncated=f"{extra:,}")
             + "</p>"
         )
+        lines.append(f"<p style='{style}'>" + paired_text(
+            "Session totals, task usage and saved-source inspection include the complete recording; overview charts and the rendered Workflow are limited to the shown steps.",
+            "会话总量、任务用量和已保存源记录检查包含完整记录；概览图表和已渲染的工作流仅显示当前展示的步骤。",
+        ) + "</p>")
     raw = session.raw if isinstance(session.raw, dict) else {}
     if raw.get("_otel"):
         quality = session.metrics.get("data_quality", {})

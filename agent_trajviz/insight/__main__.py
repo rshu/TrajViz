@@ -34,6 +34,7 @@ def _build_parser() -> argparse.ArgumentParser:
     mode.add_argument("--list-sessions", metavar="CAPTURE",
                       help="List the selectable sessions of a saved OTLP capture as JSON and exit")
     parser.add_argument("--format", metavar="FORMAT", help="Require a trajectory format, for example otlp")
+    parser.add_argument("--library", metavar="DB", help="Enable an existing local session catalog in the dashboard")
     parser.add_argument("--session-id", metavar="ID",
                         help="With --json or --report, select one session from a saved OTLP capture")
     mode.add_argument("--list-views", action="store_true", help="List the view ids --json can write, and exit")
@@ -106,6 +107,8 @@ def _write_schemas(directory: Path) -> int:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
+    if args.library and (args.json or args.report or args.list_sessions or args.list_views or args.schemas):
+        parser.error("--library applies only to the dashboard")
     configure_logging()
     # Installed plugins can add formats and views, so they run before any of them is listed or used.
     from .. import plugins
@@ -177,7 +180,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     # and applies the presentation Gradio only accepts at launch().
     from ..dashboard import launch_insight
 
-    launch_insight(host=args.host, port=args.port, share=args.share, auth=auth, max_file_size=args.max_file_size)
+    launch_options = {"library": args.library} if args.library else {}
+    launch_insight(host=args.host, port=args.port, share=args.share, auth=auth,
+                   max_file_size=args.max_file_size, **launch_options)
     return 0
 
 
