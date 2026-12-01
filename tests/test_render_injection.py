@@ -196,6 +196,7 @@ EXEMPT_SLOTS = {
     "state_raw": "gr.State",
     "state_analysis_brief": "gr.State (LLM prompt text)",
     "state_run": "gr.State (the loaded Trajectory)",
+    "tasks_review_state": "gr.State (server-side draft and loaded trajectory; the preview escapes literal titles)",
     "state_overview_issues": "gr.State (OverviewIssue objects; escaped when build_overview_issues_html renders them)",
     # gr.Code renders into a CodeMirror text node.
     "raw_json": "gr.Code",
@@ -224,6 +225,7 @@ EXEMPT_SLOTS = {
     "tool_outcome_chart": "plotly Figure",
     # Gradio binds these as component values (text / choices), not innerHTML.
     "diag_pressure_agent": "gr.Dropdown choices",
+    "tasks_review_members": "gr.Dropdown choices (recorded request previews rendered as text)",
     "diag_usage_snapshot": "gr.Dropdown choices",
     "diag_window_limit": "gr.Number",
     "gantt_axis_mode": "gr.Radio choices",
