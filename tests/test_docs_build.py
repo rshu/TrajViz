@@ -138,6 +138,7 @@ def test_full_public_site_build_has_all_exports_schemas_and_no_source(tmp_path):
     assert report["catalog_views"] == len(tv.VIEW_CATALOG)
     assert report["schemas"] == len(tv.view_schemas())
     assert report["collection_schemas"] == len(library_schemas()) == 4
+    assert report["pricing_schemas"] == len(tv.pricing_schemas()) == 2
     for page in ("index.html", "guides.html", "awe.html"):
         text = (output / page).read_text(encoding="utf-8")
         assert 'href="api/agent_trajviz/awe.html"' in text
@@ -160,11 +161,15 @@ def test_full_public_site_build_has_all_exports_schemas_and_no_source(tmp_path):
         assert json.loads((output / f"schema/{name}.json").read_text()) == schema
     for name, schema in library_schemas().items():
         assert json.loads((output / f"schema/library/{name}.json").read_text()) == schema
+    for name, schema in tv.pricing_schemas().items():
+        assert json.loads((output / f"schema/pricing/{name}.json").read_text()) == schema
     catalog = (output / "data/views.html").read_text()
     assert "Per-step tokens" in catalog
     assert "../schema/token_usage.json" in catalog
     assert 'id="collection-schemas"' in catalog
     assert "../schema/library/library_entry.json" in catalog
+    assert "../schema/pricing/pricing_terms.json" in catalog
+    assert "../schema/pricing/pricing_bindings.json" in catalog
     assert "../api/agent_trajviz/library.html" in catalog
     assert "Search" in (output / "api/search.js").read_text() or (output / "api/search.js").stat().st_size > 100
 

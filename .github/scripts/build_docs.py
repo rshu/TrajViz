@@ -341,10 +341,12 @@ def build(output: Path, docs_root: Path | None = None, *, package_root: Path | N
         _write(output, f"schema/{name}.json", json.dumps(schema, indent=2, ensure_ascii=False, allow_nan=False) + "\n")
     collection_schemas = (importlib.import_module("agent_trajviz.library").library_schemas()
                           if "agent_trajviz.library" in modules else {})
-    for name, schema in collection_schemas.items():
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name):
-            raise DocsError("Invalid collection schema filename in public API.")
-        _write(output, f"schema/library/{name}.json", json.dumps(schema, indent=2, ensure_ascii=False, allow_nan=False) + "\n")
+    pricing_schemas = package.pricing_schemas() if hasattr(package, "pricing_schemas") else {}
+    for folder, entries in (("library", collection_schemas), ("pricing", pricing_schemas)):
+        for name, schema in entries.items():
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name):
+                raise DocsError("Invalid standalone schema filename in public API.")
+            _write(output, f"schema/{folder}/{name}.json", json.dumps(schema, indent=2, ensure_ascii=False, allow_nan=False) + "\n")
     rows = []
     for name, entry in package.VIEW_CATALOG.items():
         entry = _plain(entry)
@@ -362,18 +364,21 @@ def build(output: Path, docs_root: Path | None = None, *, package_root: Path | N
                    '<a href="../api/agent_trajviz/library.html">Browse the library API</a>.</p><ul>'
                    + "".join(f'<li><a href="../schema/library/{name}.json"><code>{html.escape(name)}</code></a></li>'
                              for name in sorted(collection_schemas)) + "</ul>") if collection_schemas else ""
+    pricing = ('<h2 id="pricing-schemas">Local pricing input schemas</h2><ul>'
+               + "".join(f'<li><a href="../schema/pricing/{name}.json"><code>{html.escape(name)}</code></a></li>'
+                         for name in sorted(pricing_schemas)) + "</ul>") if pricing_schemas else ""
     body = (f'<h1 id="view-catalog">Views and JSON schemas</h1><p>{len(package.VIEW_CATALOG)} built-in views and '
             f'{len(schemas)} schemas from the installed public API, version {html.escape(version)}.</p>'
             '<p><a href="../data-reference.html">Read the data reference</a></p><div class="tv-table">'
             '<table><caption>Built-in trajectory views</caption><thead><tr><th>View ID</th><th>Title</th><th>Kind</th>'
             '<th>Description and options</th><th>Schema</th></tr></thead><tbody>' + "".join(rows) + '</tbody></table></div>'
-            '<h2 id="additional-schemas">Comparison, group and label schemas</h2><ul>' + additional + '</ul>' + collections)
+            '<h2 id="additional-schemas">Comparison, group and label schemas</h2><ul>' + additional + '</ul>' + collections + pricing)
     page = Path("data/views.html")
     _write(output, page, page_html(page, "Views and schemas", body, version, version_label, base_url))
     report = {"version": version, "version_label": version_label, "package": str(package_file),
               "source_mode": SOURCE_MODE,
               "api_modules": list(modules), "catalog_views": len(package.VIEW_CATALOG), "schemas": len(schemas),
-              "collection_schemas": len(collection_schemas),
+              "collection_schemas": len(collection_schemas), "pricing_schemas": len(pricing_schemas),
               **check_site(output, allow_version_links=True)}
     _write(output, "build-info.json", json.dumps({key: value for key, value in report.items() if key != "package"}, indent=2) + "\n")
     if check_examples:

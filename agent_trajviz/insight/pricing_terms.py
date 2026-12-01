@@ -386,5 +386,14 @@ def load_pricing_terms(source: Mapping[str, Any] | str | os.PathLike[str]) -> Pr
 
 def pricing_terms_schema() -> dict[str, Any]:
     """Return the bundled standalone input schema, separate from View schemas."""
-    resource = resources.files("agent_trajviz").joinpath("schemas").joinpath("pricing").joinpath("pricing_terms.schema.json")
-    return cast("dict[str, Any]", json.loads(resource.read_text(encoding="utf-8")))
+    return _pricing_schema("pricing_terms")
+
+
+def _pricing_schema(name: str) -> dict[str, Any]:
+    folder = resources.files("agent_trajviz").joinpath("schemas").joinpath("pricing")
+    return cast("dict[str, Any]", json.loads(folder.joinpath(name + ".schema.json").read_text(encoding="utf-8")))
+
+
+def pricing_schemas() -> dict[str, dict[str, Any]]:
+    """Return the standalone schemas for terms and explicit rule selections."""
+    return {name: _pricing_schema(name) for name in ("pricing_terms", "pricing_bindings")}
