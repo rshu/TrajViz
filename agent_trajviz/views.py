@@ -241,6 +241,21 @@ def _field_evidence(run: Trajectory, a: Analysis, step_position: int = 0) -> dic
     return field_evidence_view(_steps(run), step_position=step_position)
 
 
+def _execution_evidence(
+    run: Trajectory,
+    a: Analysis,
+    *,
+    focus_position: int | None = None,
+    offset: int = 0,
+    limit: int = 200,
+) -> dict[str, Any]:
+    from .insight.execution_evidence import build_execution_evidence
+
+    return dict(build_execution_evidence(
+        run, focus_position=focus_position, offset=offset, limit=limit, index=run._execution_index,
+    ))
+
+
 def _failure_chains(run: Trajectory, a: Analysis) -> dict[str, Any]:
     return {"metrics": a.chain_metrics, "chains": a.failure_chains}
 
@@ -264,6 +279,14 @@ _SPECS: dict[str, _Spec] = {
         "table", "Field evidence",
         "One loaded step's observed, derived, estimated, partial, unavailable or unknown fields and source coordinates.",
         _field_evidence, {"step_position": "Zero-based position in the loaded trajectory (default 0)."}),
+    "execution_evidence": _Spec(
+        "table", "Execution evidence",
+        "Recorded operations, timing and delegation relations with exact source references and critical path coverage.",
+        _execution_evidence, {
+            "focus_position": "Optional zero-based step position for a focused window of operations.",
+            "offset": "Zero-based operation offset for paging without a focused step (default 0).",
+            "limit": "Maximum operations to return, from 1 to 200 (default 200).",
+        }),
     "import_report": _Spec(
         "summary", "Import report",
         "Adapter version, loaded source members, known omissions and inert declarations; source and mapping completeness remain unknown.",
@@ -600,6 +623,11 @@ def build_view(run: Trajectory, analysis: Analysis, view_id: str, options: Mappi
         availability = {
             "status": "partial" if data.get("tasks") else "unavailable",
             "basis": "recorded_turns_with_derived_task_evidence", "fields": {},
+        }
+    elif view_id == "execution_evidence":
+        availability = {
+            "status": "partial" if data["scope"]["total_nodes"] else "unavailable",
+            "basis": "captured_operations_and_recorded_relations", "fields": {},
         }
     return View(view_id, spec.title, spec.kind, spec.description, data, availability)
 

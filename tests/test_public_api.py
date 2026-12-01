@@ -128,6 +128,14 @@ class LoadTests(unittest.TestCase):
         self.assertEqual(doc["format"], "claude_code")
         self.assertTrue(doc["steps"])
 
+    def test_portable_restore_preserves_unrelated_text_part_metadata(self):
+        run = tv.Trajectory.from_steps([{"role": "user", "parts": [{"type": "text", "text": "Inspect this"}]}])
+        document = run.to_dict()
+        metadata = {"_execution_evidence": "Literal recorder annotation"}
+        document["steps"][0]["parts"][0]["metadata"] = metadata
+        restored = tv.Trajectory.from_dict(document)
+        self.assertEqual(restored.steps[0]["parts"][0]["metadata"], metadata)
+
     def test_unreadable_and_unknown_files_raise_load_error(self):
         with tempfile.TemporaryDirectory() as tmp:
             not_json = Path(tmp, "a.json")

@@ -6,6 +6,7 @@ import re
 import shlex
 
 from ..native_evidence import capture_step_fields, capture_tool_fields, field_evidence
+from ..execution_capture import MAX_RELATIONS, execution_evidence
 from ..shell_cmd import _command_operands, _read_operands, _search_operands, _shell_segments
 from .common import _iso_to_epoch_ms
 from .codex_files import agent_path as _codex_agent_path
@@ -21,6 +22,152 @@ _CODEX_USAGE_ALIASES = {
     "total_tokens": "total", "input_tokens": "input", "output_tokens": "output",
     "reasoning_output_tokens": "reasoning", "cached_input_tokens": "cache_read",
 }
+
+# Tool input/output semantics, not runtime agent-version inference. Pinned to
+# openai/codex 113e0c6d5e1559d7aa68caafc28203479f879788,
+# codex-rs/core/src/tools/handlers/multi_agents_spec.rs.
+_CODEX_TERMINAL = {"completed", "errored", "interrupted", "shutdown", "not_found"}
+_CODEX_STATUS = _CODEX_TERMINAL | {"pending_init", "running"}
+_MAX_CODEX_RELATION_BYTES = 524_288
+
+
+def _codex_structured_output(value):
+    def unique(pairs):
+        result = {}
+        for key, item in pairs:
+            if key in result:
+                raise ValueError("Duplicate result key")
+            result[key] = item
+        return result
+
+    if isinstance(value, list) and len(value) == 1:
+        block = value[0]
+        if isinstance(block, dict) and block.get("type") in {"text", "input_text", "output_text"}:
+            value = block.get("text")
+    if isinstance(value, str):
+        if len(value) > 262_144:
+            return None
+        try:
+            value = json.loads(value, object_pairs_hook=unique)
+        except (ValueError, RecursionError):
+            return None
+    return value if isinstance(value, dict) else None
+
+
+def _codex_native_status(value):
+    if isinstance(value, str) and value in _CODEX_STATUS:
+        return value
+    if isinstance(value, dict) and len(value) == 1:
+        if "completed" in value and (value["completed"] is None or isinstance(value["completed"], str)):
+            return "completed"
+        if isinstance(value.get("errored"), str):
+            return "errored"
+    return None
+
+
+def _codex_execution_capture(tc, *, output=None, result_ref=None, output_present=False):
+    """Record strict source facts without turning mailbox activity into a join."""
+    source_ref = tc.get("source_ref", {})
+    refs = [source_ref] if source_ref else []
+    if result_ref:
+        refs.append(result_ref)
+    relations = []
+    truncated = 0
+    relation_bytes = 0
+
+    def add(kind, *, target=None, action, status="requested", profile="codex_lifecycle_other", result=False):
+        nonlocal truncated, relation_bytes
+        if len(relations) >= MAX_RELATIONS:
+            truncated += 1
+            return
+        relation = {"kind": kind, "target": target, "basis": profile + "." + action,
+                    "profile": profile, "action": action, "status": status,
+                    "source_refs": refs if result else refs[:1], "blocking_prerequisite": False}
+        size = len(json.dumps(relation, ensure_ascii=True))
+        if relation_bytes + size > _MAX_CODEX_RELATION_BYTES:
+            truncated += 1
+            return
+        relation_bytes += size
+        relations.append(relation)
+
+    def target(identity, *, kind="agent"):
+        value = {"kind": kind, "id": identity}
+        if source_ref.get("session_id"):
+            value["scope_id"] = source_ref["session_id"]
+        if kind == "call" and "raw_index" in source_ref:
+            value["raw_index"] = source_ref["raw_index"]
+        return value
+
+    def identity(value):
+        return isinstance(value, str) and bool(value) and len(value) <= 4096
+
+    name = tc.get("name", "")
+    name = name.removeprefix("functions.") if isinstance(name, str) else ""
+    namespace = tc.get("namespace")
+    if namespace == "multi_agent_v1" and "." not in name:
+        name = namespace + "." + name
+    args = tc.get("native_input", {})
+    valid_match = not tc.get("ambiguous_call") and identity(tc.get("call_id"))
+    if valid_match and output_present and result_ref:
+        add("call_result", target=target(tc["call_id"], kind="call"), action="call_result", status="observed",
+            profile="codex_call_result_v1", result=True)
+    result = _codex_structured_output(output) if valid_match and output_present else None
+    if not isinstance(args, dict) or not valid_match:
+        return execution_evidence(producer="codex", profile="codex_native_v1", source_refs=refs, relations=relations)
+    timeout_valid = "timeout_ms" not in args or type(args["timeout_ms"]) is int and 0 <= args["timeout_ms"] <= 2**63 - 1
+    if name == "multi_agent_v1.wait_agent" and set(args) <= {"targets", "timeout_ms"} and timeout_valid:
+        ids = args.get("targets")
+        if isinstance(ids, list) and ids and all(identity(item) for item in ids) and len(set(ids)) == len(ids):
+            profile = "codex_multi_agent_v1_terminal_wait"
+            for item in ids:
+                add("waits_for", target=target(item), action="wait_agent", profile=profile)
+            if (isinstance(result, dict) and set(result) == {"status", "timed_out"}
+                    and type(result["timed_out"]) is bool and isinstance(result["status"], dict)
+                    and set(result["status"]) <= set(ids)
+                    and all(_codex_native_status(value) in _CODEX_TERMINAL for value in result["status"].values())):
+                if result["timed_out"]:
+                    add("mailbox_wait", action="wait_agent", status="timed_out", profile=profile, result=True)
+                else:
+                    for item, value in result["status"].items():
+                        add("completion_observed", target=target(item), action="wait_agent",
+                            status=_codex_native_status(value), profile=profile, result=True)
+    elif name == "wait_agent" and set(args) <= {"timeout_ms"} and timeout_valid:
+        if (isinstance(result, dict) and set(result) == {"message", "timed_out"}
+                and isinstance(result["message"], str) and type(result["timed_out"]) is bool):
+            add("mailbox_wait", action="wait_agent", status="timed_out" if result["timed_out"] else "update_available",
+                profile="codex_multi_agent_v2_mailbox_wait", result=True)
+    elif (name in {"multi_agent_v1.spawn_agent", "spawn_agent"} and isinstance(result, dict)
+          and isinstance(args.get("message"), str)
+          and (name.startswith("multi_agent_v1.") or identity(args.get("task_name")))):
+        key = "agent_id" if name.startswith("multi_agent_v1.") else "task_name"
+        if (set(result) <= {key, "nickname"} and identity(result.get(key))
+                and ("nickname" not in result or result["nickname"] is None or isinstance(result["nickname"], str))):
+            add("spawns", target=target(result[key]), action="spawn_agent", status="acknowledged", result=True)
+    elif name in {"multi_agent_v1.close_agent", "multi_agent_v1.resume_agent", "multi_agent_v1.send_input",
+                  "interrupt_agent", "send_message", "followup_task"}:
+        action = name.split(".")[-1]
+        target_key = "id" if action == "resume_agent" else "target"
+        allowed = ({target_key, "message", "items", "interrupt"} if action == "send_input" else
+                   {target_key, "message"} if action in {"send_message", "followup_task"} else {target_key})
+        if not identity(args.get(target_key)) or not set(args) <= allowed:
+            return execution_evidence(producer="codex", profile="codex_native_v1", source_refs=refs, relations=relations)
+        agent = target(args[target_key])
+        if action in {"close_agent", "interrupt_agent"} and isinstance(result, dict) and set(result) == {"previous_status"}:
+            status = _codex_native_status(result["previous_status"])
+            if status:
+                add("previous_status", target=agent, action=action, status=status, result=True)
+        elif action == "resume_agent" and isinstance(result, dict) and set(result) == {"status"}:
+            status = _codex_native_status(result["status"])
+            if status:
+                add("resume_status", target=agent, action=action, status=status, result=True)
+        elif (action == "send_input" and isinstance(result, dict) and set(result) == {"submission_id"}
+              and identity(result["submission_id"]) and isinstance(args.get("message"), str)
+              and ("interrupt" not in args or type(args["interrupt"]) is bool)):
+            add("submission", target=agent, action=action, status="acknowledged", result=True)
+        elif action in {"send_message", "followup_task"} and isinstance(args.get("message"), str):
+            add("message_sent" if action == "send_message" else "followup_requested", target=agent, action=action)
+    return execution_evidence(producer="codex", profile="codex_native_v1", source_refs=refs,
+                              relations=relations, truncated={"relations": truncated})
 
 
 def _codex_ref(index: int, session_id: object, call_id: object = None) -> dict:
@@ -426,6 +573,9 @@ def _convert_codex_to_internal(events: list[dict], *, source_path: str = "",
                     "tool_name": tool_name,
                     "call_id": call_id,
                     "input": normalized_input,
+                    "native_input": _codex_structured_output(args_str),
+                    "namespace": payload.get("namespace"),
+                    "ambiguous_call": call_id in pending_tool_calls,
                     "cmd": cmd,
                     "input_present": "arguments" in payload or "input" in payload,
                     "source_ref": _codex_ref(event_index, owner_id, call_id),
@@ -454,10 +604,16 @@ def _convert_codex_to_internal(events: list[dict], *, source_path: str = "",
                     facts["tool_outputs"]["source_refs"] = [result_ref]
                     facts["tool_outcomes"] = _codex_outcome_evidence(output, source_refs=[result_ref])
 
+                metadata = {"native_tool_name": tc.get("name"), "field_evidence": facts}
+                if tc:
+                    metadata["_execution_evidence"] = _codex_execution_capture(
+                        tc, output=output, result_ref=result_ref,
+                        output_present="output" in payload and payload["output"] is not None,
+                    )
                 current_parts.append({
                     "type": "tool_call" if tc else "tool",
                     "tool_name": tc.get("tool_name", "Bash"),
-                    "state": {"metadata": {"native_tool_name": tc.get("name"), "field_evidence": facts}},
+                    "state": {"metadata": metadata},
                     "tool_id": call_id,
                     "status": status,
                     "input": tc.get("input", {}),
@@ -623,7 +779,8 @@ def _convert_codex_to_internal(events: list[dict], *, source_path: str = "",
             current_parts.append({
                 "type": "tool_call",
                 "tool_name": tc.get("tool_name", "Bash"),
-                "state": {"metadata": {"native_tool_name": tc.get("name"), "field_evidence": facts}},
+                "state": {"metadata": {"native_tool_name": tc.get("name"), "field_evidence": facts,
+                                         "_execution_evidence": _codex_execution_capture(tc)}},
                 "tool_id": call_id,
                 "status": "error",  # interrupted: call never produced an output
                 "input": tc.get("input", {}),
