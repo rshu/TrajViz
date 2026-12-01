@@ -553,7 +553,8 @@ def test_family_refresh_detects_new_child_with_unchanged_parent_and_avoids_dupli
 def test_public_dtos_validate_and_schema_copies_are_independent(tmp_path):
     library, _path, entry = indexed(tmp_path)
     schemas = tv.library.library_schemas() if hasattr(tv, "library") else {}
-    assert len(schemas) == 4
+    assert set(schemas) == {"library_entry", "library_index_report", "library_search_page",
+                            "library_cohort_manifest", "library_trial_comparison"}
     report = library.refresh()
     page = library.search("visible")
     group = library.save_cohort("Review", entry_revisions={entry["id"]: entry["revision"]})
