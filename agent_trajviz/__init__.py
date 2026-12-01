@@ -26,6 +26,8 @@ from .api import (
     write_report,
 )
 from .errors import LoadError, MissingExtraError, PluginError, ReportError, TrajVizError
+from ._analysis_bundle_archive import analysis_bundle_manifest_schema
+from .analysis_bundle import AnalysisBundle, BundleError, BundlePlan, prepare_analysis_bundle, read_analysis_bundle
 from .insight.pricing_receipts import PricingReceipt, load_pricing_input
 from .insight.pricing_terms import (
     PricingPeriod, PricingRule, PricingTerms, PricingTermsError, load_pricing_terms, pricing_schemas, pricing_terms_schema,
@@ -121,6 +123,12 @@ __all__ = [
     "review_notes_schema",
     "revise_review_note",
     "validate_review_notes",
+    "AnalysisBundle",
+    "BundleError",
+    "BundlePlan",
+    "analysis_bundle_manifest_schema",
+    "prepare_analysis_bundle",
+    "read_analysis_bundle",
     "run_group_views",
     "task_definitions_schema",
     "view_schema",

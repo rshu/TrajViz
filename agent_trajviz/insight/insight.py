@@ -16,6 +16,7 @@ from .charts.activity import (
 )
 from .styles import APP_CSS
 from .ui import (
+    analysis_bundle_panel,
     attribution_tab,
     awe_tab,
     charges_panel,
@@ -91,6 +92,8 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
         settings_refs = sidebar_refs.settings
         configured_library = library_path if allow_server_paths else None
         upload_refs = upload.layout(library_path=configured_library) if configured_library else upload.layout()
+        with upload_refs.upload_accordion:
+            bundle_refs = analysis_bundle_panel.layout()
         live_refs = None
         if live_source is not None and allow_server_paths:
             with upload_refs.upload_accordion:
@@ -188,6 +191,8 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
         if live_refs is not None and live_source is not None:
             load_events += live.bind(live_refs, source=live_source, shared=shared,
                                      slots=slots, load_events=load_events)
+        load_events += (analysis_bundle_panel.bind(bundle_refs, shared, workflow, slots=slots,
+                          language=upload_refs.language, prior_load_events=load_events),)
         upload.bind_export(upload_refs, shared, load_events)
 
         sidebar_events = sidebar.bind(sidebar_refs, shared, load_events, language=upload_refs.language,

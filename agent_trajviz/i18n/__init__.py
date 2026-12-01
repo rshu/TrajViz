@@ -28,7 +28,8 @@ def catalog() -> dict[str, str]:
                  "catalog_comparison_outcomes", "catalog_labels", "catalog_labels_charts", "catalog_prompt",
                  "catalog_execution", "catalog_usage_latency", "catalog_charges", "catalog_wait_accounting",
                  "catalog_request_capture", "catalog_context_lifetime", "catalog_live", "catalog_task_review",
-                 "catalog_repository_evidence", "catalog_workflow_diagnostics", "catalog_recommendations", "catalog_review_notes"):
+                 "catalog_repository_evidence", "catalog_workflow_diagnostics", "catalog_recommendations", "catalog_review_notes",
+                 "catalog_analysis_bundle"):
         try:
             module = importlib.import_module(f"{__name__}.{name}")
         except ModuleNotFoundError as exc:

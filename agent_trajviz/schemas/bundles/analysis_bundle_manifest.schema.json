@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Portable analysis bundle manifest",
+  "description": "A closed fixed-file integrity manifest. Hashes do not authenticate authors or authorize reading referenced paths.",
+  "type": "object", "required": ["type", "schema_version", "producer", "primary_member", "members", "selection", "omissions"], "additionalProperties": false,
+  "properties": {
+    "type": {"const": "agent-trajviz-analysis-bundle"},
+    "schema_version": {"type": "integer", "const": 1},
+    "producer": {"type": "object", "required": ["name", "version"], "additionalProperties": false,
+      "properties": {"name": {"const": "agent-trajviz"}, "version": {"type": "string", "minLength": 1, "maxLength": 128,
+        "pattern": "^(?![\\s\\S]*[\\u0000-\\u001F\\u007F\\uD800-\\uDFFF])\\S(?:[\\s\\S]*\\S)?$"}}},
+    "primary_member": {"const": "recording"},
+    "members": {"type": "array", "minItems": 1, "maxItems": 2, "uniqueItems": true,
+      "items": {"oneOf": [{"$ref": "#/$defs/recording"}, {"$ref": "#/$defs/notes"}]},
+      "contains": {"properties": {"id": {"const": "recording"}}}, "minContains": 1, "maxContains": 1},
+    "selection": {"type": "object", "required": ["profile", "raw", "request_capture", "wait_capture", "review_notes"], "additionalProperties": false,
+      "properties": {"profile": {"enum": ["canonical", "recorded"]}, "raw": {"type": "boolean"}, "request_capture": {"type": "boolean"}, "wait_capture": {"type": "boolean"}, "review_notes": {"type": "boolean"}},
+      "allOf": [{"if": {"properties": {"profile": {"const": "canonical"}}}, "then": {"properties": {"raw": {"const": false}}}, "else": {"properties": {"raw": {"const": true}}}}]},
+    "omissions": {"type": "array", "maxItems": 4, "uniqueItems": true, "items": {"type": "object", "required": ["component", "reason"], "additionalProperties": false,
+      "properties": {"component": {"enum": ["raw", "request_capture", "wait_capture", "review_notes"]}, "reason": {"enum": ["profile_omission", "not_selected", "not_available"]}}},
+      "allOf": [
+        {"contains": {"properties": {"component": {"const": "raw"}}}, "minContains": 0, "maxContains": 1},
+        {"contains": {"properties": {"component": {"const": "request_capture"}}}, "minContains": 0, "maxContains": 1},
+        {"contains": {"properties": {"component": {"const": "wait_capture"}}}, "minContains": 0, "maxContains": 1},
+        {"contains": {"properties": {"component": {"const": "review_notes"}}}, "minContains": 0, "maxContains": 1}
+      ]}
+  },
+  "allOf": [
+    {"if": {"properties": {"selection": {"properties": {"review_notes": {"const": true}}}}}, "then": {"properties": {"members": {"contains": {"properties": {"id": {"const": "review_notes"}}}}}}, "else": {"properties": {"members": {"not": {"contains": {"properties": {"id": {"const": "review_notes"}}}}}}}},
+    {"if": {"properties": {"selection": {"properties": {"raw": {"const": false}}}}}, "then": {"properties": {"omissions": {"contains": {"properties": {"component": {"const": "raw"}}}}}}, "else": {"properties": {"omissions": {"not": {"contains": {"properties": {"component": {"const": "raw"}}}}}}}},
+    {"if": {"properties": {"selection": {"properties": {"request_capture": {"const": false}}}}}, "then": {"properties": {"omissions": {"contains": {"properties": {"component": {"const": "request_capture"}}}}}}, "else": {"properties": {"omissions": {"not": {"contains": {"properties": {"component": {"const": "request_capture"}}}}}}}},
+    {"if": {"properties": {"selection": {"properties": {"wait_capture": {"const": false}}}}}, "then": {"properties": {"omissions": {"contains": {"properties": {"component": {"const": "wait_capture"}}}}}}, "else": {"properties": {"omissions": {"not": {"contains": {"properties": {"component": {"const": "wait_capture"}}}}}}}},
+    {"if": {"properties": {"selection": {"properties": {"review_notes": {"const": false}}}}}, "then": {"properties": {"omissions": {"contains": {"properties": {"component": {"const": "review_notes"}}}}}}, "else": {"properties": {"omissions": {"not": {"contains": {"properties": {"component": {"const": "review_notes"}}}}}}}}
+  ],
+  "$defs": {
+    "sha": {"type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[0-9a-f]{64}$"},
+    "recording": {"type": "object", "required": ["id", "name", "role", "media_type", "byte_size", "sha256", "document_type", "document_schema_version"], "additionalProperties": false,
+      "properties": {"id": {"const": "recording"}, "name": {"const": "recording.json"}, "role": {"const": "canonical_trajectory"}, "media_type": {"const": "application/json"},
+        "byte_size": {"type": "integer", "minimum": 0, "maximum": 134217728}, "sha256": {"$ref": "#/$defs/sha"}, "document_type": {"const": "agent-trajviz-trajectory"}, "document_schema_version": {"type": "integer", "const": 1}}},
+    "notes": {"type": "object", "required": ["id", "name", "role", "media_type", "byte_size", "sha256", "document_type", "document_schema_version", "source_binding"], "additionalProperties": false,
+      "properties": {"id": {"const": "review_notes"}, "name": {"const": "review-notes.json"}, "role": {"const": "review_notes"}, "media_type": {"const": "application/json"},
+        "byte_size": {"type": "integer", "minimum": 0, "maximum": 1048576}, "sha256": {"$ref": "#/$defs/sha"}, "document_type": {"const": "agent-trajviz-review-notes"}, "document_schema_version": {"type": "integer", "const": 1},
+        "source_binding": {"type": "object", "required": ["snapshot_sha256", "step_count"], "additionalProperties": false,
+          "properties": {"snapshot_sha256": {"$ref": "#/$defs/sha"}, "step_count": {"type": "integer", "minimum": 0, "maximum": 100000}}}}}
+  }
+}

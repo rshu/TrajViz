@@ -825,11 +825,13 @@ def build_view(run: Trajectory, analysis: Analysis, view_id: str, options: Mappi
             "basis": "recorded_charge_observations_and_explicit_local_pricing", "fields": {},
         }
     view = View(view_id, spec.title, spec.kind, spec.description, data, availability)
+    sources = run._artifact_input_sources
     if view_id == "review_notes":
         from ._fileio import input_sources
         from .insight.review_notes import review_notes_input_sources
 
-        sources = (*input_sources(run.source, run.raw), *review_notes_input_sources(options.get("notes")))
+        sources = (*sources, *input_sources(run.source, run.raw), *review_notes_input_sources(options.get("notes")))
+    if sources:
         object.__setattr__(view, "_input_sources", tuple(dict.fromkeys(sources)))
     return view
 
@@ -932,6 +934,8 @@ def export_json(
         seen.add(filename_key)
     out_dir = Path(directory)
     sources = input_sources(source.source, source.raw) if isinstance(source, Trajectory) else []
+    if isinstance(source, Trajectory):
+        sources.extend(source._artifact_input_sources)
     source_values = views.values() if isinstance(source, Trajectory) else source.values()
     sources.extend(path for view in source_values if isinstance(view, View) for path in view._input_sources)
     sources = list(dict.fromkeys(sources))
