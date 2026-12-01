@@ -95,6 +95,7 @@
               "minimum": 0
             },
             "linked_attempts": {
+              "description": "Distinct recorded verification attempts linked anywhere in this snapshot.",
               "type": "integer",
               "minimum": 0
             },
