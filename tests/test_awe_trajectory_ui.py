@@ -25,6 +25,9 @@ def _fn(app, name):
     matches = [block for block in app.fns.values() if getattr(block.fn, "__name__", "") == name]
     if len(matches) > 1 and name == "on_inspect_trajectory":
         matches = [block for block in matches if any(event == "click" for _, event in block.targets)]
+    if name == "on_diagnose_autoload":
+        matches = [block for block in matches
+                   if app.fns[app.fns[block.trigger_after].trigger_after].fn.__name__ == "_do_load"]
     assert len(matches) == 1, (name, len(matches))
     return matches[0]
 

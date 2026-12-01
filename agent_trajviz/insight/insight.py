@@ -207,7 +207,7 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
                              allow_server_paths=allow_server_paths, auto_diagnose=False)
         trajectory_inspection.bind(inspection, shared, load_events)
         awe_tab.bind(awe, app, allow_server_paths=allow_server_paths, language=upload_refs.language)
-        comparison_tab.bind(comparison, shared, upload_refs)
+        comparison_tab.bind(comparison, shared, upload_refs, load_events=load_events)
         workflow_tab.bind(workflow, shared, language=upload_refs.language, load_events=load_events)
         execution_panel.bind(workflow.execution, shared, workflow.navigation_state, load_events)
         usage_latency_panel.bind(overview.usage_latency, shared, workflow.navigation_state, load_events)
