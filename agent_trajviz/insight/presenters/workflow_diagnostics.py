@@ -50,7 +50,7 @@ def _epoch_attr(epoch: str | None) -> str:
     return f" data-workflow-observations-epoch='{html.escape(epoch, quote=True)}'" if epoch else ""
 
 
-def _links(references: list[dict[str, Any]], epoch: str | None) -> str:
+def _links(references: list[dict[str, Any]], epoch: str | None = None) -> str:
     positions = dict.fromkeys(ref["step_position"] for ref in references
                               if type(ref.get("step_position")) is int and ref["step_position"] >= 0)
     return " · ".join(f"<a href='#tv-position-{position}'{_epoch_attr(epoch)}>" + text("Position {position}", position=position) + "</a>"
