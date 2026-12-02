@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import json
 
 import pytest
 
@@ -284,6 +285,85 @@ def test_import_limits_reject_without_truncated_success(monkeypatch, limit):
     monkeypatch.setattr(atif, limit, 0 if limit == "MAX_EMBEDDED_DEPTH" else 1)
     result = atif.convert_atif(raw)
     assert result["_error_code"] == "size_limit" and "_atif_parsed_steps" not in result
+
+
+def _json_nodes(value):
+    if isinstance(value, dict):
+        return 1 + sum(_json_nodes(child) for child in value.values())
+    if isinstance(value, list):
+        return 1 + sum(_json_nodes(child) for child in value)
+    return 1
+
+
+def test_step_token_array_items_are_exempt_from_the_node_budget_but_all_other_nodes_count(monkeypatch):
+    child = document(agent_step(metrics={"prompt_token_ids": [7] * 300}), trajectory_id="child")
+    raw = document(agent_step(llm_call_count=1, metrics={
+        "prompt_token_ids": list(range(500)), "completion_token_ids": [1, 2], "logprobs": [-0.5, 0.0]}),
+        subagent_trajectories=[child])
+    structure = _json_nodes(raw) - (500 + 2 + 2 + 300)
+    monkeypatch.setattr(atif, "MAX_JSON_NODES", structure)
+    converted, steps = imported(raw)
+    assert converted["_atif_document"] == raw
+    assert [step["_atif"]["token_array_lengths"] for step in steps] == [
+        {"prompt_token_ids": 500, "completion_token_ids": 2, "logprobs": 2}, {"prompt_token_ids": 300}]
+    assert all(not {"prompt_token_ids", "completion_token_ids", "logprobs"} & set(step["_atif"]["metrics"])
+               for step in steps)
+    monkeypatch.setattr(atif, "MAX_JSON_NODES", structure - 1)
+    result = atif.convert_atif(raw)
+    assert result["_error_code"] == "size_limit" and "JSON items" in result["_error"]
+
+
+@pytest.mark.parametrize("placement", ["nested_in_token_array", "step_extra", "metrics_extra", "document_extra"])
+def test_only_top_level_step_token_array_items_are_exempt_from_the_node_budget(monkeypatch, placement):
+    items = [0] * 100
+    step = agent_step()
+    raw = document(step)
+    if placement == "nested_in_token_array":
+        step["metrics"] = {"prompt_token_ids": [items]}
+    elif placement == "step_extra":
+        step["extra"] = {"prompt_token_ids": items}
+    elif placement == "metrics_extra":
+        step["metrics"] = {"extra": {"prompt_token_ids": items}}
+    else:
+        raw["extra"] = {"steps": [{"metrics": {"prompt_token_ids": items}}]}
+    monkeypatch.setattr(atif, "MAX_JSON_NODES", _json_nodes(raw) - len(items))
+    result = atif.convert_atif(raw)
+    assert result["_error_code"] == "size_limit" and "_atif_parsed_steps" not in result
+
+
+def test_token_array_bytes_still_count_toward_the_exact_byte_budget(monkeypatch):
+    raw = document(agent_step(metrics={"prompt_token_ids": list(range(1_000)), "logprobs": [-1.5] * 100}))
+    encoded = len(json.dumps(raw))
+    monkeypatch.setattr(atif, "MAX_JSON_BYTES", encoded - 1)
+    result = atif.convert_atif(raw)
+    assert result["_error_code"] == "size_limit" and "encoded JSON bytes" in result["_error"]
+    monkeypatch.setattr(atif, "MAX_JSON_BYTES", encoded)
+    imported(raw)
+
+
+@pytest.mark.parametrize("key,values,position,message", [
+    ("prompt_token_ids", [1, -2], 1, "expected a nonnegative integer"),
+    ("prompt_token_ids", [0, 1.0], 1, "expected a nonnegative integer"),
+    ("completion_token_ids", [True], 0, "expected a nonnegative integer"),
+    ("completion_token_ids", [3, [4]], 1, "expected a nonnegative integer"),
+    ("prompt_token_ids", [5, 10**400], 1, "expected a finite nonnegative number"),
+    ("logprobs", [-0.5, "x"], 1, "expected a finite number"),
+    ("logprobs", [False], 0, "expected a finite number"),
+    ("logprobs", [0.0, -(10**400)], 1, "expected a finite number"),
+])
+def test_invalid_token_array_elements_keep_their_exact_pointer(key, values, position, message):
+    result = atif.convert_atif(document(agent_step(metrics={key: values})))
+    assert result["_error_code"] == "invalid_atif" and "_atif_parsed_steps" not in result
+    assert result["_error"] == f"ATIF /steps/0/metrics/{key}/{position}: {message}"
+
+
+def test_valid_token_arrays_keep_lengths_and_empty_or_null_arrays_stay_distinct():
+    raw = document(agent_step(metrics={"prompt_token_ids": [], "completion_token_ids": None,
+                                       "logprobs": [-1, 0, -0.25], "prompt_tokens": 3}))
+    converted, [step] = imported(raw)
+    assert step["_atif"]["token_array_lengths"] == {"prompt_token_ids": 0, "logprobs": 3}
+    assert step["_atif"]["metrics"] == {"prompt_tokens": 3}
+    assert converted["_atif_document"]["steps"][0]["metrics"] == raw["steps"][0]["metrics"]
 
 
 def test_sidecar_claims_remain_source_data_and_unknown_field_pointers_are_escaped():

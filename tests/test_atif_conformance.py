@@ -486,6 +486,32 @@ def test_resource_limits_reject_small_over_budget_inputs_before_partial_import(t
     assert captured.value.code == "size_limit"
 
 
+def test_token_id_arrays_do_not_consume_the_json_node_budget(tmp_path):
+    # An RL rollout with 40 x 30,000 prompt token IDs has about 1.2M array
+    # items: over the 1,000,000-item structure budget, far under 64 MiB.
+    ids = list(range(30_000))
+    steps = [_step(1, "user", "Run the recorded rollout")]
+    steps.extend(_step(position, "agent", f"Rollout turn {position}", llm_call_count=1,
+                       metrics={"prompt_tokens": len(ids), "completion_tokens": 1, "prompt_token_ids": ids})
+                 for position in range(2, 42))
+    steps[-1]["metrics"].update(completion_token_ids=[17], logprobs=[-0.25])
+    doc = _document(*steps)
+    run = _load(tmp_path, doc)
+    assert len(run.steps) == 41
+    assert run.raw["_atif_document"] == doc
+    assert run.metrics["tokens"]["input"] == 40 * len(ids)
+    for step in run.steps[1:]:
+        native = step["_atif"]
+        assert native["token_array_lengths"]["prompt_token_ids"] == len(ids)
+        assert not {"prompt_token_ids", "completion_token_ids", "logprobs"} & set(native["metrics"])
+        assert native["metrics"]["prompt_tokens"] == len(ids)
+        retained = _resolve(run.raw["_atif_document"], native["step_pointer"] + "/metrics/prompt_token_ids")
+        assert retained == ids
+    assert run.steps[-1]["_atif"]["token_array_lengths"] == {
+        "prompt_token_ids": len(ids), "completion_token_ids": 1, "logprobs": 1}
+    assert "token_array_lengths" not in run.steps[0]["_atif"]
+
+
 def test_selected_source_byte_limit_applies_before_native_decode(tmp_path, monkeypatch):
     from agent_trajviz.insight import loaders
 

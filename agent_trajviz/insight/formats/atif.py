@@ -30,6 +30,9 @@ _STEP_KEYS = {"step_id", "timestamp", "source", "message", "model_name", "reason
               "tool_calls", "observation", "metrics", "is_copied_context", "llm_call_count", "extra"}
 _METRIC_KEYS = {"prompt_tokens", "completion_tokens", "cached_tokens", "cost_usd", "prompt_token_ids",
                 "completion_token_ids", "logprobs", "extra"}
+# Per-step rollout arrays can hold millions of items. Rows keep their lengths;
+# the arrays themselves stay in the retained source document.
+_TOKEN_ARRAYS = ("prompt_token_ids", "completion_token_ids", "logprobs")
 _IMAGE_TYPES = {"image/jpeg", "image/png", "image/gif", "image/webp"}
 _AUDIO_TYPES = {"audio/wav", "audio/mpeg", "audio/mp4", "audio/aac", "audio/ogg", "audio/flac", "audio/webm", "audio/aiff"}
 _AUDIO_ALIASES = {"audio/mp3", "audio/mpga", "audio/x-mpeg", "audio/x-wav", "audio/wave", "audio/vnd.wave",
@@ -162,18 +165,61 @@ def _metrics(value: Any, pointer: str, unsupported: set[str]) -> dict:
     if metrics.get("prompt_tokens") is not None and metrics.get("cached_tokens") is not None:
         if metrics["cached_tokens"] > metrics["prompt_tokens"]:
             _fail(_pointer(pointer, "cached_tokens"), "cached tokens exceed the inclusive prompt count")
-    for key in ("prompt_token_ids", "completion_token_ids", "logprobs"):
-        if metrics.get(key) is None:
-            continue
-        if not isinstance(metrics[key], list):
-            _fail(_pointer(pointer, key), "expected an array")
-        for index, number in enumerate(metrics[key]):
-            if key == "logprobs":
-                _finite(number, _pointer(_pointer(pointer, key), index), nonnegative=False)
-            else:
-                _count(number, _pointer(_pointer(pointer, key), index))
+    for key in _TOKEN_ARRAYS:
+        if metrics.get(key) is not None:
+            _token_array(metrics[key], _pointer(pointer, key), logprobs=key == "logprobs")
     _optional(metrics, "extra", dict, pointer)
     return metrics
+
+
+def _token_array(values: Any, pointer: str, *, logprobs: bool) -> None:
+    if not isinstance(values, list):
+        _fail(pointer, "expected an array")
+    # Check large arrays at C speed; walk one only to name its first invalid item.
+    try:
+        kinds = set(map(type, values))
+        if logprobs:
+            valid = kinds <= {int, float} and all(map(math.isfinite, values))
+        else:
+            valid = kinds <= {int} and (not values or (min(values) >= 0 and math.isfinite(max(values))))
+    except OverflowError:
+        valid = False
+    if not valid:
+        for index, number in enumerate(values):
+            if logprobs:
+                _finite(number, _pointer(pointer, index), nonnegative=False)
+            else:
+                _count(number, _pointer(pointer, index))
+
+
+def _token_array_items(raw: Any) -> int:
+    """Count the step token-array items that rows summarize by length.
+
+    Only the top-level items of ``steps[*].metrics`` token arrays, in the
+    documents ``_convert`` imports, are counted. They remain within the exact
+    byte budget; any container nested in them still uses the node budget and
+    then fails validation. The walk stops at the import limits, beyond which
+    ``_convert`` rejects the document anyway.
+    """
+    total = documents = steps_seen = 0
+    pending = [(raw, 0)]
+    while pending and documents < MAX_DOCUMENTS:
+        native, depth = pending.pop()
+        if not isinstance(native, dict) or depth > MAX_EMBEDDED_DEPTH:
+            continue
+        documents += 1
+        steps = native.get("steps")
+        for step in steps if isinstance(steps, list) else ():
+            steps_seen += 1
+            if steps_seen > MAX_STEPS:
+                return total
+            metrics = step.get("metrics") if isinstance(step, dict) else None
+            if isinstance(metrics, dict):
+                total += sum(len(metrics[key]) for key in _TOKEN_ARRAYS if isinstance(metrics.get(key), list))
+        children = native.get("subagent_trajectories")
+        if isinstance(children, list):
+            pending.extend((child, depth + 1) for child in children[:MAX_DOCUMENTS])
+    return total
 
 
 def _ref(document: dict, pointer: str, *, call_id: str | None = None) -> dict:
@@ -267,7 +313,12 @@ def _step(document: dict, native: dict, index: int, source_path: str, unsupporte
                      "trajectory_id": document["trajectory_id"], "session_id": document["session_id"],
                      "native_step_id": native["step_id"], "timestamp": native.get("timestamp"),
                      "llm_call_count": count, "is_copied_context": native.get("is_copied_context"),
-                     "extra": native.get("extra"), "metrics": metrics, "reasoning_effort": effort}}
+                     "extra": native.get("extra"), "reasoning_effort": effort,
+                     "metrics": {key: value for key, value in metrics.items() if key not in _TOKEN_ARRAYS}}}
+    # Token arrays stay addressable at step_pointer + "/metrics/<key>".
+    lengths = {key: len(metrics[key]) for key in _TOKEN_ARRAYS if isinstance(metrics.get(key), list)}
+    if lengths:
+        row["_atif"]["token_array_lengths"] = lengths
     if document["depth"]:
         row.update(parent_agent_id=document["parent_label"], parent_session_id=document["parent_session_id"] or "")
     if metrics.get("cost_usd") is not None:
@@ -596,8 +647,10 @@ def convert_atif(raw: Any, *, source_path: str = "") -> dict:
     and extension metadata remain finite JSON data and never drive I/O.
     """
     try:
+        # Token-array items are bounded by the byte budget; the node budget
+        # still bounds every structure that becomes normalized row data.
         snapshot = copy_json(raw, name="ATIF document", max_depth=MAX_JSON_DEPTH,
-                             max_nodes=MAX_JSON_NODES, max_bytes=MAX_JSON_BYTES)
+                             max_nodes=MAX_JSON_NODES + _token_array_items(raw), max_bytes=MAX_JSON_BYTES)
         return _convert(snapshot, source_path)
     except _InvalidAtif as error:
         return {"_error": str(error), "_error_code": error.code}
