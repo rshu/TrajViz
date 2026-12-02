@@ -147,6 +147,33 @@ def test_whole_group_measures_beyond_one_page_and_removes_task_trials_together(t
     assert tokens["median_without_one_pair"] == {"minimum": -20, "maximum": -20}
     assert tokens["median_without_one_task"] == {"minimum": -20, "maximum": 60}
 
+    assert "task_resampling" not in report
+    measured = library.measure_trial_group(cohort["id"], baseline="baseline", candidate="candidate", resample_tasks=True)
+    jsonschema.Draft202012Validator(schema).validate(measured)
+    assert measured["distributions"] == report["distributions"]
+    resampling = measured["task_resampling"]
+    assert resampling["method"] == "paired_task_cluster_percentile_v1"
+    assert resampling["seed"] == 0 and resampling["replicates"] == 1000
+    assert resampling["metrics"]["tokens"] == {
+        "status": "available", "task_count": 2, "interval": {"lower": -20, "upper": 60},
+    }
+    cli = subprocess.run([
+        sys.executable, "-m", "agent_trajviz.library", "--db", str(library.path),
+        "cohort", "measure", cohort["id"], "--baseline", "baseline", "--candidate", "candidate",
+        "--resample-tasks",
+    ], capture_output=True, text=True, timeout=30, check=True)
+    assert json.loads(cli.stdout)["data"] == measured
+
+
+def test_repeated_trials_from_one_task_cannot_produce_a_task_interval(trials):
+    library, _root, entries = trials
+    cohort = _save(library, entries)
+    measured = library.measure_trial_group(cohort["id"], baseline="baseline", candidate="candidate", resample_tasks=True)
+    assert measured["distributions"]["tokens"]["included"] == 2
+    assert measured["task_resampling"]["metrics"]["tokens"] == {
+        "status": "insufficient_task_groups", "task_count": 1, "interval": None,
+    }
+
 
 def test_request_comparison_is_bounded_and_does_not_reveal_literal_text():
     from agent_trajviz.library._matched_trials import _compare_requests, _requests

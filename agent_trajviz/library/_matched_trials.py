@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from hashlib import sha256
 from itertools import zip_longest
-from statistics import median
+from random import Random
+from statistics import median, quantiles
 from typing import TYPE_CHECKING, Any
 
 from ..insight.native_evidence import get_field_evidence, is_copied_context
@@ -19,6 +20,9 @@ if TYPE_CHECKING:
     from ..api import Trajectory
     from ._index import SessionLibrary
     from ._models import CohortManifest
+
+_RESAMPLING_REPLICATES = 1000
+_RESAMPLING_SEED = 0
 
 
 def _requests(run: Trajectory) -> tuple[int, list[tuple[int, str | None]]]:
@@ -225,10 +229,26 @@ def compare_trials(library: SessionLibrary, cohort_id: str, *, baseline: str, ca
             "limits": {"statistical_independence": "not_established", "causal_effect": "not_established",
                        "official_outcome": "not_established"}}
 
+def _task_resampling(task_values: Sequence[list[int | float]]) -> dict[str, Any]:
+    task_count = len(task_values)
+    if task_count < 2:
+        return {"status": "insufficient_task_groups", "task_count": task_count, "interval": None}
+    rng = Random(_RESAMPLING_SEED)
+    observed_medians = []
+    for _ in range(_RESAMPLING_REPLICATES):
+        sampled_tasks = rng.choices(task_values, k=task_count)
+        observed_medians.append(median(value for task in sampled_tasks for value in task))
+    boundaries = quantiles(observed_medians, n=40, method="inclusive")
+    return {"status": "available", "task_count": task_count,
+            "interval": {"lower": boundaries[0], "upper": boundaries[-1]}}
+
+
 def measure_trial_group(library: SessionLibrary, cohort_id: str, *, baseline: str,
-                        candidate: str) -> dict[str, Any]:
+                        candidate: str, resample_tasks: bool = False) -> dict[str, Any]:
     """Measure all eligible pairs in one saved, revision-pinned cohort."""
     _require_distinct_variants(baseline, candidate)
+    if type(resample_tasks) is not bool:
+        raise LibraryError("Task resampling must be a boolean.")
     manifest = library.get_cohort(cohort_id)
     pairs, excluded = _slots(manifest, baseline, candidate)
     groups: dict[str, dict[tuple[str, str], list[int | float]]] = {
@@ -274,6 +294,12 @@ def measure_trial_group(library: SessionLibrary, cohort_id: str, *, baseline: st
             "recorded_pairs": recorded_pairs, "excluded_members_by_reason": dict(Counter(row["reason"] for row in excluded)),
         },
         "distributions": metrics,
+        **({"task_resampling": {
+            "method": "paired_task_cluster_percentile_v1", "central_fraction": 0.95,
+            "replicates": _RESAMPLING_REPLICATES, "seed": _RESAMPLING_SEED,
+            "target": "pair_weighted_median_delta", "scope": "recorded_metric_population",
+            "metrics": {metric: _task_resampling(tuple(by_task.values())) for metric, by_task in groups.items()},
+        }} if resample_tasks else {}),
         "limits": {"statistical_independence": "not_established", "causal_effect": "not_established",
                    "official_outcome": "not_established"},
     }

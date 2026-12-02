@@ -373,6 +373,19 @@ _TRIAL_GROUP_PROPERTIES = {
 _SCHEMAS["library_trial_group_measurement"] = _schema(
     "Library whole trial group measurement", ["schema_version", *_TRIAL_GROUP_PROPERTIES], _TRIAL_GROUP_PROPERTIES,
 )
+_TASK_RESAMPLING_METRIC = _object({
+    "status": {"enum": ["available", "insufficient_task_groups"]},
+    "task_count": _COUNT,
+    "interval": {**_object({"lower": {"type": "number"}, "upper": {"type": "number"}}),
+                 "type": ["object", "null"]},
+})
+_SCHEMAS["library_trial_group_measurement"]["properties"]["task_resampling"] = _object({
+    "method": {"const": "paired_task_cluster_percentile_v1"},
+    "central_fraction": {"const": 0.95}, "replicates": {"const": 1000}, "seed": {"const": 0},
+    "target": {"const": "pair_weighted_median_delta"},
+    "scope": {"const": "recorded_metric_population"},
+    "metrics": _object({metric: _TASK_RESAMPLING_METRIC for metric in TRIAL_METRICS}),
+})
 for _value in _SCHEMAS.values():
     _value["required"] = sorted(_value["required"])
 

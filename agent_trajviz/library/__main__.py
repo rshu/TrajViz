@@ -177,6 +177,9 @@ def build_parser() -> argparse.ArgumentParser:
             if name == "compare":
                 child.add_argument("--offset", type=int, default=0)
                 child.add_argument("--limit", type=int, default=10)
+            else:
+                child.add_argument("--resample-tasks", action="store_true",
+                                   help="Compute empirical median intervals from whole task groups")
         elif name == "import":
             child.add_argument("manifest")
             child.add_argument("--root", action="append", required=True, dest="import_roots")
@@ -277,7 +280,8 @@ def _dispatch(library: Any, args: argparse.Namespace, options: dict[str, Any]) -
             return library.compare_trials(args.cohort_id, baseline=args.baseline, candidate=args.candidate,
                                           offset=args.offset, limit=args.limit)
         if action == "measure":
-            return library.measure_trial_group(args.cohort_id, baseline=args.baseline, candidate=args.candidate)
+            return library.measure_trial_group(args.cohort_id, baseline=args.baseline, candidate=args.candidate,
+                                               resample_tasks=args.resample_tasks)
         if action == "validate":
             return library.validate_cohort(args.cohort_id, verify_sources=args.verify_sources)
         if action == "import":

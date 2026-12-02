@@ -118,6 +118,9 @@ complete recorded deltas from partial usage subtotals. The same report is availa
 through `agent-trajviz-library cohort compare`. Use `cohort measure`
 to summarize all eligible pairs and see how the median changes when each
 task's trials are omitted together.
+Add `--resample-tasks` for an empirical median interval that samples whole
+task groups with their matched trials. It uses the recorded pairs for each
+metric and reports when too few distinct tasks contribute.
 **Raw Data** can download the complete normalized trajectory JSON even when
 the displayed preview is truncated.
 
