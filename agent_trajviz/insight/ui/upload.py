@@ -150,9 +150,11 @@ _TEMP_ANALYSIS_BUNDLE_PREFIX = "trajviz-analysis-bundle-"
 _TEMP_REVIEW_EXTRACT_PREFIX = "trajviz-review-extract-"
 _TEMP_BOOKMARKS_PREFIX = "trajviz-workflow-bookmarks-"
 _TEMP_TASK_INTENTS_PREFIX = "trajviz-task-intents-"
+_TEMP_MASKED_REPLAY_PREFIX = "trajviz-masked-replay-"
 _TEMP_EXPORT_PREFIXES = (_TEMP_EXPORT_PREFIX, _TEMP_ISSUES_EXPORT_PREFIX, _TEMP_TASKS_EXPORT_PREFIX,
                          _TEMP_TRAJECTORY_EXPORT_PREFIX, _TEMP_IMPORT_REPORT_PREFIX, _TEMP_WAIT_EXPORT_PREFIX, _TEMP_ANALYSIS_BUNDLE_PREFIX,
-                         _TEMP_REVIEW_EXTRACT_PREFIX, _TEMP_BOOKMARKS_PREFIX, _TEMP_TASK_INTENTS_PREFIX)
+                         _TEMP_REVIEW_EXTRACT_PREFIX, _TEMP_BOOKMARKS_PREFIX, _TEMP_TASK_INTENTS_PREFIX,
+                         _TEMP_MASKED_REPLAY_PREFIX)
 _EXPORT_KIND_BY_PREFIX = {
     _TEMP_EXPORT_PREFIX: "report",
     _TEMP_ISSUES_EXPORT_PREFIX: "issues",
@@ -164,6 +166,7 @@ _EXPORT_KIND_BY_PREFIX = {
     _TEMP_REVIEW_EXTRACT_PREFIX: "review_extract",
     _TEMP_BOOKMARKS_PREFIX: "workflow_bookmarks",
     _TEMP_TASK_INTENTS_PREFIX: "task_intents",
+    _TEMP_MASKED_REPLAY_PREFIX: "masked_replay",
 }
 # Keyed by (Gradio session hash, export kind). One process serves every viewer;
 # replacing an export of the same kind deletes only that kind's previous dir so

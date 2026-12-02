@@ -35,7 +35,8 @@ def _staged(app, client, name="prepare_trajectory_download", *, html=False):
     with urllib.request.urlopen(endpoint + "/" + client.session_hash, timeout=30) as response:
         lines = response.read().decode().splitlines()
     assert "event: complete" in lines
-    [update] = json.loads(next(line.removeprefix("data: ") for line in lines if line.startswith("data: ")))
+    complete = lines.index("event: complete")
+    [update] = json.loads(next(line.removeprefix("data: ") for line in lines[complete + 1:] if line.startswith("data: ")))
     value = update.get("value")
     if not value:
         return update, None, None
