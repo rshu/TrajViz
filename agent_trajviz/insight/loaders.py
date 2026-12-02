@@ -12,7 +12,7 @@ import os
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
-from .._fileio import open_source
+from .._fileio import open_source, source_read_scope
 
 from .import_report import builtin_adapter, manifest_member, portable_name, record_count, stamp_file_import
 
@@ -134,15 +134,20 @@ FORMAT_DROPDOWN_CHOICES: list[tuple[str, str]] = [
 
 def _convert_codex_events(payload: list, *, source_path: str | None = None) -> dict:
     from .formats.codex_files import CodexSessionFiles, discover_codex_children
+    from .live_codex_members import _LiveFamilyReadScope
 
     bundle = discover_codex_children(payload, source_path) if source_path else CodexSessionFiles(payload)
+    children = [child["source_path"] for child in bundle.children.values()
+                if isinstance(child, dict) and child.get("source_path")]
+    scope = source_read_scope()
+    normalize = scope.codex_normalizer(source_path, children) if source_path and isinstance(scope, _LiveFamilyReadScope) else None
     result = _convert_codex_to_internal(
         payload, source_path=source_path or "", child_event_lists=bundle.children, child_warnings=bundle.warnings,
+        normalize_member=normalize,
     )
     result["_codex_child_hashes"] = bundle.child_hashes
     result["_import_members"] = bundle.members
-    result["_input_files"] = [source_path, *(child["source_path"] for child in bundle.children.values()
-                                            if isinstance(child, dict) and child.get("source_path"))]
+    result["_input_files"] = [source_path, *children]
     return result
 
 

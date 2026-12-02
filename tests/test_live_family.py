@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 import shutil
 import socket
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from gradio_client import Client
 import pytest
@@ -16,6 +16,7 @@ import agent_trajviz as tv
 from agent_trajviz import _fileio, api
 from agent_trajviz.i18n import translate
 from agent_trajviz.insight import insight
+from agent_trajviz.insight.formats import codex
 from agent_trajviz.insight.live_source import LiveSource
 from agent_trajviz.insight.ui import live
 from test_live_polling_http import _adopt, _displayed_run, _is_skipped_html, _queue_event, _set_automatic
@@ -251,6 +252,8 @@ def test_tree_opt_in_and_source_paths_stay_server_side_over_http(tmp_path, monke
     app.launch(server_name="127.0.0.1", server_port=port, prevent_thread_lock=True, quiet=True,
                inbrowser=False, share=False)
     try:
+        normalize = Mock(wraps=codex._convert_codex_member)
+        monkeypatch.setattr(codex, "_convert_codex_member", normalize)
         a, b = [Client(app.local_url, verbose=False) for _ in range(2)]
         assert str(parent) not in json.dumps(a.config)
         assert "includes the selected Claude Code or Codex subagent tree" in json.dumps(a.config)
@@ -258,6 +261,8 @@ def test_tree_opt_in_and_source_paths_stay_server_side_over_http(tmp_path, monke
             assert _is_skipped_html(_queue_event(app, client, "poll_live_source")["live-source-status"])
             _queue_event(app, client, "refresh_live_source")
             _adopt(app, client)
+        assert [call.args[1] for call in normalize.call_args_list] == [str(parent), str(child)] * 2
+        normalize.reset_mock()
         assert _displayed_run(app, a).metrics["tokens"]["total"] == 22
         assert _set_automatic(app, a, True)["Timer_1"]["active"] is True
         native = child.read_bytes()
@@ -266,9 +271,12 @@ def test_tree_opt_in_and_source_paths_stay_server_side_over_http(tmp_path, monke
         moment[0] += live.AUTO_REFRESH_SECONDS
         waiting = _queue_event(app, a, "poll_live_source")
         assert "still being written" in waiting["live-source-status"]
+        normalize.assert_not_called()
         child.write_bytes(native + late)
         moment[0] += live.AUTO_REFRESH_SECONDS
         assert "Snapshot ready" in _queue_event(app, a, "poll_live_source")["live-source-status"]
+        assert [call.args[1] for call in normalize.call_args_list] == [str(child)]
+        normalize.reset_mock()
         assert "Snapshot updated" in _adopt(app, a)["live-source-status"]
         assert "Recorded follow-up from child" in str(_displayed_run(app, a).steps)
         assert "Recorded follow-up from child" not in str(_displayed_run(app, b).steps)
@@ -280,7 +288,9 @@ def test_tree_opt_in_and_source_paths_stay_server_side_over_http(tmp_path, monke
         assert paused["live-source-accept"]["interactive"] is True
         assert paused["Timer_4"]["active"] is False
         assert _displayed_run(app, a).metrics["tokens"]["total"] == 22
+        normalize.assert_not_called()
         _queue_event(app, a, "accept_live_replacement")
+        assert [call.args[1] for call in normalize.call_args_list] == [str(parent)]
         accepted = _adopt(app, a)
         assert "source family was loaded as a new snapshot" in accepted["live-source-status"]
         assert "Auto-refresh is paused" in accepted["live-source-status"]

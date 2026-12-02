@@ -4,6 +4,7 @@ import ast
 import json
 import re
 import shlex
+from collections.abc import Callable
 
 from ...awe._engine.trajectory import _CODEX_EXIT_RE, _codex_result_parts
 from ..native_evidence import capture_step_fields, capture_tool_fields, field_evidence
@@ -424,7 +425,19 @@ def _codex_message_parts(payload: dict, next_event: object) -> tuple[list[dict],
 
 def _convert_codex_to_internal(events: list[dict], *, source_path: str = "",
                                child_event_lists: dict[str, dict] | None = None,
-                               child_warnings: list[str] | None = None) -> dict:
+                               child_warnings: list[str] | None = None,
+                               normalize_member: Callable[[list[dict], str], dict] | None = None) -> dict:
+    """Convert members and assemble the currently discovered Codex family."""
+    normalize = normalize_member or _convert_codex_member
+    result = normalize(events, source_path)
+    if child_warnings:
+        result["_load_warnings"] = [*child_warnings, *result["_load_warnings"]]
+    if child_event_lists:
+        _merge_codex_children(result, child_event_lists, result["info"]["id"], normalize)
+    return result
+
+
+def _convert_codex_member(events: list[dict], source_path: str = "") -> dict:
     """Convert Codex CLI JSONL events into the TrajViz internal format.
 
     Codex emits newline-delimited JSON with event types:
@@ -918,14 +931,13 @@ def _convert_codex_to_internal(events: list[dict], *, source_path: str = "",
         "token_usage": {"total_tokens": total_tokens},
         "stats": {},
         "_codex_format": True,
-        "_load_warnings": list(child_warnings or []) + history_warnings,
+        "_load_warnings": history_warnings,
     }
-    if child_event_lists:
-        _merge_codex_children(result, child_event_lists, owner_id)
     return result
 
 
-def _merge_codex_children(result: dict, children: dict[str, dict], root_id: str) -> None:
+def _merge_codex_children(result: dict, children: dict[str, dict], root_id: str,
+                          normalize_member: Callable[[list[dict], str], dict]) -> None:
     """Merge verified child operations once; keep each owning session distinct."""
     messages = result["messages"]
     agents = []
@@ -933,7 +945,7 @@ def _merge_codex_children(result: dict, children: dict[str, dict], root_id: str)
         message["info"].get("sourcePath", "") for message in messages
     ), "")}]
     for identity, info in sorted(children.items()):
-        child = _convert_codex_to_internal(info["events"], source_path=info.get("source_path", ""))
+        child = normalize_member(info["events"], info.get("source_path", ""))
         result["_load_warnings"].extend(child.get("_load_warnings", []))
         meta = session_meta(info["events"])
         parent = info.get("parent_thread_id") or parent_thread_id(meta)

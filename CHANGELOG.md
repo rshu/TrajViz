@@ -32,6 +32,9 @@ change the public API (the names exported from `agent_trajviz`).
 - Include adjacent Claude Code and Codex subagent logs in local live inspection
   with `--live-family`.
 
+- Reuse bounded normalization checkpoints for unchanged members of live Codex
+  session families.
+
 - Include explicitly selected artifact previews in offline analysis bundles
   with recorded reference links, metadata-free PNGs, and masked text previews.
 

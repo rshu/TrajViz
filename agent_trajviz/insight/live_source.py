@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from .._fileio import SourceReadError, SourceReadScope, lexical_path, private_source_path, walk_source_tree
 from ..errors import LoadError
+from .live_codex_members import _LiveFamilyReadScope, _MemberCheckpoint
 
 if TYPE_CHECKING:
     from ..api import Trajectory
@@ -53,6 +54,7 @@ class LiveRevision:
     number: int
     _observed_children: tuple[tuple[Path, _ObservedFile], ...] = field(default=(), repr=False)
     _included_children: frozenset[Path] = field(default_factory=frozenset, repr=False)
+    _codex_checkpoints: tuple[_MemberCheckpoint, ...] = field(default=(), repr=False)
 
 
 @dataclass(frozen=True)
@@ -143,8 +145,9 @@ class LiveSource:
     """Read-only capability bound to a file chosen by the local caller.
 
     No background work is created. Each caller retains its own last accepted
-    revision. Full normalization is repeated for a changed snapshot because a
-    newly appended native event can amend an earlier displayed step.
+    revision. A changed member is fully normalized because a newly appended
+    event can amend earlier steps. Unchanged Codex family members can reuse
+    a bounded private checkpoint.
     """
 
     def __init__(self, source: str | os.PathLike[str], *, include_family: bool = False) -> None:
@@ -175,13 +178,14 @@ class LiveSource:
         if previous is not None and previous.source_id != self._source_id:
             raise ValueError("The saved revision belongs to a different live source.")
         tree = self._family_root
-        roots = () if tree is None else (tree,)
         scope: SourceReadScope | None = None
         try:
-            with SourceReadScope(self._source, approved_roots=roots, include_family=tree is not None,
-                                 source_limit=MAX_SELECTED_SOURCE_BYTES,
-                                 remaining_bytes=MAX_SELECTED_SOURCE_BYTES if tree is not None else None,
-                                 verify_cached=tree is not None) as scope:
+            family_scope = None if tree is None else _LiveFamilyReadScope(
+                self._source, tree, source_limit=MAX_SELECTED_SOURCE_BYTES,
+            )
+            with family_scope or SourceReadScope(
+                self._source, source_limit=MAX_SELECTED_SOURCE_BYTES, verify_cached=False,
+            ) as scope:
                 with scope.open(self._source):
                     entry = scope.files[self._source]
                 original = entry["data"]
@@ -218,6 +222,9 @@ class LiveSource:
                         status = "replaced"
                     elif status == "unchanged":
                         status = "appended"
+                if (family_scope is not None and previous is not None and previous.run.format == "codex"
+                        and status == "appended" and not accept_replacement):
+                    family_scope.reuse(previous._codex_checkpoints, earlier_included)
                 run = _load(self._source, allow_plugins=False)
                 allowed_formats = _EVENT_FORMATS if tree is None else _FAMILY_FORMATS
                 if run.format not in allowed_formats or set(scope.files) != {self._source, *observed_children}:
@@ -236,7 +243,8 @@ class LiveSource:
                         status = "replaced"
                 revision = LiveRevision(run, self._source_id, parent.file_id, parent.sha256, parent.byte_size,
                                         1 if previous is None else previous.number + 1,
-                                        tuple(observed_children.items()), included_children)
+                                        tuple(observed_children.items()), included_children,
+                                        family_scope.checkpoint() if family_scope is not None else ())
         except SourceReadError as exc:
             return LiveRefresh(exc.code, previous)
         except LoadError as exc:
