@@ -122,7 +122,11 @@ def _label_coverage(data: dict, agg: dict, run=None, *, marked: bool = False) ->
 
 def build_label_ui_payload(file_path: str, dark: bool = False, *, run=None) -> dict:
     """Build UI-facing label payload for a *_labeled.json label file."""
-    data = load_labeled_json(file_path)
+    return build_label_ui_payload_from_data(load_labeled_json(file_path), dark, run=run)
+
+
+def build_label_ui_payload_from_data(data: dict, dark: bool = False, *, run=None) -> dict:
+    """Render a loaded original or reviewed label document."""
     validate_labels_for_run(data, run)
     # The sidecar is an upload: take user turns from the loaded run, never from
     # a ``trajectory_file`` path it names on this server.

@@ -23,7 +23,8 @@ from ..context_usage import (
 )
 from ..formatting import format_context_pressure_html
 from ..issue_export import write_issues_agent_export
-from ..presenters.label_ui import build_label_ui_payload
+from ..labels import load_labeled_json
+from ..presenters.label_ui import build_label_ui_payload_from_data
 from ..presenters.issues import (
     build_overview_issues_html,
     overview_issue_from_payload,
@@ -42,7 +43,7 @@ from ..token_explain import build_token_step_panel_html
 from ..issue_judge import JUDGE_ISSUE_CAP, iter_judge_overview_issues
 from ..llm_config import request_reply_language, resolve_session_settings
 from ..session import LoadedSession, session_from_run
-from . import charges_panel, recommendation_panel, usage_latency_panel, workflow_diagnostics_panel
+from . import charges_panel, label_review_panel, recommendation_panel, usage_latency_panel, workflow_diagnostics_panel
 from .shared import SharedState, is_latest_run, safe_callback
 from .upload import (
     UploadRefs,
@@ -107,6 +108,7 @@ class OverviewRefs:
     label_action_dur_chart: gr.Plot
     label_timeline_row: gr.Row
     label_timeline_chart: gr.Plot
+    label_review: label_review_panel.LabelReviewRefs
 
 
 # Nav label -> the `OverviewRefs` field holding that section's Column, in nav
@@ -341,6 +343,7 @@ def layout(overview_kpi_html: gr.HTML) -> OverviewRefs:
                 with _section_column("labels_section") as labels_section:
                     gr.HTML(render_section_guide("labels_section"))
                     label_status_html = gr.HTML(_LABEL_UPLOAD_HINT)
+                    label_review = label_review_panel.layout()
                     with gr.Row(
                         equal_height=True,
                         visible=False,
@@ -414,6 +417,7 @@ def layout(overview_kpi_html: gr.HTML) -> OverviewRefs:
         label_action_dur_chart=label_action_dur_chart,
         label_timeline_row=label_timeline_row,
         label_timeline_chart=label_timeline_chart,
+        label_review=label_review,
     )
 
 
@@ -871,6 +875,11 @@ def bind(
     _empty_label_fig.update_layout(
         template="plotly_white", height=380, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)"
     )
+    review_outputs = [getattr(refs.label_review, key) for key in label_review_panel.LabelReviewRefs.__dataclass_fields__]
+
+    def review_outputs_for(run=None, labels=None):
+        values = label_review_panel.pack_load(run, labels)
+        return tuple(values[key] for key in label_review_panel.LabelReviewRefs.__dataclass_fields__)
 
     def do_load_labels(upload_obj, dark=False, run=None):
         """Load a validated sidecar and update its status and charts."""
@@ -879,12 +888,13 @@ def bind(
 
         def no_charts(badge, message):
             return (badge, message, gr.update(visible=False), empty, empty, gr.update(visible=False), empty, empty,
-                    gr.update(visible=False), empty)
+                    gr.update(visible=False), empty, *review_outputs_for())
 
         if not file_path or not os.path.isfile(file_path):
             return no_charts("", _LABEL_UPLOAD_HINT)
         try:
-            payload = build_label_ui_payload(file_path, dark=bool(dark), run=run)
+            labels = load_labeled_json(file_path)
+            payload = build_label_ui_payload_from_data(labels, dark=bool(dark), run=run)
         except Exception as exc:
             error = ("<div role='alert' style='padding:0.5em;color:#dc2626;'>"
                      + text("Labels could not be loaded: {detail}", detail=str(exc)) + "</div>")
@@ -894,7 +904,7 @@ def bind(
         return (payload["badge_html"], status, gr.update(visible=True),
                 payload["phase_count_fig"], payload["action_count_fig"], gr.update(visible=True),
                 payload["phase_duration_fig"], payload["action_duration_fig"], gr.update(visible=True),
-                payload["timeline_fig"])
+                payload["timeline_fig"], *review_outputs_for(run, labels))
 
     label_outputs = [
         upload.label_badge_html,
@@ -909,16 +919,21 @@ def bind(
         refs.label_timeline_chart,
     ]
     label_inputs = [upload.label_file_upload, shared.state_dark, shared.state_run]
-    upload.label_load_btn.click(
+    label_clicked = upload.label_load_btn.click(
         fn=do_load_labels,
         inputs=label_inputs,
-        outputs=label_outputs,
+        outputs=[*label_outputs, *review_outputs], concurrency_id="label-review",
     )
-    upload.label_file_upload.change(
+    label_uploaded = upload.label_file_upload.change(
         fn=do_load_labels,
         inputs=label_inputs,
-        outputs=label_outputs,
+        outputs=[*label_outputs, *review_outputs], concurrency_id="label-review",
     )
+    label_review_panel.bind(refs.label_review, shared,
+        [upload.label_badge_html, refs.label_status_html, refs.label_phase_count_chart, refs.label_action_count_chart,
+         refs.label_phase_dur_chart, refs.label_action_dur_chart, refs.label_timeline_chart],
+        ("badge_html", "status_html", "phase_count_fig", "action_count_fig", "phase_duration_fig",
+         "action_duration_fig", "timeline_fig"), (*load_events, label_clicked, label_uploaded), language=language)
 
     def _reset_labels():
         empty = _empty_label_fig
@@ -933,12 +948,13 @@ def bind(
             empty,
             gr.update(visible=False),
             empty,
+            *review_outputs_for(),
             gr.update(value=None),
         )
 
     # One trigger only: choosing a trajectory re-clicks Load in the browser
     # rather than running a second load (see `load.bind_load`).
-    _reset_outputs = label_outputs + [upload.label_file_upload]
+    _reset_outputs = label_outputs + review_outputs + [upload.label_file_upload]
     if load_events:
         for event in load_events:
             event.then(fn=_reset_labels, inputs=None, outputs=_reset_outputs)

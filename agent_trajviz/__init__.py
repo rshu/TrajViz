@@ -33,6 +33,10 @@ from .insight.pricing_terms import (
     PricingPeriod, PricingRule, PricingTerms, PricingTermsError, load_pricing_terms, pricing_schemas, pricing_terms_schema,
 )
 from .insight.evaluator_report import EvaluatorReportError, inspect_swebench_report
+from .insight.label_review import (
+    LabelReview, LabelReviewError, apply_label_review, create_label_review, label_review_baseline,
+    label_review_schema, read_label_review, revise_label_review, validate_label_review, validate_label_review_import,
+)
 from .insight.evaluator_results import link_swebench_report, swebench_result_receipt_schema
 from .insight.recommendation_validation import RecommendationValidationError, recommendation_validation_links_schema
 from .insight.request_capture import RequestCaptureError, request_capture_schema
@@ -165,6 +169,16 @@ __all__ = [
     "save_task_intent_segment",
     "task_intents_schema",
     "validate_task_intents",
+    "LabelReview",
+    "LabelReviewError",
+    "apply_label_review",
+    "create_label_review",
+    "label_review_baseline",
+    "label_review_schema",
+    "read_label_review",
+    "revise_label_review",
+    "validate_label_review",
+    "validate_label_review_import",
     "EvaluatorReportError",
     "inspect_swebench_report",
     "link_swebench_report",

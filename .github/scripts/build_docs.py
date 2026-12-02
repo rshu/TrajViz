@@ -350,6 +350,8 @@ def build(output: Path, docs_root: Path | None = None, *, package_root: Path | N
     review_schemas = {"review_notes": package.review_notes_schema()} if hasattr(package, "review_notes_schema") else {}
     if hasattr(package, "review_extract_schema"):
         review_schemas["review_extract"] = package.review_extract_schema()
+    if hasattr(package, "label_review_schema"):
+        review_schemas["label_review"] = package.label_review_schema()
     if hasattr(package, "task_intents_schema"):
         review_schemas["task_intents"] = package.task_intents_schema()
     if hasattr(package, "swebench_result_receipt_schema"):
