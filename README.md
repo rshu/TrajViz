@@ -212,6 +212,11 @@ In **Tasks → Review intent segments**, label exact steps within a recorded
 request. Segment usage and unreviewed usage reconcile to the original task
 totals. Save an intent review JSON to reopen the labels on the same session.
 
+Use **Tasks → Repository and verification → Repository lineage** to inspect
+recorded file text, hunk ranges, moves, and Git observations alongside their
+Workflow steps and task requests. Python exposes the same paged evidence
+through `run.view("repository_lineage")`.
+
 Open **Tasks → Repository and verification → Evaluator report** to inspect a
 saved SWE-bench `report.json`. A matched result links to the recorded request,
 verification attempt, benchmark base revision, and patch hash. TrajViz matches

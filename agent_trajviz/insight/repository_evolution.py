@@ -199,8 +199,8 @@ def _recorded_patch(arguments: Mapping[str, Any]) -> tuple[str, bool] | None:
 def _scope(step: Mapping[str, Any], arguments: Mapping[str, Any], metadata: Mapping[str, Any], thread: str) -> str | None:
     if not _text(thread, 4096):
         return None
-    directories = [record[key] for record, key in ((arguments, "workdir"), (arguments, "cwd"), (step, "cwd"))
-                   if record.get(key)]
+    directory_fields = ((arguments, "workdir"), (arguments, "cwd"), (metadata, "cwd"), (step, "cwd"))
+    directories = [record[key] for record, key in directory_fields if record.get(key)]
     if not directories or any(not _text(value, 4096) for value in directories):
         return None
     windows = bool(re.match(r"^[A-Za-z]:[/\\]", directories[0]))
