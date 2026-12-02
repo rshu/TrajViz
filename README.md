@@ -226,6 +226,11 @@ In **Tasks → Review intent segments**, label exact steps within a recorded
 request. Segment usage and unreviewed usage reconcile to the original task
 totals. Save an intent review JSON to reopen the labels on the same session.
 
+Both **Review task definitions** and **Review intent segments** record a
+reviewer name and reason when you apply changes. Open **Task revision history**
+to inspect a saved revision, restore it as a new revision, or exchange the
+history as JSON for the same recording.
+
 Use **Tasks → Repository and verification → Repository lineage** to inspect
 recorded file text, hunk ranges, moves, and Git observations alongside their
 Workflow steps and task requests. Python exposes the same paged evidence

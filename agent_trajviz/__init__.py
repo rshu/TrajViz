@@ -50,6 +50,11 @@ from .insight.task_intents import (
     TaskIntents, TaskIntentsError, build_task_intent_review, create_task_intents,
     read_task_intents, remove_task_intent_segment, save_task_intent_segment, task_intents_schema, validate_task_intents,
 )
+from .insight.task_review_history import (
+    TaskReviewHistory, TaskReviewHistoryError, TaskReviewKind, append_task_review_revision,
+    create_task_review_history, read_task_review_history, replay_task_review_revision, restore_task_review_revision,
+    task_review_history_schema, validate_task_review_history, validate_task_review_history_import,
+)
 from .insight.workflow_bookmarks import (
     WorkflowBookmarks, WorkflowBookmarksError, create_workflow_bookmarks, read_workflow_bookmarks,
     remove_workflow_bookmark, save_workflow_bookmark, validate_workflow_bookmarks, workflow_bookmarks_schema,
@@ -169,6 +174,17 @@ __all__ = [
     "save_task_intent_segment",
     "task_intents_schema",
     "validate_task_intents",
+    "TaskReviewHistory",
+    "TaskReviewHistoryError",
+    "TaskReviewKind",
+    "append_task_review_revision",
+    "create_task_review_history",
+    "read_task_review_history",
+    "replay_task_review_revision",
+    "restore_task_review_revision",
+    "task_review_history_schema",
+    "validate_task_review_history",
+    "validate_task_review_history_import",
     "LabelReview",
     "LabelReviewError",
     "apply_label_review",

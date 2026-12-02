@@ -50,6 +50,9 @@ class ApiSurfaceTests(unittest.TestCase):
             "review_extract_schema", "MaskedReplay", "MaskedReplayError", "prepare_masked_replay",
             "TaskIntents", "TaskIntentsError", "build_task_intent_review", "create_task_intents", "read_task_intents",
             "remove_task_intent_segment", "save_task_intent_segment", "task_intents_schema", "validate_task_intents",
+            "TaskReviewHistory", "TaskReviewHistoryError", "TaskReviewKind", "append_task_review_revision",
+            "create_task_review_history", "read_task_review_history", "replay_task_review_revision",
+            "restore_task_review_revision", "task_review_history_schema", "validate_task_review_history", "validate_task_review_history_import",
             "LabelReview", "LabelReviewError", "apply_label_review", "create_label_review", "label_review_baseline",
             "label_review_schema", "read_label_review", "revise_label_review", "validate_label_review", "validate_label_review_import",
             "EvaluatorReportError", "inspect_swebench_report", "link_swebench_report", "swebench_result_receipt_schema",
@@ -93,6 +96,17 @@ class ApiSurfaceTests(unittest.TestCase):
             "task_intents_schema": "() -> 'dict[str, Any]'",
             "label_review_baseline": "(run: 'Trajectory', labels: 'Mapping[str, Any]') -> 'dict[str, Any]'",
             "create_label_review": "(run: 'Trajectory', labels: 'Mapping[str, Any]') -> 'LabelReview'",
+            "append_task_review_revision": "(run: 'Trajectory', doc: 'TaskReviewHistory | Mapping[str, Any]', "
+                                           "*, result: 'Mapping[str, Any] | TaskIntents', reviewer: 'str', timestamp: 'str', reason: 'str', expected_document_sha256: 'str | None' = None) -> 'TaskReviewHistory'",
+            "create_task_review_history": "(run: 'Trajectory', *, kind: 'TaskReviewKind', baseline: 'Mapping[str, Any] | TaskIntents | None' = None) -> 'TaskReviewHistory'",
+            "read_task_review_history": "(run: 'Trajectory', data: 'bytes') -> 'TaskReviewHistory'",
+            "replay_task_review_revision": "(run: 'Trajectory', doc: 'TaskReviewHistory | Mapping[str, Any]', *, revision: 'int | None' = None) -> 'dict[str, Any]'",
+            "restore_task_review_revision": "(run: 'Trajectory', doc: 'TaskReviewHistory | Mapping[str, Any]', "
+                                            "*, revision: 'int', reviewer: 'str', timestamp: 'str', reason: 'str', expected_document_sha256: 'str | None' = None) -> 'TaskReviewHistory'",
+            "task_review_history_schema": "() -> 'dict[str, Any]'",
+            "validate_task_review_history": "(run: 'Trajectory', doc: 'TaskReviewHistory | Mapping[str, Any]') -> 'TaskReviewHistory'",
+            "validate_task_review_history_import": "(run: 'Trajectory', doc: 'TaskReviewHistory | Mapping[str, Any]', previous: 'TaskReviewHistory | Mapping[str, Any] | None' = None, "
+                                                   "*, expected_kind: 'TaskReviewKind | None' = None) -> 'TaskReviewHistory'",
             "label_review_schema": "() -> 'dict[str, Any]'",
             "read_label_review": "(run: 'Trajectory', labels: 'Mapping[str, Any]', data: 'bytes') -> 'LabelReview'",
             "apply_label_review": "(run: 'Trajectory', labels: 'Mapping[str, Any]', doc: 'LabelReview | Mapping[str, Any]') -> 'dict[str, Any]'",
