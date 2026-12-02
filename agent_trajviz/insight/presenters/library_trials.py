@@ -93,6 +93,38 @@ def _plain_number(value: Any) -> str:
     return f"{value:,}" if type(value) is int else f"{value:,.6f}".rstrip("0").rstrip(".") if type(value) is float and math.isfinite(value) else "—"
 
 
+_REQUEST_LABELS = {
+    "same_text": "Same recorded text",
+    "changed_text": "Different recorded text",
+    "text_unavailable": "Text unavailable",
+    "baseline_only": "Baseline request only",
+    "candidate_only": "Candidate request only",
+}
+
+
+def _request_comparison(comparison: Mapping[str, Any] | None) -> str:
+    if comparison is None:
+        return ""
+    parts = ["<details><summary>", text("Recorded requests"), "</summary><p>",
+             text("{baseline} baseline requests · {candidate} candidate requests",
+                  baseline=comparison["baseline_count"], candidate=comparison["candidate_count"]),
+             "</p><p class='trial-note'>",
+             text("Compare recorded user text in request order."), "</p>"]
+    if comparison["rows"]:
+        parts.extend(("<div class='trial-scroll' tabindex='0'><table><thead><tr>",
+                      "<th scope='col'>" + text("Baseline position") + "</th>",
+                      "<th scope='col'>" + text("Candidate position") + "</th>",
+                      "<th scope='col'>" + text("Recorded text") + "</th>", "</tr></thead><tbody>"))
+        for row in comparison["rows"]:
+            parts.extend(("<tr><td>", _number(row["baseline_position"]), "</td><td>", _number(row["candidate_position"]),
+                          "</td><td>", text(_REQUEST_LABELS[row["status"]]), "</td></tr>"))
+        parts.append("</tbody></table></div>")
+    if comparison["omitted_rows"]:
+        parts.extend(("<p>", text("{count} more request positions", count=comparison["omitted_rows"]), "</p>"))
+    parts.append("</details>")
+    return "".join(parts)
+
+
 def render_matched_trials(report: Mapping[str, Any]) -> str:
     """Show exact page populations and keep observed differences descriptive."""
     window, coverage = report["window"], report["coverage"]
@@ -132,16 +164,19 @@ def render_matched_trials(report: Mapping[str, Any]) -> str:
         for metric, label in _METRICS.items():
             parts.append("<tr><th scope='row'>" + text(label) + "</th><td>" + _measurement(row["baseline"], metric)
                 + "</td><td>" + _measurement(row["candidate"], metric) + "</td><td>" + _delta(row["deltas"][metric], metric) + "</td></tr>")
-        parts.extend(("</tbody></table></div><details><summary>", text("Recorded work"),
+        parts.append("</tbody></table></div>")
+        parts.append(_request_comparison(row.get("request_comparison")))
+        parts.extend(("<details><summary>", text("Recorded work"),
                       "</summary><div class='trial-scroll' tabindex='0'><table><thead><tr>"))
-        parts.extend("<th scope='col'>" + text(label) + "</th>" for label in ("Observation", "Baseline", "Candidate"))
+        parts.extend("<th scope='col'>" + text(label) + "</th>" for label in ("Observation", "Baseline", "Candidate", "Change"))
         parts.append("</tr></thead><tbody>")
         for category, key, label in _WORK:
             parts.extend(("<tr><th scope='row'>", text(label), "</th>"))
             for side in ("baseline", "candidate"):
                 recorded = row[side]["recorded"]
                 parts.extend(("<td>", _number(recorded[category][key]) if recorded is not None else text("Source unavailable"), "</td>"))
-            parts.append("</tr>")
+            changes = row.get("recorded_work_changes")
+            parts.extend(("<td>", _number(changes[category][key]) if changes is not None else "—", "</td></tr>"))
         parts.append("</tbody></table></div></details></article>")
     excluded = coverage["excluded_members"]
     if excluded:

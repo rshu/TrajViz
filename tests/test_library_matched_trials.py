@@ -79,6 +79,10 @@ def test_complete_recorded_deltas_and_partial_subtotals_are_separate(trials):
     eligible, partial, weak_timing = report["rows"]
     assert eligible["deltas"]["tokens"] == {"value": -20, "known_subtotal_delta": None, "status": "complete_recorded_pair"}
     assert eligible["deltas"]["cached_input"]["value"] == -10
+    requests = eligible["request_comparison"]
+    assert requests["rows"] == [{"baseline_position": 0, "candidate_position": 0, "status": "changed_text"}]
+    assert requests["counts"]["changed_text"] == 1
+    assert eligible["recorded_work_changes"]["verification"]["test_runs"] == 0
     assert eligible["deltas"]["session_duration_ns"]["value"] == -20_000_000
     assert partial["candidate"]["recorded"]["measurements"]["tokens"]["known"] == 1
     assert partial["deltas"]["tokens"] == {"value": None, "known_subtotal_delta": -87, "status": "incomplete_coverage"}
@@ -87,6 +91,23 @@ def test_complete_recorded_deltas_and_partial_subtotals_are_separate(trials):
                                                   "minimum": -20, "median": 10, "maximum": 40}
     assert {row["reason"] for row in report["coverage"]["excluded_members"]} == {"other_variant", "missing_peer"}
     assert set(report["limits"].values()) == {"not_established"}
+
+
+def test_request_comparison_is_bounded_and_does_not_reveal_literal_text():
+    from agent_trajviz.library._matched_trials import _compare_requests, _requests
+
+    text = "input should remain in local recording"
+    steps = [{"role": "user", "parts": [{"type": "text", "text": text}]} for _ in range(66)]
+    baseline = tv.Trajectory.from_steps(steps, format="opencode")
+    candidate = tv.Trajectory.from_steps(steps[:2], format="opencode")
+    candidate.steps[1]["field_evidence"]["text"] = {"status": "unknown"}
+    comparison = _compare_requests(_requests(baseline), _requests(candidate))
+    assert comparison["baseline_count"] == 66
+    assert comparison["candidate_count"] == 2
+    assert comparison["omitted_rows"] == 2
+    assert comparison["counts"] == {"same_text": 1, "changed_text": 0, "text_unavailable": 1,
+                                     "baseline_only": 62, "candidate_only": 0}
+    assert text not in json.dumps(comparison)
 
 
 def test_paging_opens_only_pins_in_window_and_reads_saved_matching_metadata(trials):
@@ -103,6 +124,7 @@ def test_paging_opens_only_pins_in_window_and_reads_saved_matching_metadata(tria
     assert page["rows"][0]["keys"]["trial_id"] == "b"
     first, = _compare(library, cohort, limit=1)["rows"]
     assert first["baseline"]["recorded"] is None
+    assert first["request_comparison"] is first["recorded_work_changes"] is None
     assert first["candidate"]["recorded"]["steps"] == 3
     assert first["deltas"]["tokens"]["status"] == "source_unavailable"
     assert _compare(library, cohort, offset=999)["window"]["next_offset"] is None

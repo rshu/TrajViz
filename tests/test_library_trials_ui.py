@@ -175,6 +175,8 @@ def test_served_comparison_pages_exact_pairs_and_opens_both_pins(trials_dashboar
     choose_group(setup, client)
     first = compare(setup, client)
     assert "12 matched pairs" in first["library-trials-report"]
+    assert "Recorded requests" in first["library-trials-report"]
+    assert "Baseline position" in first["library-trials-report"]
     assert "1 excluded recordings" in first["library-trials-report"] and "Measured page: 1–10 of 12" in first["library-trials-report"]
     assert first["library-trials-next"]["interactive"] is True
     second = _call(setup.app, client, "next_matched_trials", selected(setup))

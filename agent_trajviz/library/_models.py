@@ -85,6 +85,12 @@ class CohortManifest(TypedDict):
 MATCH_FIELDS = frozenset({"task_id", "dataset", "repo_revision", "experiment_id", "variant_id", "trial_id"})
 TRIAL_MATCH_FIELDS = ("dataset", "task_id", "repo_revision", "experiment_id", "trial_id")
 TRIAL_METRICS = ("tokens", "cached_input", "session_duration_ns")
+TRIAL_REQUEST_LIMIT = 64
+TRIAL_REQUEST_STATUSES = ("same_text", "changed_text", "text_unavailable", "baseline_only", "candidate_only")
+TRIAL_WORK_FIELDS = {
+    "repository": ("change_attempts", "fragment_pairs", "hunks"),
+    "verification": ("test_runs", "matched_results", "revision_bound_runs"),
+}
 TRIAL_COMPARISON_LIMIT = 20
 DEFAULT_LIMITS = {
     "max_files": 10_000, "max_directories": 20_000, "max_depth": 12,
@@ -251,8 +257,7 @@ _TRIAL_QUANTITY = _object({"value": {"type": ["number", "null"], "minimum": 0}, 
 _OUTCOME_UNKNOWN = {"const": "not_established"}
 _TRIAL_RUN = _object({"format": _S, "steps": _COUNT, "copied_steps_excluded": _COUNT,
     "measurements": _object({metric: _TRIAL_QUANTITY for metric in TRIAL_METRICS}),
-    "repository": _object({key: _COUNT for key in ("change_attempts", "fragment_pairs", "hunks")}),
-    "verification": _object({key: _COUNT for key in ("test_runs", "matched_results", "revision_bound_runs")}),
+    **{category: _object({key: _COUNT for key in keys}) for category, keys in TRIAL_WORK_FIELDS.items()},
     "official_outcome": _OUTCOME_UNKNOWN})
 _TRIAL_SIDE = _object({"pin": _TRIAL_PIN, "status": _S, "recorded": {**_TRIAL_RUN, "type": ["object", "null"]}})
 _TRIAL_NUMBER = {"type": ["number", "null"]}
@@ -263,10 +268,25 @@ _TRIAL_DISTRIBUTION = _object({"eligible": _COUNT, "included": _COUNT, "excluded
 _TRIAL_EXCLUSION = _object({"pin": _TRIAL_PIN,
     "reason": {"enum": ["missing_metadata", "other_variant", "ambiguous_slot", "missing_peer", "possible_duplicate"]},
     "missing_fields": _array({"enum": sorted(MATCH_FIELDS)}, 6)})
+_TRIAL_REQUEST_POSITION = {"type": ["integer", "null"], "minimum": 0}
+_TRIAL_REQUEST_COMPARISON = _object({
+    "baseline_count": _COUNT, "candidate_count": _COUNT, "omitted_rows": _COUNT,
+    "counts": _object({status: _COUNT for status in TRIAL_REQUEST_STATUSES}),
+    "rows": _array(_object({"baseline_position": _TRIAL_REQUEST_POSITION, "candidate_position": _TRIAL_REQUEST_POSITION,
+                           "status": {"enum": list(TRIAL_REQUEST_STATUSES)}}), TRIAL_REQUEST_LIMIT),
+})
+_TRIAL_WORK_CHANGES = _object({
+    category: _object({key: {"type": "integer"} for key in keys}) for category, keys in TRIAL_WORK_FIELDS.items()
+})
+_TRIAL_PAIR = _object({
+    "keys": _object({key: _SHORT for key in TRIAL_MATCH_FIELDS}), "baseline": _TRIAL_SIDE, "candidate": _TRIAL_SIDE,
+    "deltas": _object({metric: _TRIAL_DELTA for metric in TRIAL_METRICS}),
+    "request_comparison": {**_TRIAL_REQUEST_COMPARISON, "type": ["object", "null"]},
+    "recorded_work_changes": {**_TRIAL_WORK_CHANGES, "type": ["object", "null"]},
+}, ["baseline", "candidate", "deltas", "keys"])
 _TRIAL_PROPERTIES = {"cohort_id": _UUID, "cohort_name": _SHORT, "baseline": _SHORT, "candidate": _SHORT,
     "match_fields": {"const": list(TRIAL_MATCH_FIELDS)},
-    "rows": _array(_object({"keys": _object({key: _SHORT for key in TRIAL_MATCH_FIELDS}), "baseline": _TRIAL_SIDE,
-        "candidate": _TRIAL_SIDE, "deltas": _object({metric: _TRIAL_DELTA for metric in TRIAL_METRICS})}), TRIAL_COMPARISON_LIMIT),
+    "rows": _array(_TRIAL_PAIR, TRIAL_COMPARISON_LIMIT),
     "window": _object({"offset": _COUNT, "limit": {"type": "integer", "minimum": 1, "maximum": TRIAL_COMPARISON_LIMIT},
         "total_pairs": _COUNT, "returned": _COUNT, "next_offset": {"type": ["integer", "null"], "minimum": 0}}),
     "coverage": _object({"pinned_members": _COUNT, "eligible_pairs": _COUNT, "excluded_members": _array(_TRIAL_EXCLUSION)}),
