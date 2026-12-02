@@ -200,11 +200,37 @@ class RegisteredViewSchemaTests(unittest.TestCase):
         tv.register_view("call_count", lambda run: {"calls": sum(len(s["tool_calls"]) for s in run.steps)},
                          title="Tool calls", kind="summary", schema=data_schema)
         schema = tv.view_schema("call_count")
-        self.assertEqual(schema["properties"]["data"], data_schema)
+        self.assertEqual(schema["properties"]["data"], {
+            **data_schema, "$id": "urn:agent-trajviz:view-data:call_count",
+        })
+        self.assertNotIn("$id", data_schema)
         self.assertEqual(schema["properties"]["kind"]["const"], "summary")
         self.assertIn("call_count", tv.view_schemas())
         view = tv.load(RUNS[2]).view("call_count")
         jsonschema.validate(json.loads(view.to_json()), schema)
+
+    def test_registered_data_schema_preserves_local_references_and_declared_identifier(self):
+        data_schema = {
+            "type": "object",
+            "required": ["calls"],
+            "$defs": {"count": {"type": "integer", "minimum": 0}},
+            "properties": {"calls": {"$ref": "#/$defs/count"}},
+        }
+        run = tv.load(RUNS[2])
+        for view_id, own_id in (("local_refs", None), ("declared_refs", "urn:example:plugin:counts:v1")):
+            with self.subTest(view_id=view_id):
+                declared = {**data_schema, **({"$id": own_id} if own_id else {})}
+                tv.register_view(view_id, lambda run: {"calls": 0}, title="Counts", schema=declared)
+                schema = tv.view_schema(view_id)
+                self.assertEqual(schema["properties"]["data"]["$id"], own_id or f"urn:agent-trajviz:view-data:{view_id}")
+                jsonschema.Draft202012Validator.check_schema(schema)
+                view = run.view(view_id).to_dict()
+                validator = jsonschema.Draft202012Validator(schema)
+                validator.validate(view)
+                view["data"]["calls"] = -1
+                with self.assertRaises(jsonschema.ValidationError):
+                    validator.validate(view)
+                self.assertEqual(declared.get("$id"), own_id)
 
     def test_without_a_schema_the_data_is_unconstrained(self):
         tv.register_view("anything", lambda run: [1, "two"], title="Anything")

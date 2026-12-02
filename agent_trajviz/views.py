@@ -693,6 +693,8 @@ def register_view(
     --json`` and the dashboards' view lists include it. *options* maps each
     keyword *build* accepts to its meaning; :meth:`Trajectory.view` passes them.
     *schema* is the JSON Schema of the data, returned within :func:`view_schema`.
+    The data has its own schema resource so local references resolve within
+    it. If the schema has no identifier, TrajViz supplies a URN.
 
         >>> tv.register_view("edits", lambda run: {"count": sum(...)}, title="Edits")
         >>> run.view("edits").data
@@ -771,6 +773,10 @@ def view_schema(view_id: str) -> dict[str, Any]:
     spec = _SPECS.get(view_id)
     if spec is not None and view_id not in _BUILT_IN_VIEWS:
         data = copy.deepcopy(dict(spec.schema)) if spec.schema is not None else {}
+        if spec.schema is not None:
+            # A plugin provides a standalone data schema. Keep its fragment
+            # references rooted in the data when embedding it in the envelope.
+            data.setdefault("$id", f"urn:agent-trajviz:view-data:{view_id}")
         return _document_schema(view_id, spec.title, spec.kind, spec.description, data)
     text = _shipped_schema_text(view_id) if isinstance(view_id, str) and _VIEW_ID.fullmatch(view_id) else None
     if text is None:
