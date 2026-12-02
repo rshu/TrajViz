@@ -638,6 +638,9 @@ def load_trajectory(file_path: str, format_hint: str | None = None) -> dict:
     except RecursionError:
         return {"_error": "This file nests JSON too deeply to be read safely."}
     except Exception as exc:  # noqa: BLE001 — the contract is "never raise"
+        scope = source_read_scope()
+        if scope is not None and not scope.log_load_errors:
+            return {"_error": "Could not read the selected trajectory."}
         logger.exception("could not load %s", file_path)
         detail = f"{type(exc).__name__}: {exc}"
         return {"_error": f"Could not read this file as a trajectory ({detail[:200]})."}

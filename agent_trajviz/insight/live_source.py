@@ -150,16 +150,21 @@ class LiveSource:
     a bounded private checkpoint.
     """
 
-    def __init__(self, source: str | os.PathLike[str], *, include_family: bool = False) -> None:
+    def __init__(self, source: str | os.PathLike[str], *, include_family: bool = False,
+                 source_limit: int | None = None, snapshot_only: bool = False) -> None:
         try:
             selected = lexical_path(os.fspath(source))
         except (TypeError, ValueError, OSError):
             raise SourceReadError("scope_unavailable") from None
         if selected.suffix.lower() != ".jsonl" or private_source_path(selected):
             raise SourceReadError("scope_unavailable")
+        if source_limit is not None and (type(source_limit) is not int or source_limit < 0):
+            raise SourceReadError("size_limit")
         self._source: Path = selected
         self._family_root = selected.with_suffix("") / "subagents" if include_family else None
         self._source_id = secrets.token_hex(16)
+        self._source_limit = source_limit
+        self._snapshot_only = snapshot_only
 
     @property
     def includes_family(self) -> bool:
@@ -178,12 +183,15 @@ class LiveSource:
         if previous is not None and previous.source_id != self._source_id:
             raise ValueError("The saved revision belongs to a different live source.")
         tree = self._family_root
+        limit = MAX_SELECTED_SOURCE_BYTES if self._source_limit is None else min(self._source_limit, MAX_SELECTED_SOURCE_BYTES)
         try:
-            family_scope = None if tree is None else _LiveFamilyReadScope(
-                self._source, tree, source_limit=MAX_SELECTED_SOURCE_BYTES,
+            family_scope = None if tree is None or self._snapshot_only else _LiveFamilyReadScope(
+                self._source, tree, source_limit=limit,
             )
-            scope: SourceReadScope = family_scope or SourceReadScope(
-                self._source, source_limit=MAX_SELECTED_SOURCE_BYTES, verify_cached=False,
+            scope: SourceReadScope = family_scope if family_scope is not None else SourceReadScope(
+                self._source, approved_roots=() if tree is None else (tree,), include_family=tree is not None,
+                source_limit=limit, remaining_bytes=limit, log_load_errors=not self._snapshot_only,
+                verify_cached=tree is not None or self._snapshot_only,
             )
             with scope:
                 with scope.open(self._source):
