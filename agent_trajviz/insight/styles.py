@@ -2253,7 +2253,7 @@ html.tv-theme-dark {
 .gradio-container button.primary,
 .gradio-container button.secondary { min-height: 34px; }
 .gradio-container button.secondary { border: 1px solid var(--ov-border); }
-.label-status-badge:has(.prose:empty) { display: none; }
+.label-status-badge:not(:has(.label-coverage, [role="alert"])) { display: none !important; }
 .gradio-container button[role="tab"][aria-selected="true"] {
     color: var(--ov-accent);
     border-bottom-color: var(--ov-accent);

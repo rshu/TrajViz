@@ -47,7 +47,7 @@ if TYPE_CHECKING:
 # deliberately unstyled and every embedder must spread this at launch — without
 # it the page is served bare, including the light-mode pinning below.
 LAUNCH_PRESENTATION = presentation({
-    "css": APP_CSS + prompt_tab.CSS + live.CSS,
+    "css": APP_CSS + overview_tab.CSS + prompt_tab.CSS + live.CSS,
     "head": '<meta name="color-scheme" content="light">',
     # The application has its own Settings panel; avoid a second settings menu.
     "footer_links": ["gradio"],
