@@ -191,13 +191,15 @@ def test_empty_load_and_missing_run_clear_all_import_slots():
     assert set(empty) == {"raw_json", "import_details_html", "import_report_json", "field_evidence_summary",
                           "field_evidence_position", "field_evidence_details", "field_evidence_json", "raw_trajectory_export",
                           "raw_trajectory_prepare", "import_report_prepare", "import_report_export", "import_report_page",
-                          "import_report_previous", "import_report_next", "import_report_go", "import_report_window"}
+                          "import_report_previous", "import_report_next", "import_report_go", "import_report_window",
+                          "raw_masked_prepare", "raw_masked_export", "raw_masked_status"}
     assert empty["raw_json"] == empty["import_report_json"] == ""
     assert "Load a session to inspect" in empty["import_details_html"]
     for key in ("raw_trajectory_prepare", "import_report_prepare", "import_report_previous",
-                "import_report_next", "import_report_go", "import_report_export"):
+                "import_report_next", "import_report_go", "import_report_export", "raw_masked_prepare", "raw_masked_export"):
         assert not empty[key]["interactive"]
     assert empty["import_report_window"] == {}
+    assert empty["raw_masked_status"] == ""
     missing_run = raw_tab.pack_load(SimpleNamespace(run=None, raw={"existing": "raw"}))
     assert missing_run["import_report_json"] == ""
     assert missing_run["import_details_html"] == empty["import_details_html"]
@@ -225,6 +227,7 @@ def test_details_and_full_json_are_closed_by_default_without_adding_a_tab():
     assert [(accordion.label, accordion.open) for accordion in accordions] == [
         ("Import details", False), ("Import report JSON", False),
         ("Field evidence", False), ("Selected step evidence JSON", False),
+        ("Masked replay", False),
     ]
     tabs = [block for block in app.blocks.values() if isinstance(block, gr.Tab)]
     assert [tab.label for tab in tabs] == ["Raw Data"]

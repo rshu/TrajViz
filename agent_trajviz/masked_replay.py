@@ -83,6 +83,7 @@ class MaskedReplay:
     omitted_fields: int
 
     def to_json_bytes(self) -> bytes:
+        """Return the prepared canonical JSON bytes for saving or replay."""
         return self._payload
 
 
