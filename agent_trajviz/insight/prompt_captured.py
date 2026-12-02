@@ -73,6 +73,10 @@ def inspect_captured(capture: RequestCapture | None, steps: list[dict], request_
         body = _plain(recorded["body"])
         summary = catalog[identifier]
         omitted = summary["omitted_fields"]
+        referenced_context = recorded.get("provider") == "openai" and bool(body.get("parameters", {}).get("previous_response_id"))
+        limitations = list(_LIMITATIONS)
+        if referenced_context:
+            limitations.append("The saved request refers to provider-side history whose content is unavailable here.")
         source = {"record": "client_json_capture", "capture_id": capture.capture_id,
                   "capture_sha256": capture.sha256, "request_id": identifier,
                   "step_position": summary["step_position"]}
@@ -87,13 +91,14 @@ def inspect_captured(capture: RequestCapture | None, steps: list[dict], request_
             "messages": body.get("messages", []), "parameters": body.get("parameters", {}),
             "parameter_source": {**source, "json_pointer": "/body/parameters"} if "parameters" in body else None,
             "field_availability": dict(capture.availability[identifier]),
-            "sources": [source], "limitations": list(_LIMITATIONS),
+            "sources": [source], "limitations": limitations,
             "evidence_quality": {
-                "status": "partial" if omitted else "complete", "content_complete": not omitted,
+                "status": "partial" if omitted or referenced_context else "complete",
+                "content_complete": not omitted and not referenced_context,
                 "missing_references": [], "unsupported_settings": [], "transport_omitted": True,
                 "provider_request_verified": False,
                 "estimation": {"token_counts": "character_estimate", "provider_request_verified": False},
-                "limitations": list(_LIMITATIONS),
+                "limitations": list(limitations),
             },
         }
         if "response" in recorded:

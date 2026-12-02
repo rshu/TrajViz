@@ -34,6 +34,8 @@ ZH_CN = {
     "Instructions": "指令",
     "Request parameters": "请求参数",
     "Request ID": "请求 ID",
+    "Response ID": "响应 ID",
+    "Recorded finish reason": "记录中的结束原因",
     "Capture ID": "采集 ID",
     "Request capture SHA-256": "请求记录 SHA-256",
     "Recorded provider": "记录中的提供商",

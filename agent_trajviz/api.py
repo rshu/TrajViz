@@ -307,6 +307,9 @@ class Trajectory:
         Captures must match these exact normalized steps. Attachment reads no
         files and contacts no services. It records what the capture contains
         without verifying receipt or processing by a model provider.
+
+        The saved Responses and Messages body-pair profiles normalize to the
+        same client JSON contract used for trajectory exports.
         """
         if capture is None and self._request_capture is None:
             return self

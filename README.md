@@ -296,6 +296,13 @@ JSON with `run.with_request_capture(capture)`. Use
 with `run.with_request_capture(None)` before sharing an export without captured
 request content.
 
+The same attachment accepts saved text and client-tool body pairs from
+`openai_responses_json_v1` and `anthropic_messages_json_v1`. Use
+`tv.request_capture_schema(profile=...)` for the chosen profile. Each pair binds
+`request` and `response` JSON bodies to a `canonical_position` and client
+`request_id`. Exports retain captured request fields and response IDs in the
+canonical format. [Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create) · [Messages API](https://platform.claude.com/docs/en/api/messages/create)
+
 Remove credentials before saving. Attaching fails with code
 `transport_metadata_not_allowed` when `parameters`, at any depth, has a name
 ending like a header, cookie, credential, API key, access token, secret,

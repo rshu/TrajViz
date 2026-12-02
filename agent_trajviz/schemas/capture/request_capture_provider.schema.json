@@ -1,0 +1,170 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:agent-trajviz:provider-json-body-pairs:1",
+  "title": "Saved Responses or Messages JSON body pairs",
+  "description": "Explicit local provider body pairs pinned to one TrajViz snapshot. Import retains request evidence and response identity as canonical client JSON.",
+  "$comment": "The decoder validates exact response positions, lineage, snapshot hash, Unicode, bounds, known text and tool shapes, and transport exclusions before normalizing the document.",
+  "type": "object",
+  "required": ["type", "schema_version", "profile", "capture_id", "source", "requests"],
+  "properties": {
+    "type": {"const": "trajviz-client-json-capture"},
+    "schema_version": {"const": 1},
+    "profile": {"enum": ["openai_responses_json_v1", "anthropic_messages_json_v1"]},
+    "capture_id": {"$ref": "#/$defs/id"},
+    "source": {
+      "type": "object",
+      "required": ["snapshot_sha256", "step_count"],
+      "properties": {
+        "snapshot_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "step_count": {"type": "integer", "minimum": 1, "maximum": 100000}
+      },
+      "additionalProperties": false
+    },
+    "requests": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 10000,
+      "items": {
+        "type": "object",
+        "required": ["request_id", "canonical_position", "request", "response"],
+        "properties": {
+          "request_id": {"$ref": "#/$defs/id"},
+          "canonical_position": {"type": "integer", "minimum": 0, "maximum": 99999},
+          "request": {"type": "object"},
+          "response": {"type": "object"},
+          "previous_request_id": {"$ref": "#/$defs/id"},
+          "session_id": {"$ref": "#/$defs/lineageID"},
+          "agent_id": {"$ref": "#/$defs/lineageID"},
+          "branch_id": {"$ref": "#/$defs/lineageID"},
+          "timestamp_ms": {"type": "integer", "minimum": 0, "maximum": 253402300799999},
+          "redacted_fields": {
+            "type": "array",
+            "maxItems": 3,
+            "uniqueItems": true,
+            "items": {"enum": ["system", "tools", "messages"]}
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {"properties": {"profile": {"const": "openai_responses_json_v1"}}},
+      "then": {
+        "properties": {"requests": {"items": {"properties": {
+          "request": {"$ref": "#/$defs/responsesRequest"},
+          "response": {"$ref": "#/$defs/responsesReply"}
+        }}}}
+      }
+    },
+    {
+      "if": {"properties": {"profile": {"const": "anthropic_messages_json_v1"}}},
+      "then": {
+        "properties": {"requests": {"items": {
+          "properties": {
+            "request": {"$ref": "#/$defs/messagesRequest"},
+            "response": {"$ref": "#/$defs/messagesReply"}
+          },
+          "anyOf": [
+            {"properties": {"request": {"required": ["messages"]}}},
+            {"required": ["redacted_fields"], "properties": {"redacted_fields": {"contains": {"const": "messages"}}}}
+          ]
+        }}}
+      }
+    }
+  ],
+  "$defs": {
+    "lineageID": {
+      "type": "string", "minLength": 1, "maxLength": 4096,
+      "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?(?![\\s\\S])"
+    },
+    "id": {"$ref": "#/$defs/lineageID", "maxLength": 512},
+    "objects": {"type": "array", "items": {"type": "object"}},
+    "nullableObjects": {"anyOf": [{"$ref": "#/$defs/objects"}, {"type": "null"}]},
+    "nullableBoolean": {"type": ["boolean", "null"]},
+    "nullableInteger": {"type": ["integer", "null"], "minimum": 0},
+    "nullableStrings": {"type": ["array", "null"], "items": {"type": "string"}},
+    "choice": {"type": ["string", "object", "null"]},
+    "responsesRequest": {
+      "type": "object",
+      "required": ["model"],
+      "properties": {
+        "model": {"$ref": "#/$defs/id"},
+        "instructions": {"type": ["string", "null"]},
+        "input": {"anyOf": [{"type": "string"}, {"$ref": "#/$defs/nullableObjects"}]},
+        "tools": {"$ref": "#/$defs/nullableObjects"},
+        "background": {"$ref": "#/$defs/nullableBoolean"},
+        "include": {"$ref": "#/$defs/nullableStrings"},
+        "max_output_tokens": {"$ref": "#/$defs/nullableInteger"},
+        "max_tool_calls": {"$ref": "#/$defs/nullableInteger"},
+        "parallel_tool_calls": {"$ref": "#/$defs/nullableBoolean"},
+        "previous_response_id": {"anyOf": [{"$ref": "#/$defs/id"}, {"type": "null"}]},
+        "prompt_cache_key": {"type": ["string", "null"]},
+        "prompt_cache_retention": {"type": ["string", "null"]},
+        "reasoning": {"type": ["object", "null"]},
+        "service_tier": {"type": ["string", "null"]},
+        "store": {"$ref": "#/$defs/nullableBoolean"},
+        "stream": {"$ref": "#/$defs/nullableBoolean"},
+        "stream_options": {"type": ["object", "null"]},
+        "temperature": {"type": ["number", "null"]},
+        "text": {"type": ["object", "null"]},
+        "tool_choice": {"$ref": "#/$defs/choice"},
+        "top_logprobs": {"$ref": "#/$defs/nullableInteger"},
+        "top_p": {"type": ["number", "null"]},
+        "truncation": {"type": ["string", "null"]}
+      },
+      "additionalProperties": false
+    },
+    "messagesRequest": {
+      "type": "object",
+      "required": ["model", "max_tokens"],
+      "properties": {
+        "model": {"$ref": "#/$defs/id"},
+        "max_tokens": {"type": "integer", "minimum": 0},
+        "system": {"anyOf": [{"type": "string"}, {"$ref": "#/$defs/objects"}]},
+        "messages": {"$ref": "#/$defs/objects"},
+        "tools": {"$ref": "#/$defs/objects"},
+        "cache_control": {"type": ["object", "null"]},
+        "inference_geo": {"type": ["string", "null"]},
+        "output_config": {"type": ["object", "null"]},
+        "previous_message_id": {"anyOf": [{"$ref": "#/$defs/id"}, {"type": "null"}]},
+        "service_tier": {"type": ["string", "null"]},
+        "stop_sequences": {"$ref": "#/$defs/nullableStrings"},
+        "stream": {"$ref": "#/$defs/nullableBoolean"},
+        "temperature": {"type": ["number", "null"]},
+        "thinking": {"type": ["object", "null"]},
+        "tool_choice": {"$ref": "#/$defs/choice"},
+        "top_k": {"$ref": "#/$defs/nullableInteger"},
+        "top_p": {"type": ["number", "null"]}
+      },
+      "additionalProperties": false
+    },
+    "responsesReply": {
+      "type": "object",
+      "required": ["id", "object", "output"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "object": {"const": "response"},
+        "output": {"$ref": "#/$defs/objects"},
+        "incomplete_details": {
+          "type": ["object", "null"],
+          "properties": {"reason": {"anyOf": [{"$ref": "#/$defs/id"}, {"type": "null"}]}},
+          "additionalProperties": false
+        }
+      }
+    },
+    "messagesReply": {
+      "type": "object",
+      "required": ["id", "type", "role", "content"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "type": {"const": "message"},
+        "role": {"const": "assistant"},
+        "content": {"$ref": "#/$defs/objects"},
+        "stop_reason": {"anyOf": [{"$ref": "#/$defs/id"}, {"type": "null"}]}
+      }
+    }
+  }
+}

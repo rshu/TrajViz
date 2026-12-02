@@ -25,6 +25,9 @@ if TYPE_CHECKING:
     from ..api import Trajectory
 
 PROFILE = "trajviz_client_json_v1"
+OPENAI_RESPONSES = "openai_responses_json_v1"
+ANTHROPIC_MESSAGES = "anthropic_messages_json_v1"
+PROVIDER_PROFILES = (OPENAI_RESPONSES, ANTHROPIC_MESSAGES)
 CAPTURE_TYPE = "trajviz-client-json-capture"
 MAX_BYTES = 8 * 1024 * 1024
 MAX_NODES = 500_000
@@ -241,27 +244,29 @@ class RequestCapture:
         return cast("dict[str, Any]", _plain(self.document))
 
 
+def _copy_capture_document(document: Mapping[str, Any]) -> Any:
+    try:
+        return copy_json(document, name="request capture", max_depth=MAX_DEPTH,
+                         max_nodes=MAX_NODES, max_bytes=MAX_BYTES)
+    except ValueError as exc:
+        # Treat exhausted JSON limits consistently before and after normalization.
+        if str(exc).startswith("request capture exceeds "):
+            raise RequestCaptureError("size_limit") from None
+        raise
+
+
 def _initialize(capture: RequestCapture, steps: Sequence[Mapping[str, Any]]) -> None:
     _check(_sha(capture.expected_snapshot_sha256), "invalid_snapshot_pin")
     _check(isinstance(steps, Sequence) and not isinstance(steps, (str, bytes)) and 1 <= len(steps) <= MAX_STEPS)
     _check(isinstance(capture.document, Mapping))
-    try:
-        document = copy_json(capture.document, name="request capture", max_depth=MAX_DEPTH,
-                             max_nodes=MAX_NODES, max_bytes=MAX_BYTES)
-    except ValueError as exc:
-        # copy_json reports an exhausted byte, item or depth budget as "<name>
-        # exceeds ..."; cycles, nonfinite numbers and non-JSON values stay
-        # invalid captures.
-        if str(exc).startswith("request capture exceeds "):
-            raise RequestCaptureError("size_limit") from None
-        raise
+    document = _copy_capture_document(capture.document)
     _validate_unicode(document)
     _check(isinstance(document, dict) and set(document) == {
         "type", "schema_version", "profile", "capture_id", "source", "requests",
     })
     _check(document["type"] == CAPTURE_TYPE)
     _check(type(document["schema_version"]) is int and document["schema_version"] == 1
-           and document["profile"] == PROFILE, "unsupported_request_capture_profile")
+           and document["profile"] in (PROFILE, *PROVIDER_PROFILES), "unsupported_request_capture_profile")
     _check(_identifier(document["capture_id"]))
     source = document["source"]
     _check(isinstance(source, dict) and set(source) == {"snapshot_sha256", "step_count"})
@@ -271,6 +276,15 @@ def _initialize(capture: RequestCapture, steps: Sequence[Mapping[str, Any]]) -> 
     rows = document["requests"]
     _check(isinstance(rows, list) and len(rows) >= 1)
     _check(len(rows) <= MAX_REQUESTS, "size_limit")
+    if document["profile"] != PROFILE:
+        from .request_capture_providers import normalize_provider_pairs
+
+        rows = normalize_provider_pairs(rows, document["profile"])
+        document.update(profile=PROFILE, requests=rows)
+        # The import transformation adds wrappers and canonical field names.
+        # Enforce the same limits on that result before it can be exported.
+        document = _copy_capture_document(document)
+        rows = document["requests"]
     first_context: dict[tuple[Any, ...], int] = {}
     contexts: dict[int, tuple[Any, ...]] = {}
     for position, step in enumerate(steps):
@@ -375,7 +389,13 @@ def read_request_capture_file(source: str | PathLike[str]) -> Mapping[str, Any]:
     return cast("dict[str, Any]", value)
 
 
-def request_capture_schema() -> dict[str, Any]:
-    """Read only the installed input schema, never a recorded source reference."""
-    return cast("dict[str, Any]", json.loads(files("agent_trajviz").joinpath(
-        "schemas", "capture", "request_capture.schema.json").read_text(encoding="utf-8")))
+def request_capture_schema(*, profile: str = PROFILE) -> dict[str, Any]:
+    """Read the installed input schema for canonical JSON or a saved provider profile."""
+    if profile not in (PROFILE, *PROVIDER_PROFILES):
+        raise RequestCaptureError("unsupported_request_capture_profile")
+    root = files("agent_trajviz").joinpath("schemas", "capture")
+    name = "request_capture.schema.json" if profile == PROFILE else "request_capture_provider.schema.json"
+    schema = json.loads(root.joinpath(name).read_text(encoding="utf-8"))
+    if profile != PROFILE:
+        schema["properties"]["profile"] = {"const": profile}
+    return cast("dict[str, Any]", schema)
