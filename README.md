@@ -276,9 +276,12 @@ from the same reference after offline import. Python supports
 
 To inspect a growing native JSONL session, launch
 `agent-trajviz --live-session /path/to/session.jsonl` locally and select
-**Refresh live source**. Each refresh opens a complete snapshot. A partial
-record leaves the previous snapshot visible, and a rewritten or replaced
-file requires explicit acceptance.
+**Refresh live source**. After it opens, **Auto-refresh this source** checks
+for updates about every 10 seconds in this browser. A partial record keeps
+the last complete snapshot visible. A replacement pauses refresh until you
+accept it and turn auto-refresh on again. Loading another session also
+pauses polling.
+
 Only the selected file is read, so sub-agent transcripts stored in separate
 files are not included.
 Analysis treats each snapshot as a finished recording. The status of the

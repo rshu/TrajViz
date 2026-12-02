@@ -1,15 +1,17 @@
-"""Simplified Chinese labels for manual local source refresh."""
+"""Simplified Chinese labels for local source refresh."""
 
 ZH_CN = {
     "Live source": "动态源记录",
-    "Manual refresh of the local JSONL file selected at launch. Only that file is read; "
-    "sub-agent transcripts stored in other files are not included.":
-        "手动刷新启动时指定的本地 JSONL 文件。仅读取该文件，不包含存储在其他文件中的子智能体对话记录。",
+    "Refresh the local JSONL source selected at launch before enabling auto-refresh. Only that file is read.":
+        "启用自动刷新前，请先手动读取启动时指定的本地 JSONL 源记录。仅读取该文件。",
     "Refresh live source": "刷新动态源记录",
     "Accept replacement": "接受替换记录",
+    "Auto-refresh this source": "自动刷新此源记录",
+    "Auto-refresh is paused.": "自动刷新已暂停。",
+    "Auto-refresh checks about every {seconds} seconds.": "自动刷新约每 {seconds} 秒检查一次。",
     "Open or refresh the configured local JSONL source.": "打开或刷新已配置的本地 JSONL 源记录。",
     "Another trajectory is displayed. Refresh to open the configured source.": "当前显示另一条轨迹。刷新可打开已配置的源记录。",
-    "Snapshot loaded. Refresh to inspect new records.": "快照已加载。刷新可查看新记录。",
+    "Snapshot loaded.": "快照已加载。",
     "Snapshot updated from the configured source.": "已根据配置的源记录更新快照。",
     "No new complete records. The displayed snapshot is unchanged.": "没有新增的完整记录，当前快照未变化。",
     "The final record is still being written. The previous snapshot is unchanged.": "最后一条记录仍在写入，先前快照未变化。",
