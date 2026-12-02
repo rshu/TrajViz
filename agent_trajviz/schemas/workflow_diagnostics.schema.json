@@ -70,6 +70,9 @@
           "items": {
             "type": "string"
           }
+        },
+        "label_comparison": {
+          "$ref": "#/$defs/label_comparison"
         }
       }
     },
@@ -788,6 +791,243 @@
           "type": "string",
           "format": "date-time",
           "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?Z$"
+        }
+      }
+    },
+    "label_declaration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "phase",
+        "action",
+        "label_source",
+        "record_position",
+        "json_pointer"
+      ],
+      "properties": {
+        "phase": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "action": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "label_source": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "record_position": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "json_pointer": {
+          "type": "string",
+          "pattern": "^/steps/[0-9]+$"
+        }
+      }
+    },
+    "recorded_label_structure": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "phase",
+        "status",
+        "reason",
+        "operation_count",
+        "source_refs"
+      ],
+      "properties": {
+        "phase": {
+          "enum": [
+            null,
+            "explore",
+            "modify",
+            "verify",
+            "plan",
+            "mixed"
+          ]
+        },
+        "status": {
+          "enum": [
+            "derived",
+            "unknown",
+            "not_applicable"
+          ]
+        },
+        "reason": {
+          "enum": [
+            null,
+            "tool_index_incomplete",
+            "no_recorded_tools",
+            "unknown_tool_structure",
+            "copied_context",
+            "deterministic_step",
+            "non_assistant_step"
+          ]
+        },
+        "operation_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "source_refs": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "items": {
+            "$ref": "#/$defs/source_ref"
+          }
+        }
+      }
+    },
+    "label_comparison_row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "step_position",
+        "workflow_index",
+        "alignment",
+        "declared",
+        "structural"
+      ],
+      "properties": {
+        "step_position": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "workflow_index": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "alignment": {
+          "enum": [
+            "missing",
+            "ambiguous",
+            "conflicting",
+            "aligned"
+          ]
+        },
+        "declared": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/label_declaration"
+            }
+          ]
+        },
+        "structural": {
+          "$ref": "#/$defs/recorded_label_structure"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "alignment": {
+                "const": "aligned"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "declared": {
+                "$ref": "#/$defs/label_declaration"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "declared": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "label_comparison": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "taxonomy_version",
+        "basis",
+        "label_records",
+        "alignment_counts",
+        "rows",
+        "window"
+      ],
+      "properties": {
+        "taxonomy_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "basis": {
+          "const": "unique_workflow_index_and_recorded_identity"
+        },
+        "label_records": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "alignment_counts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "aligned",
+            "ambiguous",
+            "conflicting",
+            "unmatched",
+            "invalid"
+          ],
+          "properties": {
+            "aligned": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "ambiguous": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "conflicting": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "unmatched": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "invalid": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "rows": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "$ref": "#/$defs/label_comparison_row"
+          }
+        },
+        "window": {
+          "$ref": "#/$defs/window"
         }
       }
     }

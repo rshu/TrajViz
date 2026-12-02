@@ -271,10 +271,12 @@ def _repository_lineage(run: Trajectory, a: Analysis, *, offset: int = 0, limit:
 def _workflow_diagnostics(
     run: Trajectory, a: Analysis, *, offset: int = 0, limit: int = 100,
     reviews: WorkflowFindingReviews | Mapping[str, Any] | None = None,
+    labels: Mapping[str, Any] | None = None, label_offset: int = 0, label_limit: int = 20,
 ) -> dict[str, Any]:
     from .insight.workflow_diagnostics import build_workflow_diagnostics
 
-    return build_workflow_diagnostics(run, offset=offset, limit=limit, reviews=reviews)
+    return build_workflow_diagnostics(run, offset=offset, limit=limit, reviews=reviews,
+                                      labels=labels, label_offset=label_offset, label_limit=label_limit)
 
 
 def _diagnostic_recommendations(
@@ -468,6 +470,9 @@ _SPECS: dict[str, _Spec] = {
             "offset": "Zero-based finding offset (default 0).",
             "limit": "Maximum findings to return, from 1 to 200 (default 100).",
             "reviews": "Optional local reviewer opinions pinned to this recording and detector results.",
+            "labels": "Optional loaded label document to display beside recorded structural phases.",
+            "label_offset": "Zero-based recording position for the label comparison (default 0).",
+            "label_limit": "Maximum label comparisons to return, from 1 to 200 (default 20).",
         }),
     "diagnostic_recommendations": _Spec(
         "summary", "Suggested checks",

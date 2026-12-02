@@ -6,6 +6,14 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 
+def validate_labeled_json(data) -> None:
+    """Check the shared shape of the label files produced by the labeler."""
+    if not isinstance(data, Mapping) or not isinstance(data.get("steps"), list):
+        raise ValueError("Labeled JSON missing 'steps' array")
+    if not data.get("taxonomy_version"):
+        raise ValueError("Labeled JSON missing 'taxonomy_version'")
+
+
 def load_labeled_json(path: str) -> dict:
     """Load and validate a *_labeled.json file.
 
@@ -13,10 +21,7 @@ def load_labeled_json(path: str) -> dict:
     """
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
-    if not isinstance(data.get("steps"), list):
-        raise ValueError("Labeled JSON missing 'steps' array")
-    if not data.get("taxonomy_version"):
-        raise ValueError("Labeled JSON missing 'taxonomy_version'")
+    validate_labeled_json(data)
     # Remember where we loaded from so aggregate_labels can resolve a sibling
     # trajectory file if the baked-in trajectory_file path is stale.
     data["_labeled_path"] = os.path.abspath(path)

@@ -6,6 +6,7 @@ import html
 from typing import Any
 
 from ...i18n import text, translate
+from ...i18n.label_names import label_text
 
 _PHASE_NAMES = {"explore": "Explore", "modify": "Modify", "verify": "Verify", "plan": "Plan",
                 "mixed": "Mixed operations", "unknown": "Unknown phase"}
@@ -38,6 +39,9 @@ _CSS = """
 .tv-workflow-observations .tv-observation-review{white-space:pre-wrap;overflow-wrap:anywhere}
 .tv-workflow-observations .tv-observation-note{color:#475569;font-size:13px}
 """
+
+
+_CSS_TAG = "<style>" + _CSS + "</style>"
 
 
 def finding_choice(row: Mapping[str, Any], locale: str) -> tuple[str, str]:
@@ -75,6 +79,59 @@ def _render_phases(phases: Mapping[str, Any], epoch: str | None) -> str:
         rows.extend(("<p class='tv-observation-note'>", text("Showing {shown} of {total} phase segments.",
                      shown=len(segments), total=phases["total_segments"]), "</p>"))
     return "".join(rows)
+
+
+_LABEL_ALIGNMENT = {"missing": "No imported label", "ambiguous": "Ambiguous index",
+                    "conflicting": "Conflicting identity"}
+_LABEL_STRUCTURE = {
+    "copied_context": "Copied context",
+    "deterministic_step": "Deterministic step",
+    "non_assistant_step": "Structural phases apply to assistant steps",
+    "no_recorded_tools": "No recorded tools for this step",
+    "unknown_tool_structure": "Recorded tools do not establish this phase",
+    "tool_index_incomplete": "Tool evidence limit reached",
+}
+
+
+def _label_caption(kind: str, value: str | None, taxonomy: str) -> str:
+    if value is None:
+        return text("Unknown label")
+    return label_text(kind, value) if taxonomy == "v1" else html.escape(value)
+
+
+def render_workflow_label_comparison(report: Mapping[str, Any], *, epoch: str) -> str:
+    rows = []
+    for row in report["rows"]:
+        structural = row["structural"]
+        step = _links(structural["source_refs"], epoch)
+        declared = row["declared"]
+        if declared is None:
+            phase = text(_LABEL_ALIGNMENT[row["alignment"]])
+            action = "—"
+        else:
+            phase = _label_caption("phase", declared["phase"], report["taxonomy_version"])
+            action = _label_caption("action", declared["action"], report["taxonomy_version"])
+        observed = (text(_PHASE_NAMES[structural["phase"]]) if structural["phase"] is not None
+                    else text(_LABEL_STRUCTURE[structural["reason"]]))
+        rows.append(f"<tr><th scope='row'>{step}</th><td>{phase}</td><td>{action}</td>"
+                    f"<td>{observed}</td><td>{structural['operation_count']}</td></tr>")
+    headings = ("Workflow evidence", "Declared phase", "Declared action", "Structural phase", "Recorded operations")
+    columns = "".join("<th scope='col'>" + text(label) + "</th>" for label in headings)
+    stats = report["alignment_counts"]
+    overview = text("{aligned} of {total} labels aligned by unique step index.", aligned=stats["aligned"],
+                    total=report["label_records"])
+    withheld = sum(stats[key] for key in ("ambiguous", "conflicting", "unmatched", "invalid"))
+    context = text("Declared labels describe the imported taxonomy. Structural phases summarize recorded tool activity.")
+    window = report["window"]
+    if window["returned"]:
+        paging = text("Showing positions {first}–{last} of {total} indexed steps.",
+                      first=window["offset"], last=window["offset"] + window["returned"] - 1, total=window["total"])
+    else:
+        paging = text("No indexed label comparison rows.")
+    omitted = text("{count} label records lack an exact alignment.", count=withheld) if withheld else ""
+    return (f"{_CSS_TAG}<section class='tv-workflow-observations'><p>{overview} {omitted}</p><p>{context}</p>"
+            f"<div class='tv-observation-scroll' tabindex='0'><table><caption>{text('Label comparison')}</caption>"
+            f"<thead><tr>{columns}</tr></thead><tbody>{''.join(rows)}</tbody></table></div><p>{paging}</p></section>")
 
 
 def _render_finding(row: Mapping[str, Any], epoch: str | None) -> str:
