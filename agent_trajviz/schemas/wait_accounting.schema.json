@@ -956,6 +956,7 @@
             "unknown",
             "any",
             "all",
+            "specific",
             "mailbox"
           ]
         },

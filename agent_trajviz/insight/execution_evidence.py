@@ -228,6 +228,42 @@ def _refs(base: dict[str, Any], values: Any = ()) -> list[dict[str, Any]]:
     return result or [_safe_reference(dict(base))]
 
 
+def _opencode_native_parent_ref(context: dict[str, Any], positions: list[int], *, parent: str,
+                                child: str) -> dict[str, Any] | None:
+    known_parents = set()
+    anchor = None
+    for position in positions:
+        row = context["steps"][position]
+        native_parent = _text(row.get("_opencode_v2_native_parent"))
+        if row.get("session_id") != child or not native_parent or is_copied_context(row):
+            continue
+        known_parents.add(native_parent)
+        raw_index = row.get("raw_index")
+        if native_parent == parent and anchor is None and type(raw_index) is int and raw_index >= 0:
+            anchor = {**_reference(context, position), "json_pointer": f"/messages/{raw_index}/parentSessionID"}
+    return anchor if known_parents == {parent} else None
+
+
+def _opencode_native_join_refs(call: dict[str, Any], base: dict[str, Any]) -> tuple[dict, dict] | None:
+    """Resolve both fields to the same source tool part before linking a receipt."""
+    facts = [get_field_evidence(call, key, tool=True) for key in ("tool_inputs", "tool_outcomes")]
+    refs = [fact["source_refs"] for fact in facts]
+    if any(fact["status"] not in {"observed", "derived"} or len(fact["source_refs"]) != 1 for fact in facts):
+        return None
+    source, outcome = refs[0][0], refs[1][0]
+    ordinal, part = source.get("raw_index"), source.get("part_index")
+    if type(ordinal) is not int or ordinal != base.get("raw_index") or type(part) is not int:
+        return None
+    pointer = f"/messages/{ordinal}/content/{part}"
+    if any(ref.get("call_id") != base["call_id"] or ref.get("session_id") != base["session_id"]
+           or ref.get("raw_index") != ordinal or ref.get("part_index") != part or ref.get("json_pointer") != pointer
+           for ref in (source, outcome)):
+        return None
+    request, = _refs(base, [{**source, "json_pointer": pointer + "/state/input"}])
+    receipt, = _refs(base, [{**outcome, "json_pointer": pointer + "/state/metadata"}])
+    return request, receipt
+
+
 def _timing(record: dict[str, Any], ref: dict[str, Any], *, tool: bool = False, format_id: str = "") -> ExecutionTiming:
     facts = get_field_evidence(record, "duration", tool=tool)
     status = facts["status"]
@@ -863,6 +899,36 @@ def build_execution_index(run: Trajectory) -> ExecutionIndex:
         if edge["kind"] == "spawns" and edge["participates_in_runtime"] and len(launch_owners.get(edge["target_context_id"], set())) > 1:
             edge["resolution"] = "ambiguous"
             edge["to_node_id"] = None
+    if run.format == "opencode":
+        from .formats.opencode_v2 import FOREGROUND_SUBAGENT_JOIN, foreground_subagent_target
+
+        live_launches = [edge for edge in relations if edge["kind"] == "spawns" and edge["resolution"] == "resolved"
+                         and edge["target_context_id"] and edge["from_node_id"] and edge["participates_in_runtime"]]
+        for launch in live_launches:
+            owner = node_by_id[launch["from_node_id"]]
+            source = owner["source_ref"]
+            child_id = launch["target_native_identity"]
+            target = context_by_id[launch["target_context_id"]]
+            if (owner["kind"] != "tool_call" or not source.get("call_id") or not source.get("session_id")
+                    or target["parent_context_id"] != owner["context_id"] or not child_id):
+                continue
+            if sum(not is_copied_context(steps[position])
+                   for position, _ in call_ids[owner["context_id"], source["call_id"]]) != 1:
+                continue
+            call = steps[source["step_position"]]["tool_calls"][source["tool_call_index"]]
+            if foreground_subagent_target(call) != child_id:
+                continue
+            refs = _opencode_native_join_refs(call, source)
+            child_ref = _opencode_native_parent_ref(reference_context, context_rows[target["id"]],
+                                                     parent=source["session_id"], child=child_id)
+            if refs is None or child_ref is None:
+                continue
+            request_ref, receipt_ref = refs
+            relation("waits_for", owner["id"], target["node_id"], target_context=target["id"], native=child_id,
+                     basis=FOREGROUND_SUBAGENT_JOIN, refs=[request_ref, child_ref], action="subagent", status="requested")
+            relation("completion_observed", owner["id"], target["node_id"], target_context=target["id"], native=child_id,
+                     basis=FOREGROUND_SUBAGENT_JOIN, refs=[request_ref, receipt_ref], action="subagent", status="completed")
+
     launches_by_context: dict[str, list[dict[str, Any]]] = defaultdict(list)
     completions_by_context: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for edge in relations:
