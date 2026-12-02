@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 from agent_trajviz.tool_vocab import SPAWN_TOOL_NAMES
 
+from .formats.opencode_v2 import native_subagent_resume_requested
 from .parser import spawned_child_session_id, step_token_segments, usable_token_count
 from .telemetry_quality import field_observed
 from .workflow_role import workflow_role
@@ -94,7 +95,7 @@ def _spawn_anchors(run: Trajectory, threads: list[tuple[str, str]]) -> dict[tupl
             if (call.get("tool_name") or "").split(".")[-1] not in SPAWN_TOOL_NAMES:
                 continue
             meta = call.get("metadata") or {}
-            if not isinstance(meta, dict):
+            if not isinstance(meta, dict) or native_subagent_resume_requested(meta):
                 continue
             child_sid = spawned_child_session_id(meta, caller_session_id=caller[0])
             child_agent = meta.get("agentId")

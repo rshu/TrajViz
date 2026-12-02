@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import Any, TypedDict
 
 from .execution_evidence import ExecutionIndex, _freeze, _safe_reference
-from .formats.opencode_v2 import FOREGROUND_SUBAGENT_JOIN
+from .formats.opencode_v2 import FOREGROUND_SUBAGENT_RECEIPTS
 
 MAX_OBSERVATIONS = 100_000
 MAX_TARGETS = 64
@@ -153,7 +153,7 @@ def _valid_wait_edge(edge: Mapping[str, Any]) -> bool:
     if edge.get("blocking_prerequisite") is not False:
         return False
     kind, status, basis = (edge.get(key) for key in ("kind", "status", "basis"))
-    if basis == FOREGROUND_SUBAGENT_JOIN:
+    if isinstance(basis, str) and basis in FOREGROUND_SUBAGENT_RECEIPTS:
         return (edge.get("action") == "subagent" and edge.get("resolution") == "resolved"
                 and _text(edge.get("target_native_identity")) is not None
                 and (kind, status) in {("waits_for", "requested"), ("completion_observed", "completed")})
@@ -200,7 +200,7 @@ def _row(node: Mapping[str, Any], facts: Sequence[Mapping[str, Any]], results: S
                 requested[key] = target
     kind = "permission_wait" if permission else "target_wait" if requested else "mailbox_wait" if mailbox_statuses else "other_wait"
     join = "mailbox" if kind == "mailbox_wait" else "unknown"
-    if kind == "target_wait" and any(fact["basis"] == FOREGROUND_SUBAGENT_JOIN for fact in accepted):
+    if kind == "target_wait" and any(fact["basis"] in FOREGROUND_SUBAGENT_RECEIPTS for fact in accepted):
         join = "specific"
     if join == "unknown":
         reasons.add("join_semantics_not_recorded")

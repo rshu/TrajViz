@@ -18,6 +18,9 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, TypedDict, cast
 from weakref import ref as weakref_ref
 
+from .formats.opencode_v2 import (
+    FOREGROUND_SUBAGENT_JOIN, FOREGROUND_SUBAGENT_RESUME, foreground_subagent_target, native_subagent_resume_requested,
+)
 from .native_evidence import get_field_evidence, is_copied_context, is_deterministic_step
 from .parser import spawned_child_session_id
 from .task_evidence import source_reference
@@ -706,6 +709,8 @@ def build_execution_index(run: Trajectory) -> ExecutionIndex:
         if name.rsplit(".", 1)[-1] not in SPAWN_TOOL_NAMES or run.format == "codex":
             continue
         metadata = _mapping(call.get("metadata"))
+        if native_subagent_resume_requested(metadata):
+            continue
         native = spawned_child_session_id(metadata, caller_session_id=_text(steps[position].get("session_id"))) or _text(metadata.get("agentId"))
         if not native:
             continue
@@ -902,34 +907,64 @@ def build_execution_index(run: Trajectory) -> ExecutionIndex:
             edge["resolution"] = "ambiguous"
             edge["to_node_id"] = None
     if run.format == "opencode":
-        from .formats.opencode_v2 import FOREGROUND_SUBAGENT_JOIN, foreground_subagent_target
+        def opencode_receipt(owner: dict[str, Any], *, resume: bool = False) -> tuple[str, dict, dict] | None:
+            source = owner["source_ref"]
+            if (owner["kind"] != "tool_call" or not owner["participates_in_runtime"]
+                    or not source.get("call_id") or not source.get("session_id")):
+                return None
+            call = steps[source["step_position"]]["tool_calls"][source["tool_call_index"]]
+            child = foreground_subagent_target(call, resume=resume)
+            if not child or sum(not is_copied_context(steps[position])
+                                for position, _ in call_ids[owner["context_id"], source["call_id"]]) != 1:
+                return None
+            refs = _opencode_native_join_refs(call, source)
+            return (child, *refs) if refs is not None else None
 
+        verified_launches: dict[tuple[str, str], tuple[dict, dict, dict, int | None]] = {}
         live_launches = [edge for edge in relations if edge["kind"] == "spawns" and edge["resolution"] == "resolved"
                          and edge["target_context_id"] and edge["from_node_id"] and edge["participates_in_runtime"]]
         for launch in live_launches:
             owner = node_by_id[launch["from_node_id"]]
-            source = owner["source_ref"]
             child_id = launch["target_native_identity"]
             target = context_by_id[launch["target_context_id"]]
-            if (owner["kind"] != "tool_call" or not source.get("call_id") or not source.get("session_id")
-                    or target["parent_context_id"] != owner["context_id"] or not child_id):
+            observed = opencode_receipt(owner)
+            if (observed is None or observed[0] != child_id or target["parent_context_id"] != owner["context_id"]):
                 continue
-            if sum(not is_copied_context(steps[position])
-                   for position, _ in call_ids[owner["context_id"], source["call_id"]]) != 1:
-                continue
-            call = steps[source["step_position"]]["tool_calls"][source["tool_call_index"]]
-            if foreground_subagent_target(call) != child_id:
-                continue
-            refs = _opencode_native_join_refs(call, source)
+            _, request_ref, receipt_ref = observed
             child_ref = _opencode_native_parent_ref(reference_context, context_rows[target["id"]],
-                                                     parent=source["session_id"], child=child_id)
-            if refs is None or child_ref is None:
+                                                     parent=request_ref["session_id"], child=child_id)
+            if child_ref is None:
                 continue
-            request_ref, receipt_ref = refs
+            verified_launches[owner["context_id"], child_id] = target, child_ref, receipt_ref, owner["timing"]["end_ns"]
             relation("waits_for", owner["id"], target["node_id"], target_context=target["id"], native=child_id,
                      basis=FOREGROUND_SUBAGENT_JOIN, refs=[request_ref, child_ref], action="subagent", status="requested")
             relation("completion_observed", owner["id"], target["node_id"], target_context=target["id"], native=child_id,
                      basis=FOREGROUND_SUBAGENT_JOIN, refs=[request_ref, receipt_ref], action="subagent", status="completed")
+
+        # A follow-up receipt establishes a new parent observation only. The
+        # original launch owns the child lane, which may span several turns.
+        for call_node in call_nodes.values() if verified_launches else ():
+            owner = node_by_id[call_node]
+            observed = opencode_receipt(owner, resume=True)
+            if observed is None:
+                continue
+            child_id, request_ref, receipt_ref = observed
+            prior = verified_launches.get((owner["context_id"], child_id))
+            if prior is None:
+                continue
+            target, child_ref, launch_ref, launch_end = prior
+            call_start = owner["timing"]["start_ns"]
+            if (launch_ref["session_id"] != request_ref["session_id"]
+                    or launch_ref["step_position"] >= request_ref["step_position"]
+                    or launch_ref["raw_index"] >= request_ref["raw_index"]
+                    or (launch_end is not None and call_start is not None and launch_end > call_start)):
+                continue
+            relation("waits_for", call_node, target["node_id"], target_context=target["id"], native=child_id,
+                     basis=FOREGROUND_SUBAGENT_RESUME, refs=[request_ref, child_ref, launch_ref],
+                     action="subagent", status="requested")
+            relation("completion_observed", call_node, target["node_id"], target_context=target["id"], native=child_id,
+                     basis=FOREGROUND_SUBAGENT_RESUME, refs=[request_ref, receipt_ref, launch_ref],
+                     action="subagent", status="completed")
 
     launches_by_context: dict[str, list[dict[str, Any]]] = defaultdict(list)
     completions_by_context: dict[str, list[dict[str, Any]]] = defaultdict(list)

@@ -824,6 +824,10 @@ def spawned_child_session_id(
     """
     if not isinstance(metadata, dict):
         return ""
+    from .formats.opencode_v2 import native_subagent_resume_requested
+
+    if native_subagent_resume_requested(metadata):
+        return ""
     child_id = (
         metadata.get("sessionId")
         or metadata.get("sessionID")

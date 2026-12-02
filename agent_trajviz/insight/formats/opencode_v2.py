@@ -10,6 +10,8 @@ from ..tool_failure import tool_call_failed
 
 
 FOREGROUND_SUBAGENT_JOIN = "opencode_v2_foreground_subagent"
+FOREGROUND_SUBAGENT_RESUME = "opencode_v2_foreground_subagent_resume"
+FOREGROUND_SUBAGENT_RECEIPTS = frozenset({FOREGROUND_SUBAGENT_JOIN, FOREGROUND_SUBAGENT_RESUME})
 _FOREGROUND_VERSION = re.compile(r"2\.(?:1|2)\.[0-9]+")
 _PARENT_SCOPE = "_opencode_v2_native_parent"
 
@@ -55,8 +57,16 @@ def _identifier(value: object) -> str:
     return value if isinstance(value, str) and 0 < len(value) <= 4096 and value.strip() == value else ""
 
 
-def _foreground_subagent_target(part: dict) -> str:
-    """A successful foreground launch receipt from the released 2.1/2.2 tool."""
+def native_subagent_resume_requested(metadata: object) -> bool:
+    """Find a native continuation input independently of its result."""
+    native = _dict(_dict(metadata).get("opencode_v2_tool"))
+    inputs = _dict(_dict(native.get("state")).get("input"))
+    return (native.get("type") == "tool" and native.get("name") == "subagent"
+            and "sessionID" in inputs and inputs["sessionID"] != "")
+
+
+def _foreground_subagent_target(part: dict, *, resume: bool = False) -> str:
+    """A successful foreground result from the released 2.1/2.2 tool."""
     if part.get("type") != "tool" or part.get("name") != "subagent" or not _identifier(part.get("id")):
         return ""
     state = _dict(part.get("state"))
@@ -65,7 +75,7 @@ def _foreground_subagent_target(part: dict) -> str:
     if (state.get("status") != "completed" or state.get("error") or metadata.get("status") != "completed"
             or metadata.get("error") is True or metadata.get("timeout") is True or not isinstance(inputs, dict)):
         return ""
-    if ("background" in inputs and inputs["background"] is not False) or "sessionID" in inputs:
+    if "background" in inputs and inputs["background"] is not False:
         return ""
     content = state.get("content")
     if not isinstance(content, list) or not any(
@@ -76,23 +86,28 @@ def _foreground_subagent_target(part: dict) -> str:
     target = _identifier(metadata.get("sessionID"))
     if not target or any(metadata[key] != target for key in ("sessionId", "session_id") if key in metadata):
         return ""
-    return target
+    if resume:
+        return target if inputs.get("sessionID") == target else ""
+    return target if "sessionID" not in inputs else ""
 
 
-def foreground_subagent_target(call: dict) -> str:
+def foreground_subagent_target(call: dict, *, resume: bool = False) -> str:
     """Recheck the retained native result before interpreting a saved receipt."""
     metadata = _dict(call.get("metadata"))
     native = _dict(metadata.get("opencode_v2_tool"))
-    if (metadata.get(FOREGROUND_SUBAGENT_JOIN) is not True or call.get("tool_name") != "subagent"
+    basis = FOREGROUND_SUBAGENT_RESUME if resume else FOREGROUND_SUBAGENT_JOIN
+    if (metadata.get(basis) is not True or call.get("tool_name") != "subagent"
             or call.get("tool_id") != native.get("id") or call.get("status") != "completed" or tool_call_failed(call)
             or metadata.get("error") is True or metadata.get("timeout") is True):
         return ""
-    target = _foreground_subagent_target(native)
+    target = _foreground_subagent_target(native, resume=resume)
     inputs = call.get("input")
     if (not target or not isinstance(inputs, dict) or inputs.get("background", False) is not False
             or metadata.get("status", "completed") != "completed"
             or any(metadata[key] != target for key in ("sessionID", "sessionId", "session_id") if key in metadata)):
         return ""
+    if resume:
+        return target if inputs.get("sessionID") == target else ""
     return target if "sessionID" not in inputs else ""
 
 
@@ -162,8 +177,11 @@ def _content(part: dict, message_id: str, position: int, *, raw_index: int,
     metadata["field_evidence"] = fields
     metadata["opencode_v2_tool"] = deepcopy(part)
     metadata.pop(FOREGROUND_SUBAGENT_JOIN, None)
+    metadata.pop(FOREGROUND_SUBAGENT_RESUME, None)
     if foreground_profile and _foreground_subagent_target(part):
         metadata[FOREGROUND_SUBAGENT_JOIN] = True
+    elif foreground_profile and _foreground_subagent_target(part, resume=True):
+        metadata[FOREGROUND_SUBAGENT_RESUME] = True
     result["state"] = state
     return result
 
