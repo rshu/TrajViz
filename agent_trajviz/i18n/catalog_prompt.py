@@ -10,7 +10,7 @@ ZH_CN = {
     "Click a timeline point or use Previous / Next. Only recorded sizes are plotted; unknown sizes stay blank.":
         "点击时间线上的点，或使用上一项／下一项。图中只绘制已记录的大小，未知大小留空。",
     "Previous": "上一项", "Next": "下一项", "Select prompt request": "选择提示词请求",
-    "Prompt snapshot": "提示词快照", "Evidence JSON": "证据 JSON",
+    "Prompt snapshot": "提示词快照", "Evidence JSON": "证据 JSON", "Prompt evidence view": "提示词证据视图",
     "Boundary": "边界", "Response boundary": "响应边界",
     "Workflow response boundary": "工作流响应边界",
     "Observed prompt tokens": "已记录的提示词 Token",

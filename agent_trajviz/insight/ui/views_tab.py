@@ -52,9 +52,11 @@ def layout() -> ViewsRefs | None:
         gr.Markdown("Views added by your application or an installed plugin, for the loaded trajectory.")
         for vid in ids:
             info = VIEW_CATALOG[vid]
-            with gr.Accordion(info["title"], open=True):
+            # Titles and descriptions come from the plugin registry, even
+            # when a plugin uses the same wording as a dashboard label.
+            with gr.Accordion(info["title"], open=True, elem_classes=["tv-literal-plugin-copy"]):
                 if info["description"]:
-                    gr.Markdown(info["description"])
+                    gr.Markdown(info["description"], elem_classes=["tv-literal-plugin-copy"])
                 components[vid] = gr.Plot(show_label=False) if _has_figure(vid) else gr.JSON(show_label=False)
     return ViewsRefs(components)
 

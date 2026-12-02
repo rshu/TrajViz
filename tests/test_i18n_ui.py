@@ -480,11 +480,11 @@ class Element {
         if (selector === 'pre, code, textarea, .analysis-chatbot, .wf-preview')
             return ['pre', 'code', 'textarea'].includes(this.tag)
                 || (this.attributes.class || '').split(' ').some(name => ['analysis-chatbot', 'wf-preview'].includes(name));
-        if (selector === '#main-tabs .overflow-menu > button') {
-            let parent = this.parentElement;
-            if (this.tag !== 'button' || parent?.attributes.class !== 'overflow-menu') return false;
-            while (parent && parent.attributes.id !== 'main-tabs') parent = parent.parentElement;
-            return Boolean(parent);
+        if (selector === '#main-tabs > .tab-wrapper > .overflow-menu > button') {
+            const menu = this.parentElement;
+            const wrapper = menu?.parentElement;
+            return this.tag === 'button' && menu?.attributes.class === 'overflow-menu'
+                && wrapper?.attributes.class === 'tab-wrapper' && wrapper.parentElement?.attributes.id === 'main-tabs';
         }
         if (selector.startsWith('.tv-local-tab-captions > .tab-wrapper')) {
             if (this.tag !== 'button') return false;
@@ -534,9 +534,12 @@ const unrelatedButton = new Element('button', {'aria-dropeffect': 'copy'}, [
     new Element('div', {class: 'wrap'}, [new Text('Drop File Here')])]);
 const overflow = new Element('button');
 const otherOverflow = new Element('button');
-const dashboard = new Element('div', {id: 'main-tabs'}, [new Element('div', {class: 'overflow-menu'}, [overflow])]);
 const secondaryMenu = new Element('div', {class: 'overflow-menu'}, [otherOverflow]);
-const body = new Element('body', {}, [uploader, arbitrary, unrelatedButton, dashboard, secondaryMenu]);
+const dashboard = new Element('div', {id: 'main-tabs'}, [
+    new Element('div', {class: 'tab-wrapper'}, [new Element('div', {class: 'overflow-menu'}, [overflow])]),
+    new Element('section', {}, [new Element('div', {class: 'tab-wrapper'}, [secondaryMenu])]),
+]);
+const body = new Element('body', {}, [uploader, arbitrary, unrelatedButton, dashboard]);
 const document = {body, readyState: 'complete', documentElement: {lang: 'zh-CN'},
     createElement: tag => new Element(tag), querySelector: () => null, dispatchEvent: () => {}};
 const window = {__tvTranslations: {'Drop File Here': '将文件拖放到此处',

@@ -14,6 +14,22 @@ def _data(tokens):
                           for i, value in enumerate(tokens)]}
 
 
+def test_prompt_evidence_exposes_each_view_through_native_selection():
+    import gradio as gr
+    from agent_trajviz.insight.ui.prompt_tab import layout
+
+    with gr.Blocks(analytics_enabled=False) as app, gr.Tabs():
+        layout()
+    selector = next(block for block in app.blocks.values() if block.elem_id == "prompt-evidence-view")
+    assert isinstance(selector, gr.Radio)
+    assert selector.value == "Changes"
+    assert selector.interactive is True
+    assert selector.choices == [(label, label) for label in ("Changes", "Prompt snapshot", "Evidence JSON")]
+    mounted_classes = {css_class for pane in app.blocks.values() if isinstance(pane, gr.Column) and pane.visible
+                       for css_class in pane.elem_classes}
+    assert {"pc-changes-view", "pc-snapshot-view", "pc-json-view"} <= mounted_classes
+
+
 def test_prompt_evolution_preserves_measured_growth_and_compaction_events():
     chart = evolution_chart(_data([100, 500, 200]), "r2")
     assert list(chart.data[0].y) == [100, 500, 200]
@@ -25,6 +41,18 @@ def test_missing_sizes_have_event_markers_without_a_fake_zero_token_series():
     chart = evolution_chart(_data([None, None]), "r0", "zh-CN")
     assert all(all(isinstance(value, str) for value in trace.y) for trace in chart.data)
     assert "工作流响应边界" in chart.layout.xaxis.title.text
+
+
+def test_prompt_chart_marks_axis_labels_while_retaining_literal_lane_coordinates():
+    localized = evolution_chart(_data([100, 200]), "r1", "zh-CN")
+    owned = localized.layout.meta["tv_i18n"]["layout_labels"]
+    assert owned["xaxis2.title.text"] == "Workflow response boundary"
+    assert owned["yaxis.title.text"] == "Observed prompt tokens"
+    assert owned["yaxis2.ticktext"][-1] == "Context edits / compaction"
+    assert localized.layout.xaxis2.title.text == "工作流响应边界"
+    assert "Request sequence" in localized.layout.yaxis2.tickvals
+    assert "请求序列" in localized.layout.yaxis2.ticktext
+    assert list(localized.data[0].y) == [100, 200]
 
 
 def test_transcript_only_chart_does_not_suggest_unrecorded_instruction_events():

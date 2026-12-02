@@ -45,6 +45,11 @@ body:has(#prompt-construction-tab-button[aria-selected="true"]) .overview-kpi-st
 .pc-change-grid {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;}
 .pc-change-grid section {border:1px solid #dce3ef;border-radius:8px;padding:14px;overflow-wrap:anywhere;}
 .pc-bridge {display:none!important;}
+#prompt-construction-tab:not(:has(#prompt-evidence-view input[value="Changes"]:checked)) .pc-changes-view,
+#prompt-construction-tab:not(:has(#prompt-evidence-view input[value="Prompt snapshot"]:checked)) .pc-snapshot-view,
+#prompt-construction-tab:not(:has(#prompt-evidence-view input[value="Evidence JSON"]:checked)) .pc-json-view {
+    display:none!important;
+}
 .pc-navigation {align-items:flex-end!important;}.pc-navigation>button {margin-bottom:10px;}
 @media(max-width:640px){.pc-stats,.pc-change-grid{grid-template-columns:repeat(2,minmax(0,1fr));}.pc-summary{padding:12px;}}
 """ + prompt_text.CSS + prompt_composition.CSS + prompt_capture.CSS
@@ -85,14 +90,18 @@ def layout() -> PromptRefs:
         bridge = gr.Textbox(value="", elem_id="pc-request-bridge", elem_classes=["pc-bridge"])
         select = gr.Button("Select prompt request", elem_id="pc-select-request", elem_classes=["pc-bridge"])
         summary = gr.HTML(_empty(), elem_id="prompt-summary")
-        with gr.Tabs(selected="changes"):
-            with gr.Tab("Changes", id="changes"):
-                changes = gr.HTML("", elem_id="prompt-changes")
-            with gr.Tab("Prompt snapshot", id="snapshot"):
-                components = gr.HTML("", elem_id="prompt-components")
-            with gr.Tab("Evidence JSON", id="evidence"):
-                gr.Markdown("Original prompt content is shown as recorded and is never translated.")
-                detail = gr.JSON(value=None, show_label=False, elem_id="prompt-request-json")
+        # A nested Gradio 6.14 tablist can loop while measuring its buttons.
+        gr.Radio(
+            ["Changes", "Prompt snapshot", "Evidence JSON"], value="Changes", label="Prompt evidence view",
+            show_label=False, container=False, interactive=True, elem_id="prompt-evidence-view",
+        )
+        with gr.Column(elem_classes=["pc-changes-view"]):
+            changes = gr.HTML("", elem_id="prompt-changes")
+        with gr.Column(elem_classes=["pc-snapshot-view"]):
+            components = gr.HTML("", elem_id="prompt-components")
+        with gr.Column(elem_classes=["pc-json-view"]):
+            gr.Markdown("Original prompt content is shown as recorded and is never translated.")
+            detail = gr.JSON(value=None, show_label=False, elem_id="prompt-request-json")
     return PromptRefs(request, chart, summary, components, changes, detail,
                       previous, next_button, bridge, select, capture)
 

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import html
 import logging
 import os
 from dataclasses import dataclass
@@ -10,6 +9,7 @@ from dataclasses import dataclass
 import gradio as gr
 import plotly.graph_objects as go
 
+from ...i18n import text
 from ..charts import build_context_pressure_chart, build_execution_gantt_chart
 from ..charts.gantt import GANTT_AXIS_SKIP_IDLE, GANTT_AXIS_WALLCLOCK
 from ..context_usage import (
@@ -124,6 +124,12 @@ OVERVIEW_SECTIONS: tuple[tuple[str, str], ...] = (
 )
 
 OVERVIEW_SECTION_NAMES = [name for name, _ in OVERVIEW_SECTIONS]
+
+_LABEL_UPLOAD_HINT = (
+    "<div style='padding:1em;color:var(--ov-muted);text-align:center;'>"
+    + text("Upload a {filename} file to view label distributions and timeline.", filename="*_labeled.json")
+    + "</div>"
+)
 
 
 def _resolve_overview_sections(refs: OverviewRefs) -> tuple[gr.Column, ...]:
@@ -302,15 +308,12 @@ def layout(overview_kpi_html: gr.HTML) -> OverviewRefs:
                 with gr.Column(visible=False) as deep_dive_section:
                     gr.HTML(render_section_guide("deep_dive_section"))
                     metrics_md = gr.Markdown("", elem_classes=["tv-owned-markdown"])
-                    hotspots_md = gr.Markdown("", elem_classes=["diagnostics-data-table"])
+                    hotspots_md = gr.Markdown("", elem_classes=["diagnostics-data-table", "tv-hotspot-prose"])
                     per_message_md = gr.Markdown("", elem_classes=["diagnostics-data-table"])
 
                 with gr.Column(visible=False) as labels_section:
                     gr.HTML(render_section_guide("labels_section"))
-                    label_status_html = gr.HTML(
-                        "<div style='padding:1em;color:var(--ov-muted);text-align:center;'>"
-                        "Upload a <code>*_labeled.json</code> file to view label distributions and timeline.</div>"
-                    )
+                    label_status_html = gr.HTML(_LABEL_UPLOAD_HINT)
                     with gr.Row(equal_height=True, visible=False) as label_charts_row1:
                         label_phase_count_chart = gr.Plot(show_label=False, label="Phase Count Distribution")
                         label_action_count_chart = gr.Plot(show_label=False, label="Action Count Distribution")
@@ -845,14 +848,12 @@ def bind(
                     gr.update(visible=visible))
 
         if not file_path or not os.path.isfile(file_path):
-            return no_charts("", "<div style='padding:1em;color:var(--ov-muted);text-align:center;'>"
-                             "Upload a <code>*_labeled.json</code> file to view label distributions and timeline.</div>",
-                             has_warnings)
+            return no_charts("", _LABEL_UPLOAD_HINT, has_warnings)
         try:
             payload = build_label_ui_payload(file_path, dark=bool(dark), run=run)
         except Exception as exc:
             error = ("<div role='alert' style='padding:0.5em;color:#dc2626;'>"
-                     f"Labels could not be loaded: {html.escape(str(exc))}</div>")
+                     + text("Labels could not be loaded: {detail}", detail=str(exc)) + "</div>")
             return no_charts(error, error, True)
 
         return (gr.update(value=payload["badge_html"], visible=True), payload["status_html"], gr.update(visible=True),
@@ -888,10 +889,7 @@ def bind(
         empty = _empty_label_fig
         return (
             _badge_off,
-            (
-                "<div style='padding:1em;color:var(--ov-muted);text-align:center;'>"
-                "Upload a <code>*_labeled.json</code> file to view label distributions and timeline.</div>"
-            ),
+            _LABEL_UPLOAD_HINT,
             gr.update(visible=False),
             empty,
             empty,
