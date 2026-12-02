@@ -90,11 +90,7 @@ def field_evidence(
     return {"status": status, "basis": basis, "reason": reason, "source_refs": refs}
 
 
-def get_field_evidence(record: dict, field: str, *, tool: bool = False) -> dict[str, Any]:
-    """Read copied provenance, falling back to unknown for unstamped snapshots."""
-    owner = record.get("metadata") if tool else record
-    owner = owner if isinstance(owner, dict) else {}
-    sidecar = owner.get("field_evidence")
+def _saved_field(sidecar: Any, field: str) -> dict | None:
     if isinstance(sidecar, dict) and field in sidecar:
         entry = sidecar[field]
         if isinstance(entry, dict):
@@ -106,7 +102,20 @@ def get_field_evidence(record: dict, field: str, *, tool: bool = False) -> dict[
             except (TypeError, ValueError):
                 pass
         return field_evidence("unknown", basis="invalid_evidence_metadata", reason="malformed_field_evidence")
+    return None
+
+
+def get_field_evidence(record: dict, field: str, *, tool: bool = False) -> dict[str, Any]:
+    """Read copied provenance, falling back to unknown for unstamped snapshots."""
+    owner = record.get("metadata") if tool else record
+    owner = owner if isinstance(owner, dict) else {}
     telemetry = owner.get("_otel")
+    # Old normalized OTLP exports may have a generic tool sidecar inferred
+    # from placeholder input/output. The telemetry adapter is authoritative.
+    captured_telemetry = isinstance(telemetry, dict) and telemetry.get("profile") == "claude_code"
+    checked = _saved_field(telemetry.get("field_evidence") if captured_telemetry else owner.get("field_evidence"), field)
+    if checked is not None:
+        return checked
     if isinstance(telemetry, dict):
         fields = telemetry.get("fields")
         reasons = telemetry.get("reasons")
@@ -255,7 +264,9 @@ def attach_source_refs(steps: list[dict], *, raw: dict | None = None) -> None:
 
 
 def _attach(owner: dict, ref: dict) -> None:
-    fields = owner.get("field_evidence")
+    telemetry = owner.get("_otel")
+    captured_telemetry = isinstance(telemetry, dict) and telemetry.get("profile") == "claude_code"
+    fields = (telemetry if captured_telemetry else owner).get("field_evidence")
     if not isinstance(fields, dict):
         return
     for key in list(fields):
@@ -265,10 +276,14 @@ def _attach(owner: dict, ref: dict) -> None:
         try:
             copied = field_evidence(entry.get("status"), basis=entry.get("basis"), reason=entry.get("reason"), source_refs=entry.get("source_refs", ()))
             refs = copied["source_refs"]
-            copied["source_refs"] = [{**ref, **item, "step_position": ref["step_position"],
-                                      "workflow_index": ref["workflow_index"],
-                                      **({"tool_call_index": ref["tool_call_index"]} if "tool_call_index" in ref else {})}
-                                     for item in refs] if refs else [dict(ref)]
+            if refs:
+                copied["source_refs"] = [{**ref, **item, "step_position": ref["step_position"],
+                                          "workflow_index": ref["workflow_index"],
+                                          **({"tool_call_index": ref["tool_call_index"]} if "tool_call_index" in ref else {})}
+                                         for item in refs]
+            elif not captured_telemetry:
+                copied["source_refs"] = [dict(ref)]
             fields[key] = field_evidence(**copied)
         except (TypeError, ValueError):
-            fields[key] = field_evidence("unknown", basis="invalid_evidence_metadata", reason="malformed_field_evidence", source_refs=[ref])
+            fields[key] = field_evidence("unknown", basis="invalid_evidence_metadata", reason="malformed_field_evidence",
+                                         source_refs=[] if captured_telemetry else [ref])
