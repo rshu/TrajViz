@@ -183,7 +183,7 @@ def _retained_visibility(value: Mapping[str, Any]) -> dict:
     return flags
 
 
-def _parse_parts(parts_raw: list) -> tuple[list, list, int, bool, str]:
+def _parse_parts(parts_raw: list, *, opencode_wrapped_index: int | None = None) -> tuple[list, list, int, bool, str]:
     """Parse raw parts into structured parts, tool calls, error count, reasoning flag, and preview."""
     from .tool_failure import tool_call_failed
 
@@ -194,7 +194,7 @@ def _parse_parts(parts_raw: list) -> tuple[list, list, int, bool, str]:
     text_preview = ""
     synthetic_text_preview = ""
 
-    for p in parts_raw:
+    for part_index, p in enumerate(parts_raw):
         if not isinstance(p, dict):
             continue
         ptype = p.get("type", "unknown")
@@ -275,6 +275,11 @@ def _parse_parts(parts_raw: list) -> tuple[list, list, int, bool, str]:
             fields = capture_tool_fields(source_call, format_id="message_record")
             if isinstance(metadata.get("field_evidence"), dict):
                 fields.update(metadata["field_evidence"])
+            if opencode_wrapped_index is not None:
+                ref = {"raw_index": opencode_wrapped_index, "part_index": part_index,
+                       "json_pointer": f"/messages/{opencode_wrapped_index}/parts/{part_index}"}
+                for evidence in fields.values():
+                    evidence["source_refs"] = [dict(ref)]
             metadata["field_evidence"] = fields
             tc["metadata"] = metadata
             parts.append(tc)
@@ -688,7 +693,14 @@ def parse_steps(raw: dict) -> list[dict]:
         raw_parts = msg.get("parts", [])
         if not isinstance(raw_parts, list):
             raw_parts = []
-        parts, tool_calls, errors, has_reasoning, text_preview = _parse_parts(raw_parts)
+        source_index = info.get("rawIndex")
+        native_record = info.get("_opencode_native_record")
+        opencode_index = source_index if (
+            native_record in ("typed", "wrapped") and type(source_index) is int and source_index >= 0
+        ) else None
+        parts, tool_calls, errors, has_reasoning, text_preview = _parse_parts(
+            raw_parts, opencode_wrapped_index=opencode_index if native_record == "wrapped" else None,
+        )
 
         from .native_evidence import capture_step_fields, field_evidence
 
@@ -711,6 +723,10 @@ def parse_steps(raw: dict) -> list[dict]:
             )
         if isinstance(info.get("field_evidence"), dict):
             field_states.update(info["field_evidence"])
+        if opencode_index is not None:
+            ref = {"raw_index": opencode_index, "json_pointer": f"/messages/{opencode_index}"}
+            for evidence in field_states.values():
+                evidence["source_refs"] = [dict(ref)]
 
         finish = safe_get(info, "finish", default="")
         path_info = safe_get(info, "path", default={})
@@ -757,7 +773,6 @@ def parse_steps(raw: dict) -> list[dict]:
         identity = info.get("_pricing_identity")
         if is_converter_pricing_identity(identity):
             steps[-1]["_pricing_identity"] = validate_pricing_identity(identity, identity["basis"].split(".", 1)[0])
-        source_index = info.get("rawIndex")
         if isinstance(source_index, int) and not isinstance(source_index, bool) and source_index >= 0:
             steps[-1]["raw_index"] = source_index
 
