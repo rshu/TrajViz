@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import cached_property
 from pathlib import Path
@@ -321,6 +321,22 @@ class Trajectory:
         object.__setattr__(result, "_wait_capture", self._wait_capture)
         object.__setattr__(result, "_artifact_input_sources", self._artifact_input_sources)
         return result
+
+    def record_request_exchanges(self, *, profile: str, capture_id: str,
+                                 exchanges: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+        """Collect selected, completed provider exchanges into a validated local sidecar.
+
+        Each exchange supplies its canonical assistant position, client request
+        ID, HTTP ``status_code``, and redacted ``request`` and ``response`` JSON
+        bodies. Save the returned document as JSON or attach it directly with
+        :meth:`with_request_capture`. Identifiers and the response association
+        are supplied by the recording client. The helper performs no I/O.
+        """
+        from .insight.request_capture import record_provider_exchanges
+
+        return record_provider_exchanges(exchanges, profile=profile, capture_id=capture_id,
+                                        expected_snapshot_sha256=self.request_capture_snapshot_sha256,
+                                        steps=_plain(self.steps))
 
     def _bound_request_capture(self) -> RequestCapture | None:
         capture = self._request_capture

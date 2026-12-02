@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+import json
+
 from .request_capture import _OPTIONAL, _TRANSPORT_KEYS, OPENAI_RESPONSES, _check, _identifier, _transport_name
 
 _PAIR_KEYS = {"request_id", "canonical_position", "request", "response"}
 _PAIR_OPTIONAL = _OPTIONAL - {"model", "provider", "response"}
 _PROVIDER_TRANSPORT_KEYS = _TRANSPORT_KEYS | {"header", "responseheaders", "requesturl", "responseurl"}
+_RECORDING_TRANSPORT_KEYS = _PROVIDER_TRANSPORT_KEYS | {
+    "apibase", "bearertoken", "configpath", "configurationpath", "extraheaders", "privatekey",
+    "proxyauthorization", "refreshtoken", "setcookie",
+}
 _OPENAI_SETTINGS = {
     "model", "background", "include", "max_output_tokens", "max_tool_calls", "parallel_tool_calls", "previous_response_id",
     "prompt_cache_key", "prompt_cache_retention", "reasoning", "service_tier", "store", "stream", "stream_options",
@@ -24,9 +30,40 @@ _OBJECT_SETTINGS = {"cache_control", "output_config", "reasoning", "stream_optio
 _IDENTIFIER_SETTINGS = {"model", "previous_message_id", "previous_response_id"}
 
 
-def _guard_transport_keys(value: dict) -> None:
-    _check(not any(_transport_name(name, _PROVIDER_TRANSPORT_KEYS) for name in value),
-           "transport_metadata_not_allowed")
+def _guard_transport_keys(value: dict, forbidden: frozenset[str] = _PROVIDER_TRANSPORT_KEYS) -> None:
+    _check(not any(_transport_name(name, forbidden) for name in value), "transport_metadata_not_allowed")
+
+
+def _guard_argument_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result = dict(pairs)
+    _check(len(result) == len(pairs), "invalid_provider_capture_shape")
+    _guard_transport_keys(result, _RECORDING_TRANSPORT_KEYS)
+    return result
+
+
+def _guard_recording_transport(value) -> None:
+    if isinstance(value, dict):
+        _guard_transport_keys(value, _RECORDING_TRANSPORT_KEYS)
+        arguments = value.get("arguments")
+        if value.get("type") == "function_call" and isinstance(arguments, str):
+            decoded = json.loads(arguments, object_pairs_hook=_guard_argument_object)
+            _check(isinstance(decoded, dict), "invalid_provider_capture_shape")
+        for child in value.values():
+            _guard_recording_transport(child)
+    elif isinstance(value, list):
+        for child in value:
+            _guard_recording_transport(child)
+
+
+def _check_observed_exchange(row: dict, *, openai: bool) -> None:
+    _check(type(row["status_code"]) is int and 200 <= row["status_code"] < 300, "unsuccessful_provider_exchange")
+    _guard_recording_transport(row)
+    request, response = row["request"], row["response"]
+    _check(isinstance(request, dict) and isinstance(response, dict), "invalid_provider_capture_shape")
+    _check(request.get("stream") is not True and request.get("background") is not True,
+           "unsupported_provider_exchange")
+    complete = response.get("status") == "completed" if openai else _identifier(response.get("stop_reason"))
+    _check(complete and response.get("error") is None, "unsuccessful_provider_exchange")
 
 
 def _shape(value, required=(), optional=()) -> dict:
@@ -227,14 +264,16 @@ def _request(value, *, openai: bool, redacted: list[str]) -> dict:
     return result
 
 
-def normalize_provider_pairs(rows: list[dict], profile: str) -> list[dict]:
+def normalize_provider_pairs(rows: list[dict], profile: str, *, record_http_exchanges: bool = False) -> list[dict]:
     """Project verified local body shapes into the existing request contract."""
     openai = profile == OPENAI_RESPONSES
     provider = "openai" if openai else "anthropic"
     response_ids: set[str] = set()
     result = []
     for row in rows:
-        _shape(row, _PAIR_KEYS, _PAIR_OPTIONAL)
+        _shape(row, _PAIR_KEYS | {"status_code"} if record_http_exchanges else _PAIR_KEYS, _PAIR_OPTIONAL)
+        if record_http_exchanges:
+            _check_observed_exchange(row, openai=openai)
         redacted = row.get("redacted_fields", [])
         _check(isinstance(redacted, list) and all(isinstance(name, str) for name in redacted), "invalid_provider_capture_shape")
         body = _request(row["request"], openai=openai, redacted=redacted)
@@ -242,7 +281,9 @@ def normalize_provider_pairs(rows: list[dict], profile: str) -> list[dict]:
         identifier = response["response_id"]
         _check(identifier not in response_ids, "duplicate_response_id")
         response_ids.add(identifier)
-        normalized = {key: value for key, value in row.items() if key not in {"request", "response"}}
+        if record_http_exchanges:
+            response["status_code"] = row["status_code"]
+        normalized = {key: value for key, value in row.items() if key not in {"request", "response", "status_code"}}
         normalized.update(body=body, provider=provider, model=body["parameters"]["model"], response=response)
         result.append(normalized)
     return result

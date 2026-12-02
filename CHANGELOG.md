@@ -9,6 +9,9 @@ change the public API (the names exported from `agent_trajviz`).
 
 ### Added
 
+- Record explicitly selected, completed provider exchanges as a validated
+  request capture bound to an exact trajectory.
+
 - Show qualified foreground OpenCode subagent follow-up receipts separately
   from the original launch and child-session usage.
 

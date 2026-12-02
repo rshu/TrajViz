@@ -114,6 +114,8 @@ class ApiSurfaceTests(unittest.TestCase):
             "to_dict": "(self, *, include_raw: 'bool' = False) -> 'dict[str, Any]'",
             "from_dict": "(data: 'Mapping[str, Any]') -> 'Trajectory'",
             "with_request_capture": "(self, capture: 'Mapping[str, Any] | None') -> 'Trajectory'",
+            "record_request_exchanges": "(self, *, profile: 'str', capture_id: 'str', "
+                                        "exchanges: 'Sequence[Mapping[str, Any]]') -> 'dict[str, Any]'",
             "from_steps": "(steps: 'Iterable[Mapping[str, Any]]', *, format: 'str' = 'custom', "
                           "source: 'str | None' = None, sha256: 'str | None' = None, "
                           "warnings: 'Iterable[str]' = (), tokens_estimated: 'bool' = False) -> 'Trajectory'",
@@ -129,7 +131,8 @@ class ApiSurfaceTests(unittest.TestCase):
         for member in ("format_label", "metrics", "health", "agents", "context_pressure", "views", "view",
                        "to_dict", "from_dict", "from_steps", "import_report", "wait_capture",
                        "wait_capture_snapshot_sha256", "with_wait_capture", "request_capture",
-                       "request_capture_snapshot_sha256", "with_request_capture", "task_definitions_snapshot_sha256"):
+                       "request_capture_snapshot_sha256", "with_request_capture", "record_request_exchanges",
+                       "task_definitions_snapshot_sha256"):
             self.assertTrue(hasattr(tv.Trajectory, member), member)
 
     def test_every_error_is_a_trajviz_error(self):
