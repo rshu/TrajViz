@@ -183,9 +183,10 @@ class LiveSource:
             family_scope = None if tree is None else _LiveFamilyReadScope(
                 self._source, tree, source_limit=MAX_SELECTED_SOURCE_BYTES,
             )
-            with family_scope or SourceReadScope(
+            scope = family_scope or SourceReadScope(
                 self._source, source_limit=MAX_SELECTED_SOURCE_BYTES, verify_cached=False,
-            ) as scope:
+            )
+            with scope:
                 with scope.open(self._source):
                     entry = scope.files[self._source]
                 original = entry["data"]
