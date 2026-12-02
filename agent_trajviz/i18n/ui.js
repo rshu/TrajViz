@@ -5,6 +5,9 @@
     const translations = window.__tvTranslations || {};
     let language = "en";
     const figures = new WeakMap();
+    const tabCaptionKeys = new WeakMap();
+    const tabCaptionSelector = ".tv-local-tab-captions > .tab-wrapper > .tab-container[role=tablist] > button, "
+        + ".tv-local-tab-captions > .tab-wrapper > .overflow-menu > .overflow-dropdown > button";
     const normalize = value => value === "zh-CN" ? "zh-CN" : "en";
     const format = (template, args) => template.replace(/\{([A-Za-z_]\w*)(?::([^}]*))?\}/g,
         (match, key, spec) => {
@@ -114,8 +117,22 @@
                     || JSON.stringify(node.layout?.meta?.tv_i18n) !== fingerprint)) plot(node);
         });
     }
+    function localizeTabCaption(button) {
+        // Preserve the native measuring buttons and localize the rendered
+        // navigation text without replacing nodes or changing selection.
+        for (const child of button.childNodes) {
+            if (child.nodeType !== 3) continue;
+            const key = tabCaptionKeys.get(child) ?? child.textContent.trim();
+            if (!Object.prototype.hasOwnProperty.call(translations, key)) continue;
+            tabCaptionKeys.set(child, key);
+            const caption = window.tvTranslate(key);
+            if (child.textContent !== caption) child.textContent = caption;
+        }
+    }
     function apply(root) {
         if (!(root instanceof Element)) return;
+        if (root.matches(tabCaptionSelector)) localizeTabCaption(root);
+        root.querySelectorAll(tabCaptionSelector).forEach(localizeTabCaption);
         const alias = {
             "Drop File Here": "Drop File Here", "将文件拖放到此处": "Drop File Here",
             "Click to Upload": "Click to Upload", "点击上传": "Click to Upload",
@@ -207,6 +224,8 @@
                 const parent = record.target instanceof Element ? record.target : record.target.parentElement;
                 const marked = parent?.closest("[data-tv-i18n]");
                 if (marked) mark(marked);
+                const tab = parent?.closest(tabCaptionSelector);
+                if (tab) localizeTabCaption(tab);
                 for (const added of record.addedNodes) apply(added);
                 // Plotly fills a graph div after mounting its descendants.
                 const graph = record.target instanceof Element && record.target.closest(".js-plotly-plot");

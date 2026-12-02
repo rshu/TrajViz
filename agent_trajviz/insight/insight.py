@@ -219,7 +219,14 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
         raw_tab.bind(raw, shared, load_events)
         views_tab.bind(views, shared, load_events)
         prompt_tab.bind(prompt, shared, load_events, language=upload_refs.language)
-        bind_language(app, upload_refs.language, fixed_choices=(overview.gantt_axis_mode, workflow.wf_view_mode))
+        # Gradio 6.14 can enter a render loop when changed tab labels
+        # invalidate its measuring buttons. Localize the rendered text.
+        tab_groups = tuple(group for group in app.blocks.values() if isinstance(group, gr.Tabs))
+        bind_language(
+            app, upload_refs.language,
+            fixed_choices=(overview.gantt_axis_mode, workflow.wf_view_mode),
+            client_tab_groups=tab_groups,
+        )
 
         app.load(
             fn=lambda _dark=False: False,

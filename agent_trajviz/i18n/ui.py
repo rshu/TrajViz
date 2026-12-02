@@ -67,12 +67,13 @@ def language_selector():
                     scale=0, min_width=84, elem_id="tv-language-selector")
 
 
-def bind_language(app, selector, *, fixed_choices=()):
+def bind_language(app, selector, *, fixed_choices=(), client_tab_groups=()):
     """Register presentation props once, then update them per browser session.
 
     Input values, selections, keys, plot data and result bodies are never
     overwritten. Choose fixed-choice outputs explicitly when their callbacks
-    update the value without replacing the available choices.
+    update the value without replacing the available choices. Tab groups
+    with client-managed captions keep their Gradio labels stable.
     """
     import gradio as gr
     translations = catalog()
@@ -80,8 +81,11 @@ def bind_language(app, selector, *, fixed_choices=()):
     specs = []
     outputs = {getattr(output, "_id", None) for fn in app.fns.values() for output in fn.outputs}
     fixed_choice_ids = {component._id for component in fixed_choices}
+    client_tab_ids = {tab._id for group in client_tab_groups for tab in group.children}
+    for group in client_tab_groups:
+        group.elem_classes = [*(group.elem_classes or []), "tv-local-tab-captions"]
     for component in list(app.blocks.values()):
-        if component is selector:
+        if component is selector or component._id in client_tab_ids:
             continue
         if isinstance(component, gr.Textbox) and component.type == "password":
             # A presentation-only Gradio update can still replace a password
