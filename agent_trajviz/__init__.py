@@ -44,6 +44,10 @@ from .insight.review_notes import (
     ReviewNotes, ReviewNotesError, create_review_notes, read_review_notes_file, review_notes_schema,
     revise_review_note, validate_review_notes,
 )
+from .insight.workflow_finding_reviews import (
+    WorkflowFindingReviews, WorkflowFindingReviewsError, read_workflow_finding_reviews_file,
+    record_workflow_finding_review, validate_workflow_finding_reviews, workflow_finding_reviews_schema,
+)
 from .insight.task_definitions import TaskDefinitionsError, task_definitions_schema
 from .insight.wait_capture import wait_capture_schema
 from .insight.task_intents import (
@@ -146,6 +150,12 @@ __all__ = [
     "review_notes_schema",
     "revise_review_note",
     "validate_review_notes",
+    "WorkflowFindingReviews",
+    "WorkflowFindingReviewsError",
+    "read_workflow_finding_reviews_file",
+    "record_workflow_finding_review",
+    "validate_workflow_finding_reviews",
+    "workflow_finding_reviews_schema",
     "AnalysisBundle",
     "BundleError",
     "BundlePlan",

@@ -43,6 +43,7 @@ from .insight.context_usage import (
 )
 
 if TYPE_CHECKING:
+    from .insight.workflow_finding_reviews import WorkflowFindingReviews
     from .api import Trajectory
     from .insight.analysis import Analysis
     from .insight.pricing_bindings import PricingBindings
@@ -267,10 +268,13 @@ def _repository_lineage(run: Trajectory, a: Analysis, *, offset: int = 0, limit:
     return build_repository_lineage(run, offset=offset, limit=limit)
 
 
-def _workflow_diagnostics(run: Trajectory, a: Analysis, *, offset: int = 0, limit: int = 100) -> dict[str, Any]:
+def _workflow_diagnostics(
+    run: Trajectory, a: Analysis, *, offset: int = 0, limit: int = 100,
+    reviews: WorkflowFindingReviews | Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
     from .insight.workflow_diagnostics import build_workflow_diagnostics
 
-    return build_workflow_diagnostics(run, offset=offset, limit=limit)
+    return build_workflow_diagnostics(run, offset=offset, limit=limit, reviews=reviews)
 
 
 def _diagnostic_recommendations(
@@ -463,6 +467,7 @@ _SPECS: dict[str, _Spec] = {
         _workflow_diagnostics, {
             "offset": "Zero-based finding offset (default 0).",
             "limit": "Maximum findings to return, from 1 to 200 (default 100).",
+            "reviews": "Optional local reviewer opinions pinned to this recording and detector results.",
         }),
     "diagnostic_recommendations": _Spec(
         "summary", "Suggested checks",
@@ -889,6 +894,13 @@ def build_view(run: Trajectory, analysis: Analysis, view_id: str, options: Mappi
         from .insight.review_notes import review_notes_input_sources
 
         sources = (*sources, *input_sources(run.source, run.raw), *review_notes_input_sources(options.get("notes")))
+    if view_id == "workflow_diagnostics":
+        from ._fileio import input_sources
+        from .insight.workflow_finding_reviews import WorkflowFindingReviews
+
+        reviews = options.get("reviews")
+        if isinstance(reviews, WorkflowFindingReviews) and reviews._input_sources:
+            sources = (*sources, *input_sources(run.source, run.raw), *reviews._input_sources)
     if sources:
         object.__setattr__(view, "_input_sources", tuple(dict.fromkeys(sources)))
     return view

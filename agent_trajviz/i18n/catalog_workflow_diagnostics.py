@@ -43,5 +43,26 @@ ZH_CN = {
     "{classified} of {indexed} indexed steps have a structural phase.": "已索引的 {indexed} 个步骤中，有 {classified} 个步骤可按操作结构划分阶段。",
     "No supported repeat patterns in the indexed recording.": "在已索引的记录中未发现本视图支持的重复模式。",
     "No observations at this offset.": "此偏移量处没有观察结果。",
+    "Review a finding": "审核观察结果",
+    "Reviewer aliases are local assertions. Decisions do not change the recorded evidence.":
+        "审核者别名由本地用户提供。审核决定不修改已记录的证据。",
+    "Finding on this page": "本页观察结果",
+    "Reviewer decision": "审核决定",
+    "Reason for decision": "审核理由",
+    "Save finding review": "保存审核",
+    "Open finding reviews JSON": "打开审核 JSON",
+    "Download finding reviews JSON": "下载审核 JSON",
+    "Opening a review file replaces current decisions for this recording in this browser.":
+        "打开审核文件将替换当前浏览器中此记录的审核决定。",
+    "Confirm observation": "确认观察",
+    "Dismiss observation": "驳回观察",
+    "Needs context": "需要更多背景",
+    "Reviewer confirmed": "审核者已确认",
+    "Reviewer dismissed": "审核者已驳回",
+    "Reviewer needs context": "审核者需要更多背景",
+    "Saved the local finding review.": "已在本地保存审核。",
+    "Opened local finding reviews.": "已打开本地审核。",
+    "Review unavailable. Check the recording, finding, decision, alias and reason.":
+        "无法处理审核。请检查记录、观察结果、决定、别名和理由。",
     "This view reached its indexed evidence limit.": "此视图已达到证据索引上限。",
 }

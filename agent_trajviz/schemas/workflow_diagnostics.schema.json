@@ -641,7 +641,153 @@
           "const": "unknown"
         },
         "review_status": {
-          "const": "unreviewed"
+          "enum": [
+            "unreviewed",
+            "confirmed",
+            "dismissed",
+            "needs_context"
+          ]
+        },
+        "review": {
+          "$ref": "#/$defs/review"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "review_status": {
+                "const": "unreviewed"
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": [
+                "review"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "review_status": {
+                "const": "confirmed"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "review"
+            ],
+            "properties": {
+              "review": {
+                "properties": {
+                  "decision": {
+                    "const": "confirmed"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "review_status": {
+                "const": "dismissed"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "review"
+            ],
+            "properties": {
+              "review": {
+                "properties": {
+                  "decision": {
+                    "const": "dismissed"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "review_status": {
+                "const": "needs_context"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "review"
+            ],
+            "properties": {
+              "review": {
+                "properties": {
+                  "decision": {
+                    "const": "needs_context"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "review": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "finding_id",
+        "finding_sha256",
+        "detector_version",
+        "decision",
+        "reviewer",
+        "reason",
+        "timestamp"
+      ],
+      "properties": {
+        "finding_id": {
+          "type": "string",
+          "pattern": "^workflow-finding:[a-f0-9]{64}$"
+        },
+        "finding_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "detector_version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "decision": {
+          "enum": [
+            "confirmed",
+            "dismissed",
+            "needs_context"
+          ]
+        },
+        "reviewer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "\\S"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000,
+          "pattern": "\\S"
+        },
+        "timestamp": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?Z$"
         }
       }
     }
