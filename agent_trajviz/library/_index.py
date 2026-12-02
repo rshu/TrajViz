@@ -866,12 +866,57 @@ class SessionLibrary:
             raise LibraryError("Choose entries or a registered root to forget.")
         with self._connection(write=True) as connection:
             ids = list(entry_ids) if entry_ids is not None else [row[0] for row in connection.execute("SELECT id FROM entries WHERE root_id=?", (root_id,))]
-            removed = 0
-            for identity in ids:
-                self._delete_text(connection, identity)
-                removed += connection.execute("DELETE FROM entries WHERE id=?", (identity,)).rowcount
+            removed = self._forget_entries(connection, ids)
             self._generation(connection, advance=True)
             return {"removed": removed}
+
+    def _forget_entries(self, connection: sqlite3.Connection, ids: Sequence[str]) -> int:
+        removed = 0
+        for identity in ids:
+            self._delete_text(connection, identity)
+            removed += connection.execute("DELETE FROM entries WHERE id=?", (identity,)).rowcount
+        return removed
+
+    def prune_index(
+        self, before: str, *, root_id: str | None = None, expected_plan: str | None = None,
+    ) -> dict[str, str | int | None]:
+        """Preview or apply retention for entries indexed before a zoned cutoff.
+
+        The preview returns an exact plan token. Supply it for the same cutoff
+        and scope to remove those catalog entries and indexed text atomically.
+        The source files, registered roots and saved cohort definitions are
+        preserved. A subsequent refresh may index the same sources again.
+        """
+        cutoff = _timestamp(before) if isinstance(before, str) else None
+        if cutoff is None:
+            raise LibraryError("Specify an ISO 8601 cutoff with a time zone.")
+        if root_id is not None and (not isinstance(root_id, str) or not root_id):
+            raise LibraryError("Select a registered root by its ID.")
+        if expected_plan is not None and (
+            not isinstance(expected_plan, str) or len(expected_plan) != 64
+            or any(char not in "0123456789abcdef" for char in expected_plan)
+        ):
+            raise LibraryError("Supply the plan token printed by the retention preview.")
+        with self._connection(write=expected_plan is not None) as connection:
+            if root_id is not None and connection.execute("SELECT 1 FROM roots WHERE id=?", (root_id,)).fetchone() is None:
+                raise LibraryError("The selected root was not found.", code="not_found")
+            # indexed_at is written by _now as a sortable UTC ISO timestamp.
+            ids = [row[0] for row in connection.execute(
+                "SELECT id FROM entries WHERE indexed_at < ? AND (? IS NULL OR root_id = ?) ORDER BY id",
+                (cutoff, root_id, root_id),
+            )]
+            generation = self._generation(connection)
+            library_id = connection.execute("SELECT value FROM meta WHERE key='id'").fetchone()[0]
+            plan = _digest(["index-retention-v1", library_id, generation, cutoff, root_id, ids])
+            removed = 0
+            if expected_plan is not None:
+                if plan != expected_plan:
+                    raise LibraryError("The retention plan changed. Preview the selection again.", code="stale_retention_plan")
+                removed = self._forget_entries(connection, ids)
+                if removed:
+                    self._generation(connection, advance=True)
+            return {"schema_version": 1, "basis": "indexed_at", "before": cutoff,
+                    "root_id": root_id, "matched": len(ids), "removed": removed, "plan": plan}
 
     def remove_root(self, root_id: str, *, forget: bool = True) -> dict[str, int]:
         """Unregister a scope; optionally retain only unavailable entry metadata."""

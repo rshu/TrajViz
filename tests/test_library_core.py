@@ -65,6 +65,44 @@ def test_persisted_uuid_and_current_artifact_are_separate_from_origin(tmp_path):
     assert reopened.search("recorded")["total_matches"] == 1
 
 
+def test_index_retention_applies_exact_scope_and_preserves_unselected_data(tmp_path, monkeypatch):
+    from agent_trajviz.library import _index
+
+    monkeypatch.setattr(_index, "_now", lambda: "2025-01-01T00:00:00.000001+00:00")
+    library, old, entry = indexed(tmp_path, ("Old searchable recording",))
+    other = source(tmp_path / "other.json", ("Other searchable recording",))
+    library.add_files([other], index_text=True)
+    library.refresh()
+    latest = source(old.parent / "new.json", ("New searchable recording",))
+    monkeypatch.setattr(_index, "_now", lambda: "2025-01-01T00:00:00.000002+00:00")
+    library.refresh()
+    contents = {path: path.read_bytes() for path in (old, other, latest)}
+    root_id = entry["root_id"]
+    cutoff = "2025-01-01T08:00:00.000002+08:00"
+    plan = library.prune_index(cutoff, root_id=root_id)
+    assert plan["matched"] == 1
+    assert plan["removed"] == 0
+    assert library.search("searchable")["total_matches"] == 3
+    with pytest.raises(LibraryError, match="Preview the selection again"):
+        library.prune_index(cutoff, expected_plan=plan["plan"])
+
+    library.set_match_metadata(entry["id"], task_id="catalog changed")
+    with pytest.raises(LibraryError) as stale:
+        library.prune_index(cutoff, root_id=root_id, expected_plan=plan["plan"])
+    assert stale.value.code == "stale_retention_plan"
+    assert library.search("old searchable")["total_matches"] == 1
+    plan = library.prune_index(cutoff, root_id=root_id)
+    result = library.prune_index(cutoff, root_id=root_id, expected_plan=plan["plan"])
+    assert result["removed"] == 1
+    assert library.search("old searchable")["total_matches"] == 0
+    assert library.search("other searchable")["total_matches"] == 1
+    assert library.search("new searchable")["total_matches"] == 1
+    assert len(library.list_roots()) == 2
+    assert {path: path.read_bytes() for path in contents} == contents
+    library.refresh()
+    assert library.search("old searchable")["total_matches"] == 1
+
+
 def test_unchanged_refresh_hashes_sources_without_reparsing_or_analysis(tmp_path):
     library, _path, entry = indexed(tmp_path)
     from agent_trajviz.library import _sources

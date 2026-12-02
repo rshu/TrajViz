@@ -271,6 +271,24 @@ def test_tags_forget_and_clear_preserve_sources(tmp_path):
     assert [source.read_bytes() for source in sources] == original
 
 
+def test_prune_cli_requires_an_exact_zoned_cutoff_preview(tmp_path):
+    db, sources, entries = _indexed(tmp_path, text=True, count=2)
+    arguments = ("--db", db, "prune", "--root-id", entries[0]["root_id"], "--before")
+    invalid = _run(tmp_path, *arguments, "2100-01-01", ok=False)
+    assert invalid["code"] == "invalid_input"
+    cutoff = "2100-01-01T00:00:00Z"
+    preview = _run(tmp_path, *arguments, cutoff)
+    assert preview["basis"] == "indexed_at"
+    assert preview["matched"] == 1
+    assert preview["removed"] == 0
+    assert len(_run(tmp_path, "--db", db, "search", "中文")["items"]) == 2
+    wrong = _run(tmp_path, *arguments, cutoff, "--apply", "0" * 64, ok=False)
+    assert wrong["code"] == "stale_retention_plan"
+    assert _run(tmp_path, *arguments, cutoff, "--apply", preview["plan"])["removed"] == 1
+    assert len(_run(tmp_path, "--db", db, "search", "中文")["items"]) == 1
+    assert all(path.is_file() for path in sources)
+
+
 def test_changed_source_refuses_open_then_refreshes_same_entry(tmp_path):
     db, sources, entries = _indexed(tmp_path, text=True)
     entry = entries[0]
