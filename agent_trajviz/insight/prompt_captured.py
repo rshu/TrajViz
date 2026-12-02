@@ -110,6 +110,8 @@ def inspect_captured(capture: RequestCapture | None, steps: list[dict], request_
             detail["response"] = _plain(recorded["response"])
         if "provider" in recorded:
             detail["provider"] = recorded["provider"]
+        if identifier in capture.source_bindings:
+            detail["source_bindings"] = _plain(capture.source_bindings[identifier])
         return detail
 
     wanted = request_id if request_id is not None else next(reversed(catalog))

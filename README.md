@@ -303,6 +303,10 @@ The same attachment accepts saved text and client-tool body pairs from
 `request_id`. Exports retain captured request fields and response IDs in the
 canonical format. [Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create) · [Messages API](https://platform.claude.com/docs/en/api/messages/create)
 
+Add `source_bindings` to a saved request row to link a `/body/...` pointer to an
+earlier recorded text or tool value. TrajViz checks exact JSON equality and
+shows matching source links in Prompt Evolution with their Workflow positions.
+
 Remove credentials before saving. Attaching fails with code
 `transport_metadata_not_allowed` when `parameters`, at any depth, has a name
 ending like a header, cookie, credential, API key, access token, secret,
