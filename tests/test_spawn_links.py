@@ -95,6 +95,23 @@ class SpawnBadgeTests(unittest.TestCase):
         raw["messages"][1]["parts"] = [_text_part("no tools here")]
         self.assertNotIn("spawned by", render_workflow_html(parse_steps(raw)))
 
+    def test_proximity_badge_points_to_step_without_claiming_exact_launch(self):
+        html_out = render_workflow_html(parse_steps(_raw(with_metadata=False)))
+        self.assertIn(">Possible launch near #1</span>", html_out)
+        self.assertIn("tvGotoWorkflowStep(1)", html_out)
+        self.assertNotIn("spawned by #1", html_out)
+
+    def test_competing_direct_launches_are_not_replaced_by_a_nearby_badge(self):
+        raw = _raw()
+        raw["messages"].insert(2, _msg("other-launch", ROOT_SID, parts=[
+            _task_part("other-launch", ROOT_SID, CHILD_SID),
+        ]))
+        steps = parse_steps(raw)
+        self.assertEqual({}, _spawn_step_map(steps))
+        html_out = render_workflow_html(steps)
+        self.assertNotIn("spawned by", html_out)
+        self.assertNotIn("Possible launch", html_out)
+
 
 class CompactionDetailTests(unittest.TestCase):
     def test_summary_text_is_rendered(self):

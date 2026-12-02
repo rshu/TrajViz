@@ -570,7 +570,7 @@ def _convert(raw: Any, source_path: str) -> dict:
                 warnings.add("Some ATIF child references are unresolved or external; no referenced path was opened.")
                 continue
             referenced.setdefault(child["pointer"], row["id"])  # References are recorded in row order.
-            if call_id is not None:
+            if call_id is not None and not row["_atif"]["is_copied_context"]:
                 launches[child["pointer"]].add((document["pointer"], row["id"], row["message_id"], call_id))
     for document in documents:
         launch = launches.get(document["pointer"], set())

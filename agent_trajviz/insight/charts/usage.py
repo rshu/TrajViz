@@ -978,7 +978,12 @@ def draw_agent_tokens(data: dict, dark: bool = False) -> go.Figure:
         return fig
 
     labels = [a["label"] for a in agents]
-    has_breakdown = any(a["input"] > 0 or a["output"] > 0 for a in agents)
+    has_breakdown = any(a[key] is not None and a[key] > 0 for a in agents for key in ("input", "output"))
+    totals = [a["total"] for a in agents]
+    if not has_breakdown and all(total is None for total in totals):
+        fig = _empty_figure(240, "No recorded token totals.")
+        _apply_dark(fig, dark)
+        return fig
 
     fig = go.Figure()
     if has_breakdown:
@@ -1004,7 +1009,6 @@ def draw_agent_tokens(data: dict, dark: bool = False) -> go.Figure:
     else:
         # No token breakdown available — show total tokens per agent
         session_palette = AGENT_COLORS  # shared palette so agent colors match across views
-        totals = [a["total"] for a in agents]
         colors = [session_palette[i % len(session_palette)] for i in range(len(labels))]
         fig.add_trace(
             go.Bar(
@@ -1012,7 +1016,7 @@ def draw_agent_tokens(data: dict, dark: bool = False) -> go.Figure:
                 y=totals,
                 name="Total Tokens",
                 marker_color=colors,
-                text=[f"{t:,}" for t in totals],
+                text=[f"{t:,}" if t is not None else "" for t in totals],
                 textposition="outside",
                 cliponaxis=False,
                 hovertemplate="%{x}<br>%{y:,.0f} tokens<extra></extra>",

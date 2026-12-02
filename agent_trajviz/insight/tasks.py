@@ -12,7 +12,7 @@ from .formats.opencode_v2 import native_subagent_resume_requested
 from .parser import spawned_child_session_id, step_token_segments, usable_token_count
 from .telemetry_quality import field_observed
 from .workflow_role import workflow_role
-from .native_evidence import atif_metadata, get_field_evidence, is_copied_context, is_deterministic_step
+from .native_evidence import atif_metadata, atif_named_child_references, get_field_evidence, is_copied_context, is_deterministic_step
 
 if TYPE_CHECKING:
     from agent_trajviz.api import Trajectory
@@ -67,14 +67,20 @@ def _spawn_anchors(run: Trajectory, threads: list[tuple[str, str]]) -> dict[tupl
     sessions, agents, tool_ids = defaultdict(set), defaultdict(set), defaultdict(set)
     call_links = defaultdict(set)
     parent_threads = defaultdict(set)
+    atif_children = defaultdict(set)
+    atif_launches: dict[tuple[str, str], set[tuple[int, int]]] = defaultdict(set)
     for step, thread in zip(run.steps, threads, strict=True):
         if is_copied_context(step) or not _is_child(step):
             continue
         sid, agent = thread
         parent_sid = step.get("parent_session_id")
-        atif_parent = atif_metadata(step).get("parent_document_pointer")
+        atif_scope = atif_metadata(step)
+        atif_parent = atif_scope.get("parent_document_pointer")
         if isinstance(atif_parent, str):
             parent_threads[thread].add(("atif:" + atif_parent, ""))
+            identity = atif_scope.get("trajectory_id")
+            if run.format == "atif" and isinstance(identity, str) and identity:
+                atif_children[atif_parent, identity].add(thread)
         elif parent_sid or agent:
             parent_threads[thread].add((parent_sid or sid, step.get("parent_agent_id") or ""))
         if step.get("_spawn_call_id"):
@@ -89,9 +95,15 @@ def _spawn_anchors(run: Trajectory, threads: list[tuple[str, str]]) -> dict[tupl
         if is_copied_context(step):
             continue
         caller = threads[position]
-        for call in step.get("tool_calls") or []:
+        caller_pointer = atif_metadata(step).get("document_pointer") if run.format == "atif" else None
+        for tool_index, call in enumerate(step.get("tool_calls") or []):
             if call.get("tool_id"):
                 tool_ids[call["tool_id"]].add(position)
+            if isinstance(caller_pointer, str):
+                for identity in atif_named_child_references(step, call):
+                    candidates = atif_children.get((caller_pointer, identity), set())
+                    if len(candidates) == 1:
+                        atif_launches[next(iter(candidates))].add((position, tool_index))
             if (call.get("tool_name") or "").split(".")[-1] not in SPAWN_TOOL_NAMES:
                 continue
             meta = call.get("metadata") or {}
@@ -124,7 +136,10 @@ def _spawn_anchors(run: Trajectory, threads: list[tuple[str, str]]) -> dict[tupl
                       if threads[pos] != target and (not parent_threads[target]
                                                     or threads[pos] in parent_threads[target])}
         anchors[target].update(candidates)
-    # Keep every launch. Ownership is decided once each launch has an owner.
+    for target, launches in atif_launches.items():
+        # A shared turn position alone does not establish an exact ATIF launcher.
+        anchors[target] = {next(iter(launches))[0]} if len(launches) == 1 else set()
+    # Keep every native launch. Ownership is decided once each launch has an owner.
     return {thread: tuple(sorted(positions)) for thread, positions in anchors.items() if positions}
 
 

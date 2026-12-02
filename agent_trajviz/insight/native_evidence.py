@@ -28,6 +28,50 @@ def atif_metadata(step: dict) -> dict:
     return metadata if isinstance(metadata, dict) else {}
 
 
+def atif_named_child_references(step: dict[str, Any], call: dict[str, Any]) -> dict[str, list[dict[str, str]]]:
+    """Return scoped child IDs and exact ATIF results that name them."""
+    step_pointer = atif_metadata(step).get("step_pointer")
+    call_id = call.get("tool_id")
+    metadata = call.get("metadata")
+    if not isinstance(step_pointer, str) or not isinstance(call_id, str) or not isinstance(metadata, dict):
+        return {}
+    call_pointer = atif_metadata(metadata).get("json_pointer")
+    prefix = f"{step_pointer}/tool_calls/"
+    if not isinstance(call_pointer, str) or not call_pointer.startswith(prefix):
+        return {}
+    call_slot = call_pointer[len(prefix):]
+    if not call_slot.isascii() or not call_slot.isdecimal():
+        return {}
+    facts = get_field_evidence(call, "tool_inputs", tool=True)
+    if facts["status"] not in {"observed", "derived"} or not any(
+        ref.get("call_id") == call_id and ref.get("json_pointer") == call_pointer + "/arguments"
+        for ref in facts["source_refs"]
+    ):
+        return {}
+    observations = metadata.get("_atif_observations")
+    if not isinstance(observations, list):
+        return {}
+    prefix = f"{step_pointer}/observation/results/"
+    found: dict[str, list[dict[str, str]]] = {}
+    for result in observations:
+        if not isinstance(result, dict) or result.get("source_call_id") != call_id:
+            continue
+        where, children = result.get("json_pointer"), result.get("subagent_trajectory_ref")
+        if not isinstance(where, str) or not where.startswith(prefix) or not isinstance(children, list):
+            continue
+        result_slot = where[len(prefix):]
+        if not result_slot.isascii() or not result_slot.isdecimal():
+            continue
+        for index, child in enumerate(children):
+            identity = child.get("trajectory_id") if isinstance(child, dict) else None
+            pointer = f"{where}/subagent_trajectory_ref/{index}"
+            if isinstance(identity, str) and 0 < len(identity) <= 4096 and len(pointer) <= 4096:
+                refs = found.setdefault(identity, [])
+                if len(refs) < 4:
+                    refs.append({"call_id": call_id, "json_pointer": pointer})
+    return found
+
+
 def is_deterministic_step(step: dict) -> bool:
     """Whether a saved ATIF step explicitly records zero model calls."""
     count = atif_metadata(step).get("llm_call_count")

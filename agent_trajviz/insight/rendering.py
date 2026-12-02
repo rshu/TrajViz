@@ -3,6 +3,7 @@
 import html
 import json
 import re
+from bisect import bisect_left
 from collections import Counter, defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -481,25 +482,24 @@ def render_toc_sidebar(
     )
 
 
-def _spawn_child_key(step: dict) -> str:
-    """Keep embedded ATIF documents distinct from their shared run/session ID."""
+_SpawnKey = str | tuple[str, str]
+
+
+def _spawn_child_key(step: dict) -> _SpawnKey:
+    """Keep documents and native agents distinct within a shared session."""
     metadata = step.get("_atif")
     pointer = metadata.get("document_pointer") if isinstance(metadata, dict) else None
     if isinstance(pointer, str):
         return "atif:" + (pointer or "root")
-    return str(step.get("session_id") or "")
+    session = str(step.get("session_id") or "")
+    agent = step.get("agent")
+    if session and step.get("is_sub_agent") and step.get("parent_session_id") == session and agent:
+        return session, str(agent)
+    return session
 
 
-def _spawn_step_map(steps: list[dict]) -> dict[str, int]:
-    """Map a child session or ATIF document to its recorded spawning step.
-
-    Primary source: Task-tool metadata recording the child session id. When
-    the export only marks ``is_sub_agent``/``parent_session_id`` without the
-    tool metadata, fall back to the nearest preceding spawn-tool step in the
-    parent session.
-    ATIF documents use only explicit scoped launch references; their session
-    IDs are run-scoped and never authorize a chronological fallback.
-    """
+def _spawn_step_sources(steps: list[dict]) -> tuple[dict[_SpawnKey, int], set[_SpawnKey]]:
+    """Return scoped launch links and mark nearby steps offered for inspection."""
     root_sid = ""
     for s in steps:
         sid = s.get("session_id")
@@ -507,9 +507,9 @@ def _spawn_step_map(steps: list[dict]) -> dict[str, int]:
             root_sid = str(sid)
             break
 
-    mapping: dict[str, int] = {}
+    mapping: dict[_SpawnKey, int] = {}
     atif_owners: dict[tuple[str, str, str], set[int]] = defaultdict(set)
-    atif_launches: dict[str, set[tuple[str, str, str]]] = defaultdict(set)
+    atif_launches: dict[_SpawnKey, set[tuple[str, str, str]]] = defaultdict(set)
     indices = Counter(step.get("index") for step in steps if type(step.get("index")) is int)
     for step in steps:
         metadata = step.get("_atif")
@@ -517,7 +517,8 @@ def _spawn_step_map(steps: list[dict]) -> dict[str, int]:
         if not isinstance(pointer, str):
             continue
         index, identity = step.get("index"), step.get("id")
-        if type(index) is int and index >= 0 and indices[index] == 1 and isinstance(identity, str):
+        if (type(index) is int and index >= 0 and indices[index] == 1 and isinstance(identity, str)
+                and not is_copied_context(step)):
             for call in step.get("tool_calls") or []:
                 call_id = call.get("tool_id")
                 if isinstance(call_id, str) and call_id:
@@ -533,42 +534,63 @@ def _spawn_step_map(steps: list[dict]) -> dict[str, int]:
             candidates = atif_owners.get(next(iter(launches)), set())
             if len(candidates) == 1:
                 mapping[child] = next(iter(candidates))
-    spawn_steps: list[tuple[int, str]] = []  # (step index, owning session id)
+    spawn_steps: dict[tuple[str, str], set[int]] = defaultdict(set)
+    explicit: dict[tuple[str, str, str], set[tuple[int, int]]] = defaultdict(set)
+    native_calls: dict[tuple[str, str, str], set[tuple[int, int]]] = defaultdict(set)
     for s in steps:
-        if isinstance(s.get("_atif"), dict):
+        index = s.get("index")
+        if (isinstance(s.get("_atif"), dict) or is_copied_context(s)
+                or type(index) is not int or index < 0 or indices[index] != 1):
             continue
         s_sid = str(s.get("session_id") or "")
-        has_spawn = False
-        for tc in s.get("tool_calls") or []:
+        s_agent = str(s.get("agent") or "") if s.get("is_sub_agent") else ""
+        for tool_index, tc in enumerate(s.get("tool_calls") or []):
             if not is_spawn_tool_call(tc):
                 continue
-            has_spawn = True
+            launch = (index, tool_index)
+            spawn_steps[s_sid, s_agent].add(index)
+            call_id = tc.get("tool_id")
+            if isinstance(call_id, str) and call_id:
+                native_calls[s_sid, s_agent, call_id].add(launch)
             meta = tc.get("metadata") if isinstance(tc.get("metadata"), dict) else {}
             child = spawned_child_session_id(
                 meta, caller_session_id=s_sid, root_session_id=root_sid
             )
             if child:
-                mapping.setdefault(child, s.get("index", 0))
-        if has_spawn:
-            spawn_steps.append((s.get("index", 0), s_sid))
+                explicit[s_sid, s_agent, child].add(launch)
 
-    if spawn_steps:
-        seen: set[str] = set()
-        for s in steps:
-            if isinstance(s.get("_atif"), dict):
-                continue
-            sid = str(s.get("session_id") or "")
-            if not sid or sid in mapping or sid in seen or not s.get("is_sub_agent"):
-                continue
-            seen.add(sid)
-            parent = str(s.get("parent_session_id") or root_sid)
-            candidates = [
-                idx for idx, owner in spawn_steps
-                if owner == parent and idx < (s.get("index", 0))
-            ]
-            if candidates:
-                mapping[sid] = max(candidates)
-    return mapping
+    inferred: set[_SpawnKey] = set()
+    candidates: dict[_SpawnKey, set[tuple[int, int]]] = defaultdict(set)
+    starts: dict[_SpawnKey, tuple[tuple[str, str], int]] = {}
+    prior_steps = {scope: sorted(positions) for scope, positions in spawn_steps.items()}
+    for step in steps:
+        if isinstance(step.get("_atif"), dict) or not step.get("is_sub_agent") or is_copied_context(step):
+            continue
+        child_key = _spawn_child_key(step)
+        if not child_key:
+            continue
+        parent_scope = (str(step.get("parent_session_id") or root_sid), str(step.get("parent_agent_id") or ""))
+        starts.setdefault(child_key, (parent_scope, _step_index(step.get("index"))))
+        sid = str(step.get("session_id") or "")
+        candidates[child_key].update(explicit.get((*parent_scope, sid), ()))
+        call_id = step.get("_spawn_call_id")
+        if isinstance(call_id, str) and call_id:
+            candidates[child_key].update(native_calls.get((*parent_scope, call_id), ()))
+    for child_key, (parent_scope, start) in starts.items():
+        launch_candidates = candidates[child_key]
+        if len(launch_candidates) == 1:
+            mapping[child_key] = next(iter(launch_candidates))[0]
+        elif not launch_candidates and parent_scope in prior_steps:
+            positions = prior_steps[parent_scope]
+            prior = bisect_left(positions, start)
+            if prior:
+                mapping[child_key] = positions[prior - 1]
+                inferred.add(child_key)
+    return mapping, inferred
+
+
+def _spawn_step_map(steps: list[dict]) -> dict[_SpawnKey, int]:
+    return _spawn_step_sources(steps)[0]
 
 
 def _model_error_text(step: dict) -> str:
@@ -590,7 +612,8 @@ class WorkflowRenderContext:
     colors: dict[str, int]
     labels: dict[str, str]
     agent_id_of: Callable[[dict], str]
-    spawn_steps: dict[str, int]
+    spawn_steps: dict[_SpawnKey, int]
+    inferred_spawns: set[_SpawnKey]
     index_positions: dict[int, int | None]
 
 
@@ -601,7 +624,8 @@ def build_workflow_render_context(steps: list[dict]) -> WorkflowRenderContext:
         index = row.get("index")
         if type(index) is int:
             positions[index] = None if index in positions else position
-    return WorkflowRenderContext(steps, colors, labels, agent_id_of, _spawn_step_map(steps), positions)
+    spawn_steps, inferred_spawns = _spawn_step_sources(steps)
+    return WorkflowRenderContext(steps, colors, labels, agent_id_of, spawn_steps, inferred_spawns, positions)
 
 
 def render_workflow_html(
@@ -639,8 +663,9 @@ def render_workflow_html(
     color_map, labels, agent_id_of = context.colors, context.labels, context.agent_id_of
     has_agents = len(color_map) > 1
     spawn_step_of = context.spawn_steps
+    inferred_spawns = context.inferred_spawns
     tab_position = positions[0] if positions else None
-    shown_spawn: set[str] = set()
+    shown_spawn: set[_SpawnKey] = set()
 
     cards_html = []
     for i, step in enumerate(steps):
@@ -727,10 +752,12 @@ def render_workflow_html(
             atif_child = isinstance(identity_step.get("_atif"), dict)
             if child and child in spawn_step_of and (atif_child or child not in shown_spawn):
                 spawn_idx = spawn_step_of[child]
+                inferred = child in inferred_spawns
                 spawn_badge = _step_link_chip(
                     spawn_idx,
-                    label="spawned by #{n}",
-                    title="Jump to the step that spawned this sub-agent",
+                    label="Possible launch near #{n}" if inferred else "spawned by #{n}",
+                    title=("Open the nearby step. The launch was not established."
+                           if inferred else "Jump to the step that spawned this sub-agent"),
                 )
                 shown_spawn.add(child)
 

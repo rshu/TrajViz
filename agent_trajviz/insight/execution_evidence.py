@@ -21,7 +21,7 @@ from weakref import ref as weakref_ref
 from .formats.opencode_v2 import (
     FOREGROUND_SUBAGENT_JOIN, FOREGROUND_SUBAGENT_RESUME, foreground_subagent_target, native_subagent_resume_requested,
 )
-from .native_evidence import get_field_evidence, is_copied_context, is_deterministic_step
+from .native_evidence import atif_named_child_references, get_field_evidence, is_copied_context, is_deterministic_step
 from .parser import spawned_child_session_id
 from .task_evidence import source_reference
 from ..tool_vocab import SPAWN_TOOL_NAMES
@@ -517,9 +517,11 @@ def build_execution_index(run: Trajectory) -> ExecutionIndex:
         metadata = _mapping(step.get("_atif"))
         if isinstance(metadata.get("parent_document_pointer"), str):
             native_parents[cid].add(("atif", metadata["parent_document_pointer"]))
-        elif _text(step.get("parent_session_id")) or "parent_agent_id" in step:
-            native_parents[cid].add((_text(step.get("parent_session_id")) or _text(step.get("session_id")),
-                                     _text(step.get("parent_agent_id"))))
+        else:
+            parent_session = _text(step.get("parent_session_id"))
+            parent_agent = _text(step.get("parent_agent_id"))
+            if parent_agent or (parent_session and (step.get("is_sub_agent") or parent_session != _text(step.get("session_id")))):
+                native_parents[cid].add((parent_session or _text(step.get("session_id")), parent_agent))
         runtime = not is_copied_context(step)
         node_id = f"step:{position}"
         if not add_node({"id": node_id, "kind": "step", "context_id": cid,
@@ -703,8 +705,30 @@ def build_execution_index(run: Trajectory) -> ExecutionIndex:
         return (next(iter(found)), "resolved") if found else (None, "missing")
 
     # Known metadata must identify a child; a tool's name alone creates no edge.
+    atif_targets: dict[tuple[str, str], set[str]] = defaultdict(set)
+    if run.format == "atif":
+        for context in contexts:
+            identity = context["native_scope"]["trajectory_id"]
+            if identity:
+                for profile, parent in native_parents[context["id"]]:
+                    if profile == "atif":
+                        atif_targets[parent, identity].add(context["id"])
     for (position, ti), call_id in call_nodes.items():
         call = steps[position]["tool_calls"][ti]
+        if run.format == "atif":
+            caller = context_by_id[position_context[position]]
+            pointer = caller["native_scope"]["document_pointer"]
+            if isinstance(pointer, str):
+                for child, child_refs in atif_named_child_references(steps[position], call).items():
+                    candidates = atif_targets.get((pointer, child), set())
+                    target = next(iter(candidates)) if len(candidates) == 1 else None
+                    resolution = ("resolved" if target else "ambiguous" if candidates
+                                  else "unresolved" if indexed_steps < source_count else "missing")
+                    relation("spawns", call_id, context_by_id[target]["node_id"] if target else None,
+                             target_context=target, native=child, resolution=resolution,
+                             basis="scoped_native_launch_call_reference",
+                             refs=_refs(_reference(reference_context, position, ti), child_refs),
+                             action="spawn_agent", status="acknowledged")
         name = _text(call.get("tool_name"))
         if name.rsplit(".", 1)[-1] not in SPAWN_TOOL_NAMES or run.format == "codex":
             continue
@@ -992,10 +1016,12 @@ def build_execution_index(run: Trajectory) -> ExecutionIndex:
                          "missing_or_ambiguous_refs": sum(edge["resolution"] != "resolved" for edge in branch_launches),
                          "own_recorded_usage": context["recorded_usage"]})
     for edge in relations:
-        if edge["kind"] == "spawns" and edge["participates_in_runtime"] and edge["resolution"] in {"missing", "ambiguous"} and edge["target_context_id"] is None:
+        if edge["kind"] == "spawns" and edge["participates_in_runtime"] and edge["resolution"] in {
+            "missing", "ambiguous", "unresolved",
+        } and edge["target_context_id"] is None:
             branches.append({"context_id": None, "target_native_identity": edge["target_native_identity"],
                              "launch_ref": edge["source_refs"][0] if edge["source_refs"] else None,
-                             "launch_resolution": edge["resolution"], "child_capture_status": "missing" if edge["resolution"] == "missing" else "ambiguous",
+                             "launch_resolution": edge["resolution"], "child_capture_status": edge["resolution"],
                              "completion_observations": [], "missing_or_ambiguous_refs": 1, "own_recorded_usage": None})
     for edge in relations:
         if edge["resolution"] != "resolved":
