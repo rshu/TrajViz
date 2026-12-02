@@ -6,6 +6,8 @@ to be translated at runtime. These entries describe the surrounding interface.
 
 ZH_CN = {
     "Inspect the loaded trajectory or explore saved evaluation results.": "检查已加载的轨迹，或查看已保存的评估结果。",
+    "AWE source": "AWE 证据来源",
+    "Saved evaluation view": "已保存的评估视图",
     "Trajectory": "轨迹检查",
     "Saved runs & evaluation": "已保存的评估",
     "Reference-based attribution (optional)": "基于参考数据的归因（可选）",

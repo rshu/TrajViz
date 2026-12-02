@@ -113,19 +113,23 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
             patterns = patterns_tab.layout()
             with gr.Tab("AWE", elem_id="awe-workspace"):
                 gr.Markdown("Inspect the loaded trajectory or explore saved evaluation results.")
-                with gr.Tabs(selected="inspection", elem_id="awe-workspace-tabs") as awe_source_tabs:
-                    with gr.Tab("Trajectory", id="inspection",
-                                elem_id="awe-trajectory-workspace") as trajectory_workspace:
-                        inspection = trajectory_inspection.layout()
-                        with (
-                            inspection.optional_controls,
-                            gr.Accordion("Reference-based attribution (optional)", open=False,
-                                         elem_id="awe-reference-attribution"),
-                        ):
-                            attribution = attribution_tab.layout(allow_server_paths=allow_server_paths, embedded=True)
-                    with gr.Tab("Saved runs & evaluation", id="saved",
-                                elem_id="awe-saved-workspace") as saved_workspace:
-                        awe = awe_tab.layout(allow_server_paths=allow_server_paths, embedded=True)
+                # Gradio 6.14 can loop while measuring nested tab buttons.
+                # The native radio keeps both evidence sources accessible by keyboard.
+                awe_source = gr.Radio(
+                    [("Trajectory", "inspection"), ("Saved runs & evaluation", "saved")],
+                    value="inspection", label="AWE source", show_label=False,
+                    container=False, elem_id="awe-workspace-source",
+                )
+                with gr.Column(elem_id="awe-trajectory-workspace") as trajectory_workspace:
+                    inspection = trajectory_inspection.layout()
+                    with (
+                        inspection.optional_controls,
+                        gr.Accordion("Reference-based attribution (optional)", open=False,
+                                     elem_id="awe-reference-attribution"),
+                    ):
+                        attribution = attribution_tab.layout(allow_server_paths=allow_server_paths, embedded=True)
+                with gr.Column(visible=False, elem_id="awe-saved-workspace") as saved_workspace:
+                    awe = awe_tab.layout(allow_server_paths=allow_server_paths, embedded=True)
             comparison = comparison_tab.layout()
             workflow = workflow_tab.layout(workflow_load_record)
             prompt = prompt_tab.layout()
@@ -133,20 +137,29 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
             # Only when views were registered (by the application or a plugin).
             views = views_tab.layout()
 
+        sidebar_classes = sidebar_refs.analysis_sidebar.elem_classes
+
         def _workspace_visibility(run, mode="inspection", is_awe=False):
             native = not (is_awe and mode == "saved")
             loaded = bool(run is not None and run.steps)
-            return (gr.update(visible=native), gr.update(visible=native),
+            # Keep the chat mounted while saved evaluation hides the sidebar.
+            # Remounting an empty Gradio 6.14 chat can lose its message list.
+            classes = sidebar_classes if native else [*sidebar_classes, "awe-sidebar-hidden"]
+            return (gr.update(visible=native), gr.update(elem_classes=classes),
                     gr.update(visible=native and loaded), gr.update(visible=native and loaded))
 
         def on_main_tab_select(run, awe_mode, *, tab_label):
             mode = "saved" if awe_mode == "saved" else "inspection"
             visibility = _workspace_visibility(run, mode, is_awe=tab_label == "AWE")
-            selection = gr.update(selected=mode) if tab_label == "AWE" else gr.skip()
+            selection = gr.update(value=mode) if tab_label == "AWE" else gr.skip()
             return (*visibility, selection)
 
-        def on_awe_workspace_select(run, *, mode):
-            return (mode, *_workspace_visibility(run, mode, is_awe=True))
+        def on_awe_workspace_select(run, mode):
+            mode = "saved" if mode == "saved" else "inspection"
+            return (
+                mode, *_workspace_visibility(run, mode, is_awe=True),
+                gr.update(visible=mode == "inspection"), gr.update(visible=mode == "saved"),
+            )
 
         # The two AWE views retain their own data. Only the saved-run view hides
         # native-session controls; returning to AWE restores the selected view.
@@ -157,11 +170,11 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
             if isinstance(tab, gr.Tab):
                 tab.select(fn=partial(on_main_tab_select, tab_label=tab.label),
                            inputs=[shared.state_run, state_awe_mode],
-                           outputs=[*workspace_outputs, awe_source_tabs], api_name=False)
-        for workspace, mode in ((trajectory_workspace, "inspection"), (saved_workspace, "saved")):
-            workspace.select(fn=partial(on_awe_workspace_select, mode=mode),
-                             inputs=shared.state_run,
-                             outputs=[state_awe_mode, *workspace_outputs], api_name=False)
+                           outputs=[*workspace_outputs, awe_source], api_name=False)
+        awe_source.input(
+            fn=on_awe_workspace_select, inputs=[shared.state_run, awe_source],
+            outputs=[state_awe_mode, *workspace_outputs, trajectory_workspace, saved_workspace], api_name=False,
+        )
 
         slots = merge_load_slots(
             main_tabs=main_tabs,
@@ -224,7 +237,7 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
         tab_groups = tuple(group for group in app.blocks.values() if isinstance(group, gr.Tabs))
         bind_language(
             app, upload_refs.language,
-            fixed_choices=(overview.gantt_axis_mode, workflow.wf_view_mode),
+            fixed_choices=(overview.gantt_axis_mode, workflow.wf_view_mode, awe_source),
             client_tab_groups=tab_groups,
         )
 
