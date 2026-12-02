@@ -184,7 +184,9 @@ Open **Suggested checks** in Diagnostics for proposed observations and
 acceptance criteria. A reviewer can link a finding to a verification attempt
 recorded after it. Use
 `run.view("diagnostic_recommendations", validation_links=links)` to inspect
-proposals and associations through Python.
+proposals and associations through Python. Open **Compare recorded experiment**
+to compare the same recorded check in two runs of the same task. Use
+`tv.recommendation_experiment_receipt()` to pin the comparison for the Python view.
 
 Choose **Review a finding** under Workflow observations to confirm, dismiss,
 or request context. Reopen the downloaded JSON on the same recording or pass

@@ -3,9 +3,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import logging
+from pathlib import Path
 
 import gradio as gr
 
+from ...errors import TrajVizError
 from ...i18n import text, translate
 from ..presenters.recommendations import ACTION_TITLES, render_recommendations
 from ..recommendation_validation import RecommendationValidationError
@@ -30,6 +32,10 @@ class RecommendationRefs:
     check: gr.Dropdown
     link: gr.Button
     reset: gr.Button
+    candidate: gr.File
+    intervention: gr.Number
+    followup_check: gr.Number
+    compare: gr.Button
     result: gr.HTML
     status: gr.HTML
     state: gr.State
@@ -56,9 +62,20 @@ def layout() -> RecommendationRefs:
                                 elem_id="suggested-checks-choice")
             link = gr.Button("Link recorded check", interactive=False, size="sm", elem_id="suggested-checks-link")
             reset = gr.Button("Clear related checks", interactive=False, size="sm", elem_id="suggested-checks-clear")
+        with gr.Accordion("Compare recorded experiment", open=False):
+            gr.Markdown("Choose a finding and baseline check position above.")
+            candidate = gr.File(label="Candidate trajectory", type="filepath", file_types=[".json", ".jsonl", ".zip", ".zstd"],
+                                elem_id="suggested-checks-candidate")
+            with gr.Row():
+                intervention = gr.Number(label="Candidate intervention position", value=None, minimum=0, precision=0,
+                                         elem_id="suggested-checks-intervention", min_width=150)
+                followup_check = gr.Number(label="Candidate check position", value=None, minimum=0, precision=0,
+                                           elem_id="suggested-checks-followup", min_width=150)
+            compare = gr.Button("Compare recorded checks", interactive=False, elem_id="suggested-checks-compare")
         status = gr.HTML("", elem_id="suggested-checks-status")
         state = gr.State(None)
-    return RecommendationRefs(inspect, previous, following, finding, position, find, check, link, reset, result, status, state)
+    return RecommendationRefs(inspect, previous, following, finding, position, find, check, link, reset,
+                              candidate, intervention, followup_check, compare, result, status, state)
 
 
 def load_slots(refs: RecommendationRefs) -> dict:
@@ -76,6 +93,10 @@ def pack_load(enabled: bool = False) -> dict:
         "recommendation_check": gr.update(choices=[], value=None, interactive=False),
         "recommendation_link": gr.update(interactive=False),
         "recommendation_reset": gr.update(interactive=False),
+        "recommendation_candidate": None,
+        "recommendation_intervention": None,
+        "recommendation_followup_check": None,
+        "recommendation_compare": gr.update(interactive=False),
         "recommendation_result": "",
         "recommendation_status": "",
         "recommendation_state": None,
@@ -114,7 +135,8 @@ def bind(refs: RecommendationRefs, shared: SharedState, *, language=None) -> Non
 
     def show(run, state, locale, offset, *, selected=None):
         receipt = state.get("receipt")
-        report = run.view("diagnostic_recommendations", offset=offset, limit=_PAGE, validation_links=receipt).data
+        report = run.view("diagnostic_recommendations", offset=offset, limit=_PAGE, validation_links=receipt,
+                          candidate=state.get("candidate"), experiment=state.get("experiment")).data
         window = report["window"]
         choices = _proposal_choices(report["rows"], locale)
         if receipt is None:
@@ -128,9 +150,10 @@ def bind(refs: RecommendationRefs, shared: SharedState, *, language=None) -> Non
             "finding": gr.update(choices=choices, value=selected if selected in identifiers else None, interactive=bool(choices)),
             "position": gr.update(interactive=bool(choices)),
             "find": gr.update(interactive=bool(choices)),
+            "compare": gr.update(interactive=bool(choices)),
             "previous": gr.update(interactive=window["offset"] > 0),
             "following": gr.update(interactive=window["next_offset"] is not None),
-            "reset": gr.update(interactive=bool(receipt["links"])),
+            "reset": gr.update(interactive=bool(receipt["links"] or state.get("experiment"))),
             "result": render_recommendations(report),
         }
 
@@ -148,7 +171,7 @@ def bind(refs: RecommendationRefs, shared: SharedState, *, language=None) -> Non
                 if offset is None:
                     return pack({})
                 if action == "reset":
-                    state = {**state, "receipt": {**state["receipt"], "links": []}}
+                    state = {**state, "receipt": {**state["receipt"], "links": []}, "candidate": None, "experiment": None}
                 state = {**state, "checks": set(), "check_position": None}
                 updates = show(run, state, locale, offset)
                 updates.update(check=gr.update(choices=[], value=None, interactive=False), link=gr.update(interactive=False),
@@ -214,6 +237,44 @@ def bind(refs: RecommendationRefs, shared: SharedState, *, language=None) -> Non
         control.click(fn=fn, inputs=inputs, **common)
     refs.find.click(fn=find_recorded_checks, inputs=[*inputs, refs.position], **common)
     refs.link.click(fn=link_recorded_check, inputs=[*inputs, refs.finding, refs.check, refs.position], **common)
+
+    def compare_recorded_checks(run, state, locale, finding, position, upload, action_position, check_position, request: gr.Request):
+        from ..._fileio import SourceReadScope
+        from ...api import _load
+        from ..recommendation_experiments import recommendation_experiment_receipt
+
+        session_hash = getattr(request, "session_hash", None)
+        if (run is None or not isinstance(state, dict) or state.get("run") is not run
+                or not is_latest_run(session_hash, run)):
+            return pack({})
+        proposal = next((row for row in state["proposals"] if row["finding_ids"][0] == finding), None)
+        positions = (position, action_position, check_position)
+        if proposal is None or not isinstance(upload, str) or any(
+            type(value) not in {float, int} or not 0 <= value < 2**53 or int(value) != value for value in positions
+        ):
+            return pack({"status": _note("Choose a finding, a candidate file and three recorded positions.")})
+        try:
+            path = Path(upload)
+            if session_hash is not None and not path.resolve().is_relative_to(Path(gr.utils.get_upload_folder()).resolve()):
+                raise ValueError("invalid_upload")
+            with SourceReadScope(path):
+                candidate = _load(path, allow_plugins=False)
+            experiment = recommendation_experiment_receipt(
+                run, candidate, proposal_id=proposal["id"], baseline_check=int(position),
+                candidate_check=int(check_position), intervention=int(action_position),
+            )
+            updates = show(run, {**state, "candidate": candidate, "experiment": experiment},
+                           locale, state["offset"], selected=finding)
+            updates["status"] = _note("Linked both observed verification results.")
+        except (TrajVizError, ValueError, OSError):
+            updates = {"status": _note("The selected recordings and positions could not form a matched check pair.")}
+        except Exception:  # noqa: BLE001 -- malformed input stays inside the selected local file
+            logger.exception("Recorded experiment comparison failed")
+            updates = {"status": _note("Recorded experiment comparison is unavailable.")}
+        return pack(updates) if is_latest_run(session_hash, run) else pack({})
+
+    refs.compare.click(fn=compare_recorded_checks,
+                       inputs=[*inputs, refs.finding, refs.position, refs.candidate, refs.intervention, refs.followup_check], **common)
 
     def localize_suggestions(run, state, locale, finding, request: gr.Request):
         if not isinstance(state, dict) or state.get("run") is not run or not is_latest_run(getattr(request, "session_hash", None), run):

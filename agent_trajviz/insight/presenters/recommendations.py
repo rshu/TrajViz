@@ -25,6 +25,20 @@ def _recorded_check(link: Mapping[str, Any]) -> str:
             + _test_facts(check) + "<br>" + _revision_facts(check) + "<br>" + _links(refs) + "</li>")
 
 
+def _experiment_pair(experiment: Mapping[str, Any]) -> str:
+    before, after = experiment["baseline"], experiment["candidate"]
+    command = html.escape(before["command"][:240])
+    return ("<details open><summary>" + text("Reviewer-linked recorded experiment") + "</summary><p><code>"
+            + command + "</code></p><p><strong>" + text("Baseline observed check") + "</strong><br>"
+            + _test_facts(before) + "<br>" + _links([before["source_ref"], before["result_source_ref"]])
+            + "</p><p><strong>" + text("Candidate observed check") + "</strong><br>" + _test_facts(after)
+            + "<br>" + text("Candidate intervention {intervention} · Check {check} · Result {result}",
+                            intervention=experiment["intervention_source_ref"]["step_position"],
+                            check=after["source_ref"]["step_position"], result=after["result_source_ref"]["step_position"])
+            + "</p><p>" + text("The reviewer selected the intervention step. Its causal effect remains unmeasured.")
+            + "</p></details>")
+
+
 def render_recommendations(report: Mapping[str, Any]) -> str:
     parts = ["<section class='tv-proposed-checks' style='min-width:0;overflow-wrap:anywhere'>"]
     if not report["rows"]:
@@ -45,6 +59,8 @@ def render_recommendations(report: Mapping[str, Any]) -> str:
             omitted = len(row["validation"]["observations"]) - 6
             if omitted > 0:
                 parts.extend(("<p>", text("{count} more related checks", count=omitted), "</p>"))
+        if row.get("experiment"):
+            parts.append(_experiment_pair(row["experiment"]))
         parts.append("</article>")
     parts.append("</section>")
     return "".join(parts)

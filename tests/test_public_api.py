@@ -41,6 +41,7 @@ class ApiSurfaceTests(unittest.TestCase):
             "load_pricing_input", "load_pricing_terms", "pricing_schemas", "pricing_terms_schema",
             "wait_capture_schema", "RequestCaptureError", "request_capture_schema",
             "TaskDefinitionsError", "task_definitions_schema",
+            "RecommendationExperimentError", "recommendation_experiment_receipt",
             "RecommendationValidationError", "recommendation_validation_links_schema",
             "ReviewNotes", "ReviewNotesError", "create_review_notes", "read_review_notes_file",
             "review_notes_schema", "revise_review_note", "validate_review_notes",

@@ -38,6 +38,7 @@ from .insight.label_review import (
     label_review_schema, read_label_review, revise_label_review, validate_label_review, validate_label_review_import,
 )
 from .insight.evaluator_results import link_swebench_report, swebench_result_receipt_schema
+from .insight.recommendation_experiments import RecommendationExperimentError, recommendation_experiment_receipt
 from .insight.recommendation_validation import RecommendationValidationError, recommendation_validation_links_schema
 from .insight.request_capture import RequestCaptureError, request_capture_schema
 from .insight.review_notes import (
@@ -141,6 +142,8 @@ __all__ = [
     "pricing_terms_schema",
     "register_format",
     "register_view",
+    "RecommendationExperimentError",
+    "recommendation_experiment_receipt",
     "recommendation_validation_links_schema",
     "request_capture_schema",
     "ReviewNotes",
