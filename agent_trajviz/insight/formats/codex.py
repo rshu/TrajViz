@@ -437,7 +437,8 @@ def _convert_codex_to_internal(events: list[dict], *, source_path: str = "",
     return result
 
 
-def _convert_codex_member(events: list[dict], source_path: str = "") -> dict:
+def _convert_codex_member(events: list[dict], source_path: str = "", *, resume: dict | None = None,
+                          seal: Callable[[dict, list[dict], int], None] | None = None) -> dict:
     """Convert Codex CLI JSONL events into the TrajViz internal format.
 
     Codex emits newline-delimited JSON with event types:
@@ -481,6 +482,20 @@ def _convert_codex_member(events: list[dict], source_path: str = "") -> dict:
     previous_cumulative_source: dict | None = None
     previous_cumulative_ref: dict | None = None
     previous_usage_snapshot: tuple | None = None
+    start = 0
+    changed_from = 0
+    if resume is not None and resume["seed"] == [model, declared_window] and resume["count"] <= len(events):
+        # Only an already verified, completed prefix can supply this state.
+        # Its stored messages precede the reversible EOF timing projections.
+        start = resume["count"]
+        messages = resume["messages"]
+        changed_from = len(messages)
+        current_model = resume["current_model"]
+        previous_cumulative_usage = resume["cumulative_usage"]
+        previous_cumulative_source = resume["cumulative_source"]
+        previous_cumulative_ref = resume["cumulative_ref"]
+        snapshot = resume["usage_snapshot"]
+        previous_usage_snapshot = tuple(None if item is None else tuple(item) for item in snapshot) if snapshot is not None else None
 
     usage_fields = (
         "total_tokens", "input_tokens", "output_tokens",
@@ -528,7 +543,8 @@ def _convert_codex_member(events: list[dict], source_path: str = "") -> dict:
         current_text_refs = []
         current_raw_index = None
 
-    for raw_index, event in enumerate(events):
+    for raw_index in range(start, len(events)):
+        event = events[raw_index]
         if not isinstance(event, dict):
             continue
         etype = event.get("type")
@@ -819,11 +835,12 @@ def _convert_codex_member(events: list[dict], source_path: str = "") -> dict:
                 # without it that message would run on to the next turn's start
                 # and book the idle time between turns as its inference. A stamp
                 # earlier than the message itself is no end at all.
-                for prior in reversed(messages):
-                    prior_info = prior.get("info") or {}
+                for prior_index in range(len(messages) - 1, -1, -1):
+                    prior_info = messages[prior_index].get("info") or {}
                     if prior_info.get("role") == "user":
                         break
                     if prior_info.get("role") == "assistant":
+                        changed_from = min(changed_from, prior_index)
                         prior_info.setdefault("finish", "stop")
                         turn_time = prior_info["time"]
                         created = turn_time.get("created")
@@ -835,6 +852,16 @@ def _convert_codex_member(events: list[dict], source_path: str = "") -> dict:
                                 reason="Elapsed response-to-turn-completion timestamps are not a separately recorded model runtime.",
                             )
                         break
+
+    if seal is not None and model and declared_window is not None and not pending_tool_calls and not current_parts:
+        last = events[-1] if events else {}
+        payload = last.get("payload") if isinstance(last, dict) and last.get("type") == "event_msg" else None
+        if isinstance(payload, dict) and payload.get("type") == "task_complete":
+            seal({"seed": [model, declared_window], "count": len(events),
+                  "current_model": current_model, "cumulative_usage": previous_cumulative_usage,
+                  "cumulative_source": previous_cumulative_source, "cumulative_ref": previous_cumulative_ref,
+                  "usage_snapshot": ([None if item is None else list(item) for item in previous_usage_snapshot]
+                                     if previous_usage_snapshot is not None else None)}, messages, changed_from)
 
     # Drain tool calls that never received a function_call_output (session
     # interrupted/truncated mid-command) so the final — often most diagnostic —

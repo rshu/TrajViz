@@ -38,6 +38,9 @@ change the public API (the names exported from `agent_trajviz`).
 - Read a compact JSON status from an explicitly selected local recording with
   `--live-status`, including optional Claude Code or Codex subagent logs.
 
+- Resume native Codex conversion after a completed turn when a single selected
+  rollout has a verified append.
+
 - Include explicitly selected artifact previews in offline analysis bundles
   with recorded reference links, metadata-free PNGs, and masked text previews.
 
