@@ -190,7 +190,7 @@ const window = {location:{hash:'#position-2104',pathname:'/proxy/app',search:'?c
   tvRecordWorkflowLocation:(kind,value,opts)=>recorded.push({kind,value,opts}),
   tvFocusWorkflowCard:(card,opts)=>focused.push({position:card.dataset.stepPosition,opts})};
 const document = {addEventListener(){},dispatchEvent:event=>dispatched.push(event),
-  getElementById:()=>root,
+  getElementById:id=>id==='wf-detail-store'?root:null,
   querySelector:selector=>selector.includes('data-wf-navigation')?node:selector.includes('data-step-position=')?
     cards.find(card=>selector.includes('"'+card.dataset.stepPosition+'"')):null,
   querySelectorAll:()=>cards};
