@@ -77,7 +77,7 @@ def _decode(value: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _observed_check(run: Trajectory, identifier: str) -> dict[str, Any]:
-    matches = [row for row in build_verification_lineage(run)["rows"] if row["id"] == identifier]
+    matches: list[dict[str, Any]] = [row for row in build_verification_lineage(run)["rows"] if row["id"] == identifier]
     _check(len(matches) == 1, "check_missing_or_ambiguous")
     check = matches[0]
     _check(check["source_ref"] is not None and check["result_source_ref"] is not None
@@ -95,7 +95,11 @@ def _observed_check(run: Trajectory, identifier: str) -> dict[str, Any]:
 def _request(run: Trajectory, positions: set[int]) -> tuple[str, ...]:
     owners = [task for task in build_task_usage_ledger(run)["tasks"] if positions.issubset(task["step_positions"])]
     _check(len(owners) == 1, "request_ownership_unavailable")
-    prompt = run.steps[owners[0]["prompt_ref"]["step_position"]]
+    anchor = owners[0]["prompt_ref"]
+    position = anchor.get("step_position") if isinstance(anchor, Mapping) else None
+    if type(position) is not int or not 0 <= position < len(run.steps):
+        raise RecommendationExperimentError("request_ownership_unavailable")
+    prompt = run.steps[position]
     parts = prompt.get("parts") or []
     fragments = tuple(part["text"] for part in parts if isinstance(part, Mapping)
                       and part.get("type") == "text" and isinstance(part.get("text"), str)
