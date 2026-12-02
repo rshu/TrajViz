@@ -28,6 +28,13 @@ def atif_metadata(step: dict) -> dict:
     return metadata if isinstance(metadata, dict) else {}
 
 
+def spans_atif_archive_members(steps) -> bool:
+    """Whether a timestamp population spans independent ATIF member clocks."""
+    members = {member for step in steps if not is_copied_context(step)
+               and isinstance(member := atif_metadata(step).get("archive_member_id"), str) and member}
+    return len(members) > 1
+
+
 def atif_named_child_references(step: dict[str, Any], call: dict[str, Any]) -> dict[str, list[dict[str, str]]]:
     """Return scoped child IDs and exact ATIF results that name them."""
     step_pointer = atif_metadata(step).get("step_pointer")

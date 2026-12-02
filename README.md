@@ -428,7 +428,7 @@ use `agent-trajviz-converge --help`. Every command provides `--help`.
 | Codex CLI | Persisted `rollout-*.jsonl` under `~/.codex/sessions/`, a session-family ZIP, or a collected session family |
 | Pi | Native session JSONL, single-session ZIP, or JSON progress stream; session files use the active history branch |
 | DeepSeek Harness | Native session directories, `session.jsonl`, `session.vN.jsonl[.zstd]`, or legacy session exports |
-| ATIF | ATIF-v1.0 through v1.8 JSON, including embedded subagent trajectories and saved media references |
+| ATIF | ATIF-v1.0 through v1.8 JSON and explicit family ZIPs, including embedded subagents and saved media references |
 | CodeArts | AgentKernel session exports from its `opencode.db` store |
 | CodeAgent | Session JSON exports with `session` + `child_sessions` (data-wrapped messages/parts) |
 | ICode | Chrys expanded-session JSON with nested subagent sessions |
@@ -457,6 +457,26 @@ A very large import lists every included source member, up to 5,000, and at
 most 1,000 skipped members, and counts any rows it leaves out in
 `members_omitted`. The report keeps at most 1,000 import warnings;
 `run.warnings` keeps them all.
+
+### Import an ATIF family ZIP
+
+Upload a ZIP containing the original UTF-8 ATIF JSON files and a root-level
+`atif-family.json`. List every document with its lowercase SHA-256 digest.
+
+```json
+{
+  "type": "agent-trajviz-atif-family",
+  "schema_version": 1,
+  "root": "run.json",
+  "members": {"run.json": "<sha256>", "next.json": "<sha256>"}
+}
+```
+
+In this example, `run.json` records `"continued_trajectory_ref": "next.json"`.
+Subagent file references use `trajectory_path`. Relative references resolve
+from their containing document within the ZIP. Absolute paths and URLs remain
+inert. Each file keeps its own source coordinates, and continuation links leave
+cross-file timing and task ownership unknown.
 
 ### Collect sessions and subagents
 

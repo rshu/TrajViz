@@ -21,7 +21,7 @@ from .metrics import (
     session_wall_clock_evidence,
     tool_call_duration_ms,
 )
-from .native_evidence import get_field_evidence, is_copied_context, is_deterministic_step
+from .native_evidence import get_field_evidence, is_copied_context, is_deterministic_step, spans_atif_archive_members
 from .parser import usable_token_count
 from .task_evidence import source_reference
 from .tasks import _count_usage, _empty_usage, _usage_breakdown, build_task_usage_ledger
@@ -162,6 +162,8 @@ def _snapshot(step: dict[str, Any]) -> dict[str, Any]:
                                              "reason": duration_fact.get("reason"), "source_refs": []}
     if isinstance(step.get("_atif"), dict):
         result["_atif"] = {key: step["_atif"].get(key) for key in ("llm_call_count", "is_copied_context")}
+        if isinstance(member := step["_atif"].get("archive_member_id"), str):
+            result["_atif"]["archive_member_id"] = member
     if isinstance(step.get("_otel"), dict):
         fields = step["_otel"].get("fields")
         fields = fields if isinstance(fields, dict) else {}
@@ -251,7 +253,9 @@ def _latency(atoms: Sequence[Mapping[str, Any]], nodes: Sequence[Mapping[str, An
                       for key in ("start_ns", "end_ns") if type(node["timing"][key]) is int]
         native_known += bool(row_points)
         points.extend(row_points)
-    if len(points) >= 2:
+    if spans_atif_archive_members(snapshots):
+        stamp_value, stamp_basis, stamp_eligible, stamp_known = None, "atif_archive_independent_member_clocks", len(active), 0
+    elif len(points) >= 2:
         lo, hi = min(points, key=lambda item: item[0]), max(points, key=lambda item: item[0])
         stamp_value, stamp_basis, stamp_eligible, stamp_known = hi[0] - lo[0], "recorded_native_nanosecond_range", len(native), native_known
         stamp_refs = [*lo[1], *hi[1]]
