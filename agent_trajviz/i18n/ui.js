@@ -4,6 +4,10 @@
     window.__tvLanguageBound = true;
     const translations = window.__tvTranslations || {};
     let language = "en";
+    let restoringLanguage = true;
+    let pendingLanguage = null;
+    const languageRadio = '#tv-language-selector input[type="radio"]';
+    const languageArrowKeys = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]);
     const figures = new WeakMap();
     const tabCaptionKeys = new WeakMap();
     const tabCaptionSelector = ".tv-local-tab-captions > .tab-wrapper > .tab-container[role=tablist] > button, "
@@ -206,6 +210,39 @@
         }
         document.dispatchEvent(new CustomEvent("trajviz:language", {detail: language}));
     };
+    function holdStartupLanguageGesture(event) {
+        if (!restoringLanguage || !event.isTrusted || event.defaultPrevented || !(event.target instanceof Element)) return;
+        const label = event.target.closest("#tv-language-selector label");
+        let option = label?.querySelector('input[type="radio"]');
+        if (!option || option.disabled) return;
+        if (event.type === "keydown") {
+            if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+            if (languageArrowKeys.has(event.key)) {
+                // Each arrow moves to the other choice in this two-option selector.
+                const options = document.querySelectorAll(languageRadio);
+                option = Array.from(options).find(input => input !== option && !input.disabled);
+                if (!option) return;
+            } else if (event.key !== " ") {
+                return;
+            }
+        }
+        pendingLanguage = normalize(option.value);
+        event.preventDefault();
+        option.focus({preventScroll: true});
+    }
+    window.tvFinishLanguageRestore = value => {
+        const restored = normalize(value);
+        const requested = pendingLanguage;
+        restoringLanguage = false;
+        pendingLanguage = null;
+        window.tvSetLanguage(restored);
+        if (requested === null || requested === restored) return;
+        document.querySelector(`${languageRadio}[value="${requested}"]`)?.click();
+    };
+    // Reserve a single user choice while Gradio restores its saved preference.
+    // Capture first so the widget cannot apply a transient locale during startup.
+    document.addEventListener?.("click", holdStartupLanguageGesture, true);
+    document.addEventListener?.("keydown", holdStartupLanguageGesture, true);
     function start() {
         apply(document.body);
         new MutationObserver(records => {

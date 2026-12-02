@@ -143,11 +143,14 @@ def bind_language(app, selector, *, fixed_choices=(), client_tab_groups=()):
         language = normalize_language(language)
         return gr.update(value=language), language, *updates(language)
 
-    selector.change(change, inputs=selector, outputs=[locale, preference, *targets],
-                    js="(language) => { window.tvSetLanguage?.(language); return language; }",
-                    queue=False, api_name=False, show_progress="hidden")
-    app.load(restore, inputs=preference, outputs=[selector, locale, *targets],
-             queue=False, api_name=False, show_progress="hidden")
+    selector.input(change, inputs=selector, outputs=[locale, preference, *targets],
+                   js="(language) => { window.tvSetLanguage?.(language); return language; }",
+                   queue=False, api_name=False, show_progress="hidden")
+    startup = app.load(restore, inputs=preference, outputs=[selector, locale, *targets],
+                       queue=False, api_name=False, show_progress="hidden")
+    startup.then(fn=None, inputs=selector,
+                 js="(language) => { window.tvFinishLanguageRestore?.(language); }",
+                 queue=False, api_name=False, show_progress="hidden")
     return locale
 
 
