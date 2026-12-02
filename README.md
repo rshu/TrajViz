@@ -282,8 +282,11 @@ the last complete snapshot visible. A replacement pauses refresh until you
 accept it and turn auto-refresh on again. Loading another session also
 pauses polling.
 
-Only the selected file is read, so sub-agent transcripts stored in separate
-files are not included.
+Add `--live-family` to include an adjacent Claude Code or Codex subagent tree
+under `<session-file-stem>/subagents/`. Changes in a subagent log refresh the
+same session. The selected parent file and its subagent tree define the read
+scope.
+
 Analysis treats each snapshot as a finished recording. The status of the
 displayed snapshot counts tool calls still waiting for a result and says how
 the Tool Success and Issues cards count them until their results arrive. It

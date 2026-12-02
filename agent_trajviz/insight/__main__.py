@@ -35,6 +35,8 @@ def _build_parser() -> argparse.ArgumentParser:
                       help="List the selectable sessions of a saved OTLP capture as JSON and exit")
     mode.add_argument("--live-session", metavar="SESSION.jsonl",
                       help="Enable explicit refresh of one native JSONL file in the local dashboard")
+    parser.add_argument("--live-family", action="store_true",
+                        help="With --live-session, include the adjacent Claude Code or Codex subagents tree")
     parser.add_argument("--format", metavar="FORMAT", help="Require a trajectory format, for example otlp")
     parser.add_argument("--library", metavar="DB", help="Enable an existing local session catalog in the dashboard")
     parser.add_argument("--session-id", metavar="ID",
@@ -111,6 +113,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.library and (args.json or args.report or args.list_sessions or args.list_views or args.schemas):
         parser.error("--library applies only to the dashboard")
+    if args.live_family and args.live_session is None:
+        parser.error("--live-family requires --live-session")
     if args.live_session is not None and _serve.is_exposed(args):
         parser.error("--live-session requires a loopback dashboard without sharing")
     configure_logging()
@@ -188,6 +192,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     launch_options = {"library": args.library} if args.library else {}
     if args.live_session is not None:
         launch_options["live_session"] = args.live_session
+    if args.live_family:
+        launch_options["live_family"] = True
     try:
         launch_insight(host=args.host, port=args.port, share=args.share, auth=auth,
                        max_file_size=args.max_file_size, **launch_options)

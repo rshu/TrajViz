@@ -97,7 +97,7 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
         live_refs = None
         if live_source is not None and allow_server_paths:
             with upload_refs.upload_accordion:
-                live_refs = live.layout()
+                live_refs = live.layout(include_family=live_source.includes_family)
         state_awe_mode = gr.State("inspection")
         # Global health strip stays above the main navigation.
         overview_kpi_html = gr.HTML(

@@ -20,6 +20,22 @@ def test_live_session_is_an_explicit_local_launch_option(monkeypatch, tmp_path):
     assert launch["live_session"] == str(path)
     assert launch["host"] == "127.0.0.1" and launch["port"] == 18880
     assert not launch["share"] and not path.exists()
+    assert "live_family" not in launch
+
+
+def test_live_family_requires_an_explicit_local_parent(monkeypatch, capsys):
+    launch = {}
+    launch_insight = dashboard.launch_insight
+    monkeypatch.setattr(dashboard, "launch_insight", lambda **values: launch.update(values))
+    assert main(["--live-session", "session.jsonl", "--live-family"]) == 0
+    assert launch["live_family"] is True and launch["live_session"] == "session.jsonl"
+    for args in (["--live-family"], ["--live-session", "session.jsonl", "--live-family", "--share"]):
+        with pytest.raises(SystemExit) as error:
+            main(args)
+        assert error.value.code == 2
+        assert "requires" in capsys.readouterr().err
+    with pytest.raises(ValueError, match="requires a selected JSONL"):
+        launch_insight(live_family=True)
 
 
 @pytest.mark.parametrize("options", [["--host", "0.0.0.0"], ["--share"], ["--json", "elsewhere.json"]])

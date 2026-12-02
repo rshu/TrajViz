@@ -54,7 +54,7 @@ __all__ = [
 # -- the dashboards -----------------------------------------------------------
 
 def insight_app(*, allow_server_paths: bool = True, library: str | os.PathLike[str] | None = None,
-                live_session: str | os.PathLike[str] | None = None) -> gr.Blocks:
+                live_session: str | os.PathLike[str] | None = None, live_family: bool = False) -> gr.Blocks:
     """The Insight dashboard as an unlaunched ``gr.Blocks``.
 
     Gradio applies CSS at launch, so pass :func:`insight_presentation` to
@@ -64,18 +64,21 @@ def insight_app(*, allow_server_paths: bool = True, library: str | os.PathLike[s
 
     *library* enables an existing local SQLite session catalog. It is ignored
     without reading the database when ``allow_server_paths=False``.
-    *live_session* enables explicit refresh of one native JSONL file when
-    server paths are allowed. The file is read only when the user refreshes.
+    *live_session* selects a local native JSONL file for manual or opt-in
+    refresh. *live_family* includes its adjacent Claude Code or Codex
+    subagents tree. Both options apply only when server paths are allowed.
     """
     from .insight.insight import build_ui
 
     options: dict[str, Any] = {"allow_server_paths": allow_server_paths}
     if library is not None and allow_server_paths:
         options["library_path"] = os.fspath(library)
+    if live_family and live_session is None:
+        raise ValueError("Live family inspection requires a selected JSONL file.")
     if live_session is not None and allow_server_paths:
         from .insight.live_source import LiveSource
 
-        options["live_source"] = LiveSource(live_session)
+        options["live_source"] = LiveSource(live_session, include_family=live_family)
     return build_ui(**options)
 
 
@@ -117,6 +120,7 @@ def launch_insight(
     max_file_size: str | int | None = _serve.DEFAULT_MAX_FILE_SIZE,
     library: str | os.PathLike[str] | None = None,
     live_session: str | os.PathLike[str] | None = None,
+    live_family: bool = False,
     **launch_kwargs: Any,
 ) -> Any:
     """Build and launch the Insight dashboard; returns what ``Blocks.launch`` returns.
@@ -126,9 +130,12 @@ def launch_insight(
     *library* enables an existing catalog only on a loopback launch without
     sharing; exposed launches do not register catalog controls or callbacks.
     *live_session* enables refresh of an explicitly selected local JSONL file
-    on a loopback launch without sharing.
+    on a loopback launch without sharing. *live_family* includes its adjacent
+    Claude Code or Codex subagents tree.
     """
     exposed = share or not _serve.is_loopback(host)
+    if live_family and live_session is None:
+        raise ValueError("Live family inspection requires a selected JSONL file.")
     if live_session is not None and exposed:
         raise ValueError("Live inspection requires a loopback dashboard without sharing.")
     login = _resolve_auth(auth)
@@ -138,6 +145,8 @@ def launch_insight(
         app_options["library"] = library
     if live_session is not None:
         app_options["live_session"] = live_session
+    if live_family:
+        app_options["live_family"] = True
     app = insight_app(**app_options)
     return app.launch(**server, **insight_presentation(), **launch_kwargs)
 
