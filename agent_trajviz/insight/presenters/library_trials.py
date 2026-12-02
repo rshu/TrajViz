@@ -203,3 +203,101 @@ def render_matched_trials(report: Mapping[str, Any]) -> str:
         parts.append("</details>")
     parts.append("</section>")
     return "".join(parts)
+
+
+_EVIDENCE_CSS = """
+<style>
+.tv-library-trial-evidence .trial-evidence-sides{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:18px}
+.tv-library-trial-evidence .trial-evidence-sides section{min-width:0}
+.tv-library-trial-evidence details{margin:8px 0}
+.tv-library-trial-evidence summary{cursor:pointer}
+.tv-library-trial-evidence pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:4px 0 8px;padding:5px 8px;color:#1f2937;background:#f1f5f9}
+.tv-library-trial-evidence .trial-before{background:#fff1f2;border-inline-start:3px solid #be123c}
+.tv-library-trial-evidence .trial-after{background:#ecfdf5;border-inline-start:3px solid #047857}
+</style>
+"""
+_EDIT_NAMES = {"edit": "Recorded edit", "write": "Recorded write", "patch": "Recorded patch"}
+_EDIT_RESULTS = {"succeeded": "Reported success", "failed": "Reported failure", "unknown": "Result unknown"}
+_PEER_NAMES = {
+    "same_recorded_replacement": "Same recorded replacement at the other trial position",
+    "different_recorded_replacement": "Different recorded replacement at the other trial position",
+    "same_recorded_command": "Same exact command at the other trial position",
+}
+_COUNT_NAMES = {"passed": "Tests passed", "failed": "Tests failed", "skipped": "Tests skipped",
+                "errors": "Test errors", "executed": "Tests executed", "total": "Tests total"}
+
+
+def _evidence_position(ref, label):
+    return f'<span>{text(label)} <strong>{ref["step_position"]}</strong></span>' if ref is not None else ""
+
+
+def _edit_evidence(edit):
+    heading = text(_EDIT_NAMES[edit["action"]])
+    outcome = text(_EDIT_RESULTS[edit["status"]])
+    paths = "".join(f"<li><code>{_literal(path, 512)}</code></li>" for path in edit["paths"])
+    blocks = []
+    for fragment in edit["fragments"]:
+        pieces = []
+        for key, label in (("old", "Recorded before fragment"), ("new", "Recorded after fragment")):
+            value = fragment[f"{key}_text"]
+            if value is None:
+                continue
+            first = fragment[f"{key}_start"]
+            location = f" · {text('Patch line')} {first}" if first is not None else ""
+            css = "trial-before" if key == "old" else "trial-after"
+            pieces.append(f"<span>{text(label)}{location}</span><pre class='{css}'>{_literal(value, 512)}</pre>")
+        if fragment["preview_truncated"] or not fragment["complete"]:
+            pieces.append(f"<p>{text('Fragment is partial or preview is shortened.')}</p>")
+        blocks.append("".join(pieces))
+    previews = (f"<details><summary>{text('Show recorded fragments')}</summary>{''.join(blocks)}</details>"
+                if blocks else f"<p>{text('Edit text unavailable.')}</p>")
+    if edit["paths_truncated"] or edit["fragments_truncated"]:
+        previews += f"<p>{text('Additional evidence was omitted by the preview limit.')}</p>"
+    return f"<p><strong>{heading}</strong> · {outcome}</p><ul>{paths}</ul>{previews}"
+
+
+def _test_evidence(test):
+    snippet = _literal(test["command"], 1024) + ("…" if test["command_truncated"] else "")
+    code = (f"{text('Recorded exit code')} <strong>{test['exit_code']}</strong>" if test["exit_code"] is not None
+            else text("Process exit unavailable."))
+    counts = test["summary_counts"]
+    summary = (f"<p>{text('Recorded runner summary')} · <code>{_literal(test['summary_runner'])}</code> · "
+               + " · ".join(f"{text(label)} {counts[key]}" for key, label in _COUNT_NAMES.items()
+                            if type(counts.get(key)) is int) + "</p>"
+               if counts is not None else f"<p>{text('Runner summary unavailable.')}</p>")
+    typed = test["typed_tests"]
+    test_labels = {"passed": "Recorded passed", "failed": "Recorded failed", "skipped": "Recorded skipped",
+                   "error": "Recorded error", "not_run": "Recorded not run"}
+    tests = ("<ul>" + "".join(f"<li><code>{_literal(row['test_id'], 512)}{'…' if row['id_truncated'] else ''}</code>"
+                             f" · {text(test_labels[row['status']])}</li>" for row in typed) + "</ul>") if typed else ""
+    if test["additional_typed_tests"]:
+        tests += f"<p>{text('Additional evidence was omitted by the preview limit.')}</p>"
+    return f"<p><code>{snippet}</code></p><p>{code}</p>{summary}{tests}"
+
+
+def render_trial_evidence(report):
+    """Show each recording's own ordered evidence and only explicit peer associations."""
+    kind = report["kind"]
+    title = text("Recorded edit evidence" if kind == "edits" else "Recorded test evidence")
+    summary = text("Shown in recording order on each side. Edit fragments describe tool inputs. Test summaries report captured results.")
+    content = []
+    for key, label in (("baseline", "Baseline"), ("candidate", "Candidate")):
+        side = report[key]
+        rows = []
+        for evidence in side["rows"]:
+            positions = " · ".join(item for item in (
+                _evidence_position(evidence["source_ref"], "Call at Workflow position"),
+                _evidence_position(evidence["result_source_ref"], "Result at Workflow position"),
+            ) if item)
+            peer = evidence["peer"]
+            association = (f"<p>{_evidence_position(peer['source_ref'], _PEER_NAMES[peer['relation']])}</p>" if peer else "")
+            body = _edit_evidence(evidence["edit"]) if kind == "edits" else _test_evidence(evidence["test"])
+            rows.append(f"<article><p>{positions}</p>{body}{association}</article>")
+        if not rows:
+            rows.append(f"<p>{text('No recorded evidence on this page.')}</p>")
+        if side["truncated"]:
+            rows.append(f"<p>{text('Additional evidence was omitted by the preview limit.')}</p>")
+        content.append(f"<section><h4>{text(label)} · {side['total']}</h4>{''.join(rows)}</section>")
+    return (_CSS + _EVIDENCE_CSS + '<section class="tv-library-trials tv-library-trial-evidence">'
+            f"<h3>{title}</h3><p>{summary}</p>"
+            f"<div class='trial-evidence-sides'>{''.join(content)}</div></section>")

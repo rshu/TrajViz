@@ -27,6 +27,11 @@ class TrialRefs:
     pair: Any
     open_baseline: Any
     open_candidate: Any
+    inspect_edits: Any
+    inspect_tests: Any
+    evidence_previous: Any
+    evidence_next: Any
+    evidence: Any
     report: Any
     status: Any
     state: Any
@@ -51,9 +56,17 @@ def layout() -> TrialRefs:
             pair = gr.Dropdown(label="Matched pair on this page", choices=[], interactive=False, elem_id="library-trials-pair")
             open_baseline = gr.Button("Open baseline recording", interactive=False, scale=0, elem_id="library-trials-open-baseline")
             open_candidate = gr.Button("Open candidate recording", interactive=False, scale=0, elem_id="library-trials-open-candidate")
+        with gr.Row():
+            inspect_edits = gr.Button("Inspect recorded edits", interactive=False, size="sm", elem_id="library-trials-inspect-edits")
+            inspect_tests = gr.Button("Inspect recorded tests", interactive=False, size="sm", elem_id="library-trials-inspect-tests")
+        evidence = gr.HTML("", elem_id="library-trials-evidence")
+        with gr.Row():
+            evidence_previous = gr.Button("Previous evidence page", visible=False, size="sm", elem_id="library-trials-evidence-previous")
+            evidence_next = gr.Button("Next evidence page", visible=False, size="sm", elem_id="library-trials-evidence-next")
         state = gr.State({})
     return TrialRefs(refresh, cohort, baseline, candidate, analyze, previous, following, pair,
-                     open_baseline, open_candidate, report, status, state)
+                     open_baseline, open_candidate, inspect_edits, inspect_tests, evidence_previous,
+                     evidence_next, evidence, report, status, state)
 
 
 def _error(exc) -> str:
@@ -68,16 +81,27 @@ def _error(exc) -> str:
 def bind(refs: TrialRefs, *, catalog, slots: dict[str, Any], state_dark) -> tuple:
     """Accept only saved IDs and pins held in this browser's server-side state."""
     output_names = ("cohort", "baseline", "candidate", "analyze", "previous", "following", "pair",
-                    "open_baseline", "open_candidate", "report", "status", "state")
+                    "open_baseline", "open_candidate", "inspect_edits", "inspect_tests",
+                    "evidence_previous", "evidence_next", "evidence", "report", "status", "state")
     outputs = [getattr(refs, key) for key in output_names]
 
     def pack(values):
         return tuple(values.get(key, gr.skip()) for key in output_names)
 
+    def clear_evidence(state, *, enabled=False):
+        retained = {key: value for key, value in (state or {}).items() if key != "evidence_page"}
+        return {"inspect_edits": gr.update(interactive=enabled), "inspect_tests": gr.update(interactive=enabled),
+                "evidence": "", "evidence_previous": gr.update(visible=False),
+                "evidence_next": gr.update(visible=False), "state": retained}
+
+    def pair_ready(row):
+        return bool(row) and all(row[side]["status"] == "ready" for side in ("baseline", "candidate"))
+
     def clear(state, message):
         return {"previous": gr.update(interactive=False), "following": gr.update(interactive=False),
                 "pair": gr.update(choices=[], value=None, interactive=False), "open_baseline": gr.update(interactive=False),
-                "open_candidate": gr.update(interactive=False), "report": "", "status": present.status(message), "state": state}
+                "open_candidate": gr.update(interactive=False), "report": "", "status": present.status(message),
+                **clear_evidence(state)}
 
     def list_trial_groups():
         try:
@@ -137,7 +161,8 @@ def bind(refs: TrialRefs, *, catalog, slots: dict[str, Any], state_dark) -> tupl
                 "pair": gr.update(choices=choices, value="0" if rows else None, interactive=bool(rows)),
                 "open_baseline": gr.update(interactive=bool(first) and first["baseline"]["status"] == "ready"),
                 "open_candidate": gr.update(interactive=bool(first) and first["candidate"]["status"] == "ready"),
-                "state": {**state, "report": report, "baseline": baseline, "candidate": candidate}})
+                **clear_evidence({**state, "report": report, "baseline": baseline, "candidate": candidate},
+                                 enabled=pair_ready(first))})
         except Exception as exc:
             values = clear({key: value for key, value in state.items() if key != "report"},
                            "The trial comparison or pinned recording is unavailable.")
@@ -173,8 +198,53 @@ def bind(refs: TrialRefs, *, catalog, slots: dict[str, Any], state_dark) -> tupl
 
     def choose_trial_pair(selected, state):
         row = row_for(selected, state)
-        return (gr.update(interactive=bool(row) and row["baseline"]["status"] == "ready"),
-                gr.update(interactive=bool(row) and row["candidate"]["status"] == "ready"))
+        return pack({**clear_evidence(state, enabled=pair_ready(row)),
+                     "open_baseline": gr.update(interactive=bool(row) and row["baseline"]["status"] == "ready"),
+                     "open_candidate": gr.update(interactive=bool(row) and row["candidate"]["status"] == "ready")})
+
+    def show_evidence(cohort, baseline, candidate, selected, state, *, kind, offset):
+        row = row_for(selected, state)
+        if (not selection_matches(cohort, baseline, candidate, state) or baseline != state.get("baseline")
+                or candidate != state.get("candidate") or not pair_ready(row)):
+            return pack(clear_evidence(state))
+        values = clear_evidence(state, enabled=True)
+        try:
+            pair_index = state["report"]["window"]["offset"] + int(selected)
+            result = catalog().inspect_trial_evidence(cohort, baseline=baseline, candidate=candidate,
+                                                      pair_index=pair_index, kind=kind, offset=offset)
+            if any(result[side]["pin"] != row[side]["pin"] for side in ("baseline", "candidate")):
+                raise ValueError("stale_trial_pin")
+            if result["status"] != "available":
+                values["evidence"] = present.status("Refresh the trial comparison to inspect both pinned recordings.")
+            else:
+                window = result["window"]
+                values.update(evidence=present.render_trial_evidence(result),
+                    evidence_previous=gr.update(visible=True, interactive=window["offset"] > 0),
+                    evidence_next=gr.update(visible=True, interactive=window["next_offset"] is not None),
+                    state={**values["state"], "evidence_page": {"selection": selected, "kind": kind, **window}})
+        except Exception:
+            values["evidence"] = present.status("Refresh the trial comparison to inspect both pinned recordings.")
+        return pack(values)
+
+    def inspect_trial_edits(cohort, baseline, candidate, selected, state):
+        return show_evidence(cohort, baseline, candidate, selected, state, kind="edits", offset=0)
+
+    def inspect_trial_tests(cohort, baseline, candidate, selected, state):
+        return show_evidence(cohort, baseline, candidate, selected, state, kind="tests", offset=0)
+
+    def evidence_page(cohort, baseline, candidate, selected, state, *, following):
+        page = (state or {}).get("evidence_page")
+        if not page or selected != page["selection"]:
+            return pack(clear_evidence(state))
+        offset = page["next_offset"] if following else max(0, page["offset"] - page["limit"])
+        return (show_evidence(cohort, baseline, candidate, selected, state, kind=page["kind"], offset=offset)
+                if offset is not None else pack({}))
+
+    def previous_trial_evidence(cohort, baseline, candidate, selected, state):
+        return evidence_page(cohort, baseline, candidate, selected, state, following=False)
+
+    def next_trial_evidence(cohort, baseline, candidate, selected, state):
+        return evidence_page(cohort, baseline, candidate, selected, state, following=True)
 
     def open_pin(cohort, baseline, candidate, selected, state, dark, request, *, side):
         try:
@@ -208,8 +278,11 @@ def bind(refs: TrialRefs, *, catalog, slots: dict[str, Any], state_dark) -> tupl
         control.click(callback, inputs=inputs, **common)
     for control in (refs.baseline, refs.candidate):
         control.input(change_trial_variants, inputs=inputs, **common)
-    refs.pair.input(choose_trial_pair, inputs=[refs.pair, refs.state], outputs=[refs.open_baseline, refs.open_candidate],
-                    concurrency_id="library-trials")
+    refs.pair.input(choose_trial_pair, inputs=[refs.pair, refs.state], **common)
+    evidence_inputs = [refs.cohort, refs.baseline, refs.candidate, refs.pair, refs.state]
+    for control, callback in ((refs.inspect_edits, inspect_trial_edits), (refs.inspect_tests, inspect_trial_tests),
+                              (refs.evidence_previous, previous_trial_evidence), (refs.evidence_next, next_trial_evidence)):
+        control.click(callback, inputs=evidence_inputs, **common)
     open_inputs = [refs.cohort, refs.baseline, refs.candidate, refs.pair, refs.state, state_dark]
     open_outputs = [*slots.values(), refs.status]
     return tuple(control.click(callback, inputs=open_inputs, outputs=open_outputs, concurrency_id="library-trials")

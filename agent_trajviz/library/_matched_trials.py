@@ -138,9 +138,7 @@ def _measure(run: Trajectory) -> dict[str, Any]:
             "official_outcome": "not_established"}
 
 
-def _open(library: SessionLibrary, pin: Mapping[str, str]) -> tuple[
-    dict[str, Any], tuple[int, list[tuple[int, str | None]]] | None
-]:
+def _open_pin(library: SessionLibrary, pin: Mapping[str, str]) -> tuple[str, Trajectory | None]:
     try:
         run = library.open(pin["entry_id"], expected_revision=pin["revision"])
     except LibraryError as exc:
@@ -153,8 +151,16 @@ def _open(library: SessionLibrary, pin: Mapping[str, str]) -> tuple[
             else:
                 if catalog_status != "ready":
                     status = catalog_status
-        return {"pin": dict(pin), "status": status, "recorded": None}, None
-    return {"pin": dict(pin), "status": "ready", "recorded": _measure(run)}, _requests(run)
+        return status, None
+    return "ready", run
+
+
+def _open(library: SessionLibrary, pin: Mapping[str, str]) -> tuple[
+    dict[str, Any], tuple[int, list[tuple[int, str | None]]] | None
+]:
+    status, run = _open_pin(library, pin)
+    return ({"pin": dict(pin), "status": status, "recorded": _measure(run) if run is not None else None},
+            _requests(run) if run is not None else None)
 
 
 def _delta(left: Mapping[str, Any], right: Mapping[str, Any], key: str) -> dict[str, Any]:
@@ -185,10 +191,14 @@ def _distribution(values: list[int | float], *, eligible: int) -> dict[str, Any]
             "median_without_one_pair": {"minimum": min(without_one), "maximum": max(without_one)} if without_one else None}
 
 
-def compare_trials(library: SessionLibrary, cohort_id: str, *, baseline: str, candidate: str,
-                   offset: int, limit: int) -> dict[str, Any]:
+def _require_distinct_variants(baseline: str, candidate: str) -> None:
     if any(not isinstance(label, str) or not label.strip() or len(label) > 512 for label in (baseline, candidate)) or baseline == candidate:
         raise LibraryError("Choose two distinct declared variants.", code="invalid_variant")
+
+
+def compare_trials(library: SessionLibrary, cohort_id: str, *, baseline: str, candidate: str,
+                   offset: int, limit: int) -> dict[str, Any]:
+    _require_distinct_variants(baseline, candidate)
     if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= TRIAL_COMPARISON_LIMIT:
         raise LibraryError(f"Choose a non-negative offset and a limit from 1 to {TRIAL_COMPARISON_LIMIT}.", code="invalid_window")
     manifest = library.get_cohort(cohort_id)
