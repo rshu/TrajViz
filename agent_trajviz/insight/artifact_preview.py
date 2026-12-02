@@ -1,8 +1,8 @@
-"""Bounded byte-only raster derivatives and literal UTF-8 text previews.
+"""Bounded derivatives of explicitly selected image, media and UTF-8 bytes.
 
-Selected-file identity is independent of any recorded reference. Original
-metadata never enters a generated PNG; no path, URL or source locator is read.
-Pillow is imported only for supported, structurally bounded raster input.
+Selected-file identity is independent of any recorded reference. Pillow and
+the optional local video decoder handle selected bytes with structural and
+resource limits.
 """
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from typing import Any
 import zlib
 
 from ..errors import TrajVizError
+from .artifact_media import MediaPreviewError, build_media_derivative
 
 MAX_ARTIFACT_BYTES = 8_388_608
 MAX_SELECTED_BYTES = MAX_ARTIFACT_BYTES
@@ -32,6 +33,10 @@ MAX_METADATA_BYTES = 1_048_576
 MAX_CHUNKS = 4096
 MAX_JPEG_SCANS = 32
 _PNG = b"\x89PNG\r\n\x1a\n"
+_RASTER_MIMES = frozenset({"image/png", "image/jpeg"})
+_MEDIA_MIMES = frozenset({"audio/wav", "video/mp4"})
+_MIME_ALIASES = {"audio/wave": "audio/wav", "audio/x-wav": "audio/wav", "audio/x-pn-wav": "audio/wav",
+                 "video/x-m4v": "video/mp4"}
 _TEXT_MIMES = frozenset({"text/plain", "text/markdown", "text/x-log", "text/x-diff", "text/x-patch", "application/json"})
 
 
@@ -296,15 +301,16 @@ def _sniff(data: bytes) -> str | None:
     return None
 
 
-def build_artifact_preview(data: bytes, *, expected_mime: str | None = None) -> ArtifactPreview:
-    """Inspect explicitly supplied bytes only; no reference resolution or I/O.
+def build_artifact_preview(data: bytes, *, expected_mime: str | None = None,
+                           expected_kind: str | None = None, allow_media: bool = False) -> ArtifactPreview:
+    """Build a bounded preview from selected bytes and optional recorded type hints.
 
-    ``expected_mime`` is an optional supported recorded declaration, never a
-    filename-derived identity. The caller renders ``text`` as literal escaped
-    text and serves only ``preview_bytes`` with its fixed ``preview_mime``.
+    The dashboard opts in to audio and video for explicit local selections.
+    A video preview can invoke the installed local decoder with selected bytes.
     """
-    if type(data) is not bytes or expected_mime is not None and (not isinstance(expected_mime, str)
-            or len(expected_mime) > 512 or any(ord(char) < 32 or ord(char) == 127 for char in expected_mime)):
+    if (type(data) is not bytes or expected_kind not in (None, "image", "audio", "video", "file") or type(allow_media) is not bool
+            or expected_mime is not None and (not isinstance(expected_mime, str)
+                or len(expected_mime) > 512 or any(ord(char) < 32 or ord(char) == 127 for char in expected_mime))):
         raise ArtifactPreviewError
     if len(data) > MAX_SELECTED_BYTES:
         return ArtifactPreview("size_limited", "selected_byte_limit", None, len(data), None)
@@ -313,18 +319,27 @@ def build_artifact_preview(data: bytes, *, expected_mime: str | None = None) -> 
     expected = expected_mime.split(";", 1)[0].strip().lower() if expected_mime is not None else None
     if expected == "application/octet-stream":
         expected = None
+    if expected is not None:
+        expected = _MIME_ALIASES.get(expected, expected)
+    binary_mimes = _RASTER_MIMES | _MEDIA_MIMES if allow_media else _RASTER_MIMES
     try:
-        if expected is not None and expected not in {"image/png", "image/jpeg", *_TEXT_MIMES}:
+        if expected is not None and expected not in binary_mimes | _TEXT_MIMES:
             raise _Reject("unsupported_preview", "unsupported_declared_type")
-        if mime is not None and mime not in {"image/png", "image/jpeg"}:
+        if mime is not None and mime not in binary_mimes:
             raise _Reject("unsupported_preview", "unsupported_media_type")
-        if expected is not None and (mime in {"image/png", "image/jpeg"} and expected != mime
-                or mime is None and expected in {"image/png", "image/jpeg"}):
+        if expected is not None and (mime in binary_mimes and expected != mime or mime is None and expected in binary_mimes):
             raise _Reject("type_mismatch", "declared_type_mismatch")
-        if mime in {"image/png", "image/jpeg"}:
-            assert mime is not None
-            preview, metadata = _raster(data, mime)
-            return ArtifactPreview("ready", None, identity, len(data), mime, "image/png",
+        actual_kind = (mime or "text/plain").split("/", 1)[0]
+        if expected_kind in {"image", "audio", "video"} and actual_kind != expected_kind:
+            raise _Reject("type_mismatch", "recorded_kind_mismatch")
+        if mime is not None:
+            if mime in _RASTER_MIMES:
+                preview, metadata = _raster(data, mime)
+                output_mime = "image/png"
+            else:
+                preview, metadata = build_media_derivative(data, mime)
+                output_mime = mime
+            return ArtifactPreview("ready", None, identity, len(data), mime, output_mime,
                 hashlib.sha256(preview).hexdigest(), preview, metadata=MappingProxyType(metadata))
         _need(len(data) <= MAX_TEXT_BYTES, "text_byte_limit", status="size_limited")
         try:
@@ -345,3 +360,5 @@ def build_artifact_preview(data: bytes, *, expected_mime: str | None = None) -> 
                 "visible_characters": min(len(text), MAX_TEXT_CHARACTERS), "json_validated": expected == "application/json"}))
     except _Reject as error:
         return ArtifactPreview(error.status, error.reason, identity, len(data), mime)
+    except MediaPreviewError as error:
+        return ArtifactPreview(error.status, error.reason_code, identity, len(data), mime)

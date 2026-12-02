@@ -176,9 +176,12 @@ Download bookmark JSON to reopen the list with the same recording. Python
 supports `create_workflow_bookmarks()` and `read_workflow_bookmarks()`.
 
 In **Workflow → Artifacts**, find recorded image, audio, video, and file
-references at their original steps. Select a local PNG, JPEG, or UTF-8 text
-file to preview it alongside a reference. Python exposes the recorded inventory
-through `run.view("artifact_inventory")`.
+references at their original steps. Enable **Follow selected Workflow step**
+to see the references for the current step. Select a local PNG, JPEG, PCM WAV,
+H.264 MP4, or UTF-8 text file for a preview. Audio and video previews support
+clips up to 20 seconds. MP4 playback uses compatible local FFmpeg and FFprobe
+executables. Python exposes the recorded inventory through
+`run.view("artifact_inventory")`.
 
 In **Workflow → Review notes**, attach a note to the selected step, inspect its
 history, and download or reopen the review JSON for the exact recording.

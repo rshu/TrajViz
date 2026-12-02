@@ -286,6 +286,75 @@ WORKFLOW_JS = r"""
                                     window.tvNavigateWorkflow('position', target, mode ? window.tvWorkflowFocusIntent?.(mode) : undefined);
                                 });
                             }
+                            /* Stop prior native playback before the server replaces a followed preview. */
+                            (function bindArtifactPlayback() {
+                                var panelId = 'artifact-selected';
+                                var previewSelector = '[data-artifact-media-epoch][data-artifact-media-position][data-artifact-media-follow]';
+                                function stopPreview(preview) {
+                                    preview.querySelector('audio,video')?.pause();
+                                    preview.hidden = true;
+                                }
+                                function checkPreview(preview, epoch, position) {
+                                    if (preview.hidden) return;
+                                    if (epoch != null && (preview.dataset.artifactMediaEpoch !== String(epoch) ||
+                                        (preview.dataset.artifactMediaFollow === 'true' &&
+                                         preview.dataset.artifactMediaPosition !== String(position)))) {
+                                        stopPreview(preview);
+                                        return;
+                                    }
+                                    var player = preview.querySelector('audio,video');
+                                    if (player?.error) {
+                                        player.pause();
+                                        player.hidden = true;
+                                        var status = preview.querySelector('[data-artifact-media-error]');
+                                        if (status) status.hidden = false;
+                                    }
+                                }
+                                function syncPreviews(panel, epoch, position) {
+                                    panel?.querySelectorAll(previewSelector).forEach(function(preview) {
+                                        checkPreview(preview, epoch, position);
+                                    });
+                                }
+                                if (!window.__tvArtifactMediaBound) {
+                                    window.__tvArtifactMediaBound = true;
+                                    document.addEventListener('trajviz:selection', function(e) {
+                                        if (!e.detail) return;
+                                        syncPreviews(document.getElementById(panelId), e.detail.epoch, e.detail.step_position);
+                                    });
+                                    document.addEventListener('error', function(e) {
+                                        var player = e.target;
+                                        if (!player.matches?.('audio,video')) return;
+                                        var preview = player.closest(previewSelector);
+                                        if (preview?.closest('#' + panelId)) {
+                                            checkPreview(preview, window.__wfNavigation?.epoch,
+                                                         window.__wfNavigation?.selected_position);
+                                        }
+                                    }, true);
+                                }
+                                (function observePreviewSlot(attempt) {
+                                    var panel = document.getElementById(panelId);
+                                    if (!panel) {
+                                        if (attempt < 40) setTimeout(function() { observePreviewSlot(attempt + 1); }, 100);
+                                        return;
+                                    }
+                                    if (panel.__tvArtifactMediaObserver) return;
+                                    function checkMounted() {
+                                        syncPreviews(panel, window.__wfNavigation?.epoch, window.__wfNavigation?.selected_position);
+                                    }
+                                    panel.__tvArtifactMediaObserver = new MutationObserver(function(records) {
+                                        for (var record of records) {
+                                            for (var node of record.removedNodes) {
+                                                if (!(node instanceof Element) || panel.contains(node)) continue;
+                                                if (node.matches(previewSelector)) stopPreview(node);
+                                                node.querySelectorAll(previewSelector).forEach(stopPreview);
+                                            }
+                                        }
+                                        checkMounted();
+                                    });
+                                    panel.__tvArtifactMediaObserver.observe(panel, {childList:true, subtree:true});
+                                    checkMounted();
+                                })(0);
+                            })();
                             function applyWorkflowNavigation() {
                                 var node = document.querySelector('#wf-detail-store [data-wf-navigation]');
                                 if (!node) return;

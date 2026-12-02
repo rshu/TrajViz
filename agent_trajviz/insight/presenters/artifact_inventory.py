@@ -42,8 +42,27 @@ def render_references(rows: list[dict[str, Any]], *, epoch: str) -> str:
     return ''.join(parts)
 
 
-def render_selected(preview: ArtifactPreview, *, bundled: bool = False) -> str:
+def unavailable_reference(row: dict[str, Any]) -> bool:
+    return row["availability"] in {"hidden", "redacted"}
+
+
+def reference_status(row: dict[str, Any]) -> str:
+    if unavailable_reference(row):
+        return status(_STATES[row["availability"]])
+    if row["reference_detail"] == "not_retained":
+        return status("The recording kept the reference without the media bytes.")
+    if row["availability"] == "unknown":
+        return status("The recording does not say whether media is available.")
+    if row["reference_detail"] == "presence_only":
+        return status("The recording marked an artifact without keeping its bytes.")
+    return ""
+
+
+def render_selected(preview: ArtifactPreview, *, bundled: bool = False, row: dict[str, Any] | None = None,
+                    epoch: str = "", follow: bool = False) -> str:
     if preview.status != "ready":
+        if preview.reason_code == "video_decoder_unavailable":
+            return status("MP4 previews require a compatible local FFmpeg and FFprobe.")
         message = {"unsupported_preview": "This file type has no local preview.",
                    "invalid_bytes": "The selected file could not be decoded.",
                    "size_limited": "The selected file exceeds the preview limits.",
@@ -65,6 +84,27 @@ def render_selected(preview: ArtifactPreview, *, bundled: bool = False) -> str:
         data = base64.b64encode(preview.preview_bytes).decode("ascii")
         parts.extend(('<img src="data:image/png;base64,', data, '" ',
                       attrs("Selected artifact image", attribute="aria-label"), ' alt="Selected artifact image"/>'))
+    if row is not None:
+        source = row["source_ref"]
+        position = source["step_position"]
+        escaped_epoch = html.escape(epoch, quote=True)
+        source_link = f'<a href="#tv-position-{position}" data-artifact-epoch="{escaped_epoch}">'
+        parts.extend(('<p>', source_link, text("Workflow position {position}", position=position), '</a>'))
+        if source.get("part_index") is not None:
+            parts.extend((' · ', text("Part {part}", part=source["part_index"] + 1)))
+        if row.get("content_index") is not None:
+            parts.extend((' · ', text("Content {item}", item=row["content_index"] + 1)))
+        parts.append('</p>')
+        media_tag = {"audio/wav": "audio", "video/mp4": "video"}.get(preview.preview_mime or "")
+        if media_tag and preview.preview_bytes is not None:
+            data = base64.b64encode(preview.preview_bytes).decode("ascii")
+            label = "Selected artifact audio" if media_tag == "audio" else "Selected artifact video"
+            parts.extend((f'<div data-artifact-media-epoch="{escaped_epoch}" data-artifact-media-position="{position}"'
+                          f' data-artifact-media-follow="{str(follow).lower()}">',
+                          f'<{media_tag} controls preload="metadata" ', attrs(label, attribute="aria-label"),
+                          f' src="data:{preview.preview_mime};base64,{data}"></{media_tag}>',
+                          '<p data-artifact-media-error hidden role="status">',
+                          text("This browser could not play the media preview."), '</p></div>'))
     if preview.text is not None:
         parts.extend(('<pre>', html.escape(preview.text), '</pre>'))
         if preview.text_truncated:

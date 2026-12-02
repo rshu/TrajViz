@@ -119,7 +119,7 @@ def test_local_previews_are_explicit_literal_and_scoped_to_the_loaded_recording(
     assert hashlib.sha256(image.read_bytes()).hexdigest() in image_preview
     assert "different media type" in _session_review(app, viewer, "preview_local_artifact",
         {"artifact-reference": text_ref, "artifact-upload": uploaded})["artifact-selected"]
-    assert "no local preview" in _session_review(app, viewer, "preview_local_artifact",
+    assert "different media type" in _session_review(app, viewer, "preview_local_artifact",
         {"artifact-reference": video_ref, "artifact-upload": uploaded})["artifact-selected"]
 
     remote = {"path": "https://invalid.example/remote.png", "meta": {"_type": "gradio.FileData"}}
