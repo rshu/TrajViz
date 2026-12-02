@@ -9,6 +9,9 @@ change the public API (the names exported from `agent_trajviz`).
 
 ### Added
 
+- Page through recorded source members and prepare complete Raw Data downloads
+  on demand. Large JSON previews stay bounded.
+
 - Include explicitly selected artifact previews in offline analysis bundles
   with recorded reference links, metadata-free PNGs, and masked text previews.
 

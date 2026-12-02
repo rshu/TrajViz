@@ -167,7 +167,7 @@ def test_both_language_callbacks_change_captions_without_rewriting_import_data(t
     assert len(changes) == 1
     change = changes[0]
     assert all(getattr(component, "elem_id", None) != "import-report-details" for component in change.outputs)
-    for language, label in (("zh-CN", "完整导入报告 JSON"), ("en", "Full import report JSON")):
+    for language, label in (("zh-CN", "导入报告 JSON 预览"), ("en", "Import report JSON preview")):
         updates = asyncio.run(tasks_dashboard.process_api(
             change, [language], state=tasks_dashboard.state_holder[client.session_hash],
             request=gr.Request(session_hash=client.session_hash), session_hash=client.session_hash))["data"]

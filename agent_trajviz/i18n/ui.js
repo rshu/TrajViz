@@ -121,6 +121,16 @@
             "Click to Upload": "Click to Upload", "点击上传": "Click to Upload",
             "- or -": "- or -", "- 或 -": "- or -"
         };
+        const overflowSelector = "#main-tabs .overflow-menu > button";
+        const overflowButtons = new Set(root.querySelectorAll(overflowSelector));
+        const parentOverflow = root.closest(overflowSelector);
+        if (parentOverflow) overflowButtons.add(parentOverflow);
+        for (const button of overflowButtons) {
+            if (button.hasAttribute("aria-label") || button.hasAttribute("data-tv-i18n")) continue;
+            button.setAttribute("data-tv-i18n", "More dashboard tabs");
+            button.setAttribute("data-tv-i18n-attr", "aria-label");
+            mark(button);
+        }
         const uploaders = new Set(root.querySelectorAll('button[aria-dropeffect="copy"]'));
         const parentUploader = root.closest('button[aria-dropeffect="copy"]');
         if (parentUploader) uploaders.add(parentUploader);

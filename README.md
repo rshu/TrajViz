@@ -123,8 +123,10 @@ task's trials are omitted together.
 Add `--resample-tasks` for an empirical median interval that samples whole
 task groups with their matched trials. It uses the recorded pairs for each
 metric and reports when too few distinct tasks contribute.
-**Raw Data** can download the complete normalized trajectory JSON even when
-the displayed preview is truncated.
+
+**Raw Data** shows a bounded JSON preview. Select **Prepare complete
+trajectory JSON** to enable the download of every normalized step and retained
+source field.
 
 Open `http://127.0.0.1:7860`, upload a `.json`, `.jsonl`, `.zstd` or `.zip` file,
 and select **Load Trajectory**. Compressed DeepSeek Harness logs need the
@@ -402,8 +404,10 @@ Selected session files and ZIP containers have a 256 MiB default limit. Set
 `TRAJVIZ_MAX_SOURCE_BYTES` to a byte count before starting TrajViz to load a
 larger file. Dashboard uploads also observe `--max-file-size`.
 
-**Raw Data → Import details** shows the loaded source members, adapter revision,
-known omissions, and retained fingerprints. The same report is available as
+**Raw Data → Import details** pages through the loaded source members and
+shows the adapter revision, known omissions, and retained fingerprints. Select
+**Prepare full import report JSON** to enable the complete report download. The
+same report is available as
 `run.import_report` or `run.view("import_report").data` and survives portable
 exports. Missing facts remain unknown; the report does not certify complete
 capture or mapping. Custom parsers can use `tv.ParseResult` and the versioned

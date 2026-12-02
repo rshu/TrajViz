@@ -432,12 +432,19 @@ class Element {
         this.childNodes = [new Text(value)]; this.childNodes[0].parentElement = this;
     }
     getAttribute(name) { return this.attributes[name] ?? null; }
+    hasAttribute(name) { return name in this.attributes; }
     setAttribute(name, value) { this.attributes[name] = value; }
     matches(selector) {
         if (selector === '[data-tv-i18n]') return 'data-tv-i18n' in this.attributes;
         if (selector === 'pre, code, textarea, .analysis-chatbot, .wf-preview')
             return ['pre', 'code', 'textarea'].includes(this.tag)
                 || (this.attributes.class || '').split(' ').some(name => ['analysis-chatbot', 'wf-preview'].includes(name));
+        if (selector === '#main-tabs .overflow-menu > button') {
+            let parent = this.parentElement;
+            if (this.tag !== 'button' || parent?.attributes.class !== 'overflow-menu') return false;
+            while (parent && parent.attributes.id !== 'main-tabs') parent = parent.parentElement;
+            return Boolean(parent);
+        }
         if (selector === 'button[aria-dropeffect="copy"]')
             return this.tag === 'button' && this.attributes['aria-dropeffect'] === 'copy';
         if (selector === 'input[type="file"][data-testid="file-upload"]')
@@ -474,12 +481,16 @@ const uploader = new Element('button', {'aria-dropeffect': 'copy'}, [wrapper, fi
 const arbitrary = new Element('div', {}, [new Text('将文件拖放到此处 Click to Upload - or -')]);
 const unrelatedButton = new Element('button', {'aria-dropeffect': 'copy'}, [
     new Element('div', {class: 'wrap'}, [new Text('Drop File Here')])]);
-const body = new Element('body', {}, [uploader, arbitrary, unrelatedButton]);
+const overflow = new Element('button');
+const otherOverflow = new Element('button');
+const dashboard = new Element('div', {id: 'main-tabs'}, [new Element('div', {class: 'overflow-menu'}, [overflow])]);
+const secondaryMenu = new Element('div', {class: 'overflow-menu'}, [otherOverflow]);
+const body = new Element('body', {}, [uploader, arbitrary, unrelatedButton, dashboard, secondaryMenu]);
 const document = {body, readyState: 'complete', documentElement: {lang: 'zh-CN'},
     createElement: tag => new Element(tag), querySelector: () => null, dispatchEvent: () => {}};
 const window = {__tvTranslations: {'Drop File Here': '将文件拖放到此处',
     'Click to Upload': '点击上传', '- or -': '- 或 -', 'File upload': '上传文件',
-    'Click to upload or drop files': '点击上传或拖放文件'}};
+    'Click to upload or drop files': '点击上传或拖放文件', 'More dashboard tabs': '更多仪表板标签页'}};
 vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), {
     window, document, Element, WeakMap, Promise, JSON, console,
     MutationObserver: class { observe() {} },
@@ -488,9 +499,12 @@ vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), {
 window.tvSetLanguage('en');
 assert.equal(wrapper.textContent, 'Drop File Here- or -Click to Upload');
 assert.equal(uploader.getAttribute('aria-label'), 'Click to upload or drop files');
+assert.equal(overflow.getAttribute('aria-label'), 'More dashboard tabs');
+assert.equal(otherOverflow.getAttribute('aria-label'), null);
 window.tvSetLanguage('zh-CN');
 assert.equal(wrapper.textContent, '将文件拖放到此处- 或 -点击上传');
 assert.equal(uploader.getAttribute('aria-label'), '点击上传或拖放文件');
+assert.equal(overflow.getAttribute('aria-label'), '更多仪表板标签页');
 assert.equal(input.getAttribute('aria-label'), '上传文件');
 assert.equal(input.value, 'Drop File Here.json');
 assert.equal(filename.textContent, 'Click to Upload');

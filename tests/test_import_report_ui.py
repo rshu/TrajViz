@@ -13,7 +13,7 @@ import pytest
 
 import agent_trajviz as tv
 from agent_trajviz.i18n import translate, validate_catalog
-from agent_trajviz.insight.presenters.import_report import build_import_report_html
+from agent_trajviz.insight.presenters.import_report import build_import_report_html, import_member_page_count
 from agent_trajviz.insight.ui import raw_tab
 
 
@@ -53,6 +53,7 @@ class _CanonicalRun:
     def __init__(self, report):
         self.report = report
         self.reads = 0
+        self.steps = ()
 
     @property
     def import_report(self):
@@ -117,7 +118,7 @@ def test_unknown_counts_and_hashes_do_not_become_zero_or_verified():
     assert "verified" not in rendered.lower()
 
 
-def test_member_preview_is_bounded_but_counts_and_json_retain_every_member():
+def test_member_preview_pages_are_bounded_and_keep_full_report_counts():
     report = _report()
     report["members"] = [_member(f"member-{i:03}.jsonl", status="included" if i % 2 else "skipped")
                          for i in range(105)]
@@ -127,11 +128,25 @@ def test_member_preview_is_bounded_but_counts_and_json_retain_every_member():
     parsed = _HTML()
     parsed.feed(rendered)
     assert sum(tag == "tr" for tag, _ in parsed.tags) == 101  # Header plus 100 data rows.
-    assert "Showing 100 of 105 members" in rendered
+    assert "Showing members 1–100 of 105" in rendered
     assert "Counts include every member" in rendered
     assert "member-099.jsonl" in rendered and "member-100.jsonl" not in rendered
     assert "52" in rendered and "53" in rendered
-    assert len(json.loads(packed["import_report_json"])["members"]) == 105
+    assert any(attrs.get("role") == "region" and attrs.get("tabindex") == "0"
+               and attrs.get("aria-label") == "Recorded source members" for _, attrs in parsed.tags)
+    assert packed["import_report_page"]["value"] == 1
+    assert packed["import_report_page"]["maximum"] == import_member_page_count(report) == 2
+    assert packed["import_report_next"]["interactive"] and not packed["import_report_previous"]["interactive"]
+    assert json.loads(packed["import_report_json"])["preview_only"]
+    assert packed["import_report_prepare"]["interactive"] and not packed["import_report_export"]["interactive"]
+    final = build_import_report_html(report, page=2)
+    assert "Showing members 101–105 of 105" in final
+    assert "member-099.jsonl" not in final
+    assert "member-100.jsonl" in final and "member-104.jsonl" in final
+    assert "52" in final and "53" in final
+    assert len(report["members"]) == 105
+    with pytest.raises(ValueError, match="invalid_import_member_page"):
+        build_import_report_html(report, page=3)
 
 
 def test_warning_preview_cap_keeps_all_notes_in_full_json():
@@ -174,9 +189,15 @@ def test_builtin_explanations_translate_without_changing_report_or_custom_notes(
 def test_empty_load_and_missing_run_clear_all_import_slots():
     empty = raw_tab.pack_load()
     assert set(empty) == {"raw_json", "import_details_html", "import_report_json", "field_evidence_summary",
-                          "field_evidence_position", "field_evidence_details", "field_evidence_json", "raw_trajectory_export"}
+                          "field_evidence_position", "field_evidence_details", "field_evidence_json", "raw_trajectory_export",
+                          "raw_trajectory_prepare", "import_report_prepare", "import_report_export", "import_report_page",
+                          "import_report_previous", "import_report_next", "import_report_go", "import_report_window"}
     assert empty["raw_json"] == empty["import_report_json"] == ""
     assert "Load a session to inspect" in empty["import_details_html"]
+    for key in ("raw_trajectory_prepare", "import_report_prepare", "import_report_previous",
+                "import_report_next", "import_report_go", "import_report_export"):
+        assert not empty[key]["interactive"]
+    assert empty["import_report_window"] == {}
     missing_run = raw_tab.pack_load(SimpleNamespace(run=None, raw={"existing": "raw"}))
     assert missing_run["import_report_json"] == ""
     assert missing_run["import_details_html"] == empty["import_details_html"]
@@ -184,12 +205,15 @@ def test_empty_load_and_missing_run_clear_all_import_slots():
 
 def test_failed_report_clears_json_and_uses_generic_unavailable_state():
     class Broken:
+        steps = ()
+
         @property
         def import_report(self):
             raise ValueError("do not expose private adapter exception")
 
     failed = raw_tab.pack_load(SimpleNamespace(run=Broken(), raw={}))
     assert failed["import_report_json"] == ""
+    assert not failed["import_report_prepare"]["interactive"]
     assert "Import details are unavailable" in failed["import_details_html"]
     assert "private adapter exception" not in failed["import_details_html"]
 
@@ -199,13 +223,15 @@ def test_details_and_full_json_are_closed_by_default_without_adding_a_tab():
         refs = raw_tab.layout()
     accordions = [block for block in app.blocks.values() if isinstance(block, gr.Accordion)]
     assert [(accordion.label, accordion.open) for accordion in accordions] == [
-        ("Import details", False), ("Full import report JSON", False),
+        ("Import details", False), ("Import report JSON", False),
         ("Field evidence", False), ("Selected step evidence JSON", False),
     ]
     tabs = [block for block in app.blocks.values() if isinstance(block, gr.Tab)]
     assert [tab.label for tab in tabs] == ["Raw Data"]
     assert isinstance(refs.import_report_json, gr.Code)  # Literal JSON text, not an HTML sink.
     assert refs.import_report_json.max_lines == 20
+    assert refs.report_page.minimum == 1 and not refs.report_page.interactive
+    assert not refs.report_prepare.interactive and not refs.trajectory_prepare.interactive
     assert set(raw_tab.load_slots(refs)) == set(raw_tab.pack_load())
 
 
