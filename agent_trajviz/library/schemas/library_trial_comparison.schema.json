@@ -111,6 +111,29 @@
         "cached_input": {
           "additionalProperties": false,
           "properties": {
+            "direction_counts": {
+              "additionalProperties": false,
+              "properties": {
+                "higher": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "lower": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "same": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "higher",
+                "lower",
+                "same"
+              ],
+              "type": "object"
+            },
             "eligible": {
               "minimum": 0,
               "type": "integer"
@@ -132,6 +155,25 @@
             "median": {
               "type": [
                 "number",
+                "null"
+              ]
+            },
+            "median_without_one_pair": {
+              "additionalProperties": false,
+              "properties": {
+                "maximum": {
+                  "type": "number"
+                },
+                "minimum": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "maximum",
+                "minimum"
+              ],
+              "type": [
+                "object",
                 "null"
               ]
             },
@@ -155,6 +197,29 @@
         "session_duration_ns": {
           "additionalProperties": false,
           "properties": {
+            "direction_counts": {
+              "additionalProperties": false,
+              "properties": {
+                "higher": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "lower": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "same": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "higher",
+                "lower",
+                "same"
+              ],
+              "type": "object"
+            },
             "eligible": {
               "minimum": 0,
               "type": "integer"
@@ -176,6 +241,25 @@
             "median": {
               "type": [
                 "number",
+                "null"
+              ]
+            },
+            "median_without_one_pair": {
+              "additionalProperties": false,
+              "properties": {
+                "maximum": {
+                  "type": "number"
+                },
+                "minimum": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "maximum",
+                "minimum"
+              ],
+              "type": [
+                "object",
                 "null"
               ]
             },
@@ -199,6 +283,29 @@
         "tokens": {
           "additionalProperties": false,
           "properties": {
+            "direction_counts": {
+              "additionalProperties": false,
+              "properties": {
+                "higher": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "lower": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "same": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "higher",
+                "lower",
+                "same"
+              ],
+              "type": "object"
+            },
             "eligible": {
               "minimum": 0,
               "type": "integer"
@@ -220,6 +327,25 @@
             "median": {
               "type": [
                 "number",
+                "null"
+              ]
+            },
+            "median_without_one_pair": {
+              "additionalProperties": false,
+              "properties": {
+                "maximum": {
+                  "type": "number"
+                },
+                "minimum": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "maximum",
+                "minimum"
+              ],
+              "type": [
+                "object",
                 "null"
               ]
             },

@@ -263,8 +263,15 @@ _TRIAL_SIDE = _object({"pin": _TRIAL_PIN, "status": _S, "recorded": {**_TRIAL_RU
 _TRIAL_NUMBER = {"type": ["number", "null"]}
 _TRIAL_DELTA = _object({"value": _TRIAL_NUMBER, "known_subtotal_delta": _TRIAL_NUMBER,
     "status": {"enum": ["complete_recorded_pair", "source_unavailable", "unavailable", "mismatched_timing_basis", "incomplete_coverage"]}})
-_TRIAL_DISTRIBUTION = _object({"eligible": _COUNT, "included": _COUNT, "excluded": _COUNT,
-    "minimum": _TRIAL_NUMBER, "median": _TRIAL_NUMBER, "maximum": _TRIAL_NUMBER})
+_TRIAL_DISTRIBUTION = _object({
+    "eligible": _COUNT, "included": _COUNT, "excluded": _COUNT,
+    "minimum": _TRIAL_NUMBER, "median": _TRIAL_NUMBER, "maximum": _TRIAL_NUMBER,
+    "direction_counts": _object({key: _COUNT for key in ("lower", "same", "higher")}),
+    "median_without_one_pair": {
+        **_object({"minimum": {"type": "number"}, "maximum": {"type": "number"}}),
+        "type": ["object", "null"],
+    },
+}, ["eligible", "included", "excluded", "minimum", "median", "maximum"])
 _TRIAL_EXCLUSION = _object({"pin": _TRIAL_PIN,
     "reason": {"enum": ["missing_metadata", "other_variant", "ambiguous_slot", "missing_peer", "possible_duplicate"]},
     "missing_fields": _array({"enum": sorted(MATCH_FIELDS)}, 6)})
