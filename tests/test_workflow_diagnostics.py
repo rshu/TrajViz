@@ -87,6 +87,27 @@ def test_known_empty_list_and_structured_result_are_usable():
     assert report["rows"][0]["operation_count"] == 3
 
 
+@pytest.mark.parametrize("difference", ["output", "input", "workspace", "estimated", "hidden", "redacted", "oversized"])
+def test_matching_file_reads_require_qualified_equal_evidence(difference):
+    first = tool("read", input={"filePath": "src/read.py", "limit": 20}, output="recorded file content")
+    second = copy.deepcopy(first)
+    if difference == "output":
+        second["output"] = "changed content"
+    elif difference == "input":
+        second["input"]["limit"] = 5
+    elif difference == "workspace":
+        second["metadata"] = {"cwd": "/other"}
+    elif difference in {"estimated", "hidden"}:
+        second["metadata"] = {"field_evidence": {"tool_outputs": field_evidence(
+            "estimated" if difference == "estimated" else "unavailable", basis="controlled",
+        )}}
+    elif difference == "redacted":
+        first["output"] = second["output"] = "<REDACTED>"
+    else:
+        first["output"] = second["output"] = "a" * (diagnostics.MAX_INPUT_BYTES + 1)
+    assert build_workflow_diagnostics(run_tools([first, second]))["rows"] == []
+
+
 def test_task_context_and_workspace_changes_do_not_merge_operations():
     steps = []
     for sid in ("one", "two"):

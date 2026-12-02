@@ -171,7 +171,8 @@ process exits, test records, and independent outcomes distinct. Use
 `run.view("repository_evidence")` for the paged JSON data.
 
 In **Overview → Diagnostics → Workflow observations**, inspect structural
-phases, repeated empty searches and repeated failed calls. Rows link back to
+phases, repeated empty searches, failed calls and file reads with matching
+recorded results. Rows link back to
 Workflow and describe recorded evidence and possible explanations. The paged
 Python view is `run.view("workflow_diagnostics")`.
 Open **Compare imported labels** after inspection to display an optional

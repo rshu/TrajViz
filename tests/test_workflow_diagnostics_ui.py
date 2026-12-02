@@ -163,6 +163,32 @@ def test_detected_multi_line_command_card_renders_in_chinese():
     assert f'data-tv-i18n-zh="{translate(_TOOL_TIME_WHY, "zh-CN")}"' in card
 
 
+def test_served_matching_file_reads_retain_exact_positions_and_unknown_cause(tasks_dashboard, tmp_path):
+    arguments = {"filePath": "src/parser.py", "offset": 1, "limit": 20}
+    steps = [{"role": "user", "session_id": "local-recorded", "text_preview": "Inspect recorded file reads."}]
+    steps.extend(_attempt(index, "read", arguments, output)
+                 for index, output in enumerate(("same exact result", "other result", "same exact result"), 1))
+    run = tv.Trajectory.from_steps(steps, format="opencode")
+    view = run.view("workflow_diagnostics").to_dict()
+    jsonschema.Draft202012Validator(tv.view_schema("workflow_diagnostics")).validate(view)
+    row, = view["data"]["rows"]
+    assert row["kind"] == "repeated_matching_read"
+    assert row["evidence"]["outputs"] == "observed" and row["cause_status"] == "unknown"
+    assert len(row["result_sha256"]) == 64
+    assert [ref["step_position"] for ref in row["source_refs"]] == [1, 3]
+    suggestions = run.view("diagnostic_recommendations").data
+    assert suggestions["coverage"]["diagnostic_findings"] == 1 and suggestions["rows"] == []
+    assert translate("Repeated file reads with matching results", "zh-CN") == "结果相同的重复文件读取"
+
+    path = tmp_path / "matching-reads.json"
+    path.write_text(json.dumps(run.to_dict(include_raw=True)), encoding="utf-8")
+    viewer = Client(tasks_dashboard.local_url, verbose=False)
+    _load(tasks_dashboard, viewer, path)
+    report = _session_review(tasks_dashboard, viewer, "inspect_workflow_diagnostics")["workflow-observations-result"]
+    assert "Repeated file reads with matching results" in report
+    assert "#tv-position-1" in report and "#tv-position-3" in report
+
+
 def test_served_workflow_observations_page_and_clear_by_browser_session(tasks_dashboard, tmp_path):
     path = tmp_path / "workflow-observations.json"
     path.write_text(json.dumps(_workflow().to_dict(include_raw=True)), encoding="utf-8")

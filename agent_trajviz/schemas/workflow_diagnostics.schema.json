@@ -575,7 +575,8 @@
         "kind": {
           "enum": [
             "repeated_empty_search",
-            "repeated_failed_invocation"
+            "repeated_failed_invocation",
+            "repeated_matching_read"
           ]
         },
         "basis": {
@@ -602,6 +603,10 @@
           "type": "string"
         },
         "input_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "result_sha256": {
           "type": "string",
           "pattern": "^[a-f0-9]{64}$"
         },
