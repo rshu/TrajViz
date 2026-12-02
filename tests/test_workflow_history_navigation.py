@@ -567,3 +567,84 @@ render({json.dumps(text(second[record]))});
 assert.equal(window.__wfFirstEpoch, {json.dumps(first_epoch)});
 """
     )
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is required for dashboard keyboard behavior")
+def test_primary_tab_arrow_keys_and_overflow_focus_return():
+    import inspect
+
+    from agent_trajviz.insight import insight
+
+    source = inspect.getsource(insight.build_ui)
+    keys = source.split("/* __TV_MAIN_TAB_KEYS_BEGIN__ */", 1)[1].split("/* __TV_MAIN_TAB_KEYS_END__ */", 1)[0]
+    fixture = r"""
+const assert = require('node:assert/strict');
+const events = {}, frames = [];
+const document = {body: {}, documentElement: {}, activeElement: null, querySelector: () => tabBar};
+function button(role, active = false) {
+    const attrs = {role, 'aria-selected': String(active)};
+    return {attrs, visible: true, tabIndex: 0,
+        getAttribute: (name) => attrs[name], setAttribute: (name, value) => attrs[name] = value,
+        getClientRects() { return this.visible ? [{}] : []; },
+        closest(selector) { return selector === 'button' || this.option && selector === '.overflow-dropdown button' ? this : null; },
+        focus() { document.activeElement = this; events.focusin(); }};
+}
+const first = button('tab', true), second = button('tab'), disabled = button('tab'), third = button('tab');
+disabled.disabled = true;
+const trigger = button(null), option = button(null);
+option.option = true;
+const popup = {visible: false, contains: (node) => node === option,
+    getClientRects() { return this.visible ? [{}] : []; }};
+const menu = {querySelector: (selector) => selector === ':scope > button' ? trigger : popup};
+const tabBar = {querySelector: () => menu, addEventListener: (name, callback) => events[name] = callback};
+let synchronize;
+class MutationObserver { constructor(callback) { synchronize = callback; } observe() {} }
+function requestAnimationFrame(callback) { frames.push(callback); }
+trigger.click = () => { popup.visible = !popup.visible; synchronize(); };
+const window = {tvMainTabButtons: () => [first, second, disabled, third, option]};
+function key(target, key, extra = {}) {
+    let prevented = false;
+    events.keydown({target, key, preventDefault: () => prevented = true, stopPropagation() {}, ...extra});
+    return prevented;
+}
+"""
+    assertions = r"""
+assert.deepEqual([first.tabIndex, second.tabIndex, third.tabIndex], [0, -1, -1]);
+assert.equal(trigger.attrs['aria-controls'], popup.id);
+assert.equal(trigger.attrs['aria-expanded'], 'false');
+first.focus();
+assert.ok(key(first, 'ArrowRight'));
+assert.equal(document.activeElement, second);
+assert.equal(first.attrs['aria-selected'], 'true');
+assert.ok(key(second, 'ArrowRight'));
+assert.equal(document.activeElement, third);
+assert.ok(key(third, 'ArrowRight'));
+assert.equal(document.activeElement, first);
+assert.ok(key(first, 'End'));
+assert.equal(document.activeElement, third);
+assert.ok(key(third, 'Home'));
+assert.equal(document.activeElement, first);
+assert.equal(key(first, 'ArrowRight', {altKey: true}), false);
+trigger.click();
+assert.equal(trigger.attrs['aria-expanded'], 'true');
+option.focus();
+assert.ok(key(option, 'Escape'));
+assert.equal(trigger.attrs['aria-expanded'], 'false');
+assert.equal(document.activeElement, trigger);
+trigger.click();
+option.focus();
+events.click({target: option, detail: 0});
+trigger.click();
+document.activeElement = document.body;
+frames.shift()();
+assert.equal(document.activeElement, trigger);
+option.focus();
+events.click({target: option, detail: 0});
+second.focus();
+frames.shift()();
+assert.equal(document.activeElement, second);
+"""
+    result = subprocess.run(["node", "-e", fixture + keys + assertions], capture_output=True,
+                            text=True, timeout=30, check=False)
+    assert result.returncode == 0, result.stderr

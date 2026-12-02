@@ -23,6 +23,7 @@ _LIGHT_TOKENS = """
     --ov-accent: #1d4ed8;
     --ov-ai-accent: #ea580c;
     --ov-success: #059669;
+    --ov-success-text: #047857;
     --ov-warn: #b45309;
     --ov-risk: #ea580c;
     --ov-bad: #dc2626;
@@ -100,6 +101,7 @@ _DARK_TOKENS = """
         --ov-accent: #60a5fa;
         --ov-ai-accent: #fb923c;
         --ov-success: #34d399;
+        --ov-success-text: #6ee7b7;
         --ov-warn: #fbbf24;
         --ov-risk: #fb923c;
         --ov-bad: #f87171;
@@ -2245,6 +2247,8 @@ html.tv-theme-dark {
     --button-small-radius: 8px;
     --button-large-radius: 8px;
 }
+.gradio-container .info-text,
+.gradio-container button[aria-dropeffect="copy"] .wrap .or { color: var(--ov-muted); }
 .gradio-container button.primary,
 .gradio-container button.secondary { min-height: 34px; }
 .gradio-container button.secondary { border: 1px solid var(--ov-border); }

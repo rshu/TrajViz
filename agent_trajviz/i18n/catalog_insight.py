@@ -262,6 +262,8 @@ ZH_CN = {
     "Compress idle gaps (default)": "压缩空闲间隔（默认）",
     "True wall-clock": "实际经过时间",
     "Export issues into JSON": "将问题导出为 JSON",
+    "View": "视图",
+    "Overview sections": "概览分区",
     "Cards": "卡片",
     "Expanded": "展开",
     "Expanded shows full step content inline": "展开后在卡片内显示完整步骤内容",

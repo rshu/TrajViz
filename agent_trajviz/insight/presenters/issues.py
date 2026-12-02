@@ -1068,7 +1068,7 @@ def _verdict_banner_html(
             "此记录的证据不足，无法执行全部工作流检查。",
         )
     elif not issues:
-        color = "var(--ov-success)"
+        color = "var(--ov-success-text)"
         head = paired_text("✅ No major issues detected", "✅ 未检测到明显问题")
         text = paired_text("Explore the execution details in the sections below.", "可在下方各分区查看执行细节。")
     else:
