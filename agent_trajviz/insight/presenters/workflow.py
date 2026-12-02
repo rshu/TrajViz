@@ -7,12 +7,15 @@ import base64
 import json
 import logging
 import math
+from dataclasses import dataclass
 
 from ..timeline_agents import timeline_agent_id_of
 from ..rendering import (
     AGENT_ALL_FILTER,
     AGENT_FILTER_PREFIX,
+    WorkflowRenderContext,
     agent_id_from_filter_token,
+    build_workflow_render_context,
     format_step_detail,
     render_filter_chips,
     render_toc_sidebar,
@@ -402,25 +405,52 @@ def render_navigation_response(meta: dict) -> str:
             + "' hidden></div>")
 
 
+@dataclass(frozen=True, eq=False)
+class WorkflowPageQuery:
+    """The current filter and lookups, identity-hashed for Gradio session state."""
+    context: WorkflowRenderContext
+    key: tuple[str, str]
+    positions: tuple[int, ...]
+
+    def resolve(self, kind: str, value: object) -> int | None:
+        if type(value) is not int:
+            return None
+        if kind == "position":
+            return value if 0 <= value < len(self.context.steps) else None
+        return self.context.index_positions.get(value) if kind == "index" else None
+
+
+def prepare_workflow_page(steps: list[dict], filter_csv: str, keyword: str,
+                          previous: WorkflowPageQuery | None = None) -> WorkflowPageQuery:
+    key = (filter_csv or "", keyword or "")
+    if isinstance(previous, WorkflowPageQuery) and previous.context.steps is steps:
+        if previous.key == key:
+            return previous
+        context = previous.context
+    else:
+        context = build_workflow_render_context(steps)
+    active = [value.strip() for value in key[0].split(",") if value.strip()]
+    return WorkflowPageQuery(context, key, tuple(filter_workflow_steps(steps, active, key[1])))
+
+
 def build_workflow_page(
     steps: list[dict], *, epoch: str, filter_csv: str, keyword: str = "",
     selected_position: int | None = None, offset: int = 0, limit: int = 100,
     center_selection: bool = False, keep_window: bool = False, expanded: bool = False, current_toc: str = "",
     request_id: int = 0, action: str = "load", error: bool = False, render_revision: int = 0,
+    query: WorkflowPageQuery | None = None,
 ) -> dict:
     """Build one bounded Workflow window from full-run coordinates.
 
     The JSON response contains only navigation coordinates; recorded strings
     are escaped by the existing card/detail renderers, never executable state.
     """
-    from collections import Counter
+    from ..workflow_navigation import _window_for_positions
 
-    from ..workflow_navigation import build_workflow_window
-
-    active = [value.strip() for value in (filter_csv or "").split(",") if value.strip()]
-    matching = filter_workflow_steps(steps, active, keyword)
-    window = build_workflow_window(
-        steps, matching_positions=matching, selected_position=selected_position,
+    query = prepare_workflow_page(steps, filter_csv, keyword, query)
+    matching = query.positions
+    window = _window_for_positions(
+        steps, matching, selected_position=selected_position,
         offset=offset, limit=limit, center_selection=center_selection, keep_window=keep_window,
     )
     positions = window["positions"]
@@ -431,12 +461,12 @@ def build_workflow_page(
         visible.append(projected)
     selected = window["selected_position"]
     # Selection-free, so selecting inside an unchanged window keeps opened sections.
-    cards = render_workflow_html(visible, expanded=expanded, context_steps=steps, positions=positions)
+    cards = render_workflow_html(visible, expanded=expanded, context_steps=steps, positions=positions,
+                                 context=query.context)
     collapsed = "toc-hidden" in (current_toc or "")
     toc = render_toc_sidebar(visible, collapsed=collapsed, positions=positions, selected_position=selected)
     index = steps[selected].get("index") if selected is not None else None
-    counts = Counter(row.get("index") for row in steps if type(row.get("index")) is int)
-    legacy = type(index) is int and index == selected and counts[index] == 1
+    legacy = type(index) is int and index == selected and query.context.index_positions.get(index) == selected
     meta = {key: value for key, value in window.items() if key not in {"rows", "positions"}}
     meta.update({
         "schema_version": 1, "epoch": epoch, "request_id": request_id, "action": action, "total_steps": len(steps), "render_revision": render_revision,
@@ -446,8 +476,8 @@ def build_workflow_page(
         "last_position": positions[-1] if positions else None,
         "previous_position": None, "next_position": None,
     })
-    if selected in matching:
-        ordinal = matching.index(selected)
+    ordinal = window["selected_ordinal"]
+    if ordinal is not None:
         meta["previous_position"] = matching[ordinal - 1] if ordinal > 0 else None
         meta["next_position"] = matching[ordinal + 1] if ordinal + 1 < len(matching) else None
     count = ui_text(

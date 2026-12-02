@@ -4,6 +4,8 @@ import html
 import json
 import re
 from collections import Counter, defaultdict
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, UTC
 
 from pygments import highlight as _pygments_highlight
@@ -581,9 +583,31 @@ def _model_error_text(step: dict) -> str:
     return ": ".join(details) or "The captured model request failed."
 
 
+@dataclass(frozen=True)
+class WorkflowRenderContext:
+    """Reusable lookup data for one loaded Workflow recording."""
+    steps: list[dict]
+    colors: dict[str, int]
+    labels: dict[str, str]
+    agent_id_of: Callable[[dict], str]
+    spawn_steps: dict[str, int]
+    index_positions: dict[int, int | None]
+
+
+def build_workflow_render_context(steps: list[dict]) -> WorkflowRenderContext:
+    colors, labels, agent_id_of = bind_timeline_agents(steps)
+    positions: dict[int, int | None] = {}
+    for position, row in enumerate(steps):
+        index = row.get("index")
+        if type(index) is int:
+            positions[index] = None if index in positions else position
+    return WorkflowRenderContext(steps, colors, labels, agent_id_of, _spawn_step_map(steps), positions)
+
+
 def render_workflow_html(
     steps: list[dict], *, expanded: bool = False,
     context_steps: list[dict] | None = None, positions: list[int] | None = None,
+    context: WorkflowRenderContext | None = None,
 ) -> str:
     """Render vertical card flow as self-contained HTML with scroll container.
 
@@ -609,17 +633,18 @@ def render_workflow_html(
         from .presenters.transcript import TRANSCRIPT_CSS, build_step_parts_html
 
         css += TRANSCRIPT_CSS
-    context = context_steps if context_steps is not None else steps
-    color_map, labels, agent_id_of = bind_timeline_agents(context)
+    source = context_steps if context_steps is not None else steps
+    if context is None or context.steps is not source:
+        context = build_workflow_render_context(source)
+    color_map, labels, agent_id_of = context.colors, context.labels, context.agent_id_of
     has_agents = len(color_map) > 1
-    spawn_step_of = _spawn_step_map(context)
-    index_counts = Counter(row.get("index") for row in context if type(row.get("index")) is int)
+    spawn_step_of = context.spawn_steps
     tab_position = positions[0] if positions else None
     shown_spawn: set[str] = set()
 
     cards_html = []
     for i, step in enumerate(steps):
-        identity_step = context[positions[i]] if positions is not None else step
+        identity_step = source[positions[i]] if positions is not None else step
         bg, border, label, err_kind = _card_style(step)
         dur = f"{step['duration']}s" if step["duration"] is not None else "\u2014"
         tok = f"{step['tokens']['total']:,}" if field_observed(step, "tokens.total") else "n/a"
@@ -677,7 +702,7 @@ def render_workflow_html(
         orig_idx = _step_index(step.get("index", i))
         position = positions[i] if positions is not None else None
         card_id = f"wf-card-{orig_idx}"
-        if position is not None and (type(step.get("index")) is not int or index_counts[orig_idx] != 1):
+        if position is not None and (type(step.get("index")) is not int or context.index_positions.get(orig_idx) is None):
             card_id = f"wf-card-position-{position}"
         coordinate = f' data-step-position="{position}"' if position is not None else ""
         if position is None:

@@ -14,11 +14,13 @@ from unittest.mock import patch
 
 import gradio as gr
 import pytest
+from gradio_client import Client
 
 import agent_trajviz as tv
 from agent_trajviz.insight.presenters.workflow import build_workflow_page, bounded_display_step
 from agent_trajviz.insight.ui import workflow_tab
 from agent_trajviz.insight.ui.shared import SharedState, record_latest_run
+from test_tasks_workflow_http import _call, _load as _http_load, tasks_dashboard as tasks_dashboard
 
 
 def make_run(count=2105):
@@ -131,6 +133,63 @@ def test_selecting_a_mounted_card_keeps_the_window(controls, view_mode):
     assert outside[5]["selected_position"] == 10 and outside[5]["offset"] == 0
     assert 'data-step-position="0"' in outside[0] and 'data-step-position="99"' in outside[0]
     assert 'data-step-position="100"' not in outside[0]
+
+
+def test_served_navigation_reuses_page_query_and_isolates_replacements(tasks_dashboard, tmp_path):
+    from agent_trajviz.insight.presenters import workflow
+
+    def save(name, size, prefix):
+        path = tmp_path / name
+        run = make_run(size)
+        for position, row in enumerate(run._analysis.steps):
+            row["text_preview"] = f"{prefix} {position}"
+        path.write_text(json.dumps(run.to_dict()), encoding="utf-8")
+        return path
+
+    def metadata(rendered):
+        encoded = rendered["wf-detail-store"].split("data-wf-navigation='", 1)[1].split("'", 1)[0]
+        state = json.loads(html.unescape(encoded))
+        assert "_workflow_page_query" not in state
+        return state
+
+    def navigate(client, epoch, seq, value, *, kind="position", keyword="", **options):
+        return _call(tasks_dashboard, client, "navigate", {
+            "wf-navigation-request": json.dumps({
+                "epoch": epoch, "kind": kind, "value": value, "request_id": seq, **options,
+            }),
+            "Search": keyword,
+            "wf-filter-hidden": "Assistant,User,All",
+        })
+
+    first = save("first.json", 205, "FIRST")
+    second = save("replacement.json", 119, "REPLACEMENT")
+    a, b = [Client(tasks_dashboard.local_url, verbose=False) for _ in range(2)]
+    a_epoch = metadata(_http_load(tasks_dashboard, a, first))["epoch"]
+    b_epoch = metadata(_http_load(tasks_dashboard, b, second))["epoch"]
+    with (
+        patch.object(workflow, "filter_workflow_steps", wraps=workflow.filter_workflow_steps) as scan,
+        patch.object(workflow, "build_workflow_render_context", wraps=workflow.build_workflow_render_context) as bind,
+    ):
+        assert metadata(navigate(a, a_epoch, 1, 204))["selected_position"] == 204
+        assert (scan.call_count, bind.call_count) == (1, 1)
+        assert metadata(navigate(a, a_epoch, 2, 203, kind="index"))["selected_position"] == 203
+        playback = navigate(a, a_epoch, 3, 0, kind="playback_config", playback_order="recorded")
+        assert metadata(playback)["playback"]["cursor"]["step_position"] == 203
+        assert (scan.call_count, bind.call_count) == (1, 1)
+
+        filtered = navigate(a, a_epoch, 4, 203, keyword="FIRST 200")
+        assert metadata(filtered)["selected_hidden"] is True
+        assert metadata(navigate(a, a_epoch, 5, 200, keyword="FIRST 200"))["selected_hidden"] is False
+        assert (scan.call_count, bind.call_count) == (2, 1)
+        assert metadata(navigate(b, b_epoch, 1, 118))["total_steps"] == 119
+        assert (scan.call_count, bind.call_count) == (3, 2)
+        assert metadata(navigate(a, a_epoch, 6, 200, keyword="FIRST 200"))["total_steps"] == 205
+        assert (scan.call_count, bind.call_count) == (3, 2)
+
+    replaced = metadata(_http_load(tasks_dashboard, a, second))
+    assert replaced["epoch"] != a_epoch
+    assert navigate(a, a_epoch, 7, 204)["wf-detail-store"].get("__type__") == "update"
+    assert metadata(navigate(a, replaced["epoch"], 1, 118))["selected_position"] == 118
 
 
 @pytest.mark.parametrize("bad", [True, 1.0, -1, 2105, "1", None])

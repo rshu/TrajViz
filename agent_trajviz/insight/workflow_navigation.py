@@ -140,6 +140,15 @@ def build_workflow_window(
     """
     steps = _steps(steps_or_run)
     positions = _positions(matching_positions, len(steps))
+    return _window_for_positions(steps, positions, selected_position=selected_position,
+                                 offset=offset, limit=limit, center_selection=center_selection, keep_window=keep_window)
+
+
+def _window_for_positions(
+    steps: Sequence[StepLike], positions: Sequence[int], *,
+    selected_position: int | None, offset: int, limit: int, center_selection: bool, keep_window: bool,
+) -> WorkflowWindow:
+    """Slice positions already validated or produced by the loaded-run filter."""
     if type(limit) is not int or not 1 <= limit <= MAX_WINDOW:
         raise NavigationError("invalid_limit")
     if type(offset) is not int:
