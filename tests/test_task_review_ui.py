@@ -282,6 +282,13 @@ def test_paged_multiselect_preserves_members_and_finds_late_units(editor):
     assert len(filtered["members"]["choices"]) == 1 and filtered["members"]["value"] == [258]
 
 
+def test_locale_updates_new_group_before_a_trajectory_is_loaded(editor):
+    state, dropdown = editor[0]["review_locale"](None, {}, "zh-CN", gr.Request())
+    assert state == {"locale": "zh-CN"}
+    assert dropdown["choices"] == [("新建分组", "")]
+    assert dropdown["value"] == ""
+
+
 def test_locale_preserves_literal_group_titles_and_reset_language(editor):
     run = run_with_units()
     state, req = initial(run)
