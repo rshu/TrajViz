@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Recorded repository lineage",
-  "description": "Snapshot-bound observations of file text, edit fragments, patch renames and revision commands. No repository is opened or changed.",
+  "title": "Repository lineage",
+  "description": "Recorded file versions, patch hunks, renames, and revision observations with task and Workflow references.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -445,7 +445,8 @@
                 ]
               }
             ]
-          }
+          },
+          "additionalProperties": true
         },
         {
           "properties": {
@@ -486,7 +487,8 @@
                 ]
               }
             ]
-          }
+          },
+          "additionalProperties": true
         },
         {
           "properties": {
@@ -526,7 +528,8 @@
                 ]
               }
             ]
-          }
+          },
+          "additionalProperties": true
         },
         {
           "properties": {
@@ -566,7 +569,8 @@
                 ]
               }
             ]
-          }
+          },
+          "additionalProperties": true
         },
         {
           "properties": {
@@ -607,7 +611,8 @@
                 ]
               }
             ]
-          }
+          },
+          "additionalProperties": true
         }
       ]
     },
@@ -991,7 +996,8 @@
                 "head_result_source_ref": {
                   "type": "null"
                 }
-              }
+              },
+              "additionalProperties": true
             },
             {
               "properties": {
@@ -1010,7 +1016,8 @@
                 "head_result_source_ref": {
                   "type": "null"
                 }
-              }
+              },
+              "additionalProperties": true
             },
             {
               "properties": {
@@ -1029,7 +1036,8 @@
                 "head_result_source_ref": {
                   "$ref": "#/$defs/source_ref"
                 }
-              }
+              },
+              "additionalProperties": true
             }
           ],
           "if": {
@@ -1037,21 +1045,24 @@
               "relationship": {
                 "const": "created_by_recorded_revert"
               }
-            }
+            },
+            "additionalProperties": true
           },
           "then": {
             "properties": {
               "reverted_oid": {
                 "$ref": "#/$defs/oid"
               }
-            }
+            },
+            "additionalProperties": true
           },
           "else": {
             "properties": {
               "reverted_oid": {
                 "type": "null"
               }
-            }
+            },
+            "additionalProperties": true
           }
         }
       ]
