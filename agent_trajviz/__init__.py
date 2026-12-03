@@ -45,6 +45,9 @@ from .model import (
     ImportReport, ImportSource, SourceRef, Step, TokenUsage, ToolCall,
 )
 from .plugins import ADAPTER_API_VERSION, Format, ParseResult
+from .review_extract import (
+    ReviewExtract, ReviewExtractError, prepare_review_extract, review_extract_fields, review_extract_schema,
+)
 from .views import (
     VIEW_CATALOG,
     VIEWS_SCHEMA_VERSION,
@@ -129,6 +132,11 @@ __all__ = [
     "analysis_bundle_manifest_schema",
     "prepare_analysis_bundle",
     "read_analysis_bundle",
+    "ReviewExtract",
+    "ReviewExtractError",
+    "prepare_review_extract",
+    "review_extract_fields",
+    "review_extract_schema",
     "run_group_views",
     "task_definitions_schema",
     "view_schema",

@@ -146,8 +146,11 @@ def test_full_public_site_build_has_all_exports_schemas_and_no_source(tmp_path):
     assert report["recommendation_schemas"] == 1
     links_schema = output / "schema/recommendations/validation_links.json"
     assert json.loads(links_schema.read_text()) == tv.recommendation_validation_links_schema()
-    assert report["review_schemas"] == 1
-    assert json.loads((output / "schema/review/review_notes.json").read_text()) == tv.review_notes_schema()
+    assert report["review_schemas"] == 2
+    review_listing = (output / "data/views.html").read_text(encoding="utf-8")
+    for name, schema in (("review_notes", tv.review_notes_schema()), ("review_extract", tv.review_extract_schema())):
+        assert json.loads((output / f"schema/review/{name}.json").read_text(encoding="utf-8")) == schema
+        assert f'href="../schema/review/{name}.json"' in review_listing
     assert report["bundle_schemas"] == 1
     manifest_schema = output / "schema/bundles/analysis_bundle_manifest.json"
     assert json.loads(manifest_schema.read_text()) == tv.analysis_bundle_manifest_schema()

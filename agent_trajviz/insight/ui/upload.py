@@ -148,8 +148,10 @@ _TEMP_TASKS_EXPORT_PREFIX = "trajviz-tasks-"
 _TEMP_TRAJECTORY_EXPORT_PREFIX = "trajviz-trajectory-"
 _TEMP_WAIT_EXPORT_PREFIX = "trajviz-wait-capture-"
 _TEMP_ANALYSIS_BUNDLE_PREFIX = "trajviz-analysis-bundle-"
+_TEMP_REVIEW_EXTRACT_PREFIX = "trajviz-review-extract-"
 _TEMP_EXPORT_PREFIXES = (_TEMP_EXPORT_PREFIX, _TEMP_ISSUES_EXPORT_PREFIX, _TEMP_TASKS_EXPORT_PREFIX,
-                         _TEMP_TRAJECTORY_EXPORT_PREFIX, _TEMP_WAIT_EXPORT_PREFIX, _TEMP_ANALYSIS_BUNDLE_PREFIX)
+                         _TEMP_TRAJECTORY_EXPORT_PREFIX, _TEMP_WAIT_EXPORT_PREFIX, _TEMP_ANALYSIS_BUNDLE_PREFIX,
+                         _TEMP_REVIEW_EXTRACT_PREFIX)
 _EXPORT_KIND_BY_PREFIX = {
     _TEMP_EXPORT_PREFIX: "report",
     _TEMP_ISSUES_EXPORT_PREFIX: "issues",
@@ -157,6 +159,7 @@ _EXPORT_KIND_BY_PREFIX = {
     _TEMP_TRAJECTORY_EXPORT_PREFIX: "trajectory",
     _TEMP_WAIT_EXPORT_PREFIX: "wait_capture",
     _TEMP_ANALYSIS_BUNDLE_PREFIX: "analysis_bundle",
+    _TEMP_REVIEW_EXTRACT_PREFIX: "review_extract",
 }
 # Keyed by (Gradio session hash, export kind). One process serves every viewer;
 # replacing an export of the same kind deletes only that kind's previous dir so
