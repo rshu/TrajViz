@@ -26,7 +26,9 @@ def _session_duration_s(raw: dict) -> float | None:
     """Session wall-clock duration in seconds from timing.started_at / finished_at."""
     if not isinstance(raw, dict):
         return None
-    timing = raw.get("timing") if isinstance(raw.get("timing"), dict) else {}
+    timing = raw.get("timing")
+    if not isinstance(timing, dict):
+        return None
     started, finished = timing.get("started_at"), timing.get("finished_at")
     if not (isinstance(started, str) and isinstance(finished, str) and started and finished):
         return None
@@ -38,6 +40,22 @@ def _session_duration_s(raw: dict) -> float | None:
         return delta if delta >= 0 else None
     except (ValueError, TypeError):
         return None
+
+
+def _runtime_accounting(raw: dict, steps: list[dict], *, estimated: bool | None = None) -> dict:
+    """Use the shared runtime usage ledger without rebuilding task evidence."""
+    from agent_trajviz.insight.loaders import detect_format, tokens_are_estimates
+    from agent_trajviz.insight.native_evidence import is_copied_context
+    from agent_trajviz.insight.tasks import _count_usage, _empty_usage
+
+    usage = _empty_usage()
+    format_id = detect_format(raw)
+    estimates = tokens_are_estimates(raw) if estimated is None else estimated
+    for step in steps:
+        _count_usage(step, usage, estimated=estimates, format_id=format_id)
+    return {"usage": usage,
+            "tool_calls": sum(len(step.get("tool_calls", [])) for step in steps if not is_copied_context(step)),
+            "copied_steps": sum(is_copied_context(step) for step in steps)}
 
 
 # ---------------------------------------------------------------------------
@@ -409,6 +427,8 @@ def build_comparison_report_from_steps(
     task_id: str = "",
     ref_labels: dict[int, dict[str, str]] | None = None,
     cmp_labels: dict[int, dict[str, str]] | None = None,
+    ref_tokens_estimated: bool | None = None,
+    cmp_tokens_estimated: bool | None = None,
 ) -> dict:
     """Core comparison pipeline over already-loaded trajectories.
 
@@ -438,24 +458,24 @@ def build_comparison_report_from_steps(
     # Layer 1: Outcome
     ref_success = _detect_success(ref_steps)
     cmp_success = _detect_success(cmp_steps)
-    ref_tokens = sum(s["tokens"]["total"] for s in ref_steps)
-    cmp_tokens = sum(s["tokens"]["total"] for s in cmp_steps)
+    ref_accounting = _runtime_accounting(ref_raw, ref_steps, estimated=ref_tokens_estimated)
+    cmp_accounting = _runtime_accounting(cmp_raw, cmp_steps, estimated=cmp_tokens_estimated)
 
     outcome = {
         "reference_success": ref_success,
         "compared_success": cmp_success,
         "reference_steps": len(ref_steps),
         "compared_steps": len(cmp_steps),
-        "reference_tokens": ref_tokens,
-        "compared_tokens": cmp_tokens,
+        "reference_tokens": ref_accounting["usage"]["tokens"],
+        "compared_tokens": cmp_accounting["usage"]["tokens"],
         "reference_filename": os.path.basename(ref_path) if ref_path else "",
         "compared_filename": os.path.basename(cmp_path) if cmp_path else "",
         "reference_format": _describe_format(ref_raw),
         "compared_format": _describe_format(cmp_raw),
         "reference_duration_s": _session_duration_s(ref_raw),
         "compared_duration_s": _session_duration_s(cmp_raw),
-        "reference_tool_calls": sum(len(s.get("tool_calls", [])) for s in ref_steps),
-        "compared_tool_calls": sum(len(s.get("tool_calls", [])) for s in cmp_steps),
+        "reference_tool_calls": ref_accounting["tool_calls"],
+        "compared_tool_calls": cmp_accounting["tool_calls"],
         "success_detection": "heuristic (finish marker, not task correctness)",
     }
 
@@ -467,6 +487,7 @@ def build_comparison_report_from_steps(
     from agent_trajviz.insight.diagnostics import identify_target_files
     def _norm(p):
         return os.path.normpath(p) if p else p
+    milestone_targets: set[str] | None
     if anchor_files:
         milestone_targets = {_norm(f) for f in anchor_files}
     else:
@@ -526,6 +547,12 @@ def build_comparison_report_from_steps(
                 "Unanchored Layer 2 metrics are informational. Consider using --anchor-patch."
             )
     notes.append("This comparison is observational for one task pair.")
+    notes.append("Headline step counts include all loaded source rows. Copied context is excluded from headline token and tool-call counts.")
+    notes.append("Token counts are known recorded usage subtotals. Estimates are excluded; partial or missing usage means a subtotal can be incomplete.")
+    for label, accounting in (("Reference", ref_accounting), ("Compared", cmp_accounting)):
+        usage = accounting["usage"]
+        notes.append(f"{label} token coverage: {usage['observed']} known, {usage['partial']} partial, "
+                     f"{usage['missing']} missing; {accounting['copied_steps']} copied source rows excluded.")
     notes.append("File paths inside a recorded session working directory are compared relative to that directory; "
                  "other paths retain their existing identity.")
     notes.append("Patterns are not promoted to general knowledge until confirmed across tasks.")
@@ -560,6 +587,11 @@ def build_comparison_report_from_steps(
         "reference_agent": ref_agent,
         "compared_agent": cmp_agent,
         "outcome": outcome,
+        "headline_usage_coverage": {
+            side: {"known": accounting["usage"]["observed"], "partial": accounting["usage"]["partial"],
+                   "missing": accounting["usage"]["missing"], "copied_source_rows": accounting["copied_steps"]}
+            for side, accounting in (("reference", ref_accounting), ("compared", cmp_accounting))
+        },
         "alignment": {**metrics, **harmful},
         "milestones": milestone_deltas,
         "ref_milestones": ref_milestones,

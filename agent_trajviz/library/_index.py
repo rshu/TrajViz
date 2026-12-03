@@ -932,6 +932,12 @@ class SessionLibrary:
         from ._cohorts import validate_cohort
         return validate_cohort(self, cohort_id, verify_sources=verify_sources)
 
+    def compare_trials(self, cohort_id: str, *, baseline: str, candidate: str,
+                       offset: int = 0, limit: int = 10) -> dict[str, Any]:
+        """Compare one window of pinned pairs using the declared trial metadata."""
+        from ._matched_trials import compare_trials
+        return compare_trials(self, cohort_id, baseline=baseline, candidate=candidate, offset=offset, limit=limit)
+
     def import_cohort(self, manifest_or_path: Any, *, roots: Sequence[str | os.PathLike[str]] | Mapping[str, str | os.PathLike[str]]) -> CohortManifest:
         """Import pinned sources only inside explicitly supplied directories.
 

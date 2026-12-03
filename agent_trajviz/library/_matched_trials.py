@@ -1,0 +1,147 @@
+"""Measure explicitly matched, revision-pinned trial recordings."""
+from __future__ import annotations
+
+from collections import defaultdict
+from collections.abc import Mapping
+from statistics import median
+from typing import TYPE_CHECKING, Any
+
+from ._models import LibraryError, TRIAL_COMPARISON_LIMIT, TRIAL_MATCH_FIELDS, TRIAL_METRICS
+
+if TYPE_CHECKING:
+    from ..api import Trajectory
+    from ._index import SessionLibrary
+    from ._models import CohortManifest
+
+
+_WALL_CLOCK_BASES = frozenset({"loader_total_duration", "recorded_timestamp_range"})
+
+
+def _pin(member: Mapping[str, Any]) -> dict[str, str]:
+    return {key: member[key] for key in ("entry_id", "revision", "locator")}
+
+
+def _slots(manifest: CohortManifest, baseline: str, candidate: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    slots: dict[tuple[str, ...], dict[str, list[dict[str, Any]]]] = defaultdict(lambda: defaultdict(list))
+    copies = {entry_id for group in manifest["matching"]["possible_duplicates"] for entry_id in group}
+    excluded = []
+    for member in manifest["members"]:
+        values = member["metadata"]
+        variant = values.get("variant_id")
+        missing = [key for key in (*TRIAL_MATCH_FIELDS, "variant_id") if not values.get(key)]
+        if missing or variant not in (baseline, candidate):
+            excluded.append({"pin": _pin(member), "reason": "missing_metadata" if missing else "other_variant",
+                             "missing_fields": missing})
+            continue
+        slots[tuple(values[key] for key in TRIAL_MATCH_FIELDS)][variant].append(member)
+
+    pairs = []
+    for matching, variants in sorted(slots.items()):
+        keys = dict(zip(TRIAL_MATCH_FIELDS, matching, strict=True))
+        sides = (variants.get(baseline, []), variants.get(candidate, []))
+        if any(len(side) > 1 for side in sides):
+            reason = "ambiguous_slot"
+        elif not all(sides):
+            reason = "missing_peer"
+        elif any(member["entry_id"] in copies for side in sides for member in side):
+            reason = "possible_duplicate"
+        else:
+            pairs.append({"keys": keys, "baseline": _pin(sides[0][0]), "candidate": _pin(sides[1][0])})
+            continue
+        excluded.extend({"pin": _pin(member), "reason": reason, "missing_fields": []} for side in sides for member in side)
+    return pairs, sorted(excluded, key=lambda row: row["pin"]["entry_id"])
+
+
+def _measure(run: Trajectory) -> dict[str, Any]:
+    from ..insight.repository_evolution import build_repository_evolution
+    from ..insight.usage_latency import build_usage_latency_index
+    from ..insight.verification_lineage import build_verification_lineage
+
+    accounting = build_usage_latency_index(run)
+    usage = accounting.usage
+    latency = accounting.latency["session_duration"]
+    measurements = {}
+    for key, metric in (("tokens", usage["known_tokens"]), ("cached_input", usage["cached_input"]),
+                        ("session_duration_ns", latency)):
+        population = metric["population"]
+        eligible = population["eligible"]
+        known = population["known"]
+        usable_basis = (metric["basis"] in _WALL_CLOCK_BASES if key == "session_duration_ns"
+                        else accounting.reconciliation["status"] == "reconciled")
+        measurements[key] = {"value": metric["value"], "basis": metric["basis"], "status": metric["status"],
+                             "eligible": eligible, "known": known,
+                             "complete": bool(usable_basis and metric["value"] is not None and eligible > 0
+                                              and eligible == known and metric["status"] in {"observed", "derived"})}
+    changes = build_repository_evolution(run)["coverage"]
+    verification = build_verification_lineage(run)["coverage"]
+    return {"format": run.format, "steps": len(run.steps),
+            "copied_steps_excluded": accounting.scope["copied_steps_excluded"], "measurements": measurements,
+            "repository": {key: changes[key] for key in ("change_attempts", "fragment_pairs", "hunks")},
+            "verification": {key: verification[key] for key in ("test_runs", "matched_results", "revision_bound_runs")},
+            "official_outcome": "not_established"}
+
+
+def _open(library: SessionLibrary, pin: Mapping[str, str]) -> dict[str, Any]:
+    try:
+        run = library.open(pin["entry_id"], expected_revision=pin["revision"])
+    except LibraryError as exc:
+        status = exc.code
+        if status == "source_unavailable":
+            try:
+                catalog_status = library.get(pin["entry_id"])["status"]
+            except LibraryError:
+                pass
+            else:
+                if catalog_status != "ready":
+                    status = catalog_status
+        return {"pin": dict(pin), "status": status, "recorded": None}
+    return {"pin": dict(pin), "status": "ready", "recorded": _measure(run)}
+
+
+def _delta(left: Mapping[str, Any], right: Mapping[str, Any], key: str) -> dict[str, Any]:
+    if left["recorded"] is None or right["recorded"] is None:
+        return {"value": None, "known_subtotal_delta": None, "status": "source_unavailable"}
+    before = left["recorded"]["measurements"][key]
+    after = right["recorded"]["measurements"][key]
+    if before["value"] is None or after["value"] is None:
+        return {"value": None, "known_subtotal_delta": None, "status": "unavailable"}
+    if key == "session_duration_ns" and (before["basis"] != after["basis"] or before["basis"] not in _WALL_CLOCK_BASES):
+        return {"value": None, "known_subtotal_delta": None, "status": "mismatched_timing_basis"}
+    difference = after["value"] - before["value"]
+    if before["complete"] and after["complete"]:
+        return {"value": difference, "known_subtotal_delta": None, "status": "complete_recorded_pair"}
+    return {"value": None, "known_subtotal_delta": difference if key != "session_duration_ns" else None,
+            "status": "incomplete_coverage"}
+
+
+def _distribution(values: list[int | float], *, eligible: int) -> dict[str, Any]:
+    return {"eligible": eligible, "included": len(values), "excluded": eligible - len(values),
+            "minimum": min(values, default=None), "median": median(values) if values else None,
+            "maximum": max(values, default=None)}
+
+
+def compare_trials(library: SessionLibrary, cohort_id: str, *, baseline: str, candidate: str,
+                   offset: int, limit: int) -> dict[str, Any]:
+    if any(not isinstance(label, str) or not label.strip() or len(label) > 512 for label in (baseline, candidate)) or baseline == candidate:
+        raise LibraryError("Choose two distinct declared variants.", code="invalid_variant")
+    if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= TRIAL_COMPARISON_LIMIT:
+        raise LibraryError(f"Choose a non-negative offset and a limit from 1 to {TRIAL_COMPARISON_LIMIT}.", code="invalid_window")
+    manifest = library.get_cohort(cohort_id)
+    pairs, excluded = _slots(manifest, baseline, candidate)
+    rows = []
+    start = min(offset, len(pairs))
+    for pair in pairs[start:start + limit]:
+        left, right = _open(library, pair["baseline"]), _open(library, pair["candidate"])
+        rows.append({"keys": pair["keys"], "baseline": left, "candidate": right,
+                     "deltas": {key: _delta(left, right, key) for key in TRIAL_METRICS}})
+    return {"schema_version": 1, "cohort_id": manifest["id"], "cohort_name": manifest["name"],
+            "baseline": baseline, "candidate": candidate, "match_fields": list(TRIAL_MATCH_FIELDS), "rows": rows,
+            "window": {"offset": start, "limit": limit, "total_pairs": len(pairs), "returned": len(rows),
+                       "next_offset": start + len(rows) if start + len(rows) < len(pairs) else None},
+            "coverage": {"pinned_members": len(manifest["members"]), "eligible_pairs": len(pairs), "excluded_members": excluded},
+            "distribution_scope": "current_window_complete_recorded_pairs",
+            "distributions": {key: _distribution([row["deltas"][key]["value"] for row in rows
+                                                  if row["deltas"][key]["value"] is not None], eligible=len(rows))
+                              for key in TRIAL_METRICS},
+            "limits": {"statistical_independence": "not_established", "causal_effect": "not_established",
+                       "official_outcome": "not_established"}}

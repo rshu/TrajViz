@@ -9,6 +9,9 @@ change the public API (the names exported from `agent_trajviz`).
 
 ### Added
 
+- Compare explicitly matched, pinned library trials with recorded usage coverage,
+  elapsed time, repository changes and verification counts.
+
 - Review suggested checks, acceptance observations and links to recorded
   verification in Overview Diagnostics.
 

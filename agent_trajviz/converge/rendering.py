@@ -14,6 +14,23 @@ def _esc(value: object) -> str:
     return html.escape(str(value))
 
 
+def _headline_token_coverage(report: dict) -> dict:
+    """Use explicit bounded machine counters; prose never establishes coverage."""
+    coverage = report.get("headline_usage_coverage")
+    if not isinstance(coverage, dict) or set(coverage) != {"reference", "compared"}:
+        return {}
+    result = {}
+    keys = ("known", "partial", "missing", "copied_source_rows")
+    for side in ("reference", "compared"):
+        counters = coverage[side]
+        if not isinstance(counters, dict) or set(counters) != set(keys):
+            return {}
+        if any(type(counters[key]) is not int or not 0 <= counters[key] <= 2**53 - 1 for key in keys):
+            return {}
+        result[side.capitalize()] = tuple(counters[key] for key in keys)
+    return result
+
+
 def build_anchor_analysis_html(anchor_analysis: dict) -> str:
     """Render anchor analysis data as an HTML section.
 
@@ -127,6 +144,7 @@ def build_comparison_report_html(report: dict) -> str:
     ref_agent = _esc(report.get("reference_agent", "reference"))
     cmp_agent = _esc(report.get("compared_agent", "compared"))
     task_id = _esc(report.get("task_id", ""))
+    token_coverage = _headline_token_coverage(report)
 
     parts: list[str] = []
 
@@ -171,9 +189,20 @@ def build_comparison_report_html(report: dict) -> str:
     parts.append(f"<tr><td>{ui_text('Steps')}</td>"
                  f"<td>{_esc(outcome.get('reference_steps', 0))}</td>"
                  f"<td>{_esc(outcome.get('compared_steps', 0))}</td></tr>")
-    parts.append(f"<tr><td>{ui_text('Total Tokens')}</td>"
-                 f"<td>{outcome.get('reference_tokens', 0):,}</td>"
-                 f"<td>{outcome.get('compared_tokens', 0):,}</td></tr>")
+    def _tokens(side, key):
+        value = outcome.get(key, 0)
+        if token_coverage:
+            known, partial, missing, _copied = token_coverage[side]
+            if not known and not partial:
+                return ui_text("N/A")
+            if partial or missing:
+                return f"≥ {value:,}"
+        return f"{value:,}"
+
+    token_title = "Known token subtotal" if token_coverage else "Total Tokens"
+    parts.append(f"<tr><td>{ui_text(token_title)}</td>"
+                 f"<td>{_tokens('Reference', 'reference_tokens')}</td>"
+                 f"<td>{_tokens('Compared', 'compared_tokens')}</td></tr>")
     parts.append(f"<tr><td>{ui_text('Total Tool Calls')}</td>"
                  f"<td>{_esc(outcome.get('reference_tool_calls', 0))}</td>"
                  f"<td>{_esc(outcome.get('compared_tool_calls', 0))}</td></tr>")
@@ -181,6 +210,17 @@ def build_comparison_report_html(report: dict) -> str:
                  f"<td>{_esc(_fmt_duration(outcome.get('reference_duration_s')))}</td>"
                  f"<td>{_esc(_fmt_duration(outcome.get('compared_duration_s')))}</td></tr>")
     parts.append("</tbody></table>")
+    if token_coverage:
+        parts.append('<div class="cvg-token-coverage" role="note">')
+        parts.append(f"<p>{ui_text('Headline step counts include all loaded source rows. Copied context is excluded from headline token and tool-call counts.')}</p>")
+        parts.append(f"<p>{ui_text('Token counts are known recorded usage subtotals. Estimates are excluded; partial or missing usage means a subtotal can be incomplete.')}</p>")
+        for side in ("Reference", "Compared"):
+            known, partial, missing, copied = token_coverage[side]
+            key = ("Reference token coverage: {known} known, {partial} partial, {missing} missing; {copied} copied source rows excluded."
+                   if side == "Reference" else
+                   "Compared token coverage: {known} known, {partial} partial, {missing} missing; {copied} copied source rows excluded.")
+            parts.append(f"<p>{ui_text(key, known=known, partial=partial, missing=missing, copied=copied)}</p>")
+        parts.append("</div>")
 
     # ── Milestones table — per-trajectory step index ─────────
     ref_ms = report.get("ref_milestones", {}) or {}

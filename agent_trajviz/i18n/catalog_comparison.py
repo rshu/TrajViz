@@ -1,6 +1,11 @@
 """Simplified Chinese for app-authored multi-run comparison presentation."""
 
 ZH_CN = {
+    "Known token subtotal": "已知词元小计",
+    "Headline step counts include all loaded source rows. Copied context is excluded from headline token and tool-call counts.": "步骤数包含所有已加载的源记录行。词元小计和工具调用数不计入复制的上下文。",
+    "Token counts are known recorded usage subtotals. Estimates are excluded; partial or missing usage means a subtotal can be incomplete.": "词元数是已记录用量的已知小计，不计入估算值；部分用量或缺失用量会使小计不完整。",
+    "Reference token coverage: {known} known, {partial} partial, {missing} missing; {copied} copied source rows excluded.": "参考运行的词元覆盖情况：{known} 行已知、{partial} 行部分已知、{missing} 行缺失；已排除 {copied} 行复制的源上下文。",
+    "Compared token coverage: {known} known, {partial} partial, {missing} missing; {copied} copied source rows excluded.": "对比运行的词元覆盖情况：{known} 行已知、{partial} 行部分已知、{missing} 行缺失；已排除 {copied} 行复制的源上下文。",
     "(baseline)": "（基线）",
     "{run} (baseline)": "{run} （基线）",
     "Overview (baseline)": "概览 （基线）",

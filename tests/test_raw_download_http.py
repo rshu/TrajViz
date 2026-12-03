@@ -93,7 +93,10 @@ def test_library_download_is_complete_when_raw_preview_is_bounded(raw_dashboard)
     assert document["raw"]["recorded_payload"] == setup.preserved
     assert document == setup.library.open(setup.library.search("LATE-HIT")["items"][0]["entry_id"]).to_dict(include_raw=True)
     callbacks = [fn for fn in setup.app.fns.values() if fn.fn is raw_tab.prepare_trajectory_download]
-    assert len(callbacks) == 2 and len({id(fn.fn) for fn in callbacks}) == 1
+    assert {setup.app.fns[fn.trigger_after].fn.__name__ for fn in callbacks} == {
+        "_do_load", "open_library_entry", "open_trial_baseline", "open_trial_candidate",
+    }
+    assert len(callbacks) == 4
 
 
 def test_upload_export_replacement_and_session_cleanup_keep_other_exports(raw_dashboard):
