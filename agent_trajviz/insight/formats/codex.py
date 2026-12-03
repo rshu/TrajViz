@@ -11,6 +11,13 @@ from .codex_files import agent_path as _codex_agent_path
 from .codex_files import own_codex_events, parent_thread_id, session_meta
 
 
+_CODEX_CONTEXT_KINDS = ("environments.environment_context", "additional_content.codex_apps_open_page")
+_CODEX_ATTACHMENTS = {
+    "input_image": "image", "image": "image", "local_image": "image",
+    "input_file": "file", "file": "file", "local_file": "file",
+}
+
+
 def _codex_tool_status(output: object) -> str:
     """Read classic results and code-mode text blocks without inspecting stdout.
 
@@ -93,6 +100,61 @@ def _codex_declared_context_window(events: list[dict]) -> int | None:
             if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
                 return int(value)
     return None
+
+
+def _codex_user_receipt(event: object, turn_id: object) -> list | None:
+    """Return the content of the adjacent Desktop user submission, if recorded."""
+    if not isinstance(event, dict) or event.get("type") != "event_msg":
+        return None
+    payload = event.get("payload")
+    if not isinstance(payload, dict) or payload.get("type") != "item_completed":
+        return None
+    receipt_turn = payload.get("turn_id")
+    if turn_id and receipt_turn and turn_id != receipt_turn:
+        return None
+    item = payload.get("item")
+    if isinstance(item, dict) and item.get("type") == "UserMessage":
+        content = item.get("content")
+        if isinstance(content, list):
+            return content
+    return None
+
+
+def _codex_message_parts(payload: dict, next_event: object) -> tuple[list[dict], bool]:
+    """Retain protocol text and mark its source separately from user input."""
+    user = payload.get("role") == "user"
+    content = payload.get("content")
+    content = content if isinstance(content, list) else []
+    metadata = payload.get("internal_chat_message_metadata_passthrough")
+    metadata = metadata if user and isinstance(metadata, dict) else {}
+    kinds = metadata.get("content_item_kinds")
+    aligned = isinstance(kinds, list) and len(kinds) == len(content)
+    parts = []
+    for index, item in enumerate(content):
+        if not isinstance(item, dict):
+            continue
+        kind = item.get("type")
+        if kind in ("input_text", "output_text"):
+            part = {"type": "text", "text": item.get("text", "")}
+            if aligned and kinds[index] in _CODEX_CONTEXT_KINDS:
+                part["synthetic"] = True
+            parts.append(part)
+        elif user and isinstance(kind, str) and kind in _CODEX_ATTACHMENTS:
+            # A presence marker is enough for Tasks and avoids copying blobs or paths.
+            part = {"type": _CODEX_ATTACHMENTS[kind]}
+            if aligned and kinds[index] in _CODEX_CONTEXT_KINDS:
+                part["synthetic"] = True
+            parts.append(part)
+
+    receipt = _codex_user_receipt(next_event, metadata.get("turn_id")) if user else None
+    if receipt is None or (parts and all(part.get("synthetic") for part in parts)):
+        return parts, False
+    if not any(part["type"] in ("image", "file") for part in parts):
+        for item in receipt:
+            kind = item.get("type") if isinstance(item, dict) else None
+            if isinstance(kind, str) and kind in _CODEX_ATTACHMENTS:
+                parts.append({"type": _CODEX_ATTACHMENTS[kind]})
+    return parts, True
 
 
 def _convert_codex_to_internal(events: list[dict], *, source_path: str = "",
@@ -190,8 +252,11 @@ def _convert_codex_to_internal(events: list[dict], *, source_path: str = "",
             role = payload.get("role", "")
 
             if item_type == "message":
-                # Role change → flush previous message
-                if role != current_role and current_parts:
+                next_event = events[raw_index + 1] if raw_index + 1 < len(events) else None
+                parts, submitted = _codex_message_parts(payload, next_event)
+                # A Desktop receipt confirms a new submission even if no assistant
+                # message separated it from another user record.
+                if current_parts and (role != current_role or submitted):
                     _flush_message()
 
                 current_role = role
@@ -199,14 +264,7 @@ def _convert_codex_to_internal(events: list[dict], *, source_path: str = "",
                     current_raw_index = event_index
                 if not current_timestamp:
                     current_timestamp = ts
-
-                for content in (payload.get("content") or []):
-                    if not isinstance(content, dict):
-                        continue
-                    ctype = content.get("type", "")
-                    text = content.get("text", "")
-                    if ctype == "output_text" or ctype == "input_text":
-                        current_parts.append({"type": "text", "text": text})
+                current_parts.extend(parts)
 
             elif item_type == "reasoning":
                 # If we already have tool call parts, this reasoning starts a new turn
@@ -287,6 +345,7 @@ def _convert_codex_to_internal(events: list[dict], *, source_path: str = "",
                 current_parts.append({
                     "type": "tool_call" if tc else "tool",
                     "tool_name": tc.get("tool_name", "Bash"),
+                    "state": {"metadata": {"native_tool_name": tc.get("name")}},
                     "tool_id": call_id,
                     "status": status,
                     "input": tc.get("input", {}),
@@ -405,6 +464,7 @@ def _convert_codex_to_internal(events: list[dict], *, source_path: str = "",
             current_parts.append({
                 "type": "tool_call",
                 "tool_name": tc.get("tool_name", "Bash"),
+                "state": {"metadata": {"native_tool_name": tc.get("name")}},
                 "tool_id": call_id,
                 "status": "error",  # interrupted: call never produced an output
                 "input": tc.get("input", {}),

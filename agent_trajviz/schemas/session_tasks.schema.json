@@ -1,0 +1,1460 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Session tasks",
+  "description": "Recorded user-turn tasks with reconciled token usage, file and test evidence, outcomes and visible follow-up.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "id",
+    "title",
+    "kind",
+    "description",
+    "data"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 2
+    },
+    "id": {
+      "const": "session_tasks"
+    },
+    "title": {
+      "type": "string"
+    },
+    "kind": {
+      "const": "summary"
+    },
+    "description": {
+      "type": "string"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "schema_version",
+        "boundary_basis",
+        "source",
+        "tasks",
+        "usage",
+        "unassigned_usage",
+        "unassigned_step_positions",
+        "usage_breakdown",
+        "unassigned_usage_breakdown"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "boundary_basis": {
+          "const": "recorded_user_turn"
+        },
+        "source": {
+          "$ref": "#/$defs/source"
+        },
+        "tasks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/task"
+          }
+        },
+        "usage": {
+          "$ref": "#/$defs/usage"
+        },
+        "unassigned_usage": {
+          "$ref": "#/$defs/usage"
+        },
+        "unassigned_step_positions": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "usage_breakdown": {
+          "$ref": "#/$defs/usage_breakdown"
+        },
+        "unassigned_usage_breakdown": {
+          "$ref": "#/$defs/usage_breakdown"
+        }
+      }
+    },
+    "availability": {
+      "type": "object",
+      "required": [
+        "status",
+        "basis",
+        "fields"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "observed",
+            "partial",
+            "unavailable",
+            "unknown"
+          ]
+        },
+        "basis": {
+          "type": "string"
+        },
+        "fields": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "status",
+              "observed",
+              "partial",
+              "total",
+              "reasons"
+            ],
+            "properties": {
+              "status": {
+                "enum": [
+                  "observed",
+                  "partial",
+                  "unavailable",
+                  "unknown"
+                ]
+              },
+              "observed": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "partial": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "reasons": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "source": {
+      "type": "object",
+      "required": [
+        "format",
+        "name",
+        "sha256",
+        "identity_basis"
+      ],
+      "properties": {
+        "format": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "identity_basis": {
+          "const": "loaded_snapshot"
+        }
+      }
+    },
+    "source_ref": {
+      "type": "object",
+      "required": [
+        "step_position",
+        "workflow_index",
+        "session_id",
+        "thread_id",
+        "message_id",
+        "raw_index",
+        "part_index",
+        "tool_call_index",
+        "call_id"
+      ],
+      "properties": {
+        "step_position": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "workflow_index": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "session_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "thread_id": {
+          "type": "string"
+        },
+        "message_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "raw_index": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "part_index": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "tool_call_index": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "call_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "usage": {
+      "type": "object",
+      "required": [
+        "tokens",
+        "observed",
+        "partial",
+        "missing",
+        "cached_input",
+        "cached_input_observed"
+      ],
+      "properties": {
+        "tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "observed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "partial": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "missing": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cached_input": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cached_input_observed": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "counter": {
+      "type": "object",
+      "required": [
+        "tokens",
+        "observed",
+        "derived",
+        "missing",
+        "basis"
+      ],
+      "properties": {
+        "tokens": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "observed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "derived": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "missing": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "basis": {
+          "enum": [
+            "reported",
+            "derived",
+            "unavailable",
+            "reported_totals_without_complete_split"
+          ]
+        }
+      }
+    },
+    "usage_breakdown": {
+      "type": "object",
+      "required": [
+        "input",
+        "cached_input",
+        "cache_write",
+        "output",
+        "reasoning",
+        "fresh_input",
+        "unclassified",
+        "basis",
+        "components_additive"
+      ],
+      "properties": {
+        "input": {
+          "$ref": "#/$defs/counter"
+        },
+        "cached_input": {
+          "$ref": "#/$defs/counter"
+        },
+        "cache_write": {
+          "$ref": "#/$defs/counter"
+        },
+        "output": {
+          "$ref": "#/$defs/counter"
+        },
+        "reasoning": {
+          "$ref": "#/$defs/counter"
+        },
+        "fresh_input": {
+          "$ref": "#/$defs/counter"
+        },
+        "unclassified": {
+          "$ref": "#/$defs/counter"
+        },
+        "basis": {
+          "const": "reported_components"
+        },
+        "components_additive": {
+          "const": false
+        }
+      }
+    },
+    "text_evidence": {
+      "type": "object",
+      "required": [
+        "text",
+        "source_ref"
+      ],
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "source_ref": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/source_ref"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "file_event": {
+      "type": "object",
+      "required": [
+        "id",
+        "action",
+        "tool_name",
+        "recorded_outcome",
+        "source_ref"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "action": {
+          "type": "string"
+        },
+        "tool_name": {
+          "type": "string"
+        },
+        "recorded_outcome": {
+          "enum": [
+            "succeeded",
+            "failed",
+            "unknown"
+          ]
+        },
+        "source_ref": {
+          "$ref": "#/$defs/source_ref"
+        }
+      }
+    },
+    "test_link": {
+      "type": "object",
+      "required": [
+        "source_ref",
+        "relation"
+      ],
+      "properties": {
+        "source_ref": {
+          "$ref": "#/$defs/source_ref"
+        },
+        "relation": {
+          "enum": [
+            "named_test_target",
+            "later_recorded_task_test"
+          ]
+        }
+      }
+    },
+    "prior_write": {
+      "type": "object",
+      "required": [
+        "path",
+        "source_ref",
+        "recorded_outcome",
+        "relation"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "source_ref": {
+          "$ref": "#/$defs/source_ref"
+        },
+        "recorded_outcome": {
+          "enum": [
+            "succeeded",
+            "failed",
+            "unknown"
+          ]
+        },
+        "relation": {
+          "const": "earlier_recorded_task_write"
+        }
+      }
+    },
+    "file": {
+      "type": "object",
+      "required": [
+        "path",
+        "actions",
+        "events",
+        "step_positions",
+        "step_indices",
+        "first_step",
+        "last_step",
+        "attempts",
+        "succeeded",
+        "failed",
+        "unknown",
+        "related_tests",
+        "related_tests_truncated"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/file_event"
+          }
+        },
+        "step_positions": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "step_indices": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "first_step": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "last_step": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "attempts": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "succeeded": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unknown": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "related_tests": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/test_link"
+          }
+        },
+        "related_tests_truncated": {
+          "type": "boolean"
+        }
+      }
+    },
+    "test_counts": {
+      "type": "object",
+      "additionalProperties": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "minimum": 0
+      }
+    },
+    "output_summary": {
+      "type": "object",
+      "required": [
+        "status",
+        "runner",
+        "counts",
+        "basis"
+      ],
+      "properties": {
+        "status": {
+          "const": "reported"
+        },
+        "runner": {
+          "type": "string"
+        },
+        "counts": {
+          "$ref": "#/$defs/test_counts"
+        },
+        "basis": {
+          "const": "unattributed_output_text"
+        }
+      }
+    },
+    "test": {
+      "type": "object",
+      "required": [
+        "workflow_index",
+        "part_index",
+        "tool_call_index",
+        "thread_id",
+        "call_id",
+        "awe_step_id",
+        "command",
+        "source_ref",
+        "id",
+        "output_excerpt",
+        "exit_code",
+        "runner",
+        "summary_status",
+        "counts",
+        "status",
+        "process_status",
+        "output_summary",
+        "result_workflow_index",
+        "result_source_ref",
+        "reason",
+        "test_targets",
+        "target_basis",
+        "revision_status",
+        "lineage_basis",
+        "preceding_writes",
+        "preceding_writes_truncated"
+      ],
+      "properties": {
+        "workflow_index": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "part_index": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "tool_call_index": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "thread_id": {
+          "type": "string"
+        },
+        "call_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "awe_step_id": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "command": {
+          "type": "string"
+        },
+        "source_ref": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/source_ref"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "output_excerpt": {
+          "type": "string"
+        },
+        "exit_code": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "runner": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "summary_status": {
+          "type": "string"
+        },
+        "counts": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/test_counts"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "type": "string"
+        },
+        "process_status": {
+          "type": "string"
+        },
+        "output_summary": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/output_summary"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "result_workflow_index": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "result_source_ref": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/source_ref"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "test_targets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "target_basis": {
+          "enum": [
+            "recorded_pytest_operands",
+            "not_extracted"
+          ]
+        },
+        "revision_status": {
+          "const": "not_recorded"
+        },
+        "lineage_basis": {
+          "const": "record_order_within_task"
+        },
+        "preceding_writes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/prior_write"
+          }
+        },
+        "preceding_writes_truncated": {
+          "type": "boolean"
+        }
+      }
+    },
+    "failure": {
+      "type": "object",
+      "required": [
+        "workflow_index",
+        "part_index",
+        "tool_call_index",
+        "thread_id",
+        "call_id",
+        "awe_step_id",
+        "command",
+        "source_ref",
+        "id",
+        "output_excerpt",
+        "tool_name",
+        "exit_code",
+        "status",
+        "result_workflow_index",
+        "result_source_ref"
+      ],
+      "properties": {
+        "workflow_index": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "part_index": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "tool_call_index": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "thread_id": {
+          "type": "string"
+        },
+        "call_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "awe_step_id": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "command": {
+          "type": "string"
+        },
+        "source_ref": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/source_ref"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "output_excerpt": {
+          "type": "string"
+        },
+        "tool_name": {
+          "type": "string"
+        },
+        "exit_code": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "status": {
+          "type": "string"
+        },
+        "result_workflow_index": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "result_source_ref": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/source_ref"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "recovery": {
+      "type": "object",
+      "required": [
+        "workflow_index",
+        "part_index",
+        "tool_call_index",
+        "thread_id",
+        "call_id",
+        "awe_step_id",
+        "command",
+        "source_ref",
+        "id",
+        "output_excerpt",
+        "tool_name",
+        "files",
+        "failures",
+        "lifecycle",
+        "recovery_workflow_index",
+        "recovery_source_ref",
+        "step_indices",
+        "source_refs"
+      ],
+      "properties": {
+        "workflow_index": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "part_index": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "tool_call_index": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "thread_id": {
+          "type": "string"
+        },
+        "call_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "awe_step_id": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "command": {
+          "type": "string"
+        },
+        "source_ref": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/source_ref"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "output_excerpt": {
+          "type": "string"
+        },
+        "tool_name": {
+          "type": "string"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "failures": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "lifecycle": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "recovery_workflow_index": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "recovery_source_ref": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/source_ref"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "step_indices": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "source_refs": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/source_ref"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "test_outcome": {
+      "type": "object",
+      "required": [
+        "status",
+        "runs",
+        "reported_summaries",
+        "passed_summaries",
+        "failed_summaries",
+        "unknown_summaries",
+        "contradictory_runs"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "not_recorded",
+            "contradictory",
+            "mixed",
+            "reported_failures",
+            "reported_passes",
+            "unknown"
+          ]
+        },
+        "runs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reported_summaries": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "passed_summaries": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed_summaries": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unknown_summaries": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "contradictory_runs": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "coverage": {
+      "type": "object",
+      "required": [
+        "tool_inputs",
+        "tool_outputs",
+        "tool_outcomes",
+        "step_timing",
+        "test_summaries",
+        "capture_complete"
+      ],
+      "properties": {
+        "tool_inputs": {
+          "type": "object",
+          "required": [
+            "observed",
+            "total"
+          ],
+          "properties": {
+            "observed": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "total": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "tool_outputs": {
+          "type": "object",
+          "required": [
+            "observed",
+            "total"
+          ],
+          "properties": {
+            "observed": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "total": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "tool_outcomes": {
+          "type": "object",
+          "required": [
+            "observed",
+            "total"
+          ],
+          "properties": {
+            "observed": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "total": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "step_timing": {
+          "type": "object",
+          "required": [
+            "observed",
+            "total"
+          ],
+          "properties": {
+            "observed": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "total": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "test_summaries": {
+          "type": "object",
+          "required": [
+            "observed",
+            "total"
+          ],
+          "properties": {
+            "observed": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "total": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "capture_complete": {
+          "type": "null"
+        }
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "required": [
+        "source",
+        "summary",
+        "files",
+        "tests",
+        "failures",
+        "recovery",
+        "latest_reply",
+        "handoff",
+        "outcome",
+        "followup",
+        "advisory",
+        "coverage",
+        "limitations"
+      ],
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/source"
+        },
+        "summary": {
+          "type": "object",
+          "required": [
+            "steps",
+            "tool_calls",
+            "tool_results",
+            "failed_calls",
+            "missing_results",
+            "failure_episodes",
+            "later_successes",
+            "files",
+            "edited_files",
+            "test_runs",
+            "test_summaries_reported",
+            "test_summary_texts",
+            "threads",
+            "slow_steps",
+            "write_targets",
+            "tool_failures"
+          ],
+          "properties": {
+            "steps": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "tool_calls": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "tool_results": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "failed_calls": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "missing_results": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "failure_episodes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "later_successes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "files": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "edited_files": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "test_runs": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "test_summaries_reported": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "test_summary_texts": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "threads": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "slow_steps": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "write_targets": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "tool_failures": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/file"
+          }
+        },
+        "tests": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/test"
+          }
+        },
+        "failures": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/failure"
+          }
+        },
+        "recovery": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/recovery"
+          }
+        },
+        "latest_reply": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/text_evidence"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "handoff": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/text_evidence"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "outcome": {
+          "type": "object",
+          "required": [
+            "status",
+            "official_result",
+            "agent_statement",
+            "tests"
+          ],
+          "properties": {
+            "status": {
+              "const": "not_established"
+            },
+            "official_result": {
+              "type": "object",
+              "required": [
+                "status",
+                "basis"
+              ],
+              "properties": {
+                "status": {
+                  "const": "not_recorded"
+                },
+                "basis": {
+                  "type": "string"
+                }
+              }
+            },
+            "agent_statement": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/text_evidence"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "tests": {
+              "$ref": "#/$defs/test_outcome"
+            }
+          }
+        },
+        "followup": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "text",
+              "source_ref",
+              "command"
+            ],
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "source_ref": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/source_ref"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "command": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        },
+        "advisory": {
+          "type": "object",
+          "required": [
+            "status",
+            "reason_code",
+            "execution"
+          ],
+          "properties": {
+            "status": {
+              "enum": [
+                "candidate",
+                "review",
+                "blocked",
+                "none"
+              ]
+            },
+            "reason_code": {
+              "enum": [
+                "recorded_local_checks_require_review",
+                "scope_or_prerequisites_need_review",
+                "recorded_blocker",
+                "no_explicit_remaining_work"
+              ]
+            },
+            "execution": {
+              "const": "not_run"
+            }
+          }
+        },
+        "coverage": {
+          "$ref": "#/$defs/coverage"
+        },
+        "limitations": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "task": {
+      "type": "object",
+      "required": [
+        "id",
+        "prompt",
+        "prompt_step",
+        "step_positions",
+        "usage",
+        "stable_id",
+        "stable_id_basis",
+        "prompt_ref",
+        "usage_breakdown",
+        "evidence"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "prompt_step": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "step_positions": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "usage": {
+          "$ref": "#/$defs/usage"
+        },
+        "stable_id": {
+          "type": "string",
+          "pattern": "^task:[0-9a-f]{24}$"
+        },
+        "stable_id_basis": {
+          "enum": [
+            "loaded_source_hash",
+            "normalized_snapshot_hash"
+          ]
+        },
+        "prompt_ref": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/source_ref"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "usage_breakdown": {
+          "$ref": "#/$defs/usage_breakdown"
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence"
+        }
+      }
+    }
+  }
+}

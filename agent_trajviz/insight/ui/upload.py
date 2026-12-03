@@ -131,10 +131,12 @@ def load_slots(refs: UploadRefs) -> dict:
 
 _TEMP_EXPORT_PREFIX = "trajviz-report-"
 _TEMP_ISSUES_EXPORT_PREFIX = "trajviz-issues-"
-_TEMP_EXPORT_PREFIXES = (_TEMP_EXPORT_PREFIX, _TEMP_ISSUES_EXPORT_PREFIX)
+_TEMP_TASKS_EXPORT_PREFIX = "trajviz-tasks-"
+_TEMP_EXPORT_PREFIXES = (_TEMP_EXPORT_PREFIX, _TEMP_ISSUES_EXPORT_PREFIX, _TEMP_TASKS_EXPORT_PREFIX)
 _EXPORT_KIND_BY_PREFIX = {
     _TEMP_EXPORT_PREFIX: "report",
     _TEMP_ISSUES_EXPORT_PREFIX: "issues",
+    _TEMP_TASKS_EXPORT_PREFIX: "tasks",
 }
 # Keyed by (Gradio session hash, export kind). One process serves every viewer;
 # replacing an export of the same kind deletes only that kind's previous dir so
@@ -231,6 +233,16 @@ def stage_gradio_download(
         path, getattr(request, "session_hash", None), kind=kind,
     )
     return gr.update(value=path, interactive=True)
+
+
+def clear_staged_download(*, prefix: str, request: gr.Request | None = None) -> None:
+    """Discard one kind of private download for the requesting browser session."""
+    kind = _EXPORT_KIND_BY_PREFIX.get(prefix)
+    if kind is None:
+        raise ValueError(f"unknown export temp prefix: {prefix!r}")
+    key = (getattr(request, "session_hash", None), kind)
+    with _temp_export_lock:
+        _remove_temp_export_dir(_last_temp_export_dirs.pop(key, None))
 
 
 def prepare_html_export(source, _steps=None, dark=False, request: gr.Request | None = None):

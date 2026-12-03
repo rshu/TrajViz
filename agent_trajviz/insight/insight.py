@@ -23,6 +23,7 @@ from .ui import (
     raw_tab,
     sidebar,
     settings,
+    tasks_tab,
     trajectory_inspection,
     upload,
     views_tab,
@@ -83,6 +84,7 @@ def build_ui(*, allow_server_paths: bool = True) -> gr.Blocks:
         )
         with gr.Tabs(visible=True, elem_id="main-tabs") as main_tabs:
             overview = overview_tab.layout(overview_kpi_html)
+            tasks = tasks_tab.layout()
             patterns = patterns_tab.layout()
             with gr.Tab("AWE", elem_id="awe-workspace"):
                 gr.Markdown("Inspect the loaded trajectory or explore saved evaluation results.")
@@ -142,6 +144,7 @@ def build_ui(*, allow_server_paths: bool = True) -> gr.Blocks:
             refs={
                 upload: upload_refs,
                 overview_tab: overview,
+                tasks_tab: tasks,
                 patterns_tab: patterns,
                 workflow_tab: workflow,
                 raw_tab: raw,
@@ -172,6 +175,7 @@ def build_ui(*, allow_server_paths: bool = True) -> gr.Blocks:
         awe_tab.bind(awe, app, allow_server_paths=allow_server_paths, language=upload_refs.language)
         comparison_tab.bind(comparison, shared, upload_refs)
         workflow_tab.bind(workflow, shared)
+        tasks_tab.bind(tasks, shared, load_events)
         views_tab.bind(views, shared, load_events)
         prompt_tab.bind(prompt, shared, load_events, language=upload_refs.language)
         bind_language(app, upload_refs.language)

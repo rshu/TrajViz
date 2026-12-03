@@ -96,6 +96,13 @@ and select **Load Trajectory**. Compressed DeepSeek Harness logs need the
 Patterns snapshot that loads Plotly from a CDN. Use `--inline-plotly` with
 `--report` to embed the chart runtime for offline viewing.
 
+**Tasks** groups recorded user requests with their assistant, tool, and
+subagent work. Review token totals and cached input alongside file targets,
+test results, completion claims, and visible follow-ups. Step links open the
+supporting Workflow evidence. Download task evidence as JSON, or use
+`run.view("session_tasks").data` in Python. Missing usage and official task
+outcomes remain explicit; overnight guidance is advisory.
+
 **Prompt Evolution** shows captured model requests and response-based transcript
 candidates:
 

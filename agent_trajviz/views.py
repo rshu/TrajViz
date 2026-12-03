@@ -229,6 +229,12 @@ def _prompt_construction(run: Trajectory, a: Analysis, *, request_id: str | None
     return inspect_prompt_construction(run.raw, _steps(run), request_id, format_name=run.format)
 
 
+def _session_tasks(run: Trajectory, a: Analysis) -> dict[str, Any]:
+    from .insight.tasks import analyze_session_tasks
+
+    return analyze_session_tasks(run)
+
+
 def _failure_chains(run: Trajectory, a: Analysis) -> dict[str, Any]:
     return {"metrics": a.chain_metrics, "chains": a.failure_chains}
 
@@ -253,6 +259,10 @@ _SPECS: dict[str, _Spec] = {
         "Where and how the run happened: model, provider, agent, start and end, session id, title, "
         "branch, directory, platform and client version, as the export records them (null if absent).",
         _session),
+    "session_tasks": _Spec(
+        "summary", "Session tasks",
+        "Recorded user-turn tasks with reconciled token usage, file and test evidence, outcomes and visible follow-up.",
+        _session_tasks),
     "metrics": _Spec(
         "summary", "Session metrics",
         "Every session metric: tokens by field, timing and latency, throughput, tool use and failures, "
@@ -564,6 +574,11 @@ def build_view(run: Trajectory, analysis: Analysis, view_id: str, options: Mappi
             "status": ("unavailable" if not data.get("available") else "observed"
                        if selected.get("evidence") == "captured" and not selected.get("missing_references") else "partial"),
             "basis": selected.get("scope") or "prompt_evidence", "fields": {},
+        }
+    elif view_id == "session_tasks":
+        availability = {
+            "status": "partial" if data.get("tasks") else "unavailable",
+            "basis": "recorded_turns_with_derived_task_evidence", "fields": {},
         }
     return View(view_id, spec.title, spec.kind, spec.description, data, availability)
 

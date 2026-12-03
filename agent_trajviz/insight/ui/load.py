@@ -13,7 +13,7 @@ import gradio as gr
 from ..assistant import build_analysis_brief_from_session
 from ...plugins import format_label
 from ..session import LoadError, LoadedSession, load_session
-from . import overview_tab, patterns_tab, raw_tab, upload, workflow_tab
+from . import overview_tab, patterns_tab, raw_tab, tasks_tab, upload, workflow_tab
 from .shared import SharedState, record_latest_run
 
 logger = logging.getLogger(__name__)
@@ -92,6 +92,7 @@ LOAD_UNITS: tuple[LoadUnit, ...] = (
     LoadUnit("shell", pack_shell, _shell_slots),
     _tab_unit(upload),
     LoadUnit("overview_tab", overview_tab.pack_load, _overview_slots, overview_tab),
+    _tab_unit(tasks_tab),
     _tab_unit(patterns_tab),
     _tab_unit(workflow_tab),
     _tab_unit(raw_tab),
