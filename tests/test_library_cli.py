@@ -271,6 +271,48 @@ def test_tags_forget_and_clear_preserve_sources(tmp_path):
     assert [source.read_bytes() for source in sources] == original
 
 
+def test_prune_cli_requires_an_exact_zoned_cutoff_preview(tmp_path):
+    db, sources, entries = _indexed(tmp_path, text=True, count=2)
+    arguments = ("--db", db, "prune", "--root-id", entries[0]["root_id"], "--before")
+    invalid = _run(tmp_path, *arguments, "2100-01-01", ok=False)
+    assert invalid["code"] == "invalid_input"
+    cutoff = "2100-01-01T00:00:00Z"
+    preview = _run(tmp_path, *arguments, cutoff)
+    assert preview["basis"] == "indexed_at"
+    assert preview["matched"] == 1
+    assert preview["removed"] == 0
+    assert len(_run(tmp_path, "--db", db, "search", "中文")["items"]) == 2
+    wrong = _run(tmp_path, *arguments, cutoff, "--apply", "0" * 64, ok=False)
+    assert wrong["code"] == "stale_retention_plan"
+    assert _run(tmp_path, *arguments, cutoff, "--apply", preview["plan"])["removed"] == 1
+    assert len(_run(tmp_path, "--db", db, "search", "中文")["items"]) == 1
+    assert all(path.is_file() for path in sources)
+
+
+def test_retention_preview_and_apply_are_bound_to_one_catalog_file(tmp_path):
+    db, sources, entries = _indexed(tmp_path, text=True)
+    original_db = db.read_bytes()
+    original_sources = [source.read_bytes() for source in sources]
+    cutoff = "2100-01-01T00:00:00Z"
+    command = ("prune", "--before", cutoff, "--root-id", entries[0]["root_id"])
+    plan = _run(tmp_path, "--db", db, *command)
+    assert plan["matched"] == 1 and db.read_bytes() == original_db
+
+    copy = tmp_path / "copy.sqlite"
+    copy.write_bytes(original_db)
+    reused = _run(tmp_path, "--db", copy, *command, "--apply", plan["plan"], ok=False)
+    assert reused["code"] == "stale_retention_plan"
+    assert db.read_bytes() == copy.read_bytes() == original_db
+
+    copy.replace(db)
+    replaced = _run(tmp_path, "--db", db, *command, "--apply", plan["plan"], ok=False)
+    assert replaced["code"] == "stale_retention_plan" and db.read_bytes() == original_db
+
+    refreshed = _run(tmp_path, "--db", db, *command)
+    assert _run(tmp_path, "--db", db, *command, "--apply", refreshed["plan"])["removed"] == 1
+    assert [source.read_bytes() for source in sources] == original_sources
+
+
 def test_changed_source_refuses_open_then_refreshes_same_entry(tmp_path):
     db, sources, entries = _indexed(tmp_path, text=True)
     entry = entries[0]

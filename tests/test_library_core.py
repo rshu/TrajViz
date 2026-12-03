@@ -1,12 +1,14 @@
 """Persistent catalog workflows, provenance, privacy, and exact search semantics."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import copy
 import dataclasses
 import json
 import os
 import sqlite3
+from threading import Event, local
 from unittest.mock import patch
 
 import jsonschema
@@ -63,6 +65,113 @@ def test_persisted_uuid_and_current_artifact_are_separate_from_origin(tmp_path):
     assert changed["origin_sha256"] == entry["origin_sha256"]
     assert reopened.search("visible")["total_matches"] == 0
     assert reopened.search("recorded")["total_matches"] == 1
+
+
+def test_index_retention_applies_exact_scope_and_preserves_unselected_data(tmp_path, monkeypatch):
+    from agent_trajviz.library import _index
+
+    monkeypatch.setattr(_index, "_now", lambda: "2025-01-01T00:00:00.000001+00:00")
+    library, old, entry = indexed(tmp_path, ("Old searchable recording",))
+    other = source(tmp_path / "other.json", ("Other searchable recording",))
+    library.add_files([other], index_text=True)
+    library.refresh()
+    latest = source(old.parent / "new.json", ("New searchable recording",))
+    monkeypatch.setattr(_index, "_now", lambda: "2025-01-01T00:00:00.000002+00:00")
+    library.refresh()
+    contents = {path: path.read_bytes() for path in (old, other, latest)}
+    root_id = entry["root_id"]
+    cutoff = "2025-01-01T08:00:00.000002+08:00"
+    plan = library.prune_index(cutoff, root_id=root_id)
+    assert plan["matched"] == 1
+    assert plan["removed"] == 0
+    assert library.search("searchable")["total_matches"] == 3
+    with pytest.raises(LibraryError, match="Preview the selection again"):
+        library.prune_index(cutoff, expected_plan=plan["plan"])
+
+    library.set_match_metadata(entry["id"], task_id="catalog changed")
+    with pytest.raises(LibraryError) as stale:
+        library.prune_index(cutoff, root_id=root_id, expected_plan=plan["plan"])
+    assert stale.value.code == "stale_retention_plan"
+    assert library.search("old searchable")["total_matches"] == 1
+    plan = library.prune_index(cutoff, root_id=root_id)
+    result = library.prune_index(cutoff, root_id=root_id, expected_plan=plan["plan"])
+    assert result["removed"] == 1
+    assert library.search("old searchable")["total_matches"] == 0
+    assert library.search("other searchable")["total_matches"] == 1
+    assert library.search("new searchable")["total_matches"] == 1
+    assert len(library.list_roots()) == 2
+    assert {path: path.read_bytes() for path in contents} == contents
+    library.refresh()
+    assert library.search("old searchable")["total_matches"] == 1
+
+
+def test_forget_rejects_other_root_before_deleting_any_selected_entry(tmp_path):
+    library, _path, selected = indexed(tmp_path, ("Primary root text",))
+    library.add_files([source(tmp_path / "other.json", ("Other root text",))], index_text=True)
+    library.refresh()
+    other = library.search("other root")["items"][0]["entry"]
+    assert other["root_id"] != selected["root_id"]
+    before = library.path.read_bytes()
+    with pytest.raises(LibraryError) as error:
+        library.forget([selected["id"], other["id"]], root_id=selected["root_id"])
+    assert error.value.code == "scope_unavailable"
+    assert library.path.read_bytes() == before
+
+    assert library.forget([selected["id"]], root_id=selected["root_id"])["removed"] == 1
+    assert library.get(other["id"]) == other
+
+
+def test_retention_refuses_refresh_status_change_before_generation_advances(tmp_path, monkeypatch):
+    from agent_trajviz.library import _scan
+
+    library, path, selected = indexed(tmp_path)
+    path.write_text("{", encoding="utf-8")
+    scanning, begin_read, failure_committed, finish_refresh = Event(), Event(), Event(), Event()
+    stage = local()
+    scan, fail, transaction = _scan.scan_sources, library._failure, library._connection
+
+    def pause_scan(*args, **kwargs):
+        scanning.set()
+        assert begin_read.wait(10)
+        return scan(*args, **kwargs)
+
+    def mark_failure(*args, **kwargs):
+        result = fail(*args, **kwargs)
+        stage.failed = True
+        return result
+
+    @contextlib.contextmanager
+    def pause_after_failure(*, write=False, purge=True):
+        with transaction(write=write, purge=purge) as connection:
+            yield connection
+        if getattr(stage, "failed", False):
+            stage.failed = False
+            failure_committed.set()
+            assert finish_refresh.wait(10)
+
+    monkeypatch.setattr(_scan, "scan_sources", pause_scan)
+    monkeypatch.setattr(library, "_failure", mark_failure)
+    monkeypatch.setattr(library, "_connection", pause_after_failure)
+    cutoff = "2100-01-01T00:00:00Z"
+    with ThreadPoolExecutor(1) as pool:
+        refresh = pool.submit(library.refresh)
+        try:
+            assert scanning.wait(10)
+            generation = library.info()["generation"]
+            preview = library.prune_index(cutoff, root_id=selected["root_id"])
+            begin_read.set()
+            assert failure_committed.wait(10)
+            assert library.info()["generation"] == generation
+            assert library.get(selected["id"])["status"] == "parse_failed"
+            before = library.path.read_bytes()
+            with pytest.raises(LibraryError) as error:
+                library.prune_index(cutoff, root_id=selected["root_id"], expected_plan=preview["plan"])
+            assert error.value.code == "stale_retention_plan"
+            assert library.path.read_bytes() == before
+        finally:
+            begin_read.set()
+            finish_refresh.set()
+        refresh.result(timeout=10)
 
 
 def test_unchanged_refresh_hashes_sources_without_reparsing_or_analysis(tmp_path):

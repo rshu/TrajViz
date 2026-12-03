@@ -139,6 +139,10 @@ def build_parser() -> argparse.ArgumentParser:
     forget = command("forget", "Remove selected catalog entries and their indexed text, never source files")
     forget.add_argument("entry_ids", nargs="*")
     forget.add_argument("--root-id")
+    prune = command("prune", "Preview age-based removal of catalog entries and their indexed text")
+    prune.add_argument("--before", required=True, metavar="TIMESTAMP", help="ISO 8601 cutoff with time zone, based on when entries were indexed")
+    prune.add_argument("--root-id", help="Limit to one registered source root")
+    prune.add_argument("--apply", metavar="PLAN", help="Apply the exact plan token returned by preview")
     removed = command("remove-root", "Remove a registered source selection and its catalog content")
     removed.add_argument("root_id")
     removed.add_argument("--keep-entries", action="store_true")
@@ -260,6 +264,8 @@ def _dispatch(library: Any, args: argparse.Namespace, options: dict[str, Any]) -
         return library.set_match_metadata(args.entry_id, **options)
     if command == "forget":
         return library.forget(args.entry_ids or None, root_id=args.root_id)
+    if command == "prune":
+        return library.prune_index(args.before, root_id=args.root_id, expected_plan=args.apply)
     if command == "remove-root":
         return library.remove_root(args.root_id, forget=not args.keep_entries)
     if command == "clear":
