@@ -169,10 +169,8 @@ def _append_refs(target, refs, *, omitted=0):
     target["source_refs_truncated"] = target["source_ref_count"] - len(target["source_refs"])
 
 
-def build_workflow_diagnostics(run: Trajectory, *, offset: int = 0, limit: int = 100) -> dict[str, Any]:
-    """Describe recorded phases and repeated operations without causal claims."""
-    if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 200:
-        raise WorkflowDiagnosticsError("invalid_window")
+def _build_workflow_diagnostics_index(run: Trajectory) -> dict[str, Any]:
+    """Build one bounded index for paged diagnostics and exact finding lookups."""
     snapshot = _snapshot(run)
     context = evidence_context(run)
     ledger = build_task_usage_ledger(run, context=context)
@@ -294,8 +292,6 @@ def build_workflow_diagnostics(run: Trajectory, *, offset: int = 0, limit: int =
     findings.sort(key=lambda row: (row["first_position"], row["kind"], row["id"]))
     coverage["unindexed_tool_calls"] = max(0, total_tools - indexed_tools)
     omitted = coverage["repeat_candidates"] - len(findings)
-    page = findings[offset:offset + limit]
-    next_offset = offset + len(page) if offset + len(page) < len(findings) else None
     return {"schema_version": 1,
         "scope": {"snapshot_sha256": snapshot, "total_source_steps": len(run.steps),
             "eligible_runtime_steps": sum(eligible(step) for step in run.steps), "indexed_steps": min(len(run.steps), MAX_STEPS),
@@ -305,11 +301,24 @@ def build_workflow_diagnostics(run: Trajectory, *, offset: int = 0, limit: int =
             "capture_complete": None, "findings_truncated": omitted},
         "coverage": coverage, "phases": {"basis": "recorded_tool_structure_v1", "total_segments": segment_count,
             "returned_segments": len(segments), "truncated_segments": segment_count - len(segments), "segments": segments},
-        "rows": page, "window": {"offset": offset, "limit": limit, "returned": len(page), "total": len(findings),
-            "has_more": next_offset is not None, "next_offset": next_offset},
+        "rows": findings,
         "limits": {"max_indexed_steps": MAX_STEPS, "max_indexed_tools": MAX_TOOLS, "max_findings": MAX_FINDINGS,
             "phase_preview": MAX_PHASES, "source_refs_preview": _REFS, "operation_ids_preview": _OPERATIONS, "input_bytes": MAX_INPUT_BYTES},
         "limitations": ["Structural phases describe recorded tool categories; intent and phase-return causes remain unknown.",
             "Repeated requests and failures do not establish waste, blind retries, or an unchanged external workspace.",
             "Missing or hidden outputs are not empty results. Unrecorded operations and unknown fields limit detection.",
             "This inspection executes no commands and validates no recommendation or official outcome."]}
+
+
+def build_workflow_diagnostics(run: Trajectory, *, offset: int = 0, limit: int = 100) -> dict[str, Any]:
+    """Describe recorded phases and repeated operations without causal claims."""
+    if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 200:
+        raise WorkflowDiagnosticsError("invalid_window")
+    report = _build_workflow_diagnostics_index(run)
+    findings = report["rows"]
+    page = findings[offset:offset + limit]
+    next_offset = offset + len(page) if offset + len(page) < len(findings) else None
+    return {**report, "rows": page, "window": {
+        "offset": offset, "limit": limit, "returned": len(page), "total": len(findings),
+        "has_more": next_offset is not None, "next_offset": next_offset,
+    }}

@@ -41,6 +41,7 @@ class ApiSurfaceTests(unittest.TestCase):
             "load_pricing_input", "load_pricing_terms", "pricing_schemas", "pricing_terms_schema",
             "wait_capture_schema", "RequestCaptureError", "request_capture_schema",
             "TaskDefinitionsError", "task_definitions_schema",
+            "RecommendationValidationError", "recommendation_validation_links_schema",
         ]))
         for name in tv.__all__:
             self.assertTrue(hasattr(tv, name), name)
@@ -67,6 +68,7 @@ class ApiSurfaceTests(unittest.TestCase):
             "load_plugins": "() -> 'list[str]'",
             "request_capture_schema": "() -> 'dict[str, Any]'",
             "task_definitions_schema": "() -> 'dict[str, Any]'",
+            "recommendation_validation_links_schema": "() -> 'dict[str, Any]'",
         }
         for name, signature in pinned.items():
             self.assertEqual(str(inspect.signature(getattr(tv, name))), signature, name)

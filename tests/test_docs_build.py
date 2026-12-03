@@ -143,6 +143,9 @@ def test_full_public_site_build_has_all_exports_schemas_and_no_source(tmp_path):
     assert json.loads((output / "schema/timing/wait_capture.json").read_text()) == tv.wait_capture_schema()
     assert json.loads((output / "schema/capture/request_capture.json").read_text()) == tv.request_capture_schema()
     assert json.loads((output / "schema/tasks/task_definitions.json").read_text()) == tv.task_definitions_schema()
+    assert report["recommendation_schemas"] == 1
+    links_schema = output / "schema/recommendations/validation_links.json"
+    assert json.loads(links_schema.read_text()) == tv.recommendation_validation_links_schema()
     for page in ("index.html", "guides.html", "awe.html"):
         text = (output / page).read_text(encoding="utf-8")
         assert 'href="api/agent_trajviz/awe.html"' in text
