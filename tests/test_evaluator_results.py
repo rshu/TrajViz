@@ -11,7 +11,9 @@ import pytest
 
 import agent_trajviz as tv
 from agent_trajviz.i18n import translate, validate_catalog
+from agent_trajviz.insight.ui.local_artifact_upload import LocalArtifactUpload
 from test_analysis_bundle_ui import _upload
+from test_artifact_inspection_ui import mounted_dashboard as mounted_dashboard
 from test_evaluator_receipt import native_opencode_document, receipt, tool
 from test_task_review_ui import _session_review
 from test_tasks_workflow_http import _download, _load, tasks_dashboard as tasks_dashboard
@@ -125,3 +127,19 @@ def test_served_evaluator_report_links_exact_bytes_and_clears_on_replacement(tas
     assert _load(app, client, source)["evaluator-report-result"] == ""
     assert translate("Linked to a recorded evaluator result", "zh-CN") == "已关联到会话中的评估结果"
     validate_catalog()
+
+
+def test_mounted_evaluator_accepts_a_selected_local_report(mounted_dashboard, tmp_path):
+    app, client = mounted_dashboard
+    assert not app.has_launched
+    panel_upload = next(block for block in app.blocks.values()
+                        if getattr(block, "elem_id", None) == "evaluator-report-file")
+    assert isinstance(panel_upload, LocalArtifactUpload)
+    data = report_bytes()
+    source = tmp_path / "recorded-evaluator.json"
+    native_session(source, data)
+    report = tmp_path / "review-report.json"
+    report.write_bytes(data)
+    _load(app, client, source)
+    inspected = _session_review(app, client, "inspect_evaluator_report", {"evaluator-report-file": _upload(client, report)})
+    assert "Linked to a recorded evaluator result" in inspected["evaluator-report-result"]
