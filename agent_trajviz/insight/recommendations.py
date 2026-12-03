@@ -84,6 +84,7 @@ def _proposal(finding: Mapping[str, Any], snapshot: str) -> dict[str, Any]:
 def build_diagnostic_recommendations(
     run: Trajectory, *, offset: int = 0, limit: int = 100,
     validation_links: Mapping[str, Any] | None = None,
+    candidate: Trajectory | None = None, experiment: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Propose source-linked checks, preserving unknown cause and untested effect.
 
@@ -98,6 +99,14 @@ def build_diagnostic_recommendations(
 
     diagnostic = _build_workflow_diagnostics_index(run)
     findings = [finding for finding in diagnostic["rows"] if finding["kind"] in _RULES]
+    comparison = None
+    if candidate is not None or experiment is not None:
+        from ..api import Trajectory
+        from .recommendation_experiments import resolve_recommendation_experiment
+
+        if not isinstance(candidate, Trajectory) or not isinstance(experiment, Mapping):
+            raise RecommendationError("incomplete_experiment_pair")
+        comparison = resolve_recommendation_experiment(run, candidate, experiment, diagnostic=diagnostic)
     reviewed = None
     if validation_links is not None:
         from .recommendation_validation import validate_recommendation_links
@@ -109,6 +118,10 @@ def build_diagnostic_recommendations(
     selected = findings[offset:offset + limit]
     rows = [_proposal(finding, diagnostic["scope"]["snapshot_sha256"]) for finding in selected]
     for row in rows:
+        if comparison is not None and row["id"] == comparison["receipt"]["proposal_id"]:
+            row["experiment"] = comparison
+            row["effect"] = {"status": "not_established", "basis": "reviewer_linked_observed_checks",
+                             "reason_codes": ["paired_checks_do_not_establish_causality"]}
         links = associations.get(row["finding_ids"][0], [])
         if links:
             row["validation"] = {
@@ -134,6 +147,7 @@ def build_diagnostic_recommendations(
             "Rule proposals do not identify a cause or establish that a change will help.",
             "Acceptance observations describe evidence to collect. This tool executes no commands.",
             "Review links associate recorded attempts with findings. They do not establish that a proposal was applied.",
-            "Comparative efficacy requires a separately bound experiment receipt, which is not supplied here.",
+            "Causal efficacy remains unmeasured for the recorded check pair." if comparison is not None
+            else "Comparative efficacy requires a separately bound experiment receipt, which is not supplied here.",
         ],
     }

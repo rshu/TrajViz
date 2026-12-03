@@ -122,7 +122,8 @@ def panel():
     fields = [key for key in recommendation_panel.RecommendationRefs.__dataclass_fields__ if key != "inspect"]
 
     def call(name, run, state=None, *values, locale="en"):
-        updates = callbacks[name](run, state, locale, *values, SimpleNamespace(session_hash=None))
+        updates = callbacks[name](run, state, locale, {"epoch": "recommendation-test"}, *values,
+                                  SimpleNamespace(session_hash=None))
         return dict(zip(fields, updates, strict=True))
 
     try:

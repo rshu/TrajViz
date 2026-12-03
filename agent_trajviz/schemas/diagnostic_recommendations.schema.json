@@ -981,7 +981,10 @@
               "const": "not_established"
             },
             "basis": {
-              "const": "no_bound_experiment_receipt"
+              "enum": [
+                "no_bound_experiment_receipt",
+                "reviewer_linked_observed_checks"
+              ]
             },
             "reason_codes": {
               "type": "array",
@@ -990,6 +993,84 @@
               }
             }
           }
+        },
+        "experiment": {
+          "$ref": "#/$defs/experiment_pair"
+        }
+      }
+    },
+    "experiment_receipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "schema_version",
+        "proposal_id",
+        "baseline_snapshot_sha256",
+        "candidate_snapshot_sha256",
+        "baseline_verification_id",
+        "candidate_verification_id",
+        "candidate_intervention_position"
+      ],
+      "properties": {
+        "type": {
+          "const": "agent-trajviz-recommendation-experiment"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "proposal_id": {
+          "type": "string",
+          "pattern": "^recommendation:[0-9a-f]{64}(?![\\s\\S])"
+        },
+        "baseline_snapshot_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+        },
+        "candidate_snapshot_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+        },
+        "baseline_verification_id": {
+          "type": "string",
+          "pattern": "^verification:[0-9a-f]{64}(?![\\s\\S])"
+        },
+        "candidate_verification_id": {
+          "type": "string",
+          "pattern": "^verification:[0-9a-f]{64}(?![\\s\\S])"
+        },
+        "candidate_intervention_position": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      }
+    },
+    "experiment_pair": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "receipt",
+        "basis",
+        "intervention_source_ref",
+        "baseline",
+        "candidate"
+      ],
+      "properties": {
+        "receipt": {
+          "$ref": "#/$defs/experiment_receipt"
+        },
+        "basis": {
+          "const": "reviewer_pinned_recorded_pair"
+        },
+        "intervention_source_ref": {
+          "$ref": "#/$defs/source_ref"
+        },
+        "baseline": {
+          "$ref": "#/$defs/verification"
+        },
+        "candidate": {
+          "$ref": "#/$defs/verification"
         }
       }
     }

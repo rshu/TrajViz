@@ -282,10 +282,13 @@ def _workflow_diagnostics(
 def _diagnostic_recommendations(
     run: Trajectory, a: Analysis, *, offset: int = 0, limit: int = 100,
     validation_links: Mapping[str, Any] | None = None,
+    candidate: Trajectory | None = None,
+    experiment: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     from .insight.recommendations import build_diagnostic_recommendations
 
-    return build_diagnostic_recommendations(run, offset=offset, limit=limit, validation_links=validation_links)
+    return build_diagnostic_recommendations(run, offset=offset, limit=limit, validation_links=validation_links,
+                                            candidate=candidate, experiment=experiment)
 
 
 def _artifact_inventory(
@@ -481,6 +484,8 @@ _SPECS: dict[str, _Spec] = {
             "offset": "Zero-based proposal offset (default 0).",
             "limit": "Maximum proposals to return, from 1 to 200 (default 100).",
             "validation_links": "Optional snapshot-bound reviewer links between findings and recorded verification attempts.",
+            "candidate": "Optional second Trajectory paired with the experiment receipt.",
+            "experiment": "Optional versioned receipt linking the proposal and two recorded verification outcomes.",
         }),
     "artifact_inventory": _Spec(
         "table", "Artifact references",
@@ -906,6 +911,12 @@ def build_view(run: Trajectory, analysis: Analysis, view_id: str, options: Mappi
         reviews = options.get("reviews")
         if isinstance(reviews, WorkflowFindingReviews) and reviews._input_sources:
             sources = (*sources, *input_sources(run.source, run.raw), *reviews._input_sources)
+    if view_id == "diagnostic_recommendations" and options.get("candidate") is not None:
+        from ._fileio import input_sources
+
+        candidate = options["candidate"]
+        sources = (*sources, *input_sources(run.source, run.raw),
+                   *input_sources(candidate.source, candidate.raw), *candidate._artifact_input_sources)
     if sources:
         object.__setattr__(view, "_input_sources", tuple(dict.fromkeys(sources)))
     return view
@@ -1000,7 +1011,7 @@ def export_json(
     directory is created if needed; existing files of the same names are
     replaced atomically per file. View ids must be valid export filenames and
     cannot collide with ``index`` or ``trajectory``. Output cannot replace
-    files consumed by the trajectory, label or review views. Copying the view
+    files consumed by the trajectory or its views. Copying the view
     mapping preserves these safeguards.
     """
     from . import __version__
