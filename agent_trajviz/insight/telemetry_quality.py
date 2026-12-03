@@ -47,7 +47,7 @@ def evidence_quality(quality: dict) -> bool:
 
 def usable_count(quality: dict, field: str) -> int:
     entry = quality.get("fields", {}).get(field, {})
-    return entry.get("observed", 0) + (entry.get("derived", 0) if quality.get("profile") == "atif" else 0)
+    return entry.get("observed", 0) + (entry.get("derived", 0) if evidence_quality(quality) else 0)
 
 
 def complete_field(quality: dict, field: str) -> bool:
@@ -56,7 +56,7 @@ def complete_field(quality: dict, field: str) -> bool:
 
 
 def field_observed(step: dict, field: str) -> bool:
-    """Numeric guard: ATIF permits observed/derived; legacy natives are unchanged.
+    """Use direct and derived evidence for ATIF and telemetry measurements.
 
     The original six-state sidecar is retained. A derived value becoming usable
     here does not relabel it as a direct source observation.
@@ -67,12 +67,13 @@ def field_observed(step: dict, field: str) -> bool:
         ):
             return False
         return get_field_evidence(step, field)["status"] in {"observed", "derived"}
-    metadata = step.get("_otel")
-    return not isinstance(metadata, dict) or metadata.get("fields", {}).get(field) == "observed"
+    return not is_otel_step(step) or get_field_evidence(step, field)["status"] in {"observed", "derived"}
 
 
 def tool_field_observed(tool: dict, field: str) -> bool:
     native_metadata = tool.get("metadata") or {}
+    if isinstance(native_metadata.get("_otel"), dict):
+        return get_field_evidence(tool, field, tool=True)["status"] in {"observed", "derived"}
     if field == "tool_outcomes" and native_metadata.get("_outcome_observed") is False:
         return False
     if field == "tool_inputs" and native_metadata.get("_input_observed") is False:
@@ -83,8 +84,7 @@ def tool_field_observed(tool: dict, field: str) -> bool:
         if native_metadata["_atif"].get("is_copied_context") is True:
             return False
         return get_field_evidence(tool, field, tool=True)["status"] in {"observed", "derived"}
-    metadata = native_metadata.get("_otel")
-    return not isinstance(metadata, dict) or metadata.get("fields", {}).get(field) == "observed"
+    return True
 
 
 def _items(steps: list[dict], field: str) -> list[dict]:
@@ -136,6 +136,29 @@ def _aggregate(items: list[dict]) -> dict:
             "reasons": dict(sorted(reasons.items()))}
 
 
+def _captured_coverage(items: list[dict], field: str) -> dict:
+    """Break down source states while retaining the four-state availability contract."""
+    states, reasons = Counter(), Counter()
+    for item in items:
+        fact = get_field_evidence({"_otel": item}, field)
+        states[fact["status"]] += 1
+        if fact["status"] not in {"observed", "derived"}:
+            reasons[fact["reason"] or "not_recorded"] += 1
+    usable = states["observed"] + states["derived"]
+    if not items:
+        status = "unknown"
+    elif usable == len(items):
+        status = "observed"  # All selected operations have complete usable measurements.
+    elif usable or states["partial"] or states["estimated"]:
+        status = "partial"
+    elif states["unknown"]:
+        status = "unknown"
+    else:
+        status = "unavailable"
+    return {"status": status, **{state: states[state] for state in STATES}, "total": len(items),
+            "reasons": dict(sorted(reasons.items()))}
+
+
 def data_quality(steps: list[dict], raw: dict | None = None) -> dict[str, Any]:
     """Describe coverage over captured operations, without claiming capture completeness."""
     metadata = (raw or {}).get("_otel")
@@ -147,30 +170,7 @@ def data_quality(steps: list[dict], raw: dict | None = None) -> dict[str, Any]:
             result["profile"] = "atif"
         return result
     metadata = metadata if isinstance(metadata, dict) else {}
-    fields: dict[str, dict] = {}
-    for field in QUALITY_FIELDS:
-        items = _items(steps, field)
-        states = Counter(item.get("fields", {}).get(field, "unknown") for item in items)
-        observed = states["observed"]
-        if not items:
-            status = "unknown"
-        elif observed == len(items):
-            status = "observed"
-        elif observed or states["partial"]:
-            status = "partial"
-        elif states["unknown"]:
-            status = "unknown"
-        else:
-            status = "unavailable"
-        reasons = Counter(
-            str(item.get("reasons", {}).get(field) or "not_recorded")
-            for item in items if item.get("fields", {}).get(field) != "observed"
-        )
-        fields[field] = {
-            "status": status, "observed": observed, "partial": states["partial"], "total": len(items),
-            "derived": 0, "estimated": 0, "unavailable": states["unavailable"], "unknown": states["unknown"],
-            "reasons": dict(sorted(reasons.items())),
-        }
+    fields = {field: _captured_coverage(_items(steps, field), field) for field in QUALITY_FIELDS}
     return {
         "source": "otlp", "profile": metadata.get("profile", "claude_code"),
         "profile_version": metadata.get("profile_version", 1),
@@ -189,8 +189,8 @@ def supports(steps: list[dict], field: str, *, require_complete: bool = True) ->
         usable = sum(item["status"] in {"observed", "derived"} for item in items)
         return bool(items) and usable == len(items) if require_complete else usable > 0
     items = _items(steps, field)
-    observed = sum(item.get("fields", {}).get(field) == "observed" for item in items)
-    return bool(items) and observed == len(items) if require_complete else observed > 0
+    usable = sum(get_field_evidence({"_otel": item}, field)["status"] in {"observed", "derived"} for item in items)
+    return bool(items) and usable == len(items) if require_complete else usable > 0
 
 
 def public_token_totals(totals: dict, quality: dict) -> dict:
@@ -239,24 +239,14 @@ def view_availability(view_id: str, quality: dict, steps: list[dict] | None = No
     if view_id in {"token_usage", "agent_tokens"}:
         fields = {f"tokens.{key}": quality["fields"][f"tokens.{key}"] for key in TOKEN_FIELDS}
         complete = all(field["status"] == "observed" for field in fields.values())
-        available = any(field["observed"] or field["partial"] for field in fields.values())
+        available = any(field["observed"] or field["derived"] or field["partial"] for field in fields.values())
         status = "observed" if complete else "partial" if available else "unavailable"
         return {"status": status, "basis": quality["basis"], "fields": fields}
     if view_id == "tool_durations":
-        items = [(call.get("metadata") or {}).get("_otel", {})
-                 for step in (steps or []) for call in step.get("tool_calls", [])]
-        observed = sum(item.get("fields", {}).get("duration") == "observed" for item in items)
-        partial = sum(item.get("fields", {}).get("duration") == "partial" for item in items)
-        status = ("observed" if items and observed == len(items) else "partial" if observed or partial
-                  else "unavailable")
-        reasons = Counter(str(item.get("reasons", {}).get("duration") or "not_recorded")
-                          for item in items if item.get("fields", {}).get("duration") != "observed")
-        return {"status": status, "basis": quality["basis"], "fields": {"tool_duration": {
-            "status": status, "observed": observed, "partial": partial, "total": len(items),
-            "derived": 0, "estimated": 0, "unavailable": sum(item.get("fields", {}).get("duration") == "unavailable" for item in items),
-            "unknown": sum(item.get("fields", {}).get("duration", "unknown") == "unknown" for item in items),
-            "reasons": dict(sorted(reasons.items())),
-        }}}
+        coverage = _captured_coverage(_items(steps or [], "tool_duration"), "duration")
+        if coverage["status"] == "unknown":
+            coverage["status"] = "unavailable"
+        return {"status": coverage["status"], "basis": quality["basis"], "fields": {"tool_duration": coverage}}
     fields = {field: quality["fields"][field] for field in dependencies}
     statuses = {field["status"] for field in fields.values()}
     status = ("unavailable" if statuses & {"unavailable", "unknown"}

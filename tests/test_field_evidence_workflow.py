@@ -97,28 +97,44 @@ def test_native_source_cannot_replace_adapter_evidence_with_its_own_claims(tmp_p
         assert details["tool_calls"][0]["fields"][field]["status"] == "unavailable"
 
 
-@pytest.mark.parametrize("fixture", ["otlp_claude_2_1_310", "otlp", "otlp_claude_2_1_310_content"])
-def test_otlp_tool_calls_report_captured_flags_not_normalized_placeholders(fixture):
-    # The converter fills every call with input={} / output=""; only the
-    # captured-operation flags say whether the span recorded tool I/O.
+@pytest.mark.parametrize(("fixture", "calls", "inputs", "outputs"), [
+    ("otlp_claude_2_1_310", 1, 0, 0),
+    ("otlp", 3, 3, 2),
+    ("otlp_claude_2_1_310_content", 5, 5, 4),
+])
+def test_otlp_tool_calls_report_recorded_fields_not_normalized_placeholders(fixture, calls, inputs, outputs):
     run = tv.load(Path(__file__).parent / "fixtures" / fixture)
     quality = run.view("data_quality").data["fields"]
-    counted = {field: Counter() for field in ("tool_inputs", "tool_outputs", "tool_outcomes")}
-    calls = 0
+    expected = {"tool_inputs": inputs, "tool_outputs": outputs, "tool_outcomes": calls}
+    counted = {field: Counter() for field in expected}
     for position, step in enumerate(run.steps):
         inspected = run.view("field_evidence", step_position=position).data["tool_calls"]
         for index, call in enumerate(step["tool_calls"]):
-            calls += 1
-            flags = call["metadata"]["_otel"]["fields"]
-            for field in ("tool_inputs", "tool_outputs", "tool_outcomes", "duration"):
-                entry = inspected[index]["fields"][field]
-                assert (entry["status"], entry["basis"]) == (flags.get(field, "unknown"), "captured_operation")
-                if field in counted:
-                    counted[field][entry["status"]] += 1
+            fields = inspected[index]["fields"]
+            telemetry = call["metadata"]["_otel"]
+            duration = fields["duration"]
+            assert duration == telemetry["field_evidence"]["duration"]
+            assert duration["status"] == "derived"
+            assert len(duration["source_refs"]) == 2
+            for field in expected:
+                entry = fields[field]
+                status = entry["status"]
+                assert status == telemetry["fields"][field]
+                if status == "observed":
+                    assert entry == telemetry["field_evidence"][field]
+                    assert len(entry["source_refs"]) == 1
+                else:
+                    assert entry == {"status": "unavailable", "basis": "captured_operation",
+                                     "reason": "not_recorded", "source_refs": []}
+                counted[field][status] += 1
+            for field, key, placeholder in (("tool_inputs", "input", {}), ("tool_outputs", "output", "")):
+                if fields[field]["status"] == "unavailable":
+                    assert call[key] == placeholder
             assert "field_evidence" not in call["metadata"]
-    assert calls
-    for field, states in counted.items():
-        assert {state: quality[field][state] for state in states} == dict(states)
+    for field, observed in expected.items():
+        states = {"observed": observed, "unavailable": calls - observed}
+        assert counted[field] == Counter(states)
+        assert {state: quality[field][state] for state in states} == states
 
 
 def test_large_raw_preview_is_bounded_valid_json_and_explicitly_incomplete():

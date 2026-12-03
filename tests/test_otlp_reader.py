@@ -82,7 +82,11 @@ def test_integer_timestamps_ids_resource_scope_and_raw_are_preserved():
     assert record["resource"] == {"service.name": "claude-code"}
     assert record["scope"]["version"] == "test"
     assert record["schema_url"] == "https://example.invalid/resource-schema"
-    assert record["source"] == {"path": "selected.json", "line": 1, "index": 0}
+    assert record["source"] == {
+        "path": "selected.json", "line": 1, "index": 0,
+        "json_pointer": "/requests/0/resourceSpans/0/scopeSpans/0/spans/0",
+        "resource_pointer": "/requests/0/resourceSpans/0/resource",
+    }
     assert record["raw"] == original["resourceSpans"][0]["scopeSpans"][0]["spans"][0]
     assert capture.raw["requests"] == [original]
     assert capture.sha256 == hashlib.sha256(data).hexdigest()
@@ -115,7 +119,11 @@ def test_mixed_jsonl_requests_lines_and_logs():
     data = b"\xef\xbb\xbf" + encoded(traces(span())) + b"\n\n" + encoded(logs(event)) + b"\n"
     capture = decode_otlp_bytes(data, "capture.jsonl")
     assert len(capture.spans) == len(capture.logs) == 1
-    assert capture.logs[0]["source"] == {"path": "capture.jsonl", "line": 3, "index": 1}
+    assert capture.logs[0]["source"] == {
+        "path": "capture.jsonl", "line": 3, "index": 1,
+        "json_pointer": "/requests/1/resourceLogs/0/scopeLogs/0/logRecords/0",
+        "resource_pointer": "/requests/1/resourceLogs/0/resource",
+    }
     assert capture.logs[0]["body"] == "claude_code.api_request"
     assert capture.logs[0]["observed_time_unix_nano"] == NANO + 2
     assert capture.logs[0]["attributes"]["request_id"] == "request-1"

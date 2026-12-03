@@ -3,7 +3,8 @@
 Profile version 1 follows Claude Code's documented beta span names and event
 attributes. It never infers transcript messages, agent identities or model/tool
 associations from timestamp proximity. The complete selected graph is retained
-so unmapped operations and evidence survive a normalized export.
+so unmapped operations and evidence survive a normalized export. Field pointers
+are rooted at the ordered requests of the indicated source member.
 """
 
 from __future__ import annotations
@@ -17,8 +18,9 @@ from typing import Any
 
 from ...errors import LoadError
 from ..execution_capture import MAX_LINKS, MAX_REFS, MAX_SPANS, execution_evidence
+from ..native_evidence import field_evidence
 from .claude_code import _cc_build_step
-from .otlp import OtlpCapture
+from .otlp import OtlpCapture, wire_key
 
 PROFILE_VERSION = 1
 _MAX_EXECUTION_REF_BYTES = 131_072
@@ -44,6 +46,61 @@ def _attrs(record):
     attrs = dict(record.get("resource", {}))
     attrs.update(record.get("attributes", {}))
     return attrs
+
+
+def _attributes_with_sources(records):
+    """Keep the source of each value while applying operation precedence."""
+    values, origins = {}, {}
+    for record, attrs in records:
+        for key, value in attrs.items():
+            if key not in values:
+                values[key] = value
+                origins[key] = (record, key)
+    return values, origins
+
+
+def _source_ref(record, pointer):
+    source = record.get("source", {})
+    index = source.get("index")
+    if type(index) is not int or not 0 <= index <= 2**53 - 1 or not isinstance(pointer, str) or len(pointer) > 512:
+        return None
+    ref = {"raw_index": index, "json_pointer": pointer}
+    member = source.get("member_id")
+    if isinstance(member, str) and 0 < len(member) <= 256:
+        ref["member_id"] = member
+    return ref
+
+
+def _attribute_ref(record, key, event_index=None, *, resource=False):
+    source, raw = record.get("source", {}), record.get("raw", {})
+    pointer = source.get("json_pointer")
+    if not isinstance(pointer, str):
+        return None
+    if event_index is not None:
+        raw = raw["events"][event_index]
+        pointer = f"{pointer}/events/{event_index}"
+    elif resource or key not in record.get("attributes", {}):
+        raw = record.get("resource_raw", {})
+        pointer = source.get("resource_pointer")
+    if not isinstance(pointer, str):
+        return None
+    for position, item in enumerate(raw.get("attributes", [])):
+        if item.get("key") == key and "value" in item:
+            return _source_ref(record, f"{pointer}/attributes/{position}/value")
+    return None
+
+
+def _property_ref(record, *keys):
+    pointer, raw = record.get("source", {}).get("json_pointer"), record.get("raw", {})
+    if not isinstance(pointer, str):
+        return None
+    for key in keys:
+        key = wire_key(raw, key)
+        if key not in raw:
+            return None
+        pointer = f"{pointer}/{key}"
+        raw = raw[key]
+    return _source_ref(record, pointer)
 
 
 def _id(record):
@@ -136,6 +193,7 @@ def _metadata(span, kind):
         "end_time_unix_nano": span.get("end_time_unix_nano"),
         "fields": dict.fromkeys(_FIELDS, "unavailable"),
         "reasons": dict.fromkeys(_FIELDS, "not_recorded"),
+        "field_evidence": {},
         "source": deepcopy(span.get("source", {})),
     }
 
@@ -229,31 +287,68 @@ def _capture_execution_graph(steps, spans):
         )
 
 
+def _field(meta, key, state, *, basis="otlp.captured_field", reason=None, refs=()):
+    # Existing analytical coverage uses "observed" for values computed
+    # deterministically from captured telemetry (counts and clocks).
+    meta["fields"][key] = "observed" if state == "derived" else state
+    if reason is None:
+        meta["reasons"].pop(key, None)
+    else:
+        meta["reasons"][key] = reason
+    meta["field_evidence"][key] = field_evidence(
+        state, basis=basis, reason=reason, source_refs=[ref for ref in refs if ref is not None],
+    )
+
+
 def _observed(meta, field):
+    """Record aggregate measurement coverage across the step's tool calls."""
     meta["fields"][field] = "observed"
     meta["reasons"].pop(field, None)
 
 
-def _content(attrs, keys, meta, field):
+def _redacted(value):
+    return isinstance(value, str) and value.strip() in ("<REDACTED>", "[REDACTED]")
+
+
+def _content(attrs, origins, keys, meta, field):
     for key in keys:
-        value = attrs.get(key)
-        if value is None:
+        if key not in attrs:
             continue
-        if isinstance(value, str) and value.strip() in ("<REDACTED>", "[REDACTED]"):
-            meta["reasons"][field] = "redacted"
+        value = attrs[key]
+        record, source_key, *event_index = origins[key]
+        refs = [_attribute_ref(record, source_key, *event_index)]
+        if _redacted(value):
+            _field(meta, field, "unavailable", reason="redacted", refs=refs)
             continue
         if not isinstance(value, (str, dict, list)):
-            meta["reasons"][field] = "invalid"
+            if meta["reasons"].get(field) != "redacted":
+                _field(meta, field, "unavailable", reason="invalid", refs=refs)
             continue
-        truncated = _boolean(attrs.get(f"{key}_truncated")) is True
-        truncated = truncated or (isinstance(value, str) and "[TRUNCATED" in value)
-        if truncated:
-            meta["fields"][field] = "partial"
-            meta["reasons"][field] = "truncated"
-        else:
-            _observed(meta, field)
+        flag = f"{key}_truncated"
+        # A truncation flag describes its own payload, even when another
+        # operation supplies the same attribute through a correlated record.
+        resource = not event_index and source_key not in record.get("attributes", {})
+        layer = (record["events"][event_index[0]].get("attributes", {}) if event_index else
+                 record.get("resource" if resource else "attributes", {}))
+        marked = _boolean(layer.get(flag)) is True
+        truncated = marked or (isinstance(value, str) and "[TRUNCATED" in value)
+        if marked:
+            refs.append(_attribute_ref(record, flag, *event_index, resource=resource))
+        _field(meta, field, "partial" if truncated else "observed", reason="truncated" if truncated else None, refs=refs)
         return value
     return None
+
+
+def _duration_evidence(meta, record):
+    start, end = record.get("start_time_unix_nano"), record.get("end_time_unix_nano")
+    if _interval(record)[2] is not None:
+        _field(meta, "duration", "derived", basis="otlp.recorded_clock_difference",
+               refs=(_property_ref(record, "startTimeUnixNano"), _property_ref(record, "endTimeUnixNano")))
+    elif _number(_attrs(record).get("duration_ms")) is not None:
+        _field(meta, "duration", "observed", refs=(_attribute_ref(record, "duration_ms"),))
+    elif isinstance(start, int) and isinstance(end, int) and 0 < end < start:
+        _field(meta, "duration", "unavailable", reason="invalid_clock_interval",
+               refs=(_property_ref(record, "startTimeUnixNano"), _property_ref(record, "endTimeUnixNano")))
 
 
 def _json_object(value):
@@ -400,42 +495,41 @@ def _correlated_logs(span, agent, identity, lookup, counts):
 
 def _merge_model_attributes(span, related, meta):
     """Prefer valid span counts across semantic aliases, then fill from logs."""
-    sources = [_attrs(span)] + [_attrs(log) for log in related
-                               if _event_name(log) in ("api_request", "assistant_response", "api_error")]
-    merged = dict(sources[0])
-    for source in sources[1:]:
-        for key, value in source.items():
-            merged.setdefault(key, value)
+    records = [span, *(log for log in related if _event_name(log) in ("api_request", "assistant_response", "api_error"))]
+    sources = [(record, _attrs(record)) for record in records]
+    merged, origins = _attributes_with_sources(sources)
     for keys in _TOKEN_KEYS.values():
-        present = [(key, source[key]) for source in sources for key in keys if key in source]
-        valid = [_token_count(value) for _, value in present]
-        valid = [value for value in valid if value is not None]
+        valid = [(value, record, key) for record, attrs in sources for key in keys
+                 if key in attrs and (value := _token_count(attrs[key])) is not None]
         if not valid:
             continue
         for key in keys:
             merged.pop(key, None)
-        merged[keys[0]] = valid[0]
-        if any(value != valid[0] for value in valid[1:]):
+        value, record, source_key = valid[0]
+        merged[keys[0]], origins[keys[0]] = value, (record, source_key)
+        if any(candidate != value for candidate, _, _ in valid[1:]):
             meta.setdefault("conflicts", []).append(keys[0])
-    return merged
+    return merged, origins
 
 
-def _fill_usage(step, attrs):
+def _fill_usage(step, attrs, origins):
     tokens, meta = step["tokens"], step["_otel"]
     for field, keys in _TOKEN_KEYS.items():
         for key in keys:
             if key not in attrs:
                 continue
             value = _token_count(attrs[key])
+            refs = [_attribute_ref(*origins[key])]
             if value is not None:
                 tokens[field] = value
-                _observed(meta, f"tokens.{field}")
+                _field(meta, f"tokens.{field}", "observed", refs=refs)
                 break
-            meta["reasons"][f"tokens.{field}"] = "invalid"
+            _field(meta, f"tokens.{field}", "unavailable", reason="invalid", refs=refs)
     components = ("input", "output", "cache_read", "cache_write")
     if all(meta["fields"][f"tokens.{key}"] == "observed" for key in components):
         tokens["total"] = sum(tokens[key] for key in components)
-        _observed(meta, "tokens.total")
+        _field(meta, "tokens.total", "derived", basis="otlp.disjoint_usage_sum",
+               refs=[ref for key in components for ref in meta["field_evidence"][f"tokens.{key}"]["source_refs"]])
 
 
 def _base_step(span, sid, kind, *, role, agent, parents):
@@ -452,8 +546,7 @@ def _base_step(span, sid, kind, *, role, agent, parents):
     step["duration"] = duration / 1000 if duration is not None else None
     step["timing_source"] = "otlp_span" if start is not None else "otlp_reported"
     step["_otel"] = _metadata(span, kind)
-    if duration is not None:
-        _observed(step["_otel"], "duration")
+    _duration_evidence(step["_otel"], span)
     step["parent_agent_id"] = parents.get(agent, "")
     step["parent_session_id"] = sid if agent else ""
     step["message_id"] = _text(attrs.get("message.uuid"))
@@ -503,10 +596,10 @@ def _outcome(record, meta):
     success = _boolean(attrs.get("success"))
     code = record.get("status", {}).get("code", 0)
     if success is not None:
-        _observed(meta, "tool_outcomes")
+        _field(meta, "tool_outcomes", "observed", refs=(_attribute_ref(record, "success"),))
         return "success" if success else "error"
     if code in (1, 2):
-        _observed(meta, "tool_outcomes")
+        _field(meta, "tool_outcomes", "observed", refs=(_property_ref(record, "status", "code"),))
         return "success" if code == 1 else "error"
     return "unknown"
 
@@ -542,22 +635,21 @@ def _tool(span, children, related):
         meta["execution_end_time_unix_nano"] = end
         if duration is not None:
             call["metadata"]["timing_source"] = "otlp_execution"
-            _observed(meta, "duration")
+        _duration_evidence(meta, execution)
         call["status"] = _outcome(execution, meta)
         error = _text(_attrs(execution).get("error")) or _text(execution.get("status", {}).get("message"))
         call["error"] = error or None
     elif len(executions) > 1:
-        meta["reasons"]["duration"] = "multiple_execution_intervals"
+        _field(meta, "duration", "unknown", reason="multiple_execution_intervals")
     # Parent UNSET is expected even for failure; permission rejection is a
     # decision, not a measured execution failure.
-    attrs_with_logs = dict(attrs)
     # A permission callback can rewrite inputs. The result describes the
     # executed call; a preceding decision describes what was proposed.
     related_by_precedence = sorted(related, key=lambda log: _event_name(log) != "tool_result")
-    for log in related_by_precedence:
-        values = _attrs(log)
-        for key, value in values.items():
-            attrs_with_logs.setdefault(key, value)
+    log_sources = [(log, _attrs(log)) for log in related_by_precedence]
+    capture_sources = [(log, values) for log, values in log_sources if _event_name(log) != "tool_decision"]
+    attrs_with_logs, origins = _attributes_with_sources([(span, attrs), *capture_sources])
+    for log, values in log_sources:
         if _event_name(log) == "tool_result":
             log_success = _boolean(values.get("success"))
             if (log_success is not None and call["status"] != "unknown"
@@ -569,53 +661,65 @@ def _tool(span, children, related):
             if call["duration_ms"] is None and (duration := _number(values.get("duration_ms"))) is not None:
                 call["duration_ms"] = duration
                 call["metadata"]["timing_source"] = "otlp_tool_result"
-                _observed(meta, "duration")
-    raw_input = _content(attrs_with_logs, ("tool_input",), meta, "tool_inputs")
+                _field(meta, "duration", "observed", refs=(_attribute_ref(log, "duration_ms"),))
+    raw_input = _content(attrs_with_logs, origins, ("tool_input",), meta, "tool_inputs")
     parameters_only = raw_input is None
     if parameters_only:
-        raw_input = _content(attrs_with_logs, ("tool_parameters",), meta, "tool_inputs")
+        raw_input = _content(attrs_with_logs, origins, ("tool_parameters",), meta, "tool_inputs")
     if raw_input is not None:
         parsed = _json_object(raw_input)
+        fact = meta["field_evidence"]["tool_inputs"]
+        refs = fact["source_refs"]
         if parsed is not None:
             call["input"] = parsed
-            if parameters_only:
+            if parameters_only and fact["reason"] != "truncated":
                 # tool_parameters is a documented subset, unlike tool_input.
-                meta["fields"]["tool_inputs"] = "partial"
-                meta["reasons"]["tool_inputs"] = "selected_attributes_only"
+                _field(meta, "tool_inputs", "partial", reason="selected_attributes_only", refs=refs)
             if "command" not in call["input"]:
                 command = call["input"].get("full_command", call["input"].get("bash_command"))
                 if isinstance(command, str):
                     call["input"]["command"] = command
         else:
-            meta["fields"]["tool_inputs"] = "unavailable"
-            meta["reasons"]["tool_inputs"] = "invalid_json"
+            _field(meta, "tool_inputs", "unavailable", reason=fact["reason"] or "invalid_json", refs=refs)
             meta["raw_input"] = raw_input
     else:
-        subset = {key: attrs_with_logs[key] for key in ("file_path", "full_command", "skill_name", "subagent_type")
-                  if key in attrs_with_logs and attrs_with_logs[key] != "<REDACTED>"}
+        keys = ("file_path", "full_command", "skill_name", "subagent_type")
+        subset = {key: attrs_with_logs[key] for key in keys
+                  if isinstance(attrs_with_logs.get(key), str) and not _redacted(attrs_with_logs[key])}
         if subset:
+            refs = [_attribute_ref(*origins[key]) for key in subset]
             if "full_command" in subset:
                 subset["command"] = subset.pop("full_command")
             call["input"] = subset
-            meta["fields"]["tool_inputs"] = "partial"
-            meta["reasons"]["tool_inputs"] = "selected_attributes_only"
-    output = _content(attrs_with_logs, ("new_context", "tool_output"), meta, "tool_outputs")
-    for event in span.get("events", []):
+            _field(meta, "tool_inputs", "partial", reason="selected_attributes_only", refs=refs)
+        elif meta["reasons"].get("tool_inputs") != "redacted":
+            redacted_keys = [key for key in keys if _redacted(attrs_with_logs.get(key))]
+            if redacted_keys:
+                refs = [_attribute_ref(*origins[key]) for key in redacted_keys]
+                _field(meta, "tool_inputs", "unavailable", reason="redacted", refs=refs)
+            elif meta["reasons"].get("tool_inputs") == "not_recorded":
+                _, proposal_origins = _attributes_with_sources(
+                    (log, values) for log, values in log_sources if _event_name(log) == "tool_decision"
+                )
+                proposed = [_attribute_ref(*proposal_origins[key])
+                            for key in ("tool_input", "tool_parameters", *keys) if key in proposal_origins]
+                if proposed:
+                    _field(meta, "tool_inputs", "unavailable", reason="permission_proposal_only", refs=proposed)
+    output = _content(attrs_with_logs, origins, ("new_context", "tool_output"), meta, "tool_outputs")
+    for index, event in enumerate(span.get("events", [])):
         if event.get("name") == "tool.output":
-            candidate_meta = deepcopy(meta)
-            candidate = _content(event.get("attributes", {}), ("output", "content", "diff"),
+            event_attrs = event.get("attributes", {})
+            event_origins = {key: (span, key, index) for key in event_attrs}
+            candidate_meta = {"fields": {}, "reasons": {}, "field_evidence": {}}
+            candidate = _content(event_attrs, event_origins, ("output", "content", "diff"),
                                  candidate_meta, "tool_outputs")
+            fact = candidate_meta["field_evidence"].get("tool_outputs")
+            if fact and (candidate is not None or output is None and (
+                    fact["reason"] == "redacted" or meta["reasons"].get("tool_outputs") != "redacted")):
+                _field(meta, "tool_outputs", fact["status"], reason=fact["reason"], refs=fact["source_refs"])
             if candidate is not None:
                 output = candidate
-                meta["fields"]["tool_outputs"] = candidate_meta["fields"]["tool_outputs"]
-                if "tool_outputs" in candidate_meta["reasons"]:
-                    meta["reasons"]["tool_outputs"] = candidate_meta["reasons"]["tool_outputs"]
-                else:
-                    meta["reasons"].pop("tool_outputs", None)
                 break
-            if output is None:
-                meta["fields"]["tool_outputs"] = candidate_meta["fields"]["tool_outputs"]
-                meta["reasons"]["tool_outputs"] = candidate_meta["reasons"]["tool_outputs"]
     if output is not None:
         call["output"] = _as_content(output)
     meta["correlated_logs"] = [deepcopy(log.get("source", {})) for log in related]
@@ -713,16 +817,16 @@ def convert_otlp_claude(capture: OtlpCapture, session_id: str | None = None) -> 
                                                   or request_id == _request_id(log))):
                     correlated.append(log)
                     seen_logs.add(id(log))
-            merged = _merge_model_attributes(span, correlated, meta)
+            merged, origins = _merge_model_attributes(span, correlated, meta)
             if meta.get("conflicts"):
                 meta["conflicts"] = sorted(set(meta["conflicts"]))
                 warnings.append(f"Conflicting span/log usage for request {request_id!r}; retained the first valid counts, preferring spans.")
-            _fill_usage(step, merged)
+            _fill_usage(step, merged, origins)
             if step["duration"] is None and (duration := _number(merged.get("duration_ms"))) is not None:
                 step["duration"] = duration / 1000
                 step["timing_source"] = "otlp_api_request"
-                _observed(meta, "duration")
-            content = _content(merged, ("response.model_output", "response"), meta, "text")
+                _field(meta, "duration", "observed", refs=(_attribute_ref(*origins["duration_ms"]),))
+            content = _content(merged, origins, ("response.model_output", "response"), meta, "text")
             step["finish"] = _text(merged.get("stop_reason"))
             if not step["finish"] and isinstance(merged.get("gen_ai.response.finish_reasons"), list):
                 step["finish"] = ", ".join(str(value) for value in merged["gen_ai.response.finish_reasons"])
@@ -757,13 +861,16 @@ def convert_otlp_claude(capture: OtlpCapture, session_id: str | None = None) -> 
             if request_id:
                 model_steps[(span.get("trace_id", ""), agent, request_id)].append(step)
         elif kind == "interaction":
-            content = _content(attrs, ("user_prompt", "new_context"), meta, "text")
+            origins = {key: (span, key) for key in attrs}
+            content = _content(attrs, origins, ("user_prompt", "new_context"), meta, "text")
             if content is None:
                 # A user_prompt event can be joined by the interaction span ID,
                 # never by whichever prompt happens to be closest in time.
                 for log in logs_by_span[_id(span)]:
                     if _event_name(log) == "user_prompt":
-                        content = _content(_attrs(log), ("prompt", "prompt_text", "user_prompt"), meta, "text")
+                        log_attrs = _attrs(log)
+                        origins = {key: (log, key) for key in log_attrs}
+                        content = _content(log_attrs, origins, ("prompt", "prompt_text", "user_prompt"), meta, "text")
                         if content is not None:
                             break
         elif kind == "tool":
@@ -786,7 +893,8 @@ def convert_otlp_claude(capture: OtlpCapture, session_id: str | None = None) -> 
             tool_steps.append(step)
             content = None
         else:
-            content = _content(attrs, ("summary", "new_context"), meta, "text")
+            origins = {key: (span, key) for key in attrs}
+            content = _content(attrs, origins, ("summary", "new_context"), meta, "text")
             step.update(message_type="compaction", is_compaction_checkpoint=True,
                         compaction_reason=_text(attrs.get("reason")))
         if kind != "tool" and content is not None:

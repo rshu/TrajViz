@@ -42,12 +42,15 @@ def _fail(message: str, path: str) -> LoadError:
     return LoadError(f"Invalid OTLP data in {path}: {message}", code="invalid_otlp", path=path)
 
 
-def _get(value: dict, camel: str, default: Any = None) -> Any:
-    """Accept both protobuf JSON spellings without changing producer fields."""
+def wire_key(value: dict, camel: str) -> str:
+    """Return the protobuf JSON spelling used by the decoder."""
     if camel in value:
-        return value[camel]
-    snake = re.sub(r"(?<!^)(?=[A-Z])", "_", camel).lower()
-    return value.get(snake, default)
+        return camel
+    return re.sub(r"(?<!^)(?=[A-Z])", "_", camel).lower()
+
+
+def _get(value: dict, camel: str, default: Any = None) -> Any:
+    return value.get(wire_key(value, camel), default)
 
 
 def _mapping(value: Any, label: str, path: str) -> dict:
@@ -289,7 +292,7 @@ def decode_otlp_bytes(data: bytes, path: str = "<memory>") -> OtlpCapture:
     capture = OtlpCapture(raw={"requests": [], "source_files": [path]}, sha256=hashlib.sha256(data).hexdigest())
     index = 0
     try:
-        for line, request in requests:
+        for request_index, (line, request) in enumerate(requests):
             if not looks_like_otlp_payload(request) or request.get("type") == "agent-trajviz-otlp-bundle":
                 raise LoadError(
                     f"Expected an OTLP trace/log request in {path} on line {line}; metrics, debug output, "
@@ -300,23 +303,27 @@ def decode_otlp_bytes(data: bytes, path: str = "<memory>") -> OtlpCapture:
                 ("resourceSpans", "scopeSpans", "spans", _span, capture.spans),
                 ("resourceLogs", "scopeLogs", "logRecords", _log, capture.logs),
             ):
-                for resource in _array(_get(request, resource_key, []), resource_key, path):
+                for resource_index, resource in enumerate(_array(_get(request, resource_key, []), resource_key, path)):
                     resource = _mapping(resource, resource_key, path)
+                    resource_pointer = f"/requests/{request_index}/{wire_key(request, resource_key)}/{resource_index}"
                     attrs = _attributes(_mapping(resource.get("resource", {}), "resource", path).get("attributes", []), path)
-                    for scope in _array(_get(resource, scopes_key, []), scopes_key, path):
+                    for scope_index, scope in enumerate(_array(_get(resource, scopes_key, []), scopes_key, path)):
                         scope = _mapping(scope, scopes_key, path)
+                        records_pointer = f"{resource_pointer}/{wire_key(resource, scopes_key)}/{scope_index}/{wire_key(scope, records_key)}"
                         common = {
                             "resource": attrs, "scope": _scope(scope.get("scope", {}), path),
                             "resource_raw": resource.get("resource", {}), "scope_raw": scope.get("scope", {}),
                             "resource_schema_url": _text(_get(resource, "schemaUrl", ""), "resource schema URL", path),
                             "schema_url": _text(_get(scope, "schemaUrl", _get(resource, "schemaUrl", "")), "schema URL", path),
                         }
-                        for obj in _array(_get(scope, records_key, []), records_key, path):
+                        for record_index, obj in enumerate(_array(_get(scope, records_key, []), records_key, path)):
                             index += 1
                             if index > MAX_RECORDS:
                                 raise LoadError("OTLP record limit exceeded", code="size_limit", path=path)
                             output.append(decoder(_mapping(obj, records_key, path), common, path, {
                                 "path": path, "line": line, "index": index - 1,
+                                "json_pointer": f"{records_pointer}/{record_index}",
+                                "resource_pointer": f"{resource_pointer}/resource",
                             }))
     except (RecursionError, OverflowError) as exc:
         raise _fail("data exceeds safe nesting or numeric limits", path) from exc
