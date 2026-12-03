@@ -93,6 +93,7 @@ def test_save_reopen_reject_stale_and_preserve_paged_evidence(tasks_dashboard, t
     selected = _queue(app, a, _PREFIX + "finding", event="input", values=_draft(first, ident))
     assert selected[_PREFIX + "reason"] == _REASON
     assert selected[_PREFIX + "decision"]["value"] == "confirmed"
+    assert _skipped(selected[_PREFIX + "reviewer"])
     next_page = _queue(app, a, _NEXT)
     assert len(next_page[_PREFIX + "finding"]["choices"]) == 7
     unreachable = _queue(app, a, _PREFIX + "save", values=_draft(first, ident))
@@ -113,6 +114,9 @@ def test_save_reopen_reject_stale_and_preserve_paged_evidence(tasks_dashboard, t
     assert "Opened local finding reviews." in reopened[_STATUS]
     assert "Reviewer confirmed" in reopened[_RESULT]
     assert json.loads(reopened[_PAYLOAD]) == json.loads(late[_PAYLOAD])
+    reopened_review = _queue(app, b, _PREFIX + "finding", event="input", values=_draft(other, ident))
+    assert reopened_review[_PREFIX + "reason"] == _REASON
+    assert _skipped(reopened_review[_PREFIX + "reviewer"])
     mismatched = tmp_path / "wrong-version.json"
     broken = json.loads(late[_PAYLOAD])
     broken["reviews"][-1]["detector_version"] += 1

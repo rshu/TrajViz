@@ -12,6 +12,7 @@ from ...i18n import text, translate
 from ..presenters.workflow_diagnostics import REVIEW_LABELS, finding_choice, render_workflow_diagnostics
 from ..workflow_finding_reviews import (WorkflowFindingReviewsError, read_workflow_finding_reviews_file,
                                         record_workflow_finding_review)
+from .local_artifact_upload import LocalArtifactUpload, is_client_upload
 from .shared import SharedState, is_latest_run
 
 logger = logging.getLogger(__name__)
@@ -48,7 +49,7 @@ class WorkflowDiagnosticsRefs:
     reviewer: gr.Textbox
     reason: gr.Textbox
     save: gr.Button
-    upload: gr.UploadButton
+    upload: LocalArtifactUpload
     status: gr.HTML
     download: gr.Button
     payload: gr.Textbox
@@ -74,8 +75,8 @@ def layout() -> WorkflowDiagnosticsRefs:
             reason = gr.Textbox(label="Reason for decision", lines=2, max_lines=5, interactive=False, elem_id="workflow-finding-review-reason")
             with gr.Row():
                 save = gr.Button("Save finding review", variant="primary", interactive=False, elem_id="workflow-finding-review-save")
-                upload = gr.UploadButton("Open finding reviews JSON", file_types=[".json"], file_count="single", interactive=False,
-                                         elem_id="workflow-finding-review-upload")
+                upload = LocalArtifactUpload(label="Open finding reviews JSON", type="filepath", file_types=[".json"],
+                                             interactive=False, elem_id="workflow-finding-review-upload")
                 download = gr.Button("Download finding reviews JSON", interactive=False,
                                      elem_id="workflow-finding-review-download")
             gr.HTML("<p>" + text("Opening a review file replaces current decisions for this recording in this browser.") + "</p>")
@@ -158,7 +159,7 @@ def bind(refs: WorkflowDiagnosticsRefs, shared: SharedState, navigation: gr.Stat
                     return _pack(decision=gr.update(choices=_decision_choices(locale), value=None), reason="")
                 item = state["visible"][value].get("review")
                 return _pack(decision=gr.update(choices=_decision_choices(locale), value=item["decision"] if item else None),
-                             reason=item["reason"] if item else "", **({"reviewer": item["reviewer"]} if item else {}))
+                             reason=item["reason"] if item else "")
             elif action == "save":
                 if not isinstance(value, str) or value not in state["visible"]:
                     raise WorkflowFindingReviewsError("finding_off_page")
@@ -167,10 +168,11 @@ def bind(refs: WorkflowDiagnosticsRefs, shared: SharedState, navigation: gr.Stat
                 message = "Saved the local finding review."
                 selected = value
             elif action == "upload":
-                if not isinstance(value, (str, Path)):
+                if not isinstance(value, (str, Path)) or not is_client_upload(value):
                     raise WorkflowFindingReviewsError("invalid_upload")
                 path = Path(value)
-                if not path.resolve().is_relative_to(Path(gr.utils.get_upload_folder()).resolve()):
+                if (path.suffix.casefold() != ".json" or path.is_symlink()
+                        or not path.resolve().is_relative_to(Path(gr.utils.get_upload_folder()).resolve())):
                     raise WorkflowFindingReviewsError("invalid_upload")
                 document = read_workflow_finding_reviews_file(path)
                 message = "Opened local finding reviews."
