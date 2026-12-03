@@ -65,7 +65,7 @@ def _context(step, position, format_id):
     sid = step.get("session_id") or "main"
     thread = step.get("thread_id")
     parent = step.get("parent_session_id")
-    if not thread and (step.get("is_sub_agent") or "parent_agent_id" in step or parent and parent != sid):
+    if not thread and (step.get("is_sub_agent") or step.get("parent_agent_id") or parent and parent != sid):
         thread = step.get("agent") or f"unknown-child:{position}"
     return "context:" + _digest([sid, thread or "main", trace if isinstance(trace, str) and trace else None])
 

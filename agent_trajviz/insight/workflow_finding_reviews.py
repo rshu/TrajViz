@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from importlib.resources import files
 import json
@@ -22,6 +22,7 @@ _KIND = "agent-trajviz-workflow-finding-reviews"
 _PREFIX = "workflow-finding:"
 MAX_REVIEWS = 200
 MAX_BYTES = 1_048_576
+_MAX_SAFE_INTEGER = (1 << 53) - 1
 DECISIONS = ("confirmed", "dismissed", "needs_context")
 
 
@@ -47,7 +48,8 @@ def _check_document(document: Mapping[str, Any]) -> None:
     _require(document["type"] == _KIND and type(document["schema_version"]) is int and document["schema_version"] == 1)
     source = document["source"]
     _require(isinstance(source, dict) and set(source) == {"snapshot_sha256", "step_count"})
-    _require(_sha(source["snapshot_sha256"]) and type(source["step_count"]) is int and source["step_count"] >= 0)
+    _require(_sha(source["snapshot_sha256"]) and type(source["step_count"]) is int
+             and 0 <= source["step_count"] <= _MAX_SAFE_INTEGER)
     items = document["reviews"]
     _require(isinstance(items, list) and len(items) <= MAX_REVIEWS, "review_limit")
     seen: set[str] = set()
@@ -56,8 +58,10 @@ def _check_document(document: Mapping[str, Any]) -> None:
             "finding_id", "finding_sha256", "detector_version", "decision", "reviewer", "reason", "timestamp",
         })
         _require(_finding_id(item["finding_id"]) and item["finding_id"] not in seen, "invalid_or_duplicate_finding")
-        _require(_sha(item["finding_sha256"]) and type(item["detector_version"]) is int and item["detector_version"] > 0)
-        _require(item["decision"] in DECISIONS and _text(item["reviewer"], 80) and _text(item["reason"], 1000, multiline=True))
+        _require(_sha(item["finding_sha256"]) and type(item["detector_version"]) is int
+                 and 0 < item["detector_version"] <= _MAX_SAFE_INTEGER)
+        _require(isinstance(item["decision"], str) and item["decision"] in DECISIONS
+                 and _text(item["reviewer"], 80) and _text(item["reason"], 1000, multiline=True))
         _require(_timestamp(item["timestamp"]) and item["timestamp"].endswith("Z"))
         seen.add(item["finding_id"])
 
@@ -66,8 +70,8 @@ def _check_document(document: Mapping[str, Any]) -> None:
 class WorkflowFindingReviews:
     """Immutable validated portable document of current local reviewer opinions."""
 
-    _encoded: bytes
-    _input_sources: tuple[str, ...]
+    _encoded: bytes = field(repr=False)
+    _input_sources: tuple[str, ...] = field(repr=False)
 
     def __init__(self, document: Mapping[str, Any]) -> None:
         _check_document(document)

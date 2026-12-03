@@ -9,6 +9,7 @@ import pytest
 
 import agent_trajviz as tv
 from agent_trajviz.insight.workflow_finding_reviews import MAX_BYTES
+from test_workflow_diagnostics import tool
 from test_workflow_diagnostics_ui import _workflow
 
 
@@ -107,3 +108,44 @@ def test_source_mismatch_duplicates_and_unsafe_files_fail_closed(tmp_path):
         with pytest.raises(tv.WorkflowFindingReviewsError) as rejected:
             tv.read_workflow_finding_reviews_file(source)
         assert rejected.value.code == "review_file_unavailable"
+
+
+def test_review_repr_keeps_opinion_and_loaded_path_private(tmp_path):
+    run = _workflow()
+    ident = run.view("workflow_diagnostics").data["rows"][0]["id"]
+    reviews = tv.record_workflow_finding_review(
+        run, ident, decision="confirmed", reviewer="Private reviewer", reason="Private explanation.",
+    )
+    path = tmp_path / "private-review-path.json"
+    path.write_text(json.dumps(reviews.to_dict()), encoding="utf-8")
+    reopened = tv.read_workflow_finding_reviews_file(path)
+    assert repr(reopened) == repr(reviews) == "WorkflowFindingReviews()"
+    assert reopened.to_dict() == reviews.to_dict()
+
+
+@pytest.mark.parametrize(("section", "field"), [("source", "step_count"), ("reviews", "detector_version")])
+def test_review_integer_metadata_cannot_escape_typed_errors(section, field):
+    run = _workflow()
+    ident = run.view("workflow_diagnostics").data["rows"][0]["id"]
+    original = tv.record_workflow_finding_review(run, ident, decision="confirmed", reviewer="QA", reason="Reviewed.")
+    malformed = original.to_dict()
+    target = malformed[section] if section == "source" else malformed[section][0]
+    target[field] = 10**10_000
+    with pytest.raises(tv.WorkflowFindingReviewsError) as error:
+        tv.WorkflowFindingReviews(malformed)
+    assert error.value.code == "invalid_reviews"
+
+
+def test_native_default_parent_keeps_repeated_claude_root_calls_reviewable():
+    root = {"session_id": "source-session", "parent_agent_id": ""}
+    steps = [{**root, "role": "user", "text_preview": "Inspect."}]
+    steps.extend({**root, "role": "assistant", "tool_calls": [tool()]} for _ in range(3))
+    steps.append({**root, "role": "assistant", "agent": "child", "is_sub_agent": True,
+                  "parent_session_id": "source-session", "tool_calls": [tool()]})
+    run = tv.Trajectory.from_steps(steps, format="claude_code")
+    row, = run.view("workflow_diagnostics").data["rows"]
+    assert row["step_positions"] == [1, 2, 3]
+    assert row["operation_ids"] == ["call:1:0", "call:2:0", "call:3:0"]
+    review = tv.record_workflow_finding_review(run, row["id"], decision="confirmed", reviewer="QA", reason="Observed.")
+    replay = tv.Trajectory.from_dict(run.to_dict())
+    assert tv.validate_workflow_finding_reviews(replay, review).to_dict() == review.to_dict()
