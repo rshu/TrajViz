@@ -92,6 +92,7 @@ TRIAL_WORK_FIELDS = {
     "verification": ("test_runs", "matched_results", "revision_bound_runs"),
 }
 TRIAL_COMPARISON_LIMIT = 20
+TRIAL_EVIDENCE_LIMIT = 10
 DEFAULT_LIMITS = {
     "max_files": 10_000, "max_directories": 20_000, "max_depth": 12,
     "max_total_bytes": 512 * 1024 * 1024, "max_text_bytes": 2 * 1024 * 1024,
@@ -301,6 +302,53 @@ _TRIAL_PROPERTIES = {"cohort_id": _UUID, "cohort_name": _SHORT, "baseline": _SHO
     "distributions": _object({metric: _TRIAL_DISTRIBUTION for metric in TRIAL_METRICS}),
     "limits": _object({key: _OUTCOME_UNKNOWN for key in ("statistical_independence", "causal_effect", "official_outcome")})}
 _SCHEMAS["library_trial_comparison"] = _schema("Library matched trial comparison", ["schema_version", *_TRIAL_PROPERTIES], _TRIAL_PROPERTIES)
+_EVIDENCE_COORDINATE = {"type": ["integer", "null"]}
+_EVIDENCE_REF = {**_object({
+    "step_position": _COUNT,
+    **{key: _EVIDENCE_COORDINATE for key in ("workflow_index", "part_index", "tool_call_index", "raw_index")},
+}), "type": ["object", "null"]}
+_EVIDENCE_PATH = {"type": "string", "maxLength": 512}
+_EVIDENCE_FRAGMENT = _object({
+    "kind": {"enum": ["replace", "write", "patch_hunk"]},
+    "path": {**_EVIDENCE_PATH, "type": ["string", "null"]},
+    "complete": {"type": "boolean"}, "preview_truncated": {"type": "boolean"},
+    **{key: {"type": ["string", "null"], "maxLength": 512} for key in ("old_text", "new_text")},
+    **{key: _EVIDENCE_COORDINATE for key in ("old_start", "old_count", "new_start", "new_count")},
+})
+_EVIDENCE_EDIT = {**_object({
+    "action": {"enum": ["edit", "write", "patch"]}, "status": {"enum": ["succeeded", "failed", "unknown"]},
+    "paths": _array(_EVIDENCE_PATH, 32), "paths_truncated": {"type": "boolean"},
+    "fragments": _array(_EVIDENCE_FRAGMENT, 4), "fragments_truncated": {"type": "boolean"},
+}), "type": ["object", "null"]}
+_EVIDENCE_COUNTS = {key: {"type": ["integer", "null"], "minimum": 0} for key in (
+    "total", "executed", "passed", "failed", "skipped", "errors", "expected_failures", "unexpected_successes",
+    "xfailed", "xpassed", "deselected", "warnings", "not_run",
+)}
+_EVIDENCE_TEST = {**_object({
+    "command": {"type": "string", "maxLength": 1024}, "command_truncated": {"type": "boolean"},
+    "exit_code": _EVIDENCE_COORDINATE, "process_status": {"enum": ["zero_exit", "nonzero_exit", "unknown"]},
+    "summary_runner": {"enum": [None, "pytest", "unittest", "explicit_test_records"]},
+    "summary_counts": {**_object(_EVIDENCE_COUNTS, []), "type": ["object", "null"]},
+    "typed_complete": {"type": ["boolean", "null"]},
+    "typed_tests": _array(_object({"test_id": {"type": "string", "maxLength": 512}, "id_truncated": {"type": "boolean"},
+        "status": {"enum": ["passed", "failed", "skipped", "error", "not_run"]}}), 8),
+    "additional_typed_tests": _COUNT,
+}), "type": ["object", "null"]}
+_EVIDENCE_ROW = _object({
+    "source_ref": _EVIDENCE_REF, "result_source_ref": _EVIDENCE_REF, "edit": _EVIDENCE_EDIT, "test": _EVIDENCE_TEST,
+    "peer": {**_object({"relation": {"enum": ["same_recorded_replacement", "different_recorded_replacement",
+            "same_recorded_command"]}, "source_ref": {**_EVIDENCE_REF, "type": "object"}}), "type": ["object", "null"]},
+})
+_EVIDENCE_SIDE = _object({"pin": _TRIAL_PIN, "status": _S, "total": {"type": ["integer", "null"], "minimum": 0},
+    "truncated": {"type": "boolean"}, "rows": _array(_EVIDENCE_ROW, TRIAL_EVIDENCE_LIMIT)})
+_EVIDENCE_PROPERTIES = {"cohort_id": _UUID, "pair_index": _COUNT,
+    "keys": _object({key: _SHORT for key in TRIAL_MATCH_FIELDS}), "kind": {"enum": ["edits", "tests"]},
+    "status": {"enum": ["available", "source_unavailable"]}, "scope": {"const": "recorded_evidence_only"},
+    "baseline": _EVIDENCE_SIDE, "candidate": _EVIDENCE_SIDE,
+    "window": _object({"offset": _COUNT, "limit": {"type": "integer", "minimum": 1, "maximum": TRIAL_EVIDENCE_LIMIT},
+                      "next_offset": {"type": ["integer", "null"], "minimum": 0}})}
+_SCHEMAS["library_trial_evidence"] = _schema(
+    "Library matched trial edit and test evidence", ["schema_version", *_EVIDENCE_PROPERTIES], _EVIDENCE_PROPERTIES)
 for _value in _SCHEMAS.values():
     _value["required"] = sorted(_value["required"])
 

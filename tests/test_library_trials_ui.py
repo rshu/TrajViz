@@ -227,3 +227,47 @@ def test_changed_source_is_visible_and_failed_pinned_open_clears_only_that_brows
         assert measured["library-trials-open-candidate"]["interactive"] is False
     finally:
         path.write_bytes(old)
+
+
+def test_served_trial_evidence_lazy_escaped_paged_and_bound_to_browser(tmp_path):
+    from test_library_trial_evidence import make_evidence_catalog
+    from agent_trajviz.insight import insight
+
+    setup = make_evidence_catalog(tmp_path)
+    with patch.dict(os.environ, {"GRADIO_ANALYTICS_ENABLED": "False", "ANALYZE_API_KEY": "", "LABEL_API_KEY": ""}), \
+         patch.object(insight, "load_env_files"):
+        app = insight.build_ui(library_path=str(setup.db))
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        app.launch(server_name="127.0.0.1", server_port=port, prevent_thread_lock=True, quiet=True, inbrowser=False, share=False)
+        setup.app = app
+        try:
+            client = Client(app.local_url, verbose=False)
+            choose_group(setup, client)
+            values = {**selected(setup), "library-trials-candidate": "candidate"}
+            with patch.object(SessionLibrary, "inspect_trial_evidence", side_effect=AssertionError("eager evidence")):
+                initial = _call(app, client, "analyze_matched_trials", values)
+                assert initial["library-trials-evidence"] == ""
+                assert initial["library-trials-inspect-edits"]["interactive"]
+            edits = _call(app, client, "inspect_trial_edits", values)
+            html = edits["library-trials-evidence"]
+            assert "Call at Workflow position" in html and "Different recorded replacement" in html
+            assert "&lt;before&gt; 0" in html and "<before>" not in html
+            assert edits["library-trials-evidence-next"]["interactive"]
+            later = _call(app, client, "next_trial_evidence", values)
+            assert not later["library-trials-evidence-next"]["interactive"]
+            assert "Edit text unavailable." in later["library-trials-evidence"]
+            first = _call(app, client, "previous_trial_evidence", values)
+            assert first["library-trials-evidence"] == html
+            tests = _call(app, client, "inspect_trial_tests", values)["library-trials-evidence"]
+            assert "Recorded test evidence" in tests and "Same exact command" in tests
+            assert "Tests passed" in tests and "Tests failed" in tests and "Process exit unavailable." in tests
+            assert translate("Inspect recorded edits", "zh-CN") == "查看已记录的编辑"
+            second = Client(app.local_url, verbose=False)
+            assert _call(app, second, "inspect_trial_tests", {})["library-trials-evidence"] == ""
+            setup.paths[0, "candidate"].unlink()
+            stale = _call(app, client, "inspect_trial_tests", values)["library-trials-evidence"]
+            assert "Refresh the trial comparison" in stale and "pytest tests" not in stale
+        finally:
+            app.close()

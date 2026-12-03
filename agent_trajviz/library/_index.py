@@ -938,6 +938,13 @@ class SessionLibrary:
         from ._matched_trials import compare_trials
         return compare_trials(self, cohort_id, baseline=baseline, candidate=candidate, offset=offset, limit=limit)
 
+    def inspect_trial_evidence(self, cohort_id: str, *, baseline: str, candidate: str, pair_index: int,
+                               kind: str, offset: int = 0, limit: int = 10) -> dict[str, Any]:
+        """Read one page of edit or test receipts from one exact pinned pair."""
+        from ._trial_evidence import inspect_trial_evidence
+        return inspect_trial_evidence(self, cohort_id, baseline=baseline, candidate=candidate,
+                                      pair_index=pair_index, kind=kind, offset=offset, limit=limit)
+
     def import_cohort(self, manifest_or_path: Any, *, roots: Sequence[str | os.PathLike[str]] | Mapping[str, str | os.PathLike[str]]) -> CohortManifest:
         """Import pinned sources only inside explicitly supplied directories.
 
