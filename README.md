@@ -283,6 +283,10 @@ known omissions, and retained fingerprints. The same report is available as
 exports. Missing facts remain unknown; the report does not certify complete
 capture or mapping. Custom parsers can use `tv.ParseResult` and the versioned
 `tv.Format` contract while existing iterable callbacks continue to work.
+A very large import lists every included source member, up to 5,000, and at
+most 1,000 skipped members, and counts any rows it leaves out in
+`members_omitted`. The report keeps at most 1,000 import warnings;
+`run.warnings` keeps them all.
 
 ### Collect sessions and subagents
 

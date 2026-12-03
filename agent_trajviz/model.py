@@ -8,7 +8,7 @@ empty (``""``, ``0``, ``None`` or ``[]``) rather than missing, except where note
 
 from __future__ import annotations
 
-from typing import Any, Literal, TypedDict
+from typing import Any, Literal, NotRequired, TypedDict
 
 
 class SourceRef(TypedDict, total=False):
@@ -122,13 +122,17 @@ class ImportReport(TypedDict):
 
     The report survives a portable export without the original source files.
     It records known omissions and declarations; it does not certify capture
-    completeness, exhaustive mapping or current filesystem integrity.
+    completeness, exhaustive mapping or current filesystem integrity. A very
+    large import lists every included member, up to 5,000, and at most 1,000
+    skipped members, and counts any rows it leaves out in ``members_omitted``.
     """
 
     schema_version: int
     adapter: AdapterInfo
     source: ImportSource
     members: list[ImportMember]
+    #: Present only when rows were left out: ``included`` and ``skipped`` counts.
+    members_omitted: NotRequired[dict[str, int]]
     record_counts: ImportRecordCounts
     declarations: AdapterDeclarations
     warnings: list[str]

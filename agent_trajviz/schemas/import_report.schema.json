@@ -58,6 +58,23 @@
             "$ref": "#/$defs/member"
           }
         },
+        "members_omitted": {
+          "type": "object",
+          "required": [
+            "included",
+            "skipped"
+          ],
+          "properties": {
+            "included": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "skipped": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
         "record_counts": {
           "$ref": "#/$defs/counts"
         },

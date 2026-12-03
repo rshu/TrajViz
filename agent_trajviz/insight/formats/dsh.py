@@ -851,6 +851,30 @@ def _dsh_discover_child_log_paths(
     return []
 
 
+def _dsh_member_name(path: str, source_path: str | None) -> str | None:
+    """A discovered child log's import-member name, without a host path.
+
+    The name is relative to the loaded log's directory, else to
+    ``TRAJVIZ_DSH_EXPORT_ROOT``, each made absolute exactly as discovery makes
+    it. A relative load then names nested logs as an absolute load does, and
+    same-named grandchildren in different subtrees stay distinct. None for a
+    path under neither root. Computes names only; never touches the filesystem.
+    """
+    from pathlib import PurePath
+
+    roots = [os.path.dirname(os.path.abspath(source_path))] if source_path else []
+    export_root = os.environ.get("TRAJVIZ_DSH_EXPORT_ROOT")
+    if export_root:
+        roots.append(os.path.abspath(os.path.expanduser(export_root)))
+    target = PurePath(os.path.abspath(path))
+    for root in roots:
+        try:
+            return target.relative_to(root).as_posix()
+        except ValueError:
+            continue
+    return None
+
+
 def _dsh_child_label(path: str) -> str:
     """``subagents/<id>/session.jsonl`` — enough to find the file, no host path."""
     parts = path.replace("\\", "/").split("/")
@@ -1090,14 +1114,9 @@ def _convert_dsh_to_internal(
                 source_path,
                 allow_export_root=not is_child_log,
             ):
-                from pathlib import Path
-
-                try:
-                    member_name = Path(path).relative_to(Path(source_path).parent).as_posix() if source_path else None
-                except ValueError:
-                    member_name = None
                 child_events, warning = _dsh_read_event_list(
-                    path, source_hashes=hashes_by_path, source_members=source_members, member_name=member_name,
+                    path, source_hashes=hashes_by_path, source_members=source_members,
+                    member_name=_dsh_member_name(path, source_path),
                 )
                 if warning:
                     load_warnings.append(warning)
