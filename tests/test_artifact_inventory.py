@@ -181,6 +181,98 @@ def test_duplicate_native_indices_and_foreign_native_metadata_do_not_redirect_re
     assert rows[0]["id"] != rows[1]["id"]
 
 
+def test_document_attachments_are_file_references(tmp_path):
+    # Tasks and Workflow roles already treat a document part as a user
+    # attachment; a session whose only attachment is a PDF is not empty.
+    [row] = build_artifact_inventory(tv.Trajectory.from_steps([{"parts": [{"type": "document", "path": "spec.pdf"}]}]))["rows"]
+    assert row["kind"] == "file" and row["declared_locator"] == "spec.pdf" and row["source_ref_basis"] == "canonical_part"
+    events = [{"type": "user", "sessionId": "s1", "uuid": "u1", "timestamp": "2026-11-01T09:00:00.000Z",
+               "message": {"role": "user", "content": [
+                   {"type": "text", "text": "Summarize the attached specification."},
+                   {"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": "PDF_PAYLOAD_CANARY"}}]}},
+              {"type": "assistant", "sessionId": "s1", "uuid": "a1", "parentUuid": "u1", "timestamp": "2026-11-01T09:00:01.000Z",
+               "message": {"role": "assistant", "id": "r1", "model": "fixture-model", "usage": {"input_tokens": 3, "output_tokens": 1},
+                           "content": [{"type": "text", "text": "Done."}]}}]
+    path = tmp_path / "pdf-only.jsonl"
+    path.write_text("\n".join(json.dumps(event) for event in events), encoding="utf-8")
+    view = tv.load(path).view("artifact_inventory")
+    report = view.data
+    assert report["scope"]["total_references"] == 1 and view.availability["status"] == "partial"
+    assert report["coverage"]["by_kind"] == {"image": 0, "audio": 0, "video": 0, "file": 1}
+    [row] = report["rows"]
+    assert row["kind"] == "file" and row["availability"] == "reference_only"
+    assert (row["source_ref"]["step_position"], row["source_ref"]["part_index"]) == (0, 1)
+    assert "PDF_PAYLOAD_CANARY" not in json.dumps(report)
+    jsonschema = pytest.importorskip("jsonschema")
+    jsonschema.validate(view.to_dict(), tv.view_schema("artifact_inventory"))
+
+
+def test_claude_code_media_and_document_blocks_keep_recorded_declarations(tmp_path):
+    # Claude Code keeps each native content block under ``raw``. Its source
+    # media type and URL are declarations; an inline payload is never copied.
+    blocks = [{"type": "text", "text": "Compare these attachments."},
+              {"type": "image", "source": {"type": "url", "url": "https://invalid.example/shot.png"}},
+              {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "IMAGE_PAYLOAD_CANARY"}},
+              {"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": "PDF_PAYLOAD_CANARY"}},
+              {"type": "document", "source": {"type": "url", "url": "https://invalid.example/spec.pdf"}},
+              {"type": "document", "source": {"type": "text", "media_type": "text/plain", "data": "TEXT_PAYLOAD_CANARY"}},
+              {"type": "document", "source": {"type": "content", "content": [{"type": "text", "text": "BLOCK_PAYLOAD_CANARY"}]}}]
+    events = [{"type": "user", "sessionId": "s1", "uuid": "u1", "timestamp": "2026-11-01T09:00:00.000Z",
+               "message": {"role": "user", "content": blocks}},
+              {"type": "assistant", "sessionId": "s1", "uuid": "a1", "parentUuid": "u1", "timestamp": "2026-11-01T09:00:01.000Z",
+               "message": {"role": "assistant", "id": "r1", "model": "fixture-model", "usage": {"input_tokens": 3, "output_tokens": 1},
+                           "content": [{"type": "text", "text": "Done."}]}}]
+    path = tmp_path / "attachments.jsonl"
+    path.write_text("\n".join(json.dumps(event) for event in events), encoding="utf-8")
+    view = tv.load(path).view("artifact_inventory")
+    report = view.data
+    assert [(row["kind"], row["source_ref"]["part_index"], row["source_ref_basis"], row["declared_mime"],
+             row["declared_locator"], row["reference_detail"]) for row in report["rows"]] == [
+        ("image", 1, "claude_content", None, "https://invalid.example/shot.png", "declared_reference"),
+        ("image", 2, "claude_content", "image/png", None, "not_retained"),
+        ("file", 3, "claude_content", "application/pdf", None, "not_retained"),
+        ("file", 4, "claude_content", None, "https://invalid.example/spec.pdf", "declared_reference"),
+        ("file", 5, "claude_content", "text/plain", None, "not_retained"),
+        ("file", 6, "claude_content", None, None, "not_retained")]
+    for row in report["rows"]:
+        assert "normalized_presence_only" not in row["reason_codes"]
+        assert ("inline_payload_not_retained" in row["reason_codes"]) is (row["reference_detail"] == "not_retained")
+    assert "PAYLOAD_CANARY" not in json.dumps(report)
+    jsonschema = pytest.importorskip("jsonschema")
+    jsonschema.validate(view.to_dict(), tv.view_schema("artifact_inventory"))
+    # Another format's part with the same shape is not a Claude content block.
+    [foreign] = build_artifact_inventory(tv.Trajectory.from_steps([{"parts": [{"type": "image", "raw": blocks[2]}]}]))["rows"]
+    assert foreign["source_ref_basis"] == "canonical_part" and foreign["declared_mime"] is None
+
+
+def test_opencode_v2_file_attachments_keep_recorded_declarations(tmp_path):
+    # OpenCode 2.x records typed user ``files``, which normalize to a file part
+    # whose declaration is under ``raw.data`` instead of 1.x top-level fields.
+    document = {"info": {"id": "ses_v2", "title": "Controlled v2", "version": "2.1.4", "location": {"directory": "/controlled"},
+                         "model": {"id": "fixture-model", "providerID": "fixture"}, "time": {"created": 1000, "updated": 4000}},
+                "messages": [
+                    {"id": "msg_u", "type": "user", "time": {"created": 1000}, "text": "Use the attached files.",
+                     "files": [{"path": "notes/input.txt", "mime": "text/plain"},
+                               {"path": "/controlled/screens/shot.png", "mime": "image/png"}]},
+                    {"id": "msg_a", "type": "assistant", "agent": "build", "time": {"created": 1100, "completed": 3000},
+                     "model": {"id": "fixture-model", "providerID": "fixture"}, "finish": "stop",
+                     "tokens": {"input": 5, "output": 2, "reasoning": 0, "cache": {"read": 0, "write": 0}},
+                     "content": [{"type": "text", "text": "Read them."}]},
+                    {"id": "msg_i", "type": "idle", "time": {"created": 4000}, "outcome": "succeeded"}]}
+    path = tmp_path / "opencode-v2.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    report = build_artifact_inventory(tv.load(path))
+    assert [(row["kind"], row["source_ref_basis"], row["declared_mime"], row["declared_locator"], row["reference_detail"])
+            for row in report["rows"]] == [
+        ("file", "opencode_file", "text/plain", "notes/input.txt", "declared_reference"),
+        ("file", "opencode_file", "image/png", "/controlled/screens/shot.png", "declared_reference")]
+    assert not any("normalized_presence_only" in row["reason_codes"] for row in report["rows"])
+    # A canonical part's ``data`` is not an OpenCode attachment declaration.
+    [foreign] = build_artifact_inventory(tv.Trajectory.from_steps([{"parts": [
+        {"type": "file", "data": {"path": "not-a-canonical-declaration", "mime": "text/plain"}}]}]))["rows"]
+    assert foreign["declared_locator"] is None and foreign["declared_mime"] is None
+
+
 def test_empty_inventory_has_known_zero_references_with_unknown_source_coverage():
     run = tv.Trajectory.from_steps([{"parts": [{"type": "text", "text": "[Image: image/png]"}],
                                     "tool_calls": [{"tool_name": "read", "output": "https://invalid.example/image.png"}]}])
@@ -247,6 +339,31 @@ def test_index_limits_are_explicit_and_unknown_lookup_does_not_claim_absence(tmp
     assert report["lookup"]["status"] == "unknown_due_to_index_limit"
     if limit_name == "MAX_CONTENT_ITEMS":
         assert report["coverage"]["content_items_limited"] is True
+
+
+def test_snapshot_limits_named_in_workflow_are_the_enforced_budget(monkeypatch):
+    # Workflow names these limits when a recording exceeds them before any
+    # part is indexed. Nesting counts from the recorded step, at depth zero.
+    def snapshot(value):
+        return artifact_snapshot_sha256(tv.Trajectory.from_steps(
+            [{"role": "user", "text_preview": "Recorded message", "extra": value}]))
+
+    def leaf_at(depth):
+        value = "leaf"
+        for _ in range(depth - 1):
+            value = [value]
+        return value
+
+    snapshot(leaf_at(inventory.MAX_SNAPSHOT_DEPTH))
+    with pytest.raises(ArtifactInventoryError) as error:
+        snapshot(leaf_at(inventory.MAX_SNAPSHOT_DEPTH + 1))
+    assert error.value.code == "snapshot_limit"
+    for limit_name in ("MAX_SNAPSHOT_NODES", "MAX_SNAPSHOT_BYTES"):
+        with monkeypatch.context() as patched:
+            patched.setattr(inventory, limit_name, 1)
+            with pytest.raises(ArtifactInventoryError) as error:
+                snapshot("leaf")
+        assert error.value.code == "snapshot_limit"
 
 
 @pytest.mark.parametrize("raw", [False, True])

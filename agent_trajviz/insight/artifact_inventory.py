@@ -29,7 +29,15 @@ MAX_REFERENCES = 200_000
 MAX_PAGE = 100
 MAX_LOCATOR = 4096
 MAX_MIME = 512
+# The whole recording is hashed within this budget before any part is indexed.
+# The nesting limit is the one SnapshotDigest itself fixes.
+MAX_SNAPSHOT_NODES = 8_000_000
+MAX_SNAPSHOT_BYTES = 268_435_456
+MAX_SNAPSHOT_DEPTH = 64
 _KINDS = ("image", "audio", "video", "file")
+# An attached document (for example a Claude Code PDF block) is a file, as
+# task and Workflow-role detection already treat it.
+_KIND_ALIASES = {"document": "file"}
 _OBSERVABILITY = ("recorded", "redacted", "hidden", "unknown")
 _DETAILS = ("declared_reference", "presence_only", "not_retained")
 _LIMITATIONS = (
@@ -77,7 +85,7 @@ def _plain(value: Any) -> Any:
 
 def artifact_snapshot_sha256(run: Trajectory) -> str:
     """Hash canonical recorded rows, excluding local source-path authority."""
-    digest = SnapshotDigest(max_bytes=268_435_456, max_nodes=8_000_000, error_type=ArtifactInventoryError)
+    digest = SnapshotDigest(max_bytes=MAX_SNAPSHOT_BYTES, max_nodes=MAX_SNAPSHOT_NODES, error_type=ArtifactInventoryError)
     digest.add(["trajviz_artifact_inventory_snapshot_v1", run.format, run.sha256, run.tokens_estimated, len(run.steps)])
     for step in run.steps:
         digest.add({key: value for key, value in step.items() if key != "source_path"})
@@ -162,25 +170,35 @@ def _clip(value: str | None, maximum: int, key: str, truncated: dict[str, int]) 
     return value
 
 
-def _declarations(part: Mapping[str, Any], *, basis: str) -> tuple[str | None, str | None, int | float | None]:
+def _declarations(part: Mapping[str, Any], *, basis: str) -> tuple[str | None, str | None, int | float | None, bool]:
+    """Return the declared MIME, locator and duration, and whether the payload is inline."""
     if basis == "codex_presence":
-        return None, None, None
+        return None, None, None, False
     if basis == "pi_image_marker":
-        return _first_text(_mapping(_mapping(part.get("metadata")).get("pi_image")).get("mimeType")), None, None
+        return _first_text(_mapping(_mapping(part.get("metadata")).get("pi_image")).get("mimeType")), None, None, False
     source = _mapping(part.get("source"))
+    if basis == "claude_content":
+        # A native content block declares its type and any URL on its source.
+        # Base64, text and content sources hold the payload inline.
+        return (_first_text(source.get("media_type")), _first_text(source.get("url")), None,
+                "data" in source or "content" in source)
     if basis in {"atif_content", "atif_observation"}:
         mime = _first_text(source.get("media_type"))
         locator = _first_text(source.get("path"))
         duration = source.get("duration_sec")
     else:
-        mime = _first_text(part.get("mime"), part.get("mime_type"), part.get("media_type"), source.get("media_type"))
-        locator = _first_text(part.get("url"), part.get("path"), source.get("path"), part.get("filename"))
+        # OpenCode 2.x typed attachments keep their declaration under ``data``.
+        data = _mapping(part.get("data")) if basis == "opencode_file" else {}
+        mime = _first_text(part.get("mime"), part.get("mime_type"), part.get("media_type"), source.get("media_type"),
+                           data.get("mime"))
+        locator = _first_text(part.get("url"), part.get("path"), source.get("path"), part.get("filename"),
+                              data.get("url"), data.get("path"), data.get("filename"))
         duration = part.get("duration_sec", source.get("duration_sec"))
     try:
         duration = duration if isinstance(duration, (int, float)) and not isinstance(duration, bool) and duration >= 0 and math.isfinite(duration) else None
     except OverflowError:
         duration = None
-    return mime, locator, duration
+    return mime, locator, duration, False
 
 
 def _row(snapshot: str, step: Mapping[str, Any], position: int, part_index: int, part: Mapping[str, Any],
@@ -188,10 +206,10 @@ def _row(snapshot: str, step: Mapping[str, Any], position: int, part_index: int,
          content_index: int | None = None, pointer: str | None = None, call_id: str | None = None,
          base_ref: dict[str, Any] | None = None) -> dict[str, Any]:
     observability = _observability(part, parent)
-    mime, locator, duration = _declarations(part, basis=basis)
+    mime, locator, duration, inline = _declarations(part, basis=basis)
     reasons = ["referenced_bytes_not_selected"]
     detail = "declared_reference" if locator is not None else "presence_only"
-    if locator is not None and locator.lstrip().lower().startswith("data:"):
+    if inline or locator is not None and locator.lstrip().lower().startswith("data:"):
         locator = None
         detail = "not_retained"
         reasons.append("inline_payload_not_retained")
@@ -251,6 +269,7 @@ def build_artifact_inventory_index(run: Trajectory) -> ArtifactInventoryIndex:
                 continue
             part: Mapping[str, Any] = raw_part
             kind = part.get("type")
+            kind = _KIND_ALIASES.get(kind, kind) if isinstance(kind, str) else kind
             basis = "canonical_part"
             pointer = None
             if run.format == "pi" and kind == "text" and isinstance(_mapping(part.get("metadata")).get("pi_image"), Mapping):
@@ -263,6 +282,9 @@ def build_artifact_inventory_index(run: Trajectory) -> ArtifactInventoryIndex:
             elif run.format == "opencode" and kind in _KINDS and isinstance(part.get("raw"), Mapping):
                 part = _mapping(part["raw"])
                 basis = "opencode_file"
+            elif run.format == "claude_code" and kind in _KINDS and isinstance(part.get("raw"), Mapping):
+                part = _mapping(part["raw"])
+                basis = "claude_content"
             if kind in _KINDS:
                 rows.append(_row(snapshot, step, position, part_index, part, parent=raw_part, kind=kind, basis=basis,
                                  indices=indices, format_id=run.format, pointer=pointer, base_ref=base_ref))

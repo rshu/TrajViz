@@ -6,6 +6,7 @@ from dataclasses import FrozenInstanceError
 import hashlib
 import io
 from pathlib import Path
+import random
 import socket
 import struct
 import subprocess
@@ -129,7 +130,28 @@ def test_derivative_scales_to_preview_bounds() -> None:
     assert result.status == "ready"
     assert result.metadata["original_width"] == 3200
     assert result.metadata["preview_width"] == 1600 and result.metadata["preview_height"] == 1000
+    assert result.metadata["preview_edge_reduced"] is False
     assert result.preview_bytes is not None and len(result.preview_bytes) <= previews.MAX_PREVIEW_BYTES
+
+
+@pytest.mark.parametrize(("fmt", "mode", "edge"), [("JPEG", "RGB", 1200), ("PNG", "RGBA", 1400)])
+def test_detailed_photo_retries_at_a_smaller_edge_instead_of_refusing(fmt: str, mode: str, edge: int) -> None:
+    # Noise is the least compressible detail. Its PNG at the full preview edge
+    # exceeds MAX_PREVIEW_BYTES, although the selected file is within bounds.
+    pixels = random.Random(7).randbytes(edge * edge * len(mode))
+    with Image.frombytes(mode, (edge, edge), pixels) as image:
+        output = io.BytesIO()
+        image.save(output, format=fmt, **({"quality": 90} if fmt == "JPEG" else {"compress_level": 0}))
+    data = output.getvalue()
+    assert len(data) <= previews.MAX_SELECTED_BYTES
+    result = previews.build_artifact_preview(data)
+    assert result.status == "ready" and result.reason_code is None
+    assert result.preview_bytes is not None and len(result.preview_bytes) <= previews.MAX_PREVIEW_BYTES
+    assert result.metadata["preview_edge_reduced"] is True
+    assert result.metadata["preview_width"] == result.metadata["preview_height"] == previews.FALLBACK_PREVIEW_EDGE
+    with Image.open(io.BytesIO(result.preview_bytes)) as safe:
+        assert safe.size == (previews.FALLBACK_PREVIEW_EDGE,) * 2
+        assert safe.mode == mode and safe.info == {}
 
 
 def test_image_and_text_call_no_path_network_or_process_open(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -212,11 +234,46 @@ def test_png_pixel_limit_and_unsupported_16bit_profile() -> None:
     assert_failure(previews.build_artifact_preview(b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", header)), "unsupported_preview", "unsupported_png_bit_depth")
 
 
-@pytest.mark.parametrize("transform", [lambda data: data[:-2], lambda data: data + b"trailing", lambda data: data[:2] + b"\xff\xe1\x00\x01" + data[2:], lambda data: data[:2] + jpeg_segment(0xE2, b"MPF\x00private") + data[2:]])
-def test_jpeg_malformed_or_multiframe_fails(transform: object) -> None:
-    result = previews.build_artifact_preview(transform(raster("JPEG")))  # type: ignore[operator]
-    assert result.status in {"invalid_bytes", "unsupported_preview"}
-    assert result.preview_bytes is None
+@pytest.mark.parametrize(("transform", "reason"), [(lambda data: data[:-2], "truncated_jpeg_scan"), (lambda data: data + b"trailing", "invalid_jpeg_end"), (lambda data: data[:2] + b"\xff\xe1\x00\x01" + data[2:], "truncated_jpeg_segment")])
+def test_jpeg_malformed_or_trailing_bytes_fail(transform: object, reason: str) -> None:
+    # Bytes after the EOI are accepted only after an MPF segment.
+    assert_failure(previews.build_artifact_preview(transform(raster("JPEG"))), "invalid_bytes", reason)  # type: ignore[operator]
+
+
+def test_multi_picture_jpeg_previews_only_the_primary_image(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Phone cameras append depth or gain-map images after the primary JPEG and
+    # announce them in an APP2 MPF segment.
+    with Image.new("RGB", (40, 30), (200, 40, 10)) as primary, Image.new("RGB", (8, 6), (10, 200, 40)) as appended:
+        output = io.BytesIO()
+        primary.save(output, format="MPO", save_all=True, append_images=[appended])
+    data = output.getvalue()
+    real_open = Image.open
+    decoder_inputs: list[bytes] = []
+
+    def selected_stream_only(source: object, *args: object, **kwargs: object) -> Image.Image:
+        assert isinstance(source, io.BytesIO)
+        decoder_inputs.append(source.getvalue())
+        return real_open(source, *args, **kwargs)
+
+    monkeypatch.setattr(Image, "open", selected_stream_only)
+    result = previews.build_artifact_preview(data, expected_mime="image/jpeg")
+    assert result.status == "ready" and result.sniffed_mime == "image/jpeg"
+    assert result.original_sha256 == hashlib.sha256(data).hexdigest() and result.original_byte_size == len(data)
+    # One image without the MPF segment reaches the decoder. The appended
+    # image starts right after the primary image's EOI and is never decoded.
+    [stream] = decoder_inputs
+    assert stream.count(b"\xff\xd8") == 1 and stream.endswith(b"\xff\xd9") and b"MPF\x00" not in stream
+    ignored = result.metadata["additional_image_bytes_ignored"]
+    assert 0 < ignored < len(data)
+    assert data[:-ignored].endswith(b"\xff\xd9") and data[-ignored:].startswith(b"\xff\xd8")
+    assert result.preview_bytes is not None
+    with real_open(io.BytesIO(result.preview_bytes)) as safe:
+        assert safe.size == (40, 30) and safe.info == {}
+        assert all(abs(shown - recorded) <= 8 for shown, recorded in zip(safe.getpixel((20, 15)), (200, 40, 10), strict=True))
+    # An MPF segment without appended images previews the same way.
+    jpeg = raster("JPEG")
+    alone = previews.build_artifact_preview(jpeg[:2] + jpeg_segment(0xE2, b"MPF\x00private") + jpeg[2:])
+    assert alone.status == "ready" and alone.metadata["additional_image_bytes_ignored"] == 0
 
 
 def test_structure_scan_and_output_budgets(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -244,7 +301,34 @@ def test_text_clip_size_invalid_utf8_and_controls() -> None:
     assert result.metadata["text_characters"] == 20_001 and result.metadata["visible_characters"] == 20_000
     assert_failure(previews.build_artifact_preview(b"x" * (previews.MAX_TEXT_BYTES + 1)), "size_limited", "text_byte_limit")
     assert_failure(previews.build_artifact_preview(b"\xffprivate"), "invalid_bytes", "invalid_utf8")
-    assert_failure(previews.build_artifact_preview(b"private\x00text"), "unsupported_preview", "unsupported_text_controls")
+    # A control character is shown as its Unicode Control Picture, not refused.
+    shown = previews.build_artifact_preview(b"private\x00text")
+    assert shown.status == "ready" and shown.text == "private\u2400text"
+
+
+@pytest.mark.parametrize("expected", [None, "text/plain", "text/x-log"])
+def test_terminal_controls_are_shown_as_control_pictures(expected: str | None) -> None:
+    # Colored test and build logs (ESC), progress output (BS) and form feeds
+    # are text. The escaped preview shows each control instead of refusing it.
+    log = b"\x1b[31mFAIL\x1b[0m tests/a.py\b\b\fnext\x7f\tend\r\n"
+    result = previews.build_artifact_preview(log, expected_mime=expected)
+    assert result.status == "ready" and result.reason_code is None
+    assert result.text == "\u241b[31mFAIL\u241b[0m tests/a.py\u2408\u2408\u240cnext\u2421\tend\r\n"
+    assert result.original_sha256 == hashlib.sha256(log).hexdigest() and result.original_byte_size == len(log)
+    assert result.metadata["transform_profile"] == "trajviz_utf8_control_pictures_v1"
+    assert result.metadata["control_characters_shown"] == 6
+    assert result.metadata["text_characters"] == result.metadata["visible_characters"] == len(log)
+
+
+def test_every_c0_control_and_delete_has_a_visible_picture() -> None:
+    result = previews.build_artifact_preview(bytes(range(32)) + b"\x7f")
+    assert result.status == "ready"
+    assert result.text == "".join(chr(code if code in (9, 10, 13) else 0x2400 + code) for code in range(32)) + "\u2421"
+    assert result.metadata["control_characters_shown"] == 30
+    literal = previews.build_artifact_preview(b"plain\ttext\r\n" + b"x" * previews.MAX_TEXT_CHARACTERS + b"\x1b")
+    assert literal.text == ("plain\ttext\r\n" + "x" * previews.MAX_TEXT_CHARACTERS)[:previews.MAX_TEXT_CHARACTERS]
+    assert literal.metadata["transform_profile"] == "trajviz_utf8_literal_v1"
+    assert literal.metadata["control_characters_shown"] == 0
 
 
 @pytest.mark.parametrize("data", [b'{"x":1,"x":2}', b'{"x":NaN}', b'{"x":Infinity}', b'{"x":"\\ud800"}', b"[" * 33 + b"0" + b"]" * 33, b"{malformed"])

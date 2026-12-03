@@ -15,8 +15,7 @@ import pytest
 
 import agent_trajviz as tv
 from agent_trajviz.errors import TrajVizError
-from agent_trajviz.insight import workflow_playback as playback
-from agent_trajviz.insight.review_notes import review_snapshot_sha256
+from agent_trajviz.insight import review_notes, workflow_playback as playback
 from agent_trajviz.insight.tasks import build_task_usage_ledger
 
 
@@ -56,13 +55,41 @@ def test_full_run_cursor_uses_exact_positions_with_duplicate_native_indices():
     assert report["cursor"] == {"ordinal": 2104, "step_position": 2104, "previous_ordinal": 2103,
         "next_ordinal": None, "previous_position": 2103, "next_position": None,
         "recorded_timestamp_ms": None, "at_start": False, "at_end": True}
-    assert report["source"]["snapshot_sha256"] == review_snapshot_sha256(run)
-    assert report["source"]["step_count"] == 2105
+    assert report["source"] == {"step_count": 2105, "identity_basis": "loaded_run"}
     assert report["order"]["basis"] == "recorded_source_position"
     assert run.to_dict(include_raw=True) == original and build_task_usage_ledger(run) == ledger
     assert "PRIVATE_" not in json.dumps(report)
     assert not any(key in index.__dict__ for key in ("steps", "parts", "raw", "tasks", "prompt"))
     assert len(repr(index)) < 500 and len(repr(sequence)) < 500
+
+
+def small_snapshot_digest(monkeypatch, max_nodes=50):
+    """Shrink the review snapshot budget so a short run models a long one."""
+    built = []
+    digest = review_notes.SnapshotDigest
+
+    def bounded(**options):
+        built.append(options)
+        return digest(**{**options, "max_nodes": max_nodes})
+
+    monkeypatch.setattr(review_notes, "SnapshotDigest", bounded)
+    return built
+
+
+def test_index_build_does_not_depend_on_snapshot_digest_budget(monkeypatch):
+    # Review notes pin a recording with a fixed digest budget far below
+    # MAX_STEPS. Playback shows no hash, so it must neither hash the run nor
+    # fail when that hash would exceed its budget.
+    run = long_recording(50)
+    built = small_snapshot_digest(monkeypatch)
+    with pytest.raises(review_notes.ReviewNotesError):
+        review_notes.review_snapshot_sha256(run)
+    built.clear()
+    index = playback.build_workflow_playback_index(run)
+    report = playback.build_workflow_playback(run, ordinal=49, index=index)
+    assert built == []
+    assert report["cursor"]["step_position"] == 49
+    assert report["source"] == {"step_count": 50, "identity_basis": "loaded_run"}
 
 
 def test_chapters_reuse_genuine_root_turn_boundaries_without_work_or_grouping_claims():
@@ -286,8 +313,9 @@ def test_prepared_sequence_frames_do_not_rehash_rebuild_scan_source_or_enumerate
     def forbidden(*args, **kwargs):
         raise AssertionError("no source scan or external action during cursor projection")
 
-    for name in ("review_snapshot_sha256", "build_task_usage_ledger", "build_workflow_playback_index", "build_workflow_playback_sequence"):
+    for name in ("build_task_usage_ledger", "build_workflow_playback_index", "build_workflow_playback_sequence"):
         monkeypatch.setattr(playback, name, forbidden)
+    monkeypatch.setattr(review_notes, "SnapshotDigest", forbidden)
     monkeypatch.setattr(builtins, "open", forbidden)
     monkeypatch.setattr(Path, "open", forbidden)
     monkeypatch.setattr(socket, "socket", forbidden)

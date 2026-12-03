@@ -14,13 +14,18 @@ _CLASSES = {
     "recorded_identifiers": "Recorded identifiers", "media_references": "Media references",
     "retained_text_fields": "Retained text fields",
 }
+# Panel attachments stay local to their panel. A bundle reads the capture
+# saved in the loaded trajectory, which an exporter may not expect.
+_ATTACHED_CAPTURES = ("Captures attached in Workflow or Prompt Evolution are not included. "
+                      "Load a trajectory saved with the capture to include it.")
 
 
 def status(message: str) -> str:
     return '<p class="analysis-bundle-status" role="status">' + text(message) + "</p>"
 
 
-def render_preview(preview: dict[str, Any]) -> str:
+def render_preview(preview: dict[str, Any], *, exporting: bool = False) -> str:
+    """``exporting`` adds the exporter's hint when a requested capture is unavailable."""
     def escaped(value: object) -> str:
         return html.escape(str(value))
 
@@ -41,6 +46,8 @@ def render_preview(preview: dict[str, Any]) -> str:
         parts.extend(('<p>', text("Saved client requests included" if selection["request_capture"] else "No saved client requests are available"), '</p>'))
     if selection["wait_capture"] or omissions.get("wait_capture") == "not_available":
         parts.extend(('<p>', text("Saved timing capture included" if selection["wait_capture"] else "No saved timing capture is available"), '</p>'))
+    if exporting and "not_available" in (omissions.get("request_capture"), omissions.get("wait_capture")):
+        parts.extend(('<p>', text(_ATTACHED_CAPTURES), '</p>'))
     if privacy["notes"] is not None:
         notes = privacy["notes"]
         parts.extend(('<p>', text("Review notes · Notes {notes} · Revisions {revisions} · Retained bodies {bodies}",

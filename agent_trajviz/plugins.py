@@ -8,10 +8,15 @@ layout):
     >>> tv.register_format(tv.Format(
     ...     key="myagent", label="My Agent",
     ...     detect=lambda doc: isinstance(doc, dict) and doc.get("agent") == "myagent",
-    ...     parse=lambda doc: [{"role": t["role"], "text_preview": t["text"]} for t in doc["turns"]],
+    ...     parse=lambda doc: [{"role": t["role"], "parts": [{"type": "text", "text": t["text"]}]}
+    ...                        for t in doc["turns"]],
     ... ))
     >>> tv.load("run.json").format_label
     'My Agent'
+
+Give message text as ``parts`` of type ``"text"``; each step's
+``text_preview`` is derived from them. Text supplied only as
+``text_preview`` is shown in views but is not offered for review extracts.
 
 A package can do the same for everyone who installs it by declaring a hook
 in the ``agent_trajviz.plugins`` entry-point group; :func:`load_plugins` runs

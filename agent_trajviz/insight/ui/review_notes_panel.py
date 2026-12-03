@@ -12,11 +12,17 @@ import gradio as gr
 
 from ...i18n import text, translate
 from ..presenters import review_notes as present
-from ..review_notes import (build_review_notes, create_review_notes, read_review_notes_file, revise_review_note,
+from ..review_notes import (ReviewNotesError, _text, build_review_notes, create_review_notes, read_review_notes_file, revise_review_note,
                             validate_review_notes, validate_review_notes_import)
 from .shared import is_latest_run
 
 _PAGE = 20
+_FAILED = "The notes could not be updated. Review the source, alias, note and revision history."
+# Refusals the reviewer can correct in a named field; anything else stays generic.
+_SOURCE_CHANGED = "The current recording or its step anchors differ. Load the recording used to save this notebook."
+_REFUSALS = {"invalid_alias": "Enter a local reviewer alias of up to 128 printable characters.",
+             "target_changed": "The selected Workflow step changed after the preview. Preview the note again.",
+             "review_snapshot_mismatch": _SOURCE_CHANGED, "review_step_mismatch": _SOURCE_CHANGED}
 DOWNLOAD_JS = """(payload) => {
  if (typeof payload !== 'string' || !payload) return;
  const url = URL.createObjectURL(new Blob([payload], {type:'application/json;charset=utf-8'}));
@@ -137,6 +143,9 @@ def pack_load(run=None, navigation=None, *, notes=None, locale="en") -> dict:
         notebook = validate_review_notes(run, notes)
         state.update(document=notebook.to_dict(), review_id=notebook.document["review_id"])
         values.update(_refresh(run, state))
+        # _refresh's picker update has no ``interactive`` key, so the picker
+        # would otherwise keep a fresh session's disabled layout state.
+        values["note"] = {**values["note"], "interactive": enabled}
     return {"review_notes_" + key: value for key, value in values.items()}
 
 
@@ -155,7 +164,11 @@ def bind(refs: NotesRefs, shared, navigation, *, language=None, load_events=()):
                 or nav.get("epoch") != state.get("epoch") or not is_latest_run(session, run)):
             return pack({})
         state = dict(state)
+        # Stored aliases are stripped; surrounding whitespace is not part of the assertion.
+        alias = alias.strip() if isinstance(alias, str) else alias
         try:
+            if action in {"preview", "withdraw"} and not _text(alias, 128):
+                raise ValueError("invalid_alias")
             if action == "preview":
                 notebook, note = current(run, state), _selected(state)
                 target = note["anchor"].get("step_position") if note else nav.get("selected_position")
@@ -165,16 +178,22 @@ def bind(refs: NotesRefs, shared, navigation, *, language=None, load_events=()):
                 candidate = revise_review_note(run, notebook, note_id=identity, reviewer=alias,
                     timestamp=datetime.now(UTC).isoformat(), body=body, tags=note["revisions"][-1].get("tags", []) if note else [],
                     step_position=target, expected_document_sha256=notebook.sha256, expected_note_revision=len(note["revisions"]) if note else 0)
+                # A new note pins the step selected now; a revision keeps its note's immutable anchor.
                 state["draft"] = {"document": candidate.to_dict(), "base_sha": validate_review_notes(run, state["document"]).sha256 if state["document"] else None,
-                                  "note_id": identity, "alias": alias, "body": body}
+                                  "note_id": identity, "alias": alias, "body": body, "target": None if note else target}
                 state["imported"] = None
                 values = {"state": state, "preview_html": present.preview_html(candidate.to_dict(), epoch=state["epoch"], note_id=identity),
                           "save": gr.update(interactive=True), "apply_import": gr.update(interactive=False), "status": present.status("Preview only. Save the note revision to apply it.")}
             elif action == "save":
-                draft = state.get("draft")
+                draft, note = state.get("draft"), _selected(state)
+                head = note["revisions"][-1] if note else None
+                if not draft and head and head.get("body") == body and head["reviewer"] == alias:
+                    return pack({})  # This exact revision is already applied, so a repeated Save changes nothing.
                 actual = validate_review_notes(run, state["document"]).sha256 if state["document"] else None
                 if not draft or draft["base_sha"] != actual or draft["alias"] != alias or draft["body"] != body:
                     raise ValueError("preview_required")
+                if draft["target"] is not None and nav.get("selected_position") != draft["target"]:
+                    raise ValueError("target_changed")
                 candidate = validate_review_notes(run, draft["document"])
                 state.update(document=candidate.to_dict(), review_id=candidate.document["review_id"],
                              selected=draft["note_id"], draft=None, history_offset=0)
@@ -184,6 +203,8 @@ def bind(refs: NotesRefs, shared, navigation, *, language=None, load_events=()):
                 notebook, note = current(run, state), _selected(state)
                 if note is None:
                     raise ValueError("note_missing")
+                if note["revisions"][-1]["state"] == "withdrawn":
+                    return pack({})  # Already withdrawn, so a repeated Withdraw changes nothing.
                 updated = revise_review_note(run, notebook, note_id=note["id"], reviewer=alias,
                     timestamp=datetime.now(UTC).isoformat(), withdraw=True,
                     expected_document_sha256=notebook.sha256, expected_note_revision=len(note["revisions"]))
@@ -238,8 +259,9 @@ def bind(refs: NotesRefs, shared, navigation, *, language=None, load_events=()):
                 values = {"state": state, "save": gr.update(interactive=False), "apply_import": gr.update(interactive=False), "preview_html": ""}
             else:
                 return pack({})
-        except Exception:
-            values = {"status": present.status("The notes could not be updated. Review the source, alias, note and revision history.")}
+        except Exception as exc:
+            code = exc.code if isinstance(exc, ReviewNotesError) else str(exc) if type(exc) is ValueError else ""
+            values = {"status": present.status(_REFUSALS.get(code, _FAILED))}
             if action == "upload":
                 values["upload"] = None
         if "state" in values:
@@ -250,6 +272,8 @@ def bind(refs: NotesRefs, shared, navigation, *, language=None, load_events=()):
 
     inputs = [shared.state_run, refs.state, navigation]
     common = {"outputs": outputs, "concurrency_id": "review-notes", "trigger_mode": "always_last", "api_name": False}
+    # Drop a repeat of a pending action so it cannot run on the state just changed by that action.
+    once = {**common, "trigger_mode": "once"}
     def review_note_preview(run, state, nav, alias, body, request: gr.Request):
         return handle(run, state, nav, request, action="preview", alias=alias, body=body)
     def review_note_save(run, state, nav, alias, body, request: gr.Request):
@@ -268,14 +292,14 @@ def bind(refs: NotesRefs, shared, navigation, *, language=None, load_events=()):
         return handle(run, state, nav, request, action="apply_import")
     def review_note_dirty(run, state, nav, request: gr.Request):
         return handle(run, state, nav, request, action="dirty")
-    refs.preview.click(review_note_preview, inputs=[*inputs, refs.reviewer, refs.body], **common)
-    refs.save.click(review_note_save, inputs=[*inputs, refs.reviewer, refs.body], **common)
-    refs.withdraw.click(review_note_withdraw, inputs=[*inputs, refs.reviewer], **common)
+    refs.preview.click(review_note_preview, inputs=[*inputs, refs.reviewer, refs.body], **once)
+    refs.save.click(review_note_save, inputs=[*inputs, refs.reviewer, refs.body], **once)
+    refs.withdraw.click(review_note_withdraw, inputs=[*inputs, refs.reviewer], **once)
     refs.note.input(review_note_select, inputs=[*inputs, refs.note], **common)
     refs.lookup.click(review_note_lookup, inputs=[*inputs, refs.lookup_id], **common)
     refs.find.click(review_notes_find, inputs=[*inputs, refs.filter_position, refs.include_withdrawn], **common)
-    refs.upload.upload(review_notes_upload, inputs=[*inputs, refs.upload], **common)
-    refs.apply_import.click(review_notes_apply_import, inputs=inputs, **common)
+    refs.upload.upload(review_notes_upload, inputs=[*inputs, refs.upload], **once)
+    refs.apply_import.click(review_notes_apply_import, inputs=inputs, **once)
     for component in (refs.reviewer, refs.body):
         component.input(review_note_dirty, inputs=inputs, **common)
     def page_callback(action):

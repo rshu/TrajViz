@@ -7,6 +7,7 @@ from dataclasses import FrozenInstanceError
 from hashlib import sha256
 import json
 import os
+from pathlib import Path
 import socket
 import subprocess
 from unittest.mock import patch
@@ -20,6 +21,7 @@ from agent_trajviz.insight.review_notes import create_review_notes, revise_revie
 from test_wait_capture import capture_document
 
 CANARY = "sk-" + "Ab9" * 12
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 
 def controlled_run(count=145):
@@ -81,6 +83,8 @@ def test_long_bundle_replay_retains_exact_positions_notes_history_and_accounting
     assert "body" not in loaded.notes.document["notes"][1]["revisions"][-1]
     assert loaded.preview()["privacy"]["notes"] == {"total_notes": 2, "current_notes": 1, "withdrawn_notes": 1,
         "total_revisions": 3, "retained_bodies": 2, "history_retained": True}
+    # The node budget ends inside this recording, after the selected notes.
+    assert "/review_notes/notes/1/revisions/0/body" in {row["path"] for row in loaded.preview()["privacy"]["scan"]["match_fields"]}
     assert plan.preview() == loaded.preview()
     assert run.to_dict(include_raw=True) == before
 
@@ -139,6 +143,71 @@ def test_privacy_budget_exhaustion_stays_explicit(monkeypatch, limit_name):
         assert scan["omitted_characters"] > 0
 
 
+@pytest.mark.parametrize(("limit_name", "limit"), [("MAX_SCAN_NODES", 20_000), ("MAX_SCAN_CHARACTERS", 2048)])
+def test_selected_notes_are_scanned_before_the_recording_budget(monkeypatch, limit_name, limit):
+    monkeypatch.setattr(module, limit_name, limit)
+    run = controlled_run()
+    plan = prepare_analysis_bundle(run, notes=reviewer_notes(run))
+    for preview in (plan.preview(), read_analysis_bundle(plan.to_zip_bytes()).preview()):
+        privacy = preview["privacy"]
+        assert privacy["scan"]["complete"] is False and privacy["scan"]["candidate_matches"] == 1
+        assert [row["path"] for row in privacy["scan"]["match_fields"]] == ["/review_notes/notes/1/revisions/0/body"]
+        assert "review_note_history_and_aliases" in {entry["id"] for entry in privacy["classes"]}
+
+
+def test_token_counters_are_not_tool_io():
+    def tool_io(steps):
+        run = tv.Trajectory.from_steps(steps)
+        run.raw["usage"] = {"input": 8, "output": 2}  # native counters, kept by the recorded profile
+        classes = prepare_analysis_bundle(run, profile="recorded").preview()["privacy"]["classes"]
+        return next((entry for entry in classes if entry["id"] == "tool_io"), None)
+
+    steps = [{"role": "user", "text_preview": "Controlled prompt"},
+             {"role": "assistant", "text_preview": "Controlled reply", "tokens": {"total": 10, "input": 8, "output": 2}}]
+    assert tool_io(steps) is None
+    call = {"tool_name": "bash", "input": {"cmd": "ls"}, "output": "ok"}
+    assert tool_io([*steps, {"role": "assistant", "text_preview": "Controlled call", "tool_calls": [call]}]) == {
+        "id": "tool_io", "fields": 4, "paths_truncated": 0, "paths": [
+            "/recording/steps/2/parts/1/input", "/recording/steps/2/parts/1/output",
+            "/recording/steps/2/tool_calls/0/input", "/recording/steps/2/tool_calls/0/output"]}
+
+
+def test_native_run_prompt_and_outcome_are_not_tool_io(tmp_path, monkeypatch):
+    # Native loaders keep the run's task prompt and outcome summary at raw input/output, with or without tool calls.
+    monkeypatch.setattr(module, "MAX_PRIVACY_PATHS", 10_000)
+    def classes(source):
+        run = tv.load(str(source))
+        assert isinstance(run.raw["input"], dict) and isinstance(run.raw["output"], dict)
+        privacy = prepare_analysis_bundle(run, profile="recorded").preview()["privacy"]
+        found = {entry["id"]: entry for entry in privacy["classes"]}
+        assert "native_raw_metadata" in found
+        return found
+
+    codex = FIXTURES / "codex_current" / "root.jsonl"
+    no_calls = tmp_path / "codex" / "root.jsonl"
+    no_calls.parent.mkdir()
+    no_calls.write_text("".join(line + "\n" for line in codex.read_text(encoding="utf-8").splitlines()
+        if json.loads(line)["payload"].get("type") not in {"function_call", "function_call_output"}), encoding="utf-8")
+    claude = tmp_path / "claude" / "session.jsonl"
+    claude.parent.mkdir()
+    claude.write_text("".join(json.dumps(record) + "\n" for record in (
+        {"type": "user", "sessionId": "s", "uuid": "u1", "timestamp": "2026-10-26T10:00:00.000Z", "cwd": "/workspace",
+         "message": {"role": "user", "content": "Controlled prompt"}},
+        {"type": "assistant", "sessionId": "s", "uuid": "a1", "parentUuid": "u1",
+         "timestamp": "2026-10-26T10:00:01.000Z", "message": {"role": "assistant", "id": "m1", "model": "fixture-model",
+             "content": [{"type": "text", "text": "Controlled reply"}], "stop_reason": "end_turn",
+             "usage": {"input_tokens": 3, "output_tokens": 2}}})), encoding="utf-8")
+    assert "tool_io" not in classes(no_calls)
+    found = classes(claude)
+    assert "tool_io" not in found
+    # The recorded prompt text stays counted as a retained text field.
+    assert any(path.startswith("/recording/raw/input/") for path in found["retained_text_fields"]["paths"])
+    for source in (codex, FIXTURES / "claude_current" / "session-current.jsonl"):
+        paths = classes(source)["tool_io"]["paths"]
+        assert any(path.startswith("/recording/raw/") for path in paths)  # native tool records are still tool data
+        assert not {"/recording/raw/input", "/recording/raw/output"} & set(paths)
+
+
 def test_unknown_format_and_origin_claim_are_not_leaked_as_preview_values():
     run = tv.Trajectory.from_steps([{"role": "user", "text_preview": "Controlled"}], format=CANARY, sha256=CANARY)
     preview = prepare_analysis_bundle(run).preview()
@@ -179,6 +248,32 @@ def test_replay_objects_and_reports_are_defensive_and_hashes_are_physical():
     assert CANARY not in repr(loaded) and CANARY not in repr(plan)
 
 
+def test_open_replays_previewed_bytes_once_without_a_second_preview(tmp_path, monkeypatch):
+    # Opening follows a preview of the same archive bytes, so it decodes the
+    # recording once and skips the privacy scan, pin and replay the preview built.
+    run = controlled_run()
+    notes = reviewer_notes(run)
+    selected = tmp_path / "selected.zip"
+    selected.write_bytes(prepare_analysis_bundle(run, profile="recorded", notes=notes).to_zip_bytes())
+    previewed = read_analysis_bundle(selected)
+    expected = previewed.run.to_dict(include_raw=True)
+    scans, decodes = [], []
+    privacy, decode = module._privacy, module._decode
+    monkeypatch.setattr(module, "_privacy", lambda *args: scans.append(args) or privacy(*args))
+    monkeypatch.setattr(module, "_decode", lambda data, *, maximum: decodes.append(maximum) or decode(data, maximum=maximum))
+    opened, opened_notes = module._open_verified_bundle(selected, archive_sha256=previewed.physical_report["sha256"])
+    assert scans == [] and decodes.count(module._MAX_RECORDING) == 1
+    assert opened.to_dict(include_raw=True) == expected and opened_notes.to_dict() == notes.to_dict()
+    # The replay keeps the consumed archive's export protection.
+    assert opened._artifact_input_sources == (str(selected),) == opened_notes._input_sources
+    decodes.clear()
+    for digest in ("0" * 64, previewed.physical_report["sha256"].upper(), None):
+        with pytest.raises(BundleError) as error:
+            module._open_verified_bundle(selected, archive_sha256=digest)
+        assert error.value.code == "source_changed"
+    assert decodes == []
+
+
 def test_notes_from_different_source_reject_atomic_preparation():
     run, other = controlled_run(), controlled_run()
     other.steps[2]["text_preview"] = "Different canonical source"
@@ -210,6 +305,20 @@ def test_manifest_selection_cannot_hide_retained_raw_or_capture_payload():
     recording["raw"]["request_capture"] = run.request_capture
     with pytest.raises(BundleError):
         read_analysis_bundle(rewrite(plan, recording=recording))
+
+
+@pytest.mark.parametrize(("key", "value"), [("source", 123), ("source", True), ("source", ["/x"]), ("sha256", []), ("sha256", 5)])
+def test_non_text_source_identity_is_an_unsupported_recording(key, value):
+    # Trajectory.from_dict keeps these fields unchecked and the dashboard
+    # formats them as text, so a bundle carrying another type is never verified.
+    plan = prepare_analysis_bundle(controlled_run(6))
+    recording = read_analysis_bundle(plan.to_zip_bytes()).run.to_dict()
+    for attempt in (lambda: read_analysis_bundle(rewrite(plan, recording={**recording, key: value})),
+                    lambda: prepare_analysis_bundle(tv.Trajectory.from_dict({**recording, key: value}))):
+        with pytest.raises(BundleError) as error:
+            attempt()
+        assert error.value.code == "unsupported_recording"
+    assert getattr(read_analysis_bundle(rewrite(plan, recording={**recording, key: None})).run, key) is None
 
 
 def test_explicit_file_and_offline_bytes_replay_never_follow_source_references(tmp_path):

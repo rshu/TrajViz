@@ -24,4 +24,7 @@ ZH_CN = {
     "Imported notes are previewed. Apply them explicitly to replace this browser's notebook.": "已预览导入笔记。请明确应用后，才会替换此浏览器的笔记本。",
     "Applied the imported local notebook.": "已应用导入的本地笔记本。",
     "The notes could not be updated. Review the source, alias, note and revision history.": "无法更新笔记。请检查源记录、别名、笔记及修订历史。",
+    "Enter a local reviewer alias of up to 128 printable characters.": "请输入不超过 128 个可打印字符的本地核查者别名。",
+    "The selected Workflow step changed after the preview. Preview the note again.": "预览后，所选工作流步骤已更改。请重新预览笔记。",
+    "The current recording or its step anchors differ. Load the recording used to save this notebook.": "当前记录或步骤锚点有差异。请加载保存此笔记本时使用的记录。",
 }

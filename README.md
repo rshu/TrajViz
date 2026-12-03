@@ -194,7 +194,8 @@ with comparable recorded timestamps also support timestamp order.
 In **Workflow → Artifacts**, find recorded image, audio, video, and file
 references at their original steps. Select a local PNG, JPEG, or UTF-8 text
 file to preview it alongside a reference. Python exposes the recorded inventory
-through `run.view("artifact_inventory")`.
+through `run.view("artifact_inventory")`. Except for ATIF observation content,
+media returned inside tool outputs is not indexed.
 
 In **Workflow → Review notes**, attach a note to the selected step, inspect its
 history, and download or reopen the review JSON for the exact recording.
@@ -205,7 +206,12 @@ In **Workflow → Review extract**, stage selected user or assistant text
 from one or more steps, preview the result, and download a text-only JSON
 extract. Common credential patterns are masked. Review the remaining text for
 private content before sharing. Python supports `prepare_review_extract()`
-with explicit step and part coordinates.
+with explicit step and part coordinates. Only recorded text parts are offered,
+so custom formats should return message text as `text` parts rather than only
+as `text_preview`. Prompts sent into a sub-agent thread, which Workflow labels
+Task, are exported with the role `task` rather than `user`. An extract holds up
+to 250 text fields and 250,000 characters. Text fields over 50,000 characters
+are not offered, and the panel says how many a step has.
 
 **Analysis bundles** let you preview and download a verified ZIP for offline
 replay, with optional review notes and saved captures. The preview shows which

@@ -4,8 +4,10 @@ from __future__ import annotations
 import copy
 import json
 from pathlib import Path
+import shutil
 import subprocess
 from unittest.mock import patch
+from zipfile import ZipFile
 
 import pytest
 from jsonschema import Draft202012Validator
@@ -15,6 +17,7 @@ from agent_trajviz.errors import TrajVizError
 from agent_trajviz.insight import review_notes as review
 
 TIME = "2026-12-01T12:00:00Z"
+FIXTURES = Path(__file__).parent / "fixtures"
 
 
 def run_with_steps(count=4):
@@ -241,6 +244,94 @@ def test_snapshots_and_step_pins_survive_relocation_but_never_changed_source():
     with pytest.raises(review.ReviewNotesError) as error:
         review.validate_review_notes(run, notes)
     assert error.value.code == "review_snapshot_mismatch"
+
+
+@pytest.mark.parametrize("source", ["codex_current/root.jsonl", "native_claude_code/astropy__astropy-13033.jsonl"])
+def test_native_notebook_reopens_after_rename_zip_and_canonical_replay(source, tmp_path):
+    original_path = FIXTURES / source
+    run = tv.load(original_path)
+    notes = add(run, review.create_review_notes(run, review_id="notebook"))
+    renamed = tmp_path / "archived.jsonl"
+    shutil.copyfile(original_path, renamed)
+    child_dir = original_path.with_suffix("")
+    renamed_children = renamed.with_suffix("")
+    if child_dir.is_dir():
+        shutil.copytree(child_dir, renamed_children)
+    wrapped = tmp_path / "review.zip"
+    with ZipFile(wrapped, "w") as archive:
+        archive.write(renamed, arcname=renamed.name)
+        for child in renamed_children.rglob("*.jsonl"):
+            archive.write(child, arcname=child.relative_to(tmp_path))
+
+    zipped = tv.load(wrapped)
+    assert zipped.sha256 != run.sha256
+    for replay in (tv.load(renamed), zipped, tv.Trajectory.from_dict(run.to_dict())):
+        assert len(replay.steps) == len(run.steps)
+        assert review.validate_review_notes(replay, notes).to_dict() == notes.to_dict()
+        revised = add(replay, notes, "additional", position=2)
+        assert review.validate_review_notes(run, revised).to_dict() == revised.to_dict()
+
+    # Preserve recorded bytes the current adapter does not surface as steps.
+    with renamed.open("ab") as output:
+        output.write(b"\n")
+    changed = tv.load(renamed)
+    assert len(changed.steps) == len(run.steps)
+    with pytest.raises(review.ReviewNotesError, match="Invalid source-bound") as error:
+        review.validate_review_notes(changed, notes)
+    assert error.value.code == "review_snapshot_mismatch"
+
+
+def test_relocated_otlp_capture_preserves_note_binding(tmp_path):
+    path = FIXTURES / "otlp_claude_2_1_310"
+    run = tv.load(path)
+    notes = add(run, review.create_review_notes(run, review_id="notebook"))
+    moved = tmp_path / "relocated"
+    shutil.copytree(path, moved)
+    relocated = tv.load(moved)
+    assert review.review_snapshot_sha256(run) != review.review_snapshot_sha256(relocated)
+    assert review.validate_review_notes(relocated, notes).to_dict() == notes.to_dict()
+
+
+def test_review_binding_ignores_adapter_enrichment_but_pins_payloads_and_row_order():
+    run = tv.load(FIXTURES / "codex_current" / "root.jsonl")
+    pos = next(i for i, step in enumerate(run.steps) if step["tool_calls"])
+    notes = add(run, review.create_review_notes(run, review_id="notebook"), position=pos)
+    doc = run.to_dict()
+    step = doc["steps"][pos]
+    step["field_evidence"] = {"extra": {"status": "derived"}}
+    step["_token_total_observed"] = not step.get("_token_total_observed", False)
+    step["_spawn_call_id"] = "newly-recovered-link"
+    step["tool_calls"][0].setdefault("metadata", {})["field_evidence"] = {"extra": {"status": "observed"}}
+    replay = tv.Trajectory.from_dict(doc)
+    assert review.validate_review_notes(replay, notes).to_dict() == notes.to_dict()
+
+    payload_changed = copy.deepcopy(doc)
+    payload_changed["steps"][pos]["tool_calls"][0]["input"] = {"path": "different-recorded-path"}
+    rows_reordered = copy.deepcopy(doc)
+    rows = rows_reordered["steps"]
+    rows[0], rows[1] = rows[1], rows[0]
+    for changed in (payload_changed, rows_reordered):
+        with pytest.raises(review.ReviewNotesError) as error:
+            review.validate_review_notes(tv.Trajectory.from_dict(changed), notes)
+        assert error.value.code == "review_snapshot_mismatch"
+
+
+def test_legacy_v1_notes_keep_exact_anchors_and_accept_new_revisions():
+    run = tv.Trajectory.from_steps([{"role": "user", "text_preview": "Question"},
+        {"role": "assistant", "text_preview": "Reply", "tokens": {"total": 5, "input": 3, "output": 2}}])
+    # Wire values produced by the original v1 snapshot and anchor algorithms.
+    legacy = {"type": review.TYPE, "schema_version": 1, "review_id": "legacy",
+        "source": {"snapshot_sha256": "cd04d08805565c0f41b493ad75352fb05588be8ad2a61f29e02883b60172833f", "step_count": 2},
+        "notes": [{"id": "original", "anchor": {"kind": "step", "step_position": 1,
+            "step_sha256": "3f086902302a8e448eb6b3dfd1df2582457dcdfe994c859ac0d4814d3cd74494"},
+            "revisions": [{"revision": 1, "parent_sha256": None, "state": "current", "reviewer": "local",
+                           "timestamp": TIME, "body": "Original review note", "tags": []}]}]}
+    assert review.validate_review_notes(run, legacy).to_dict() == legacy
+    revised = add(run, legacy, "original", body="Revised old note")
+    revised = add(run, revised, "another", position=0)
+    assert revised.document["source"] == legacy["source"]
+    assert revised.to_dict()["notes"][0]["anchor"] == legacy["notes"][0]["anchor"]
+    assert review.validate_review_notes(run, revised).revision == 3
 
 
 @pytest.mark.parametrize("include_raw", [False, True])

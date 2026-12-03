@@ -37,7 +37,7 @@ def editor():
         refs = panel.layout()
         panel.bind(refs, SimpleNamespace(state_run=state_run), nav, language=locale)
     functions = {fn.fn.__name__: fn.fn for fn in app.fns.values() if fn.fn}
-    yield functions, refs
+    yield functions, refs, app
     app.close()
 
 
@@ -89,6 +89,74 @@ def test_changed_body_cannot_apply_an_old_preview(editor):
     assert json.loads(applied["payload"])["notes"][0]["revisions"][0]["body"] == "First draft"
 
 
+def test_reviewer_alias_whitespace_is_trimmed_and_a_blank_alias_is_named(editor):
+    run = source()
+    state, nav, req = start(run)
+    preview = call(editor, "review_note_preview", run, state, nav, req, "alice ", "Trimmed alias opinion")
+    assert "Preview only" in preview["status"] and preview["save"] == gr.update(interactive=True)
+    saved = call(editor, "review_note_save", run, preview["state"], nav, req, "alice ", "Trimmed alias opinion")
+    assert json.loads(saved["payload"])["notes"][0]["revisions"][0]["reviewer"] == "alice"
+    for alias in ("   ", "\N{IDEOGRAPHIC SPACE}", "a" * 129, "tab\talias"):
+        for name, args in (("review_note_preview", (alias, "Opinion")), ("review_note_withdraw", (alias,))):
+            refused = call(editor, name, run, saved["state"], nav, req, *args)
+            assert refused["state"] == gr.skip() and refused["payload"] == gr.skip()
+            assert "Enter a local reviewer alias" in refused["status"] and "could not be updated" not in refused["status"]
+    withdrawn = call(editor, "review_note_withdraw", run, saved["state"], nav, req, " bob ")
+    revisions = json.loads(withdrawn["payload"])["notes"][0]["revisions"]
+    assert [revision["reviewer"] for revision in revisions] == ["alice", "bob"] and revisions[-1]["state"] == "withdrawn"
+    assert "别名" in translate("Enter a local reviewer alias of up to 128 printable characters.", "zh-CN")
+
+
+def test_mutating_actions_ignore_repeat_clicks_while_pending(editor):
+    modes: dict[str, set[str]] = {}
+    for function in editor[2].fns.values():
+        modes.setdefault(function.name, set()).add(function.trigger_mode)
+    for name in ("review_note_preview", "review_note_save", "review_note_withdraw", "review_notes_upload", "review_notes_apply_import"):
+        assert modes[name] == {"once"}, name
+    for name in ("review_note_select", "review_note_lookup", "review_notes_find", "review_notes_previous", "review_notes_next",
+                 "review_notes_history_previous", "review_notes_history_next", "review_note_dirty"):
+        assert modes[name] == {"always_last"}, name
+
+
+def test_a_queued_second_save_or_withdraw_keeps_the_success_status(editor):
+    run = source()
+    state, nav, req = start(run)
+    saved = save(editor, run, state, nav, req, "Saved once", "local")
+    assert "Saved a local note revision." in saved["status"]
+    repeated = call(editor, "review_note_save", run, saved["state"], nav, req, "local", "Saved once")
+    assert all(value == gr.skip() for value in repeated.values())
+    withdrawn = call(editor, "review_note_withdraw", run, saved["state"], nav, req, "local")
+    assert "Note withdrawn." in withdrawn["status"]
+    repeated = call(editor, "review_note_withdraw", run, withdrawn["state"], nav, req, "local")
+    assert all(value == gr.skip() for value in repeated.values())
+    assert len(json.loads(withdrawn["payload"])["notes"][0]["revisions"]) == 2
+    # A Save whose preview an edit discarded is not a repeat: it still asks for a new preview.
+    for before in (saved["state"], panel.pack_load(run, nav)["review_notes_state"]):
+        draft = call(editor, "review_note_preview", run, before, nav, req, "local", "Unsaved text")
+        edited = call(editor, "review_note_dirty", run, draft["state"], nav, req)
+        stale = call(editor, "review_note_save", run, edited["state"], nav, req, "local", "Unsaved text")
+        assert stale["state"] == gr.skip() and stale["payload"] == gr.skip() and "could not be updated" in stale["status"]
+
+
+def test_save_refuses_a_new_note_after_the_workflow_selection_changed(editor):
+    run = source(20)
+    state, nav, req = start(run)
+    at_10, at_12 = {**nav, "selected_position": 10}, {**nav, "selected_position": 12}
+    preview = call(editor, "review_note_preview", run, state, at_10, req, "local", "Opinion about position 10")
+    assert "#tv-position-10" in preview["preview_html"]
+    moved = call(editor, "review_note_save", run, preview["state"], at_12, req, "local", "Opinion about position 10")
+    assert moved["state"] == gr.skip() and moved["payload"] == gr.skip()
+    assert "The selected Workflow step changed after the preview." in moved["status"]
+    assert "预览" in translate("The selected Workflow step changed after the preview. Preview the note again.", "zh-CN")
+    saved = call(editor, "review_note_save", run, preview["state"], at_10, req, "local", "Opinion about position 10")
+    assert json.loads(saved["payload"])["notes"][0]["anchor"]["step_position"] == 10
+    # A revision keeps its note's immutable anchor, whichever step is selected now.
+    revision = call(editor, "review_note_preview", run, saved["state"], at_12, req, "local", "Revised opinion")
+    revised = call(editor, "review_note_save", run, revision["state"], at_12, req, "local", "Revised opinion")
+    note = json.loads(revised["payload"])["notes"][0]
+    assert note["anchor"]["step_position"] == 10 and note["revisions"][-1]["body"] == "Revised opinion"
+
+
 def test_rejected_upload_preserves_populated_draft_applied_payload_and_editor(editor, tmp_path):
     run = source()
     state, nav, _req = start(run)
@@ -102,6 +170,21 @@ def test_rejected_upload_preserves_populated_draft_applied_payload_and_editor(ed
     assert all(rejected[key] == gr.skip() for key in ("state", "body", "reviewer", "payload", "preview_html"))
     saved = call(editor, "review_note_save", run, preview["state"], nav, req, "alias", "Unapplied populated draft")
     assert json.loads(saved["payload"])["notes"][0]["revisions"][-1]["body"] == "Unapplied populated draft"
+
+
+def test_import_names_a_source_binding_mismatch(editor, tmp_path):
+    from agent_trajviz.insight.review_notes import create_review_notes
+
+    notebook = create_review_notes(source(), review_id="different-recording")
+    selected = tmp_path / "review.json"
+    selected.write_text(json.dumps(notebook.to_dict()), encoding="utf-8")
+    run = source()
+    run.steps[0]["text_preview"] = "Different recorded user prompt"
+    state, navigation, _request = start(run)
+    rejected = call(editor, "review_notes_upload", run, state, navigation, gr.Request(), str(selected))
+    assert "The current recording or its step anchors differ." in rejected["status"]
+    assert rejected["state"] == gr.skip()
+    assert rejected["apply_import"] == gr.skip()
 
 
 def test_import_is_explicit_and_same_notebook_forks_do_not_replace_notes(editor, tmp_path):
@@ -181,6 +264,18 @@ def test_current_notes_and_retained_history_have_independent_bounded_pages(edito
     assert "2 of 22 retained revisions" in history["report"]
     assert history["state"]["offset"] == 20 and history["state"]["history_offset"] == 20
     assert all(value == gr.skip() for value in call(editor, "review_notes_history_next", run, history["state"], nav, req).values())
+
+
+def test_loading_saved_notes_enables_the_note_picker_with_their_ids():
+    from agent_trajviz.insight.review_notes import create_review_notes, revise_review_note
+    run = source(6)
+    notebook = revise_review_note(run, create_review_notes(run, review_id="loaded-notes"), note_id="n1",
+        reviewer="local", timestamp="2026-12-01T00:00:00Z", body="Loaded opinion", step_position=5)
+    # The layout creates the picker disabled, and an update without
+    # ``interactive`` keeps it that way in a session that had no run.
+    picker = panel.pack_load(run, {"epoch": "loaded", "selected_position": 5}, notes=notebook)["review_notes_note"]
+    assert picker.get("interactive") is True
+    assert [value for _label, value in picker["choices"]] == ["", "n1"] and picker["value"] == ""
 
 
 def test_served_long_exact_note_roundtrip_and_second_browser_isolation(tasks_dashboard, tmp_path):

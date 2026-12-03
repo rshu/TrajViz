@@ -1,11 +1,12 @@
 """Fixed-file, bounded portable analysis ZIPs; no extraction or path discovery."""
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 import hashlib
 import io
 from importlib.resources import files
+from itertools import chain
 import json
 import math
 import os
@@ -91,7 +92,43 @@ class ArchiveRead:
     input_sources: tuple[str, ...] = field(default=(), repr=False)
 
 
-def _json_preflight(text: str, max_depth: int, max_nodes: int) -> None:
+# One JSON string, its body skipped in C. Possessive quantifiers keep no
+# backtracking state per escape, and the optional closing quote means a match
+# never fails and restarts at a later quote (quadratic on runs of \").
+_STRING = re.compile(r'"[^"\\]*+(?:\\.[^"\\]*+)*+(")?', re.S)
+_STRING_REST = re.compile(r'[^"\\]*+(?:\\.[^"\\]*+)*+(")?', re.S)
+_STRUCTURE_WINDOW = 65536
+# Strict UTF-8 decoding rejects encoded surrogates, so only a \uD800-\uDFFF escape adds one.
+_SURROGATE_ESCAPE = re.compile(r"\\u[dD][89a-fA-F]")
+_SURROGATE = re.compile(r"[\ud800-\udfff]")
+
+
+def _structure(text: str) -> Iterator[str]:
+    """Yield the text with string bodies removed, in bounded pieces.
+
+    Each string becomes "" and an unterminated one a lone quote, so the
+    preflight counts the same nodes and depth without visiting recorded text.
+    Windows keep the substitution's per-string list small when a text holds
+    millions of short strings.
+    """
+    position, size = 0, len(text)
+    while position < size:
+        stop = min(size, position + _STRUCTURE_WINDOW)
+        piece = _STRING.sub(r'"\1', text[position:stop])
+        position = stop
+        # A closed string leaves two quotes, so an odd count means the window
+        # ended inside the last one: finish that string in the whole text.
+        if stop < size and piece.count('"') % 2:
+            if piece.endswith("\\"):  # the window ended between an escape's two characters
+                piece, stop = piece[:-1], stop + 1
+            rest = _STRING_REST.match(text, stop)
+            assert rest is not None  # every part of the pattern may be empty
+            piece += '"' if rest.group(1) else ""
+            position = rest.end()
+        yield piece
+
+
+def _json_preflight(text: Iterable[str], max_depth: int, max_nodes: int) -> None:
     stack: list[list[Any]] = []
     in_string = escaped = primitive = False
     nodes = 0
@@ -161,7 +198,7 @@ def _invalid_constant(_value: str) -> Any:
 
 def _unicode(value: Any) -> None:
     if isinstance(value, str):
-        _need(not any(0xD800 <= ord(char) <= 0xDFFF for char in value), "invalid_json")
+        _need(_SURROGATE.search(value) is None, "invalid_json")
     elif isinstance(value, dict):
         for key, item in value.items():
             _unicode(key)
@@ -179,10 +216,11 @@ def decode_bundle_json(data: bytes, *, max_bytes: int = MAX_RECORDING_BYTES,
     _need(type(data) is bytes and len(data) <= max_bytes, "member_size_limit")
     try:
         text = data.decode("utf-8")
-        _json_preflight(text, max_depth, max_nodes)
+        _json_preflight(chain.from_iterable(_structure(text)), max_depth, max_nodes)
         value = json.loads(text, object_pairs_hook=_unique, parse_int=_integer, parse_float=_float,
                            parse_constant=_invalid_constant)
-        _unicode(value)
+        if _SURROGATE_ESCAPE.search(text) is not None:
+            _unicode(value)
         return value
     except BundleArchiveError:
         raise
@@ -347,17 +385,27 @@ def _member(data: bytes, row: tuple[str, int, int, int, int, int]) -> bytes:
     body = bytearray()
     checksum = 0
     decompressor = zlib.decompressobj(-15) if method == 8 else None
+
+    def take(out: bytes) -> None:
+        nonlocal checksum
+        _need(len(body) + len(out) <= expanded and len(body) + len(out) <= limit, "member_size_limit")
+        body.extend(out)
+        checksum = zlib.crc32(out, checksum)
+
     try:
         for position in range(payload, payload + compressed, 65536):
             chunk = data[position:min(position + 65536, payload + compressed)]
             while chunk:
-                out = decompressor.decompress(chunk, min(65536, expanded + 1 - len(body))) if decompressor else chunk
-                _need(len(body) + len(out) <= expanded and len(body) + len(out) <= limit, "member_size_limit")
-                body.extend(out)
-                checksum = zlib.crc32(out, checksum)
+                take(decompressor.decompress(chunk, min(65536, expanded + 1 - len(body))) if decompressor else chunk)
                 chunk = decompressor.unconsumed_tail if decompressor else b""
             if decompressor:
                 _need(not decompressor.unused_data, "invalid_zip")
+        # A capped call can consume the last input while zlib still holds output.
+        while decompressor is not None and not decompressor.eof:
+            out = decompressor.decompress(b"", min(65536, expanded + 1 - len(body)))
+            if not out:
+                break
+            take(out)
         _need(decompressor is None or decompressor.eof and not decompressor.unused_data, "invalid_zip")
         _need(len(body) == expanded and checksum == crc, "member_integrity_mismatch")
         _need(len(body) <= max(1, compressed) * MAX_COMPRESSION_RATIO, "compression_ratio_limit")

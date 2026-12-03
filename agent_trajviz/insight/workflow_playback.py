@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING, Any
 import weakref
 
 from ..errors import TrajVizError
-from .review_notes import ReviewNotesError, review_snapshot_sha256
 from .tasks import build_task_usage_ledger
 
 if TYPE_CHECKING:
@@ -46,7 +45,6 @@ class _Chapter:
 class WorkflowPlaybackIndex:
     """Frozen source coordinates and timing observations, without row bodies."""
 
-    source_snapshot_sha256: str
     step_count: int
     recorded_positions: tuple[int, ...] = field(repr=False)
     timestamps_ms: tuple[int | float | None, ...] = field(repr=False)
@@ -132,10 +130,11 @@ def _native_profile(run: Trajectory) -> tuple[str, ...]:
 def build_workflow_playback_index(run: Trajectory) -> WorkflowPlaybackIndex:
     """Snapshot source positions and genuine ledger boundaries, without views."""
     _check(len(run.steps) <= MAX_STEPS, "playback_source_limit")
+    # No content hash: the review snapshot budget is far below MAX_STEPS, and
+    # the weak owner reference already binds this index to its loaded run.
     try:
-        snapshot = review_snapshot_sha256(run)
         ledger = build_task_usage_ledger(run)
-    except (ReviewNotesError, TypeError, ValueError, KeyError, OverflowError, RecursionError):
+    except (TypeError, ValueError, KeyError, OverflowError, RecursionError):
         raise WorkflowPlaybackError("invalid_playback_source") from None
     _check(ledger.get("boundary_basis") == "recorded_user_turn", "unsupported_chapter_basis")
     boundaries: list[int] = []
@@ -159,7 +158,7 @@ def build_workflow_playback_index(run: Trajectory) -> WorkflowPlaybackIndex:
         if step.get("is_copied_context") is True or step.get("inherited") is True or (
                 isinstance(atif, Mapping) and atif.get("is_copied_context") is True):
             copied.add(position)
-    return WorkflowPlaybackIndex(snapshot, len(run.steps), tuple(range(len(run.steps))),
+    return WorkflowPlaybackIndex(len(run.steps), tuple(range(len(run.steps))),
         tuple(values), tuple(states), tuple(declarations), frozenset(copied), chapters,
         _native_profile(run), weakref.ref(run))
 
@@ -270,8 +269,7 @@ def build_workflow_playback(
     applied_timestamp = sequence.applied_order == "timestamp"
     return {
         "schema_version": 1,
-        "source": {"snapshot_sha256": selected_index.source_snapshot_sha256, "step_count": selected_index.step_count,
-                   "identity_basis": "canonical_snapshot"},
+        "source": {"step_count": selected_index.step_count, "identity_basis": "loaded_run"},
         "scope": {"total_steps": selected_index.step_count, "matching_steps": total,
                   "filter_applied": sequence.filter_applied, "filtered_out": selected_index.step_count - total,
                   "chapter_basis": "recorded_user_turn", "chapter_span_basis": "source_position"},
