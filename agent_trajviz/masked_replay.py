@@ -7,6 +7,7 @@ import json
 import math
 import re
 from typing import TYPE_CHECKING, Any
+from urllib.parse import unquote
 
 from ._redact import PLACEHOLDER, redact
 from .errors import TrajVizError
@@ -69,7 +70,7 @@ _ABSOLUTE_PATH = re.compile(
     r"""(?i)(?:\bfile://|\b[A-Z]:[\\/]|(?<![\w/])/(?:Users|home|tmp|private|var|Volumes|mnt|workspace|workspaces|root|opt|srv)/)[^\s<>"'\x60,;|()]+"""
 )
 _DATA_URI = re.compile(r"""(?i)\bdata:(?:image|audio|video|application)/[^\s<>"'\x60]+""")
-_URL_PARAMETER = re.compile(r"([?&#;]([A-Za-z0-9_.~-]{1,64})=)[A-Za-z0-9_.~%+/=-]+")
+_URL_PARAMETER = re.compile(r'''([?&#;]([A-Za-z0-9_.~%\-]{1,128})=)[^\s&#<>"'`\\]+''')
 _MEDIA_TYPES = {
     "attachment", "audio", "document", "file", "image", "inputaudio", "inputfile", "inputimage",
     "outputaudio", "outputfile", "outputimage", "video",
@@ -224,7 +225,7 @@ class _Mask:
         return _ID_SEGMENT.sub(redact_segment, literal) if any(char in literal for char in ".:@") else literal
 
     def _url_parameter(self, match: re.Match[str]) -> str:
-        if _transport_name(match.group(2), _URL_CREDENTIAL_KEYS, _URL_CREDENTIAL_SUFFIXES):
+        if _transport_name(unquote(match.group(2)), _URL_CREDENTIAL_KEYS, _URL_CREDENTIAL_SUFFIXES):
             self.replacements += 1
             return match.group(1) + PLACEHOLDER
         return match.group(0)
