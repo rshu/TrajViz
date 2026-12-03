@@ -124,7 +124,7 @@ def test_comparison_uses_explicit_predecessor_not_closest_request_or_another_bra
     assert result["previous_position"] == 10
     assert result["comparison"][2] == {"field": "messages", "comparable": True, "before": 2, "after": 2,
                                        "retained": 1, "removed": 1, "added": 1}
-    assert result["checkpoint_status"] == "none_observed"
+    assert (result["checkpoint_status"], result["checkpoints"], result["total_checkpoints"]) == ("unmapped", [], 0)
 
 
 def test_recorded_checkpoint_positions_are_attributed_not_a_semantic_loss_claim():
@@ -157,12 +157,12 @@ def test_ambiguous_checkpoint_owner_remains_unknown_with_exact_comparison():
 def test_other_context_checkpoint_and_retry_boundary_do_not_gain_attribution():
     run = attached([row("before", 10, {"messages": [message("A")]}),
                     row("after", 120, {"messages": []}, "before")], checkpoints=(50,), branches={50: "other"})
-    assert recorded_context_content(run, selected(run, "after"))["checkpoint_status"] == "none_observed"
+    assert recorded_context_content(run, selected(run, "after"))["checkpoint_status"] == "unmapped"
     retry = attached([row("before", 120, {"messages": [message("A")]}),
                       row("after", 120, {"messages": []}, "before")])
     result = recorded_context_content(retry, selected(retry, "after"))
     assert result["previous_position"] == 120
-    assert result["comparison"][2]["removed"] == 1 and result["checkpoint_status"] == "none_observed"
+    assert result["comparison"][2]["removed"] == 1 and result["checkpoint_status"] == "unmapped"
 
 
 def test_omitted_and_redacted_fields_are_unknown_while_recorded_empty_is_zero():

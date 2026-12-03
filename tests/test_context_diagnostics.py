@@ -57,6 +57,19 @@ def test_ambiguous_checkpoint_and_redacted_component_emit_no_removal_finding():
     assert not result["content"]["comparison"][1]["comparable"]
 
 
+def test_unmapped_checkpoint_coverage_is_valid_without_attributing_content_removal():
+    run = attached([
+        row("before", 10, {"messages": [message("Original")]}),
+        row("after", 120, {"messages": []}, "before"),
+    ])
+    result = _view(run, request_id="after")
+    content = result["content"]
+    assert content["checkpoint_status"] == "unmapped"
+    assert content["checkpoints"] == [] and content["total_checkpoints"] == 0
+    assert content["comparison"][2]["removed"] == 1
+    assert result["findings"] == []
+
+
 def test_missing_prompt_and_estimated_transcript_produce_no_content_facts():
     run = tv.Trajectory.from_steps([{"role": "user", "text_preview": "Recorded"}])
     value = _view(run)

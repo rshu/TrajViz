@@ -259,6 +259,7 @@
           "enum": [
             "recorded",
             "none_observed",
+            "unmapped",
             "ambiguous_owner",
             "no_predecessor"
           ]
