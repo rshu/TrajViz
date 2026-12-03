@@ -147,7 +147,11 @@ def provenance_html(detail: Mapping[str, Any]) -> str:
              + text("Provider processing is not recorded.") + "<details><summary>" + text("Client request provenance") + "</summary><dl>"]
     sources = detail.get("sources")
     source = sources[0] if isinstance(sources, (list, tuple)) and sources and isinstance(sources[0], Mapping) else {}
+    response = detail.get("response")
+    response = response if isinstance(response, Mapping) else {}
     for value, label in ((source.get("capture_id"), "Capture ID"), (detail.get("id"), "Request ID"),
+                         (response.get("response_id"), "Response ID"), (response.get("status"), "Recorded response status"),
+                         (response.get("finish_reason"), "Recorded finish reason"),
                          (source.get("capture_sha256"), "Request capture SHA-256"), (detail.get("provider"), "Recorded provider")):
         if isinstance(value, str):
             parts.append("<dt>" + text(label) + "</dt><dd><code>" + html.escape(value[:512]) + "</code></dd>")

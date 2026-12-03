@@ -77,7 +77,7 @@ class ApiSurfaceTests(unittest.TestCase):
             "view_schema": "(view_id: 'str') -> 'dict[str, Any]'",
             "view_schemas": "() -> 'dict[str, dict[str, Any]]'",
             "load_plugins": "() -> 'list[str]'",
-            "request_capture_schema": "() -> 'dict[str, Any]'",
+            "request_capture_schema": "(*, profile: 'str' = 'trajviz_client_json_v1') -> 'dict[str, Any]'",
             "task_definitions_schema": "() -> 'dict[str, Any]'",
             "create_task_intents": "(run: 'Trajectory') -> 'TaskIntents'",
             "validate_task_intents": "(run: 'Trajectory', doc: 'TaskIntents | Mapping[str, Any]') -> 'TaskIntents'",
