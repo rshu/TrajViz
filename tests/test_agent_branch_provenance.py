@@ -222,11 +222,12 @@ def test_parent_alias_cache_preserves_both_native_references_for_later_children(
     assert {row["parent_context_id"] for row in contexts.values()} == {parent}
 
 
-def test_claude_child_message_ancestry_does_not_replace_its_recorded_launch_call():
+@pytest.mark.parametrize("tool", ["Agent", "delegate_custom"])
+def test_claude_child_message_ancestry_does_not_replace_its_recorded_launch_call(tool):
     run = tv.Trajectory.from_steps([
         {"role": "user", "session_id": "shared"},
         {"role": "assistant", "session_id": "shared", "id": "parent-launch",
-         "tool_calls": [{"tool_name": "Agent", "tool_id": "recorded-launch"}]},
+         "tool_calls": [{"tool_name": tool, "tool_id": "recorded-launch"}]},
         {"role": "user", "session_id": "shared", "id": "child-request", "parent_id": "child-earlier-event",
          "agent": "child", "parent_session_id": "shared", "parent_agent_id": "", "is_sub_agent": True,
          "_spawn_call_id": "recorded-launch"},

@@ -558,12 +558,14 @@ def _spawn_step_sources(steps: list[dict]) -> tuple[dict[_SpawnKey, int], set[_S
         s_agent = str(s.get("agent") or "") if s.get("is_sub_agent") else ""
         for tool_index, tc in enumerate(s.get("tool_calls") or []):
             meta = tc.get("metadata") if isinstance(tc.get("metadata"), dict) else {}
-            if not is_spawn_tool_call(tc) or native_subagent_resume_requested(meta):
+            if native_subagent_resume_requested(meta):
                 continue
             launch = (position, tool_index)
             call_id = tc.get("tool_id")
             if isinstance(call_id, str) and call_id:
                 native_calls[s_sid, s_agent, call_id].add(launch)
+            if not is_spawn_tool_call(tc):
+                continue
             child = spawned_child_session_id(
                 meta, caller_session_id=s_sid, root_session_id=root_sid
             )
