@@ -178,12 +178,11 @@ class LiveSource:
         if previous is not None and previous.source_id != self._source_id:
             raise ValueError("The saved revision belongs to a different live source.")
         tree = self._family_root
-        scope: SourceReadScope | None = None
         try:
             family_scope = None if tree is None else _LiveFamilyReadScope(
                 self._source, tree, source_limit=MAX_SELECTED_SOURCE_BYTES,
             )
-            scope = family_scope or SourceReadScope(
+            scope: SourceReadScope = family_scope or SourceReadScope(
                 self._source, source_limit=MAX_SELECTED_SOURCE_BYTES, verify_cached=False,
             )
             with scope:
@@ -250,7 +249,7 @@ class LiveSource:
             return LiveRefresh(exc.code, previous)
         except LoadError as exc:
             # Format loaders report a failed scoped read as a load error.
-            if scope is not None and scope.failure is not None:
+            if scope.failure is not None:
                 return LiveRefresh(scope.failure.code, previous)
             return LiveRefresh("waiting_for_records" if exc.code == "no_steps" else "unsupported_source", previous)
         except (ValueError, TypeError, KeyError, AttributeError, RecursionError, OverflowError, OSError):
