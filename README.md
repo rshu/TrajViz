@@ -113,9 +113,11 @@ Compare recorded user text by request order and inspect changes in recorded
 edit and verification counts. The measured page shows how the median changes
 when each complete pair is left out in turn.
 Pairs require declared dataset, task, repository revision, experiment, and trial
-metadata. Set these fields with `agent-trajviz-library tag`. The report separates
-complete recorded deltas from partial usage subtotals. The same report is available
-through `agent-trajviz-library cohort compare`. Use `cohort measure`
+metadata. Set these fields with `agent-trajviz-library tag`. Both recordings in a
+pair must share the same session-family setting. The report separates complete
+recorded deltas from partial usage subtotals, including when a launched sub-agent's
+transcript was not loaded. The same report is available through
+`agent-trajviz-library cohort compare`. Use `cohort measure`
 to summarize all eligible pairs and see how the median changes when each
 task's trials are omitted together.
 Add `--resample-tasks` for an empirical median interval that samples whole

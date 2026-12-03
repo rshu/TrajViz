@@ -42,14 +42,21 @@ def _session_duration_s(raw: dict) -> float | None:
         return None
 
 
-def _runtime_accounting(raw: dict, steps: list[dict], *, estimated: bool | None = None) -> dict:
-    """Use the shared runtime usage ledger without rebuilding task evidence."""
+def _runtime_accounting(raw: dict, steps: list[dict], *, estimated: bool | None = None,
+                        format_id: str | None = None) -> dict:
+    """Use the shared runtime usage ledger without rebuilding task evidence.
+
+    A loaded run's own *estimated* flag and *format_id* win, as in the ledger:
+    a lightweight export's raw no longer identifies its format, and a snapshot
+    or a run built from steps carries no estimate marker. Raw detection is the
+    fallback when a caller passes ``None``.
+    """
     from agent_trajviz.insight.loaders import detect_format, tokens_are_estimates
     from agent_trajviz.insight.native_evidence import is_copied_context
     from agent_trajviz.insight.tasks import _count_usage, _empty_usage
 
     usage = _empty_usage()
-    format_id = detect_format(raw)
+    format_id = format_id or detect_format(raw)
     estimates = tokens_are_estimates(raw) if estimated is None else estimated
     for step in steps:
         _count_usage(step, usage, estimated=estimates, format_id=format_id)
@@ -429,11 +436,16 @@ def build_comparison_report_from_steps(
     cmp_labels: dict[int, dict[str, str]] | None = None,
     ref_tokens_estimated: bool | None = None,
     cmp_tokens_estimated: bool | None = None,
+    ref_format: str | None = None,
+    cmp_format: str | None = None,
 ) -> dict:
     """Core comparison pipeline over already-loaded trajectories.
 
     Single implementation shared by build_comparison_report (file paths) and
     agent_trajviz.insight.comparison.run_comparison (pre-loaded dicts).
+    *ref_tokens_estimated*/*cmp_tokens_estimated* and *ref_format*/*cmp_format*
+    are the loaded runs' own estimate flags and format ids for headline usage
+    accounting; when ``None`` each is read from the raw dicts.
     """
     if ref_raw.get("_otel") or cmp_raw.get("_otel"):
         raise TranscriptAlignmentUnavailable(
@@ -458,8 +470,8 @@ def build_comparison_report_from_steps(
     # Layer 1: Outcome
     ref_success = _detect_success(ref_steps)
     cmp_success = _detect_success(cmp_steps)
-    ref_accounting = _runtime_accounting(ref_raw, ref_steps, estimated=ref_tokens_estimated)
-    cmp_accounting = _runtime_accounting(cmp_raw, cmp_steps, estimated=cmp_tokens_estimated)
+    ref_accounting = _runtime_accounting(ref_raw, ref_steps, estimated=ref_tokens_estimated, format_id=ref_format)
+    cmp_accounting = _runtime_accounting(cmp_raw, cmp_steps, estimated=cmp_tokens_estimated, format_id=cmp_format)
 
     outcome = {
         "reference_success": ref_success,

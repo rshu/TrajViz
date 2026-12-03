@@ -97,6 +97,15 @@ change the public API (the names exported from `agent_trajviz`).
   exit lines in the command's own output no longer decide its status.
   AWE also reads Codex `exited with code N` lines only from that header.
 
+- Count only known recorded usage in `compare()` and `agent-trajviz-converge`
+  headline tokens, excluding estimates and copied context, and exclude copied
+  context from headline tool calls. Outcome token counts are known subtotals,
+  so a run with no recorded usage counts 0; `headline_usage_coverage`, in the
+  report and the `comparison_summary` view, counts each run's known, partial
+  and missing usage rows. The dashboards, the command summary and the dashboard
+  example's comparison read it to show unrecorded usage as unavailable and
+  partial or missing usage as a lower bound.
+
 ### Fixed
 
 - Preserve context occupancy when its fresh-input and cache-read split was

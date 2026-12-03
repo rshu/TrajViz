@@ -254,18 +254,20 @@ _SCHEMAS["library_index_report"]["properties"].update({
     "entries": _array(_object({"entry_id": _UUID, "status": _S, "changed": {"type": "boolean"}}, ["entry_id", "status"]), 100000),
     "limits": _object({key: {"type": "integer", "minimum": 1} for key in DEFAULT_LIMITS}),
 })
-_TRIAL_PIN = _object({"entry_id": _UUID, "revision": _DIGEST, "locator": _MEMBER["properties"]["locator"]})
+_TRIAL_PIN = _object({"entry_id": _UUID, "revision": _DIGEST, "locator": _MEMBER["properties"]["locator"],
+                      "include_family": {"type": "boolean"}})
 _TRIAL_QUANTITY = _object({"value": {"type": ["number", "null"], "minimum": 0}, "basis": _S, "status": _S,
-    "eligible": _COUNT, "known": _COUNT, "complete": {"type": "boolean"}})
+    "eligible": _COUNT, "known": _COUNT, "partial": _COUNT, "complete": {"type": "boolean"}})
 _OUTCOME_UNKNOWN = {"const": "not_established"}
-_TRIAL_RUN = _object({"format": _S, "steps": _COUNT, "copied_steps_excluded": _COUNT,
+_TRIAL_RUN = _object({"format": _S, "steps": _COUNT, "copied_steps_excluded": _COUNT, "missing_child_captures": _COUNT,
     "measurements": _object({metric: _TRIAL_QUANTITY for metric in TRIAL_METRICS}),
     **{category: _object({key: _COUNT for key in keys}) for category, keys in TRIAL_WORK_FIELDS.items()},
     "official_outcome": _OUTCOME_UNKNOWN})
 _TRIAL_SIDE = _object({"pin": _TRIAL_PIN, "status": _S, "recorded": {**_TRIAL_RUN, "type": ["object", "null"]}})
 _TRIAL_NUMBER = {"type": ["number", "null"]}
 _TRIAL_DELTA = _object({"value": _TRIAL_NUMBER, "known_subtotal_delta": _TRIAL_NUMBER,
-    "status": {"enum": ["complete_recorded_pair", "source_unavailable", "unavailable", "mismatched_timing_basis", "incomplete_coverage"]}})
+    "status": {"enum": ["complete_recorded_pair", "source_unavailable", "unavailable", "mismatched_timing_basis",
+                        "non_elapsed_timing_basis", "incomplete_coverage"]}})
 _TRIAL_DISTRIBUTION = _object({
     "eligible": _COUNT, "included": _COUNT, "excluded": _COUNT,
     "minimum": _TRIAL_NUMBER, "median": _TRIAL_NUMBER, "maximum": _TRIAL_NUMBER,
@@ -276,7 +278,8 @@ _TRIAL_DISTRIBUTION = _object({
     },
 }, ["eligible", "included", "excluded", "minimum", "median", "maximum"])
 _TRIAL_EXCLUSION = _object({"pin": _TRIAL_PIN,
-    "reason": {"enum": ["missing_metadata", "other_variant", "ambiguous_slot", "missing_peer", "possible_duplicate"]},
+    "reason": {"enum": ["missing_metadata", "other_variant", "ambiguous_slot", "missing_peer", "possible_duplicate",
+                        "mismatched_family_scope"]},
     "missing_fields": _array({"enum": sorted(MATCH_FIELDS)}, 6)})
 _TRIAL_REQUEST_POSITION = {"type": ["integer", "null"], "minimum": 0}
 _TRIAL_REQUEST_COMPARISON = _object({

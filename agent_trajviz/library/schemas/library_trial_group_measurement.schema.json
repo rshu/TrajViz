@@ -34,6 +34,10 @@
               "minimum": 0,
               "type": "integer"
             },
+            "mismatched_family_scope": {
+              "minimum": 0,
+              "type": "integer"
+            },
             "missing_metadata": {
               "minimum": 0,
               "type": "integer"
@@ -190,6 +194,10 @@
                   "minimum": 0,
                   "type": "integer"
                 },
+                "non_elapsed_timing_basis": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
                 "source_unavailable": {
                   "minimum": 0,
                   "type": "integer"
@@ -331,6 +339,10 @@
                   "minimum": 0,
                   "type": "integer"
                 },
+                "non_elapsed_timing_basis": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
                 "source_unavailable": {
                   "minimum": 0,
                   "type": "integer"
@@ -469,6 +481,10 @@
                   "type": "integer"
                 },
                 "mismatched_timing_basis": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "non_elapsed_timing_basis": {
                   "minimum": 0,
                   "type": "integer"
                 },

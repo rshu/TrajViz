@@ -105,18 +105,20 @@ class LoadedRun:
 
     ``raw`` is the converted export (``{}`` for steps built by the caller, or
     ``{"_error": message}`` for a run that could not be read); ``format`` its
-    format id.
+    format id; ``tokens_estimated`` the run's own estimate flag, which its raw
+    may not record (``None`` when unknown).
     """
 
     path: str
     raw: dict
     steps: list[dict] | None = None
     format: str | None = None
+    tokens_estimated: bool | None = None
 
 
 def loaded_run(run: Any) -> LoadedRun:
     """A loaded ``agent_trajviz.Trajectory`` as a :class:`LoadedRun` (nothing is re-read)."""
-    return LoadedRun(run.source or "", run.raw, run.steps, run.format)
+    return LoadedRun(run.source or "", run.raw, run.steps, run.format, run.tokens_estimated)
 
 
 def load_run(path: str, format_hint: str | None = None) -> LoadedRun:

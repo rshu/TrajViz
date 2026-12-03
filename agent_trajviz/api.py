@@ -926,6 +926,9 @@ def compare(reference: Trajectory | PathLike, compared: Trajectory | PathLike, *
     task's reference patch): the comparison is then grounded on the files it
     touches, and the report gains an anchor analysis. A patch with no
     recognizable ``a/``/``b/`` headers leaves the comparison un-anchored.
+    Outcome token counts are known recorded usage subtotals that exclude
+    estimates and copied context; ``headline_usage_coverage`` counts each
+    run's known, partial and missing usage rows.
     """
     from .converge.alignment import _parse_anchor_files, build_comparison_report_from_steps
 
@@ -942,6 +945,7 @@ def compare(reference: Trajectory | PathLike, compared: Trajectory | PathLike, *
         fuzzy_commands=fuzzy_commands, anchor_files=anchor_files,
         ref_path=ref.source or "", cmp_path=cmp.source or "",
         ref_tokens_estimated=ref.tokens_estimated, cmp_tokens_estimated=cmp.tokens_estimated,
+        ref_format=ref.format, cmp_format=cmp.format,
     )
 
 

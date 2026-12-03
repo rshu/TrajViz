@@ -443,22 +443,62 @@ def behavior_html(behavior: dict | None) -> str:
               f"{behavior.get('file_matrix_total', 0)} files, {behavior.get('tool_matrix_total', 0)} tools.</div>")
 
 
+def _usage_coverage(coverage: Any) -> dict[str, dict] | None:
+    """Each side's headline usage row counts, or None when the view has no valid coverage."""
+    if not isinstance(coverage, dict):
+        return None
+    sides = {side: coverage.get(side) for side in ("reference", "compared")}
+    for counters in sides.values():
+        if not isinstance(counters, dict) or not all(
+                isinstance(counters.get(key), int) and not isinstance(counters.get(key), bool) and counters[key] >= 0
+                for key in ("known", "partial", "missing")):
+            return None
+    return sides
+
+
+def _token_cells(value: Any, counters: dict | None) -> str:
+    """Outcome token cells: a known subtotal with its coverage, or a legacy view's bare total.
+
+    The rule matches the dashboard: no known or partial usage is n/a, partial or
+    missing usage makes the subtotal a lower bound, and complete usage is the total.
+    """
+    tokens = _fmt_int(value)
+    if counters is None:
+        return f"<td>{tokens}</td>"
+    if not counters["known"] and not counters["partial"]:
+        tokens = "n/a"
+    elif (counters["partial"] or counters["missing"]) and tokens != "n/a":
+        tokens = f"≥ {tokens}"
+    rows = (f"{counters['known']:,} known, {counters['partial']:,} partial, "
+            f"{counters['missing']:,} missing usage rows")
+    return f"<td>{E(tokens)}</td><td>{E(rows)}</td>"
+
+
 def comparison_html(summary: dict, layers: dict | None) -> str:
     out = summary.get("outcome") or {}
     align = summary.get("alignment") or {}
     conf = summary.get("confidence") or {}
-    rows = [("Reference", out.get("reference_filename"), out.get("reference_steps"), out.get("reference_tokens"),
+    # Outcome token counts are known recorded subtotals; the view's coverage keeps
+    # unrecorded usage from reading as zero. Views without it keep the bare total.
+    coverage = _usage_coverage(summary.get("headline_usage_coverage"))
+    rows = [("Reference", out.get("reference_filename"), out.get("reference_steps"),
+             _token_cells(out.get("reference_tokens"), coverage and coverage["reference"]),
              "stopped normally" if out.get("reference_success") else "did not stop normally"),
-            ("Compared", out.get("compared_filename"), out.get("compared_steps"), out.get("compared_tokens"),
+            ("Compared", out.get("compared_filename"), out.get("compared_steps"),
+             _token_cells(out.get("compared_tokens"), coverage and coverage["compared"]),
              "stopped normally" if out.get("compared_success") else "did not stop normally")]
-    table = "".join(f"<tr><td>{E(str(a))}</td><td>{E(str(b))}</td><td>{E(str(c))}</td><td>{_fmt_int(d)}</td>"
+    table = "".join(f"<tr><td>{E(str(a))}</td><td>{E(str(b))}</td><td>{E(str(c))}</td>{d}"
                     f"<td>{E(e)}</td></tr>" for a, b, c, d, e in rows)
+    token_head = "<th>Known token subtotal</th><th>Token coverage</th>" if coverage else "<th>Tokens</th>"
+    token_note = ("<div class='tv-muted'>Known token subtotals exclude estimates and copied context: n/a means no "
+                  "usage was recorded, and ≥ marks a lower bound where usage was partial or missing.</div>"
+                  if coverage else "")
     metrics = "".join(f"<tr><td>{E(k.replace('_', ' '))}</td><td>{E(str(v))}</td></tr>" for k, v in align.items())
     layer_rows = "".join(f"<tr><td>{E(k.replace('_', ' '))}</td><td>{E(str(v.get('label') or v.get('score') or ''))}"
                          f"</td><td>{E(str(v.get('description') or ''))}</td></tr>"
                          for k, v in (layers or {}).items() if isinstance(v, dict))
-    return ("<h4>Outcome</h4><table class='tv-table'><tr><th></th><th>File</th><th>Steps</th><th>Tokens</th>"
-            f"<th>Finish</th></tr>{table}</table><h4>Alignment</h4><table class='tv-table'>{metrics}</table>"
+    return (f"<h4>Outcome</h4><table class='tv-table'><tr><th></th><th>File</th><th>Steps</th>{token_head}"
+            f"<th>Finish</th></tr>{table}</table>{token_note}<h4>Alignment</h4><table class='tv-table'>{metrics}</table>"
             + (f"<h4>Evaluation layers</h4><table class='tv-table'>{layer_rows}</table>" if layer_rows else "")
             + f"<div class='tv-muted'>Confidence: {E(json.dumps(conf))} · evidence: "
               f"{E(str(summary.get('evidence_level')))}</div>")

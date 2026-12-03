@@ -176,6 +176,174 @@ def test_machine_coverage_refuses_garbage_and_retains_legacy_fallback(change):
     assert "Known token subtotal" not in build_comparison_report_html({"headline_usage_coverage": coverage})
 
 
+FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")
+
+
+def _partial_run():
+    return tv.Trajectory.from_steps([
+        {"role": "user", "text_preview": "Inspect the saved work"},
+        {"role": "assistant", "tokens": {"total": 0}},
+        {"role": "assistant", "tokens": {"total": 10}},
+        {"role": "assistant", "tokens": {"output": 4, "reasoning": 2}},
+        {"role": "assistant"},
+        {"role": "assistant", "tokens": {"total": -3}},
+    ])
+
+
+def _summary(report, capsys):
+    from agent_trajviz.converge.cli import _print_summary
+
+    _print_summary(report)
+    return capsys.readouterr().out
+
+
+def test_cli_summary_never_prints_unknown_usage_as_a_recorded_total(capsys):
+    from agent_trajviz.converge.alignment import build_comparison_report
+
+    path = os.path.join(FIXTURES, "cursor_minimal.json")
+    report = build_comparison_report(path, path)
+    assert report["headline_usage_coverage"]["reference"] == {
+        "known": 0, "partial": 0, "missing": 3, "copied_source_rows": 0}
+    summary = _summary(report, capsys)
+    assert "0 tokens" not in summary
+    assert summary.count("(4 steps, token usage not recorded; 0 known, 0 partial, 3 missing usage rows)") == 2
+    partial = _summary(compare(_partial_run()), capsys)
+    assert partial.count("(6 steps, at least 14 tokens; 2 known, 1 partial, 2 missing usage rows)") == 2
+    complete = _summary(compare(tv.Trajectory.from_steps([{"role": "assistant", "tokens": {"total": 1234}}])), capsys)
+    assert complete.count("(1 steps, 1,234 tokens)") == 2
+
+
+@pytest.mark.parametrize("coverage", ["absent", "garbage"])
+def test_cli_summary_keeps_legacy_totals_without_valid_machine_coverage(coverage, capsys):
+    report = {"outcome": {"reference_steps": 4, "compared_steps": 5, "reference_tokens": 31, "compared_tokens": 0}}
+    if coverage == "garbage":
+        report["headline_usage_coverage"] = {side: {"known": "all"} for side in ("reference", "compared")}
+    summary = _summary(report, capsys)
+    assert "(4 steps, 31 tokens)" in summary and "(5 steps, 0 tokens)" in summary
+    assert "usage rows" not in summary and "at least" not in summary
+
+
+def test_comparison_summary_view_carries_only_validated_headline_coverage():
+    from test_view_schemas import _strict
+
+    strict = Draft202012Validator(_strict(tv.view_schema("comparison_summary")))
+    report = compare(_partial_run())
+    view = tv.comparison_views(report)["comparison_summary"]
+    assert view.data["headline_usage_coverage"] == report["headline_usage_coverage"] == {
+        side: {"known": 2, "partial": 1, "missing": 2, "copied_source_rows": 0} for side in ("reference", "compared")}
+    strict.validate(view.to_dict())
+    for legacy in ({key: value for key, value in report.items() if key != "headline_usage_coverage"},
+                   {**report, "headline_usage_coverage": {"reference": {"source_path": "/not-read"}}}):
+        view = tv.comparison_views(legacy)["comparison_summary"]
+        assert view.data["headline_usage_coverage"] is None
+        strict.validate(view.to_dict())
+
+
+def _legacy_claude_lightweight_export():
+    """A lightweight Claude Code export from before usage presence was retained."""
+    data = tv.Trajectory.from_steps([
+        {"role": "user", "text_preview": "Inspect the saved work"},
+        {"role": "assistant", "tokens": {"total": 0}},
+        {"role": "assistant", "tokens": {"total": 12}},
+    ], format="claude_code").to_dict(include_raw=False)
+    for step in data["steps"]:
+        del step["_token_total_observed"]
+    assert "raw" not in data
+    return data
+
+
+def test_lightweight_export_counts_usage_by_the_run_format_like_the_shared_ledger():
+    legacy = tv.Trajectory.from_dict(_legacy_claude_lightweight_export())
+    assert legacy.format == "claude_code"
+    ledger = build_task_usage_ledger(legacy)["usage"]
+    assert (ledger["observed"], ledger["partial"], ledger["missing"], ledger["tokens"]) == (1, 0, 1, 12)
+    report = tv.compare(legacy, legacy)
+    for side in ("reference", "compared"):
+        assert report["headline_usage_coverage"][side] == {
+            "known": 1, "partial": 0, "missing": 1, "copied_source_rows": 0}
+        assert report["outcome"][side + "_tokens"] == ledger["tokens"]
+
+
+def test_dashboard_comparison_counts_lightweight_exports_by_their_run_format(tmp_path):
+    from agent_trajviz.insight.insight import build_ui
+
+    data = _legacy_claude_lightweight_export()
+    reference = tmp_path / "legacy-reference.json"
+    reference.write_text(json.dumps(data), encoding="utf-8")
+    app = build_ui()
+    try:
+        callback = next(fn.fn for fn in app.fns.values() if getattr(fn.fn, "__name__", "") == "on_run_comparison")
+        result = callback(str(reference), None, "", None, None, tv.Trajectory.from_dict(data), False)
+    finally:
+        app.close()
+    for side in ("Reference", "Compared"):
+        assert f"{side} token coverage: 1 known, 0 partial, 1 missing" in result[0]
+
+
+@pytest.fixture(scope="module")
+def dashboard_comparison():
+    from agent_trajviz.insight.insight import build_ui
+
+    app = build_ui()
+    yield next(fn.fn for fn in app.fns.values() if getattr(fn.fn, "__name__", "") == "on_run_comparison")
+    app.close()
+
+
+class _Rows(HTMLParser):
+    """Each table row's displayed cell text."""
+
+    def __init__(self):
+        super().__init__()
+        self.rows, self.cell = [], None
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "tr":
+            self.rows.append([])
+        elif tag == "td":
+            self.cell = ""
+
+    def handle_endtag(self, tag):
+        if tag == "td" and self.cell is not None:
+            self.rows[-1].append(self.cell.strip())
+            self.cell = None
+
+    def handle_data(self, data):
+        if self.cell is not None:
+            self.cell += data
+
+
+def _table_row(report_html, title):
+    rows = _Rows()
+    rows.feed(report_html)
+    return next(cells[1:] for cells in rows.rows if cells[:1] == [title])
+
+
+@pytest.mark.parametrize("estimated", [{"reference", "compared"}, {"reference"}, {"compared"}],
+                         ids=["both", "reference", "compared"])
+def test_dashboard_comparison_excludes_each_runs_own_token_estimates(tmp_path, dashboard_comparison, estimated):
+    from agent_trajviz.insight.loaders import tokens_are_estimates
+    from agent_trajviz.insight.run_group import load_run, loaded_run
+
+    runs = {side: tv.Trajectory.from_steps([
+        {"role": "user", "text_preview": "Inspect the saved work"},
+        {"role": "assistant", "tokens": {"total": 97}},
+        {"role": "assistant", "tokens": {"total": 50}},
+    ], format="cursor", tokens_estimated=side in estimated) for side in ("reference", "compared")}
+    reference = tmp_path / "reference.json"
+    reference.write_text(json.dumps(runs["reference"].to_dict()), encoding="utf-8")
+    # Only the runs themselves say their counts are estimates; no raw marker does.
+    assert not tokens_are_estimates(tv.load(reference).raw) and not tokens_are_estimates(runs["compared"].raw)
+    report_html = dashboard_comparison(str(reference), None, "", None, None, runs["compared"], False)[0]
+    assert _table_row(report_html, "Known token subtotal") == [
+        "N/A" if side in estimated else "147" for side in ("reference", "compared")]
+    for side in ("Reference", "Compared"):
+        coverage = "0 known, 0 partial, 2 missing" if side.lower() in estimated else "2 known, 0 partial, 0 missing"
+        assert f"{side} token coverage: {coverage}" in report_html
+    assert load_run(str(reference)).tokens_estimated is ("reference" in estimated)
+    assert loaded_run(runs["compared"]).tokens_estimated is ("compared" in estimated)
+    assert load_run(str(tmp_path / "absent.json")).tokens_estimated is None
+
+
 def test_accounting_prose_never_changes_old_report_meaning():
     report = {"notes": [f"{side} token coverage: 1 known, 0 partial, 0 missing; 0 copied source rows excluded."
                         for side in ("Reference", "Compared")]}
