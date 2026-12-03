@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import json
 from importlib import resources
+from pathlib import Path
 
 import pytest
 from jsonschema import Draft202012Validator, ValidationError
@@ -32,6 +33,7 @@ def excerpt(**changes):
 
 
 @pytest.mark.parametrize("value", [document(), document(excerpt()), document(excerpt(role="user", text="")),
+                                  document(excerpt(role="task")),
                                   document(excerpt(text='Literal <script>not executed</script>\n中文 😀')),
                                   document(excerpt(step_position=2**53 - 1, part_index=2**53 - 1)),
                                   document(excerpt(text="x" * 100_000)),
@@ -118,6 +120,13 @@ def test_actual_prepared_extract_uses_only_the_documented_four_fields(schema):
                ("UNSELECTED_SOURCE_ID", "UNSELECTED_PREVIEW", "UNSELECTED_EXTENSION", "a1b2c3d4"))
     assert "Selected visible 简体中文" in payload.decode()
     assert run.to_dict(include_raw=True) == before
+
+
+def test_prepared_sub_agent_prompt_validates_with_the_task_role(schema):
+    path = Path(__file__).parent / "fixtures" / "claude_current" / "session-current.jsonl"
+    value = json.loads(prepare_review_extract(tv.load(path), fields=[(0, 0), (2, 0)]).to_json_bytes())
+    Draft202012Validator(schema).validate(value)
+    assert [row["role"] for row in value["excerpts"]] == ["user", "task"]
 
 
 def test_review_extract_does_not_masquerade_as_a_reloadable_trajectory(schema):

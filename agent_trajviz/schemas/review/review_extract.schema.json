@@ -23,7 +23,10 @@
       "properties": {
         "step_position": {"$ref": "#/$defs/coordinate"},
         "part_index": {"$ref": "#/$defs/coordinate"},
-        "role": {"enum": ["user", "assistant"]},
+        "role": {
+          "description": "The message's Workflow role. task marks a user message recorded in a sub-agent thread, such as the prompt its parent agent or a workflow harness sent.",
+          "enum": ["user", "assistant", "task"]
+        },
         "text": {"type": "string", "maxLength": 100000}
       }
     }

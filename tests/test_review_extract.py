@@ -3,20 +3,25 @@ from __future__ import annotations
 
 import builtins
 import copy
+import dataclasses
 from dataclasses import FrozenInstanceError
+import doctest
 import hashlib
 import itertools
 import json
 from pathlib import Path
+import pickle
 import socket
 import subprocess
+import traceback
 
 import pytest
 
 import agent_trajviz as tv
 from agent_trajviz._redact import redact
 from agent_trajviz.errors import TrajVizError
-from agent_trajviz.insight.review_notes import review_snapshot_sha256
+from agent_trajviz.insight.review_notes import MAX_STEPS, ReviewNotesError, review_snapshot_sha256
+from agent_trajviz import plugins
 from agent_trajviz import review_extract as extract
 
 
@@ -80,9 +85,10 @@ def test_selector_lists_only_coordinates_roles_lengths_and_has_bounded_pages():
     run = recording()
     run.steps[1]["parts"] = [{"type": "text", "text": f"PRIVATE_BODY_{index}"} for index in range(35)]
     report = extract.review_extract_fields(run, 1, offset=20, limit=10)
-    assert set(report) == {"schema_version", "step_position", "fields", "window"}
+    assert set(report) == {"schema_version", "step_position", "fields", "window", "over_limit"}
     assert [row["part_index"] for row in report["fields"]] == list(range(20, 30))
     assert report["window"] == {"offset": 20, "limit": 10, "returned": 10, "total": 35, "has_more": True}
+    assert report["over_limit"] == 0
     assert all(set(row) == {"step_position", "part_index", "role", "text_characters"} for row in report["fields"])
     assert "PRIVATE_" not in json.dumps(report)
     assert extract.review_extract_fields(run, 1, offset=100)["fields"] == []
@@ -109,13 +115,44 @@ def test_explicit_restricted_or_malformed_visibility_is_never_selectable(owner, 
     assert caught.value.code == "review_extract_field_not_eligible"
 
 
-@pytest.mark.parametrize("role", ["system", "tool", "developer", "unknown"])
+@pytest.mark.parametrize("role", ["system", "tool", "developer", "unknown", "task"])
 def test_only_recorded_user_and_assistant_roles_are_selectable(role):
     run = recording()
     run.steps[1]["role"] = role
     assert extract.review_extract_fields(run, 1)["fields"] == []
     with pytest.raises(extract.ReviewExtractError):
         extract.prepare_review_extract(run, fields=[(1, 0)])
+
+
+@pytest.mark.parametrize("name", ["claude_current/session-current.jsonl", "codex_current/root.jsonl"])
+def test_sub_agent_prompts_keep_the_workflow_task_role(name):
+    run = tv.load(Path(__file__).parent / "fixtures" / name)
+    workflow = run.view("workflow").data["steps"]
+    # Position 2 is the prompt a parent agent wrote into its sub-agent thread.
+    assert run.steps[2]["role"] == "user" and [workflow[0]["role"], workflow[2]["role"]] == ["user", "task"]
+    assert [row["role"] for row in extract.review_extract_fields(run, 0)["fields"]] == ["user"]
+    assert [row["role"] for row in extract.review_extract_fields(run, 2)["fields"]] == ["task"]
+    plan = extract.prepare_review_extract(run, fields=[(0, 0), (2, 0)])
+    assert [(row["step_position"], row["role"]) for row in document(plan)["excerpts"]] == [(0, "user"), (2, "task")]
+
+
+def test_user_message_roles_follow_the_workflow_classification():
+    run = tv.Trajectory.from_steps([
+        {"role": "user", "parts": [{"type": "text", "text": "Human request"}]},
+        {"role": "user", "is_sub_agent": True, "agent": "child", "parts": [{"type": "text", "text": "Parent prompt"}]},
+        {"role": "assistant", "is_sub_agent": True, "agent": "child", "parts": [{"type": "text", "text": "Child reply"}]},
+        {"role": "user", "agent": "child", "parts": [{"type": "text", "text": "Agent label alone"}]},
+        {"role": "user", "parts": [{"type": "compaction"}, {"type": "text", "text": "PRIVATE_COMPACTION_REQUEST"}]},
+    ])
+    workflow = [row["role"] for row in run.view("workflow").data["steps"]]
+    assert workflow == ["user", "task", "assistant", "user", "compaction"]
+    listed = [[row["role"] for row in extract.review_extract_fields(run, position)["fields"]] for position in range(5)]
+    assert listed == [["user"], ["task"], ["assistant"], ["user"], []]
+    plan = extract.prepare_review_extract(run, fields=[(position, 0) for position in range(4)])
+    assert [row["role"] for row in document(plan)["excerpts"]] == workflow[:4]
+    with pytest.raises(extract.ReviewExtractError) as caught:
+        extract.prepare_review_extract(run, fields=[(4, 1)])
+    assert caught.value.code == "review_extract_field_not_eligible"
 
 
 @pytest.mark.parametrize("kind", ["reasoning", "compaction", "tool", "tool_call", "tool_result", "image", "file", "document"])
@@ -200,6 +237,46 @@ def test_whole_field_and_total_limits_reject_instead_of_truncating():
         extract.prepare_review_extract(run, fields=[(1, 0)])
 
 
+def test_selector_counts_visible_text_over_the_field_limit_instead_of_listing_it():
+    long = "x" * (extract.MAX_FIELD_CHARACTERS + 1)
+    run = recording()
+    run.steps[1]["parts"] = [
+        {"type": "text", "text": "Short before"}, {"type": "text", "text": long}, {"type": "text", "text": "Short after"},
+        {"type": "text", "text": long, "hidden": True}, {"type": "reasoning", "text": long},
+    ]
+    report = extract.review_extract_fields(run, 1)
+    # The count lets the dashboard name the limit, so long text is not mistaken
+    # for hidden text. Hidden and nontext parts never reveal that long text exists.
+    assert [row["part_index"] for row in report["fields"]] == [0, 2]
+    assert report["over_limit"] == 1 and report["window"]["total"] == 2
+    assert "x" * 100 not in json.dumps(report)
+    # The count covers the whole step, not only the page.
+    assert extract.review_extract_fields(run, 1, offset=1, limit=1)["over_limit"] == 1
+    run.steps[1]["parts"][1]["text"] = long[1:]
+    report = extract.review_extract_fields(run, 1)
+    assert [row["part_index"] for row in report["fields"]] == [0, 1, 2] and report["over_limit"] == 0
+    for withheld, counted in (({}, 1), ({"role": "system"}, 0), ({"hidden": True}, 0),
+                              ({"is_compaction_checkpoint": True}, 0)):
+        step = {"role": "assistant", "parts": [{"type": "text", "text": long}], **withheld}
+        assert extract.review_extract_fields(tv.Trajectory.from_steps([step]), 0)["over_limit"] == counted
+
+
+def test_staging_total_counts_the_recorded_text_prepare_checks_first():
+    run = recording()
+    secret = "Authorization: Bearer abcDEF123456ghiJKL789"
+    run.steps[1]["parts"][0]["text"] = secret
+    assert len(redact(secret)[0]) != len(secret)
+    # Masking happens later, so Stage counts recorded characters, as prepare's first check does.
+    assert extract._selected_characters(run, [(2, 0), (1, 0)]) == len(secret) + len("Explicit source text 2")
+    assert extract._selected_characters(run, []) == 0
+    for invalid in ([(1, 1)], [(99, 0)], [(1, 0), (1, 0)], "1:0", [(0, 0), (0, 1)], [(0, part) for part in range(251)]):
+        with pytest.raises(extract.ReviewExtractError) as staged:
+            extract._selected_characters(run, invalid)
+        with pytest.raises(extract.ReviewExtractError) as prepared:
+            extract.prepare_review_extract(run, fields=invalid)
+        assert staged.value.code == prepared.value.code
+
+
 def test_mask_expansion_preserves_complete_field_and_checks_output_budget():
     run = recording(5)
     text = "https://a:b@h " * 3500
@@ -249,9 +326,10 @@ def test_unpaired_unicode_is_not_exported_but_valid_unicode_stays_exact():
 def test_plan_is_immutable_body_free_in_repr_and_independent_after_source_mutation():
     run = recording()
     plan = extract.prepare_review_extract(run, fields=[(1, 0)])
+    pin = plan.source_snapshot_sha256
     original = plan.to_json_bytes()
     preview = plan.preview()
-    assert "Explicit source" not in repr(plan) and plan.source_snapshot_sha256 not in repr(plan)
+    assert "Explicit source" not in repr(plan) and pin not in repr(plan)
     assert "text" not in preview and "selection" not in preview and "source_snapshot_sha256" not in preview
     assert preview["byte_size"] == len(original) and preview["sha256"] == hashlib.sha256(original).hexdigest()
     preview["excerpt_count"] = 999
@@ -262,8 +340,8 @@ def test_plan_is_immutable_body_free_in_repr_and_independent_after_source_mutati
     with pytest.raises(extract.ReviewExtractError):
         extract.ReviewExtract()
     run.steps[1]["parts"][0]["text"] = "changed selected text"
-    assert plan.to_json_bytes() == original
-    assert extract.prepare_review_extract(run, fields=[(1, 0)]).source_snapshot_sha256 != plan.source_snapshot_sha256
+    assert plan.to_json_bytes() == original and plan.source_snapshot_sha256 == pin
+    assert extract.prepare_review_extract(run, fields=[(1, 0)]).source_snapshot_sha256 != pin
 
 
 def test_selection_order_and_repeated_preparation_are_deterministic():
@@ -291,15 +369,70 @@ def test_prepare_and_list_never_open_source_locators_or_execute_actions(monkeypa
 
 def test_snapshot_failure_does_not_echo_unselected_source(monkeypatch):
     run = recording()
-    from agent_trajviz.insight.review_notes import ReviewNotesError
+    calls = []
 
     def failed_snapshot(run):
+        calls.append(run)
         raise ReviewNotesError("PRIVATE_SNAPSHOT_CANARY")
 
     monkeypatch.setattr(extract, "review_snapshot_sha256", failed_snapshot)
     with pytest.raises(extract.ReviewExtractError) as caught:
         extract.prepare_review_extract(run, fields=[(1, 0)])
-    assert caught.value.code == "invalid_review_extract_snapshot" and "PRIVATE_" not in str(caught.value)
+    assert caught.value.code == "invalid_review_extract_snapshot"
+    assert "PRIVATE_" not in "".join(traceback.format_exception(caught.value))
+    assert calls == [run]
+
+
+def test_preview_matches_the_prepared_public_extract():
+    run = recording()
+    fields = [(1, 0), (0, 0)]
+    plan = extract.prepare_review_extract(run, fields=fields)
+    assert extract._prepare_review_extract_preview(run, fields=fields) == (plan.to_json_bytes(), plan.preview())
+
+
+def test_public_extract_pin_describes_the_snapshot_at_preparation_time():
+    run = recording()
+    as_prepared = review_snapshot_sha256(run)
+    plan = extract.prepare_review_extract(run, fields=[(1, 0)])
+    original = plan.to_json_bytes()
+    run.steps[1]["parts"][0]["text"] = "changed before the first read"
+    assert plan.source_snapshot_sha256 == as_prepared != review_snapshot_sha256(run)
+    assert plan.to_json_bytes() == original
+
+
+def test_recording_over_the_snapshot_budget_still_previews_its_selected_text():
+    filler = {"role": "assistant", "parts": [{"type": "text", "text": "PRIVATE_UNSELECTED_CANARY"}]}
+    run = tv.Trajectory(format="custom", steps=[
+        {"role": "user", "parts": [{"type": "text", "text": "One selected sentence."}]}, *[filler] * MAX_STEPS])
+    body, metadata = extract._prepare_review_extract_preview(run, fields=[(0, 0)])
+    assert metadata["excerpt_count"] == 1
+    assert json.loads(body)["excerpts"] == [
+        {"step_position": 0, "part_index": 0, "role": "user", "text": "One selected sentence."}]
+    with pytest.raises(extract.ReviewExtractError) as caught:
+        extract.prepare_review_extract(run, fields=[(0, 0)])
+    assert caught.value.code == "invalid_review_extract_snapshot"
+
+
+def test_pickled_plan_keeps_its_pin_but_never_the_source_run():
+    run = recording()
+    plan = extract.prepare_review_extract(run, fields=[(1, 0)])
+    # Round-trips only bytes this test just produced; nothing untrusted is unpickled.
+    data = pickle.dumps(plan)
+    assert b"PRIVATE_" not in data
+    restored = pickle.loads(data)
+    assert restored.to_json_bytes() == plan.to_json_bytes() and restored.selection == plan.selection
+    assert restored.source_snapshot_sha256 == plan.source_snapshot_sha256 == review_snapshot_sha256(run)
+
+
+def test_dataclass_helpers_never_copy_the_source_run():
+    run = recording()
+    plan = extract.prepare_review_extract(run, fields=[(1, 0)])
+    for converted in (dataclasses.asdict(plan), dataclasses.astuple(plan)):
+        assert "PRIVATE_" not in repr(converted)
+        assert not any(f"Explicit source text {position}" in repr(converted) for position in (0, 2, 3))
+    names = ("selection", "source_snapshot_sha256", "_payload", "_text_characters", "_redaction_count")
+    assert tuple(item.name for item in dataclasses.fields(plan)) == extract.ReviewExtract.__match_args__ == names
+    assert plan.source_snapshot_sha256 == review_snapshot_sha256(run)
 
 
 @pytest.mark.parametrize("owner", ["part", "message", "info"])
@@ -348,6 +481,47 @@ def test_normalized_preview_fallback_is_not_a_recorded_text_part():
     assert extract.review_extract_fields(run, 0)["fields"] == []
     with pytest.raises(extract.ReviewExtractError):
         extract.prepare_review_extract(run, fields=[(0, 0)])
+
+
+@pytest.fixture
+def isolated_format_registry():
+    saved = dict(plugins._CUSTOM), dict(plugins._LABELS)
+    yield
+    for current, previous in zip((plugins._CUSTOM, plugins._LABELS), saved, strict=True):
+        current.clear()
+        current.update(previous)
+
+
+def test_documented_plugin_example_offers_its_turn_text_for_review(isolated_format_registry, tmp_path, monkeypatch):
+    turns = [{"role": "user", "text": "Documented request"}, {"role": "assistant", "text": "Documented reply"}]
+    (tmp_path / "run.json").write_text(json.dumps({"agent": "myagent", "turns": turns}), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    example = doctest.DocTestParser().get_doctest(plugins.__doc__, {}, plugins.__name__, plugins.__file__, 0)
+    runner = doctest.DocTestRunner()
+    assert runner.run(example, clear_globs=False).failed == 0
+    run = example.globs["tv"].load("run.json")
+    fields = [row for position in (0, 1) for row in extract.review_extract_fields(run, position)["fields"]]
+    assert [(row["step_position"], row["part_index"], row["role"]) for row in fields] == [
+        (0, 0, "user"), (1, 0, "assistant")]
+    plan = extract.prepare_review_extract(run, fields=[(0, 0), (1, 0)])
+    assert [row["text"] for row in document(plan)["excerpts"]] == ["Documented request", "Documented reply"]
+
+
+def test_plugin_text_given_only_as_text_preview_is_shown_but_not_selectable(isolated_format_registry, tmp_path):
+    tv.register_format(tv.Format(
+        key="previewonly", label="Preview only",
+        detect=lambda doc: isinstance(doc, dict) and doc.get("agent") == "previewonly",
+        parse=lambda doc: [{"role": t["role"], "text_preview": t["text"]} for t in doc["turns"]],
+    ))
+    path = tmp_path / "run.json"
+    path.write_text(json.dumps({"agent": "previewonly", "turns": [{"role": "user", "text": "Preview only"}]}),
+                    encoding="utf-8")
+    run = tv.load(path)
+    assert run.format == "previewonly" and run.steps[0]["text_preview"] == "Preview only"
+    assert extract.review_extract_fields(run, 0)["fields"] == []
+    with pytest.raises(extract.ReviewExtractError) as caught:
+        extract.prepare_review_extract(run, fields=[(0, 0)])
+    assert caught.value.code == "review_extract_field_not_eligible"
 
 
 def test_bundled_schema_getter_returns_independent_closed_schema():
