@@ -303,6 +303,12 @@ The same attachment accepts saved text and client-tool body pairs from
 `request_id`. Exports retain captured request fields and response IDs in the
 canonical format. [Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create) · [Messages API](https://platform.claude.com/docs/en/api/messages/create)
 
+To record exchanges from your client, call `run.record_request_exchanges()`
+with one of those profiles, a `capture_id`, and your selected exchange list.
+Each exchange supplies `canonical_position`, `request_id`, a successful HTTP
+`status_code`, and the redacted `request` and `response` bodies. Save the returned
+JSON and attach it in Prompt Evolution. Review prompt and tool text before saving.
+
 Add `source_bindings` to a saved request row to link a `/body/...` pointer to an
 earlier recorded text or tool value. TrajViz checks exact JSON equality and
 shows matching source links in Prompt Evolution with their Workflow positions.

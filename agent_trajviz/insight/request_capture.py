@@ -219,6 +219,7 @@ class RequestCapture:
     document: Mapping[str, Any] = field(repr=False)
     expected_snapshot_sha256: str
     steps: InitVar[Sequence[Mapping[str, Any]]]
+    record_http_exchanges: InitVar[bool] = False
     sha256: str = field(init=False)
     step_count: int = field(init=False)
     requests: tuple[Mapping[str, Any], ...] = field(init=False, repr=False)
@@ -229,9 +230,9 @@ class RequestCapture:
     lineage_ids: Mapping[str, str] = field(init=False, repr=False)
     source_bindings: Mapping[str, tuple[Mapping[str, Any], ...]] = field(init=False, repr=False)
 
-    def __post_init__(self, steps: Sequence[Mapping[str, Any]]) -> None:
+    def __post_init__(self, steps: Sequence[Mapping[str, Any]], record_http_exchanges: bool) -> None:
         try:
-            _initialize(self, steps)
+            _initialize(self, steps, record_http_exchanges=record_http_exchanges)
         except RequestCaptureError:
             raise
         except (ValueError, TypeError, KeyError, OverflowError, RecursionError):
@@ -260,7 +261,7 @@ def _copy_capture_document(document: Mapping[str, Any]) -> Any:
         raise
 
 
-def _initialize(capture: RequestCapture, steps: Sequence[Mapping[str, Any]]) -> None:
+def _initialize(capture: RequestCapture, steps: Sequence[Mapping[str, Any]], *, record_http_exchanges: bool) -> None:
     _check(_sha(capture.expected_snapshot_sha256), "invalid_snapshot_pin")
     _check(isinstance(steps, Sequence) and not isinstance(steps, (str, bytes)) and 1 <= len(steps) <= MAX_STEPS)
     _check(isinstance(capture.document, Mapping))
@@ -272,6 +273,7 @@ def _initialize(capture: RequestCapture, steps: Sequence[Mapping[str, Any]]) -> 
     _check(document["type"] == CAPTURE_TYPE)
     _check(type(document["schema_version"]) is int and document["schema_version"] == 1
            and document["profile"] in (PROFILE, *PROVIDER_PROFILES), "unsupported_request_capture_profile")
+    _check(not record_http_exchanges or document["profile"] in PROVIDER_PROFILES, "unsupported_request_capture_profile")
     _check(_identifier(document["capture_id"]))
     source = document["source"]
     _check(isinstance(source, dict) and set(source) == {"snapshot_sha256", "step_count"})
@@ -284,7 +286,7 @@ def _initialize(capture: RequestCapture, steps: Sequence[Mapping[str, Any]]) -> 
     if document["profile"] != PROFILE:
         from .request_capture_providers import normalize_provider_pairs
 
-        rows = normalize_provider_pairs(rows, document["profile"])
+        rows = normalize_provider_pairs(rows, document["profile"], record_http_exchanges=record_http_exchanges)
         document.update(profile=PROFILE, requests=rows)
         # The import transformation adds wrappers and canonical field names.
         # Enforce the same limits on that result before it can be exported.
@@ -408,6 +410,17 @@ def bind_request_capture(run: Trajectory, value: Mapping[str, Any]) -> RequestCa
     capture = decode_request_capture(value, expected_snapshot_sha256=old_pin, steps=steps).to_dict()
     capture["source"]["snapshot_sha256"] = current_pin
     return decode_request_capture(capture, expected_snapshot_sha256=current_pin, steps=steps)
+
+
+def record_provider_exchanges(exchanges: Sequence[Mapping[str, Any]], *, profile: str, capture_id: str,
+                              expected_snapshot_sha256: str, steps: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    _check(isinstance(exchanges, Sequence) and not isinstance(exchanges, (str, bytes, bytearray))
+           and 1 <= len(exchanges) <= MAX_REQUESTS)
+    return RequestCapture({
+        "type": CAPTURE_TYPE, "schema_version": 1, "profile": profile, "capture_id": capture_id,
+        "source": {"snapshot_sha256": expected_snapshot_sha256, "step_count": len(steps)},
+        "requests": list(exchanges),
+    }, expected_snapshot_sha256, steps, record_http_exchanges=True).to_dict()
 
 
 def read_request_capture_file(source: str | PathLike[str]) -> Mapping[str, Any]:
