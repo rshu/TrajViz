@@ -143,7 +143,7 @@ def layout() -> BundleRefs:
             upload = LocalArtifactUpload(label="Analysis bundle ZIP", file_types=[".zip"], type="filepath", height=92,
                                          elem_id="analysis-bundle-upload")
             with gr.Row():
-                inspect = gr.Button("Preview bundle", size="sm", elem_id="analysis-bundle-inspect")
+                inspect = gr.Button("Preview bundle", size="sm", interactive=False, elem_id="analysis-bundle-inspect")
                 opened = gr.Button("Open verified bundle", size="sm", variant="primary", interactive=False,
                                    elem_id="analysis-bundle-open")
             import_status = gr.HTML("", elem_id="analysis-bundle-import-status")
@@ -210,6 +210,20 @@ def bind(refs: BundleRefs, shared, workflow, *, slots, language, prior_load_even
 
     def clear_import():
         return "", "", gr.update(interactive=False), {}
+
+    def bundle_upload_changed(value, state, run, request: gr.Request):
+        session = getattr(request, "session_hash", None)
+        skipped = (gr.skip(),) * len(import_fields)
+        if not is_latest_run(session, run):
+            return (*skipped, gr.skip())
+        try:
+            path = _uploaded_path(value)
+        except (ValueError, OSError):
+            return (*clear_import(), gr.update(interactive=False))
+        if state and state.get("path") == str(path) and state.get("previous_run") == id(run):
+            # A preview can reach Gradio before the change event for the same upload.
+            return (*skipped, gr.update(interactive=True))
+        return (*clear_import(), gr.update(interactive=True))
 
     def inspect_bundle_upload(value, run, request: gr.Request):
         session = getattr(request, "session_hash", None)
@@ -369,7 +383,8 @@ def bind(refs: BundleRefs, shared, workflow, *, slots, language, prior_load_even
                 logger.warning("Opening the verified analysis bundle failed.")
             raise gr.Error(translate("The bundle changed or could not be opened. Preview it again.", normalize_language(locale))) from None
 
-    refs.upload.change(clear_import, outputs=import_fields, **concurrency)
+    refs.upload.change(bundle_upload_changed, inputs=[refs.upload, refs.import_state, shared.state_run],
+                       outputs=(*import_fields, refs.inspect), **concurrency)
     refs.inspect.click(inspect_bundle_upload, inputs=[refs.upload, shared.state_run], outputs=import_fields, **concurrency)
     selection_inputs = [refs.export_state, *options, refs.export_revision, refs.artifact_revision]
     artifact_inputs = [workflow.artifacts.reference, workflow.artifacts.upload]
