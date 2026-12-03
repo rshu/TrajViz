@@ -7,10 +7,11 @@ from dataclasses import dataclass, field
 import hashlib
 import io
 import json
+import math
 import os
 from pathlib import Path
 import secrets
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Never
 
 from .._fileio import SourceReadError, SourceReadScope, lexical_path, private_source_path, walk_source_tree
 from ..errors import LoadError
@@ -67,6 +68,17 @@ class LiveRefresh:
     revision: LiveRevision | None
 
 
+def _reject_nonfinite(_value: str) -> Never:
+    raise ValueError("nonfinite JSON number")
+
+
+def _finite_float(value: str) -> float:
+    number = float(value)
+    if not math.isfinite(number):
+        _reject_nonfinite(value)
+    return number
+
+
 def _record_issue(data: bytes, start: int, *, empty: str, require_family_root: bool = False,
                   collected: list[dict] | None = None) -> str | None:
     """Validate complete lines, and recognize a new family parent before opening children."""
@@ -99,7 +111,7 @@ def _record_issue(data: bytes, start: int, *, empty: str, require_family_root: b
             for line in lines:
                 if not line.strip():
                     continue
-                parsed = json.loads(line)
+                parsed = json.loads(line, parse_constant=_reject_nonfinite, parse_float=_finite_float)
                 if not isinstance(parsed, dict) or parsed.get("type") == TRAJECTORY_TYPE:
                     return "invalid_record"
                 # One surplus record is enough to require the full converter.

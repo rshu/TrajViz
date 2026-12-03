@@ -161,6 +161,32 @@ def test_partial_tail_and_late_receipt_keep_canonical_cold_fallback(tmp_path):
     _replay(ready.revision.run, path)
 
 
+@pytest.mark.parametrize("literal", [b"NaN", b"Infinity", b"-Infinity", b"1e1000"])
+@pytest.mark.parametrize("checkpoint", [False, True])
+def test_nonfinite_record_keeps_the_last_complete_snapshot(tmp_path, monkeypatch, literal, checkpoint):
+    path = tmp_path / "selected.jsonl"
+    path.write_bytes(ARCHIVE.read_bytes())
+    if checkpoint:
+        monkeypatch.setattr(live_codex_append, "_MIN_EVENTS", 1)
+    source = LiveSource(path)
+    first = source.refresh().revision
+    assert first is not None and (first._codex_append_checkpoint is not None) is checkpoint
+    event = _encode(_row(10, "event_msg", type="task_complete")).removesuffix(b"}\n")
+    with path.open("ab") as stream:
+        stream.write(event + b', "duration": ' + literal)
+    pending = source.refresh(first)
+    assert pending.status == "pending_tail" and pending.revision is first
+
+    with path.open("ab") as stream:
+        stream.write(b"}\n")
+    rejected = source.refresh(first)
+    assert rejected.status == "invalid_record" and rejected.revision is first
+
+    _append(path, _text(11, "user", "A valid continuation"))
+    rejected = source.refresh(first)
+    assert rejected.status == "invalid_record" and rejected.revision is first
+
+
 @pytest.mark.usefixtures("small_checkpoint")
 def test_late_result_amendment_is_cold_when_checkpoint_has_unresolved_tool(tmp_path):
     path = tmp_path / "selected.jsonl"
