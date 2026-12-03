@@ -26,12 +26,18 @@ from .api import (
     write_report,
 )
 from .errors import LoadError, MissingExtraError, PluginError, ReportError, TrajVizError
+from ._analysis_bundle_archive import analysis_bundle_manifest_schema
+from .analysis_bundle import AnalysisBundle, BundleError, BundlePlan, prepare_analysis_bundle, read_analysis_bundle
 from .insight.pricing_receipts import PricingReceipt, load_pricing_input
 from .insight.pricing_terms import (
     PricingPeriod, PricingRule, PricingTerms, PricingTermsError, load_pricing_terms, pricing_schemas, pricing_terms_schema,
 )
 from .insight.recommendation_validation import RecommendationValidationError, recommendation_validation_links_schema
 from .insight.request_capture import RequestCaptureError, request_capture_schema
+from .insight.review_notes import (
+    ReviewNotes, ReviewNotesError, create_review_notes, read_review_notes_file, review_notes_schema,
+    revise_review_note, validate_review_notes,
+)
 from .insight.task_definitions import TaskDefinitionsError, task_definitions_schema
 from .insight.wait_capture import wait_capture_schema
 from .model import (
@@ -39,6 +45,9 @@ from .model import (
     ImportReport, ImportSource, SourceRef, Step, TokenUsage, ToolCall,
 )
 from .plugins import ADAPTER_API_VERSION, Format, ParseResult
+from .review_extract import (
+    ReviewExtract, ReviewExtractError, prepare_review_extract, review_extract_fields, review_extract_schema,
+)
 from .views import (
     VIEW_CATALOG,
     VIEWS_SCHEMA_VERSION,
@@ -110,6 +119,24 @@ __all__ = [
     "register_view",
     "recommendation_validation_links_schema",
     "request_capture_schema",
+    "ReviewNotes",
+    "ReviewNotesError",
+    "create_review_notes",
+    "read_review_notes_file",
+    "review_notes_schema",
+    "revise_review_note",
+    "validate_review_notes",
+    "AnalysisBundle",
+    "BundleError",
+    "BundlePlan",
+    "analysis_bundle_manifest_schema",
+    "prepare_analysis_bundle",
+    "read_analysis_bundle",
+    "ReviewExtract",
+    "ReviewExtractError",
+    "prepare_review_extract",
+    "review_extract_fields",
+    "review_extract_schema",
     "run_group_views",
     "task_definitions_schema",
     "view_schema",

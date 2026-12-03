@@ -202,6 +202,7 @@ class Trajectory:
     raw: dict[str, Any] = field(default_factory=dict, repr=False)
     _wait_capture: WaitCapture | None = field(default=None, init=False, repr=False)
     _request_capture: RequestCapture | None = field(default=None, init=False, repr=False)
+    _artifact_input_sources: tuple[str, ...] = field(default=(), init=False, repr=False)
 
     @property
     def format_label(self) -> str:
@@ -285,6 +286,7 @@ class Trajectory:
         result = replace(self)
         object.__setattr__(result, "_wait_capture", validated)
         object.__setattr__(result, "_request_capture", self._request_capture)
+        object.__setattr__(result, "_artifact_input_sources", self._artifact_input_sources)
         return result
 
     @property
@@ -316,6 +318,7 @@ class Trajectory:
         result = replace(self)
         object.__setattr__(result, "_request_capture", validated)
         object.__setattr__(result, "_wait_capture", self._wait_capture)
+        object.__setattr__(result, "_artifact_input_sources", self._artifact_input_sources)
         return result
 
     def _bound_request_capture(self) -> RequestCapture | None:
@@ -562,10 +565,13 @@ class Trajectory:
         (``"user"`` or ``"assistant"``) matters for most views. Tool calls are
         mappings with keys of :class:`ToolCall` (``tool_name``, ``input``,
         ``output``, and ``error`` or ``status`` for a failure); token counts are
-        a :class:`TokenUsage`. A key a step lacks gets the value a format that
-        does not record it gets, so every view works on the result; ``total``
-        tokens default to the sum of the reported fields, and a step's
-        ``duration`` to the span between ``time_created_ms`` and
+        a :class:`TokenUsage`. Give message text as ``parts`` of type
+        ``"text"`` (``{"type": "text", "text": ...}``); text supplied only as
+        ``text_preview`` is shown in views but is not offered for review
+        extracts (:func:`review_extract_fields`). A key a step lacks gets the
+        value a format that does not record it gets, so every view works on the
+        result; ``total`` tokens default to the sum of the reported fields, and
+        a step's ``duration`` to the span between ``time_created_ms`` and
         ``time_completed_ms`` (epoch milliseconds). A sub-agent's steps name it
         in ``agent``: leave ``agent`` empty on the main agent's steps, or set
         ``is_sub_agent`` on every step. The steps are copied, never modified.

@@ -394,19 +394,25 @@ def bind(refs: LiveRefs, *, source: LiveSource, shared: SharedState, slots: dict
     # the current run.
     loaded = refs.committed.change(fn=live_snapshot_loaded, api_name=False)
 
-    def live_other_source_loaded(run, state, request: gr.Request):
-        if not current(request, run):
-            return gr.skip(), gr.skip()
-        if isinstance(state, _Session):
-            with state.lock:
-                if state.pending is not None and state.pending.base is not run:
-                    state.generation += 1
-                    state.pending = None
-                if state.revision is not None and state.revision.run is run:
-                    return gr.skip(), gr.skip()
-        return status_html(_OTHER if run is not None else _EMPTY), gr.update(visible=False)
+    bind_other_loads(refs, shared, load_events)
+    return (loaded,)
 
+
+def live_other_source_loaded(run, state, request: gr.Request):
+    if not is_latest_run(getattr(request, "session_hash", None), run):
+        return gr.skip(), gr.skip()
+    if isinstance(state, _Session):
+        with state.lock:
+            if state.pending is not None and state.pending.base is not run:
+                state.generation += 1
+                state.pending = None
+            if state.revision is not None and state.revision.run is run:
+                return gr.skip(), gr.skip()
+    return status_html(_OTHER if run is not None else _EMPTY), gr.update(visible=False)
+
+
+def bind_other_loads(refs: LiveRefs, shared: SharedState, load_events: tuple) -> None:
+    """Reset the live panel when a different source loads successfully."""
     for event in load_events:
         event.success(fn=live_other_source_loaded, inputs=[shared.state_run, refs.state],
                       outputs=[refs.status, refs.accept], api_name=False)
-    return (loaded,)

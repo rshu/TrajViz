@@ -89,7 +89,7 @@ def test_tasks_and_awe_late_citations_open_exact_duplicate_index_row(cross_view_
         assert _workflow_state(jumped)["selected_position"] == 2104
         assert "LATE-HIT" in jumped["wf-detail-panel"]
         assert "data-selected-position='2104'" in jumped["wf-detail-panel"]
-        assert 0 < jumped["wf-window"].count("data-step-position=") <= 100
+        assert 0 < jumped["wf-window"].count('class="wf-card"') <= 100
         assert "data-b64" not in json.dumps(jumped)
 
 

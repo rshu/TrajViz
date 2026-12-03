@@ -42,6 +42,12 @@ class ApiSurfaceTests(unittest.TestCase):
             "wait_capture_schema", "RequestCaptureError", "request_capture_schema",
             "TaskDefinitionsError", "task_definitions_schema",
             "RecommendationValidationError", "recommendation_validation_links_schema",
+            "ReviewNotes", "ReviewNotesError", "create_review_notes", "read_review_notes_file",
+            "review_notes_schema", "revise_review_note", "validate_review_notes",
+            "AnalysisBundle", "BundleError", "BundlePlan", "analysis_bundle_manifest_schema",
+            "prepare_analysis_bundle", "read_analysis_bundle",
+            "ReviewExtract", "ReviewExtractError", "prepare_review_extract", "review_extract_fields",
+            "review_extract_schema",
         ]))
         for name in tv.__all__:
             self.assertTrue(hasattr(tv, name), name)
@@ -69,6 +75,11 @@ class ApiSurfaceTests(unittest.TestCase):
             "request_capture_schema": "() -> 'dict[str, Any]'",
             "task_definitions_schema": "() -> 'dict[str, Any]'",
             "recommendation_validation_links_schema": "() -> 'dict[str, Any]'",
+            "review_notes_schema": "() -> 'dict[str, Any]'",
+            "analysis_bundle_manifest_schema": "() -> 'dict[str, Any]'",
+            "review_extract_schema": "() -> 'dict[str, Any]'",
+            "prepare_review_extract": "(run: 'Trajectory', *, fields: 'Iterable[tuple[int, int]]') -> 'ReviewExtract'",
+            "review_extract_fields": "(run: 'Trajectory', step_position: 'int', *, offset: 'int' = 0, limit: 'int' = 20) -> 'dict[str, Any]'",
         }
         for name, signature in pinned.items():
             self.assertEqual(str(inspect.signature(getattr(tv, name))), signature, name)

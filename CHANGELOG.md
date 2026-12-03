@@ -9,6 +9,24 @@ change the public API (the names exported from `agent_trajviz`).
 
 ### Added
 
+- Scrub and play recorded Workflow steps at a chosen cadence, with direct jumps
+  to recorded user turns.
+
+- Preview and export explicitly selected message text as a review extract.
+  Mask common credential patterns before preparing the downloadable JSON.
+
+- Support keyboard navigation and focus restoration in the Workflow step list,
+  with localized selection announcements and reduced-motion support.
+
+- Inspect recorded artifact references from Workflow, with explicitly selected
+  local PNG, JPEG, and UTF-8 text previews.
+
+- Preview and exchange verified analysis bundles for offline replay, with
+  explicit selection of saved captures, native metadata, and review notes.
+
+- Add Workflow review notes with exact source positions, explicit reviewer aliases,
+  revision history, and offline JSON import and export.
+
 - Compare explicitly matched, pinned library trials with recorded usage coverage,
   elapsed time, repository changes and verification counts.
 

@@ -16,6 +16,7 @@ from .charts.activity import (
 )
 from .styles import APP_CSS
 from .ui import (
+    analysis_bundle_panel,
     attribution_tab,
     awe_tab,
     charges_panel,
@@ -91,6 +92,8 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
         settings_refs = sidebar_refs.settings
         configured_library = library_path if allow_server_paths else None
         upload_refs = upload.layout(library_path=configured_library) if configured_library else upload.layout()
+        with upload_refs.upload_accordion:
+            bundle_refs = analysis_bundle_panel.layout()
         live_refs = None
         if live_source is not None and allow_server_paths:
             with upload_refs.upload_accordion:
@@ -190,6 +193,11 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
         if live_refs is not None and live_source is not None:
             load_events += live.bind(live_refs, source=live_source, shared=shared,
                                      slots=slots, load_events=load_events)
+        bundle_opened = analysis_bundle_panel.bind(bundle_refs, shared, workflow, slots=slots,
+                                                   language=upload_refs.language, prior_load_events=load_events)
+        if live_refs is not None:
+            live.bind_other_loads(live_refs, shared, (bundle_opened,))
+        load_events += (bundle_opened,)
         upload.bind_export(upload_refs, shared, load_events)
 
         sidebar_events = sidebar.bind(sidebar_refs, shared, load_events, language=upload_refs.language,
@@ -202,8 +210,8 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
                              allow_server_paths=allow_server_paths, auto_diagnose=False)
         trajectory_inspection.bind(inspection, shared, load_events)
         awe_tab.bind(awe, app, allow_server_paths=allow_server_paths, language=upload_refs.language)
-        comparison_tab.bind(comparison, shared, upload_refs)
-        workflow_tab.bind(workflow, shared)
+        comparison_tab.bind(comparison, shared, upload_refs, load_events=load_events)
+        workflow_tab.bind(workflow, shared, language=upload_refs.language, load_events=load_events)
         execution_panel.bind(workflow.execution, shared, workflow.navigation_state, load_events)
         usage_latency_panel.bind(overview.usage_latency, shared, workflow.navigation_state, load_events)
         charges_panel.bind(overview.usage_latency.charges, shared, workflow.navigation_state, overview.usage_latency.group_by)
@@ -373,6 +381,41 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
                                 + (window.tvWorkflowLocation() !== null ? '' : window.location.hash)
                         );
                     };
+                    if (!window.__wfFocusEventsAttached) {
+                        window.__wfFocusEventsAttached = true;
+                        // __wfSilentFocus marks the Workflow bridge returning focus that Gradio left on
+                        // a reused node: a repair, not a new intent, so pending restorations stay valid.
+                        const changedFocus = () => {
+                            if (!window.__wfSilentFocus) window.__wfFocusRevision = (window.__wfFocusRevision || 0) + 1;
+                        };
+                        document.addEventListener('focusin', changedFocus);
+                        document.addEventListener('pointerdown', changedFocus);
+                    }
+                    window.tvWorkflowFocusIntent = function (focusTarget) {
+                        return {focusTarget, focusRevision: window.__wfFocusRevision || 0};
+                    };
+                    window.tvRestoreWorkflowFocus = function (options, card) {
+                        if (options.focusRevision !== (window.__wfFocusRevision || 0)) return;
+                        let control;
+                        if (options.focusTarget === 'detail') {
+                            control = document.getElementById('wf-selected-step-heading');
+                        } else if (options.focusTarget === 'toc' && card) {
+                            control = document.querySelector('#wf-toc-container .toc-entry[data-step-position="' +
+                                card.dataset.stepPosition + '"]');
+                        } else if (options.focusTarget === 'card') {
+                            control = card?.querySelector('.wf-select-step');
+                        }
+                        if (!control) return;
+                        control.focus({preventScroll: true});
+                        // tvFocusWorkflowCard already scrolled to the card holding a card
+                        // control; an instant scroll here would cut its smooth scroll short.
+                        if (options.focusTarget !== 'card') {
+                            control.scrollIntoView({behavior: 'auto', block: 'nearest'});
+                        }
+                        // Gradio may have reused the focused node for this control, and
+                        // focusing it again fires no focusin: the caller records its step.
+                        return control;
+                    };
                     window.tvFocusWorkflowCard = function (card, opts) {
                         if (!card) return;
                         opts = opts || {};
@@ -382,9 +425,21 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
                         });
                         const narrow = window.matchMedia?.('(max-width: 768px)').matches;
                         const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-                        const target = narrow && opts.select === false
-                            ? document.getElementById('wf-detail-panel') || card : card;
-                        target.scrollIntoView({behavior: reducedMotion ? 'auto' : 'smooth', block: 'center'});
+                        // Narrow layouts stack the details above the steps; only selections
+                        // without a focus target (pointer, toolbar) scroll there. A keyboard
+                        // selection scrolls to the control it will focus: a card control's
+                        // card here, or a TOC entry or the heading in tvRestoreWorkflowFocus.
+                        let target = card;
+                        if (narrow && opts.select === false && opts.focusTarget !== 'card') {
+                            target = opts.focusTarget ? null : document.getElementById('wf-detail-panel') || card;
+                        }
+                        // A focused card control sits in the card's header, which centring
+                        // a card taller than its list would scroll out of view.
+                        const list = card.closest('.wf-scroll');
+                        const tall = opts.focusTarget === 'card' && list && card.offsetHeight > list.clientHeight;
+                        target?.scrollIntoView({
+                            behavior: reducedMotion ? 'auto' : 'smooth', block: tall ? 'start' : 'center',
+                        });
                         if (opts.select === false) {
                             // The server already committed the selection.
                         } else if (typeof window.tvSelectWorkflowCard === 'function') {
@@ -394,7 +449,7 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
                         } else {
                             card.click();
                         }
-                        if (!flash) return;
+                        if (!flash || reducedMotion) return;
                         card.classList.add('wf-flash');
                         if (card.__tvFlashTimer) clearTimeout(card.__tvFlashTimer);
                         card.__tvFlashTimer = setTimeout(() => {
@@ -628,9 +683,11 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
                             e.preventDefault();
                             const sourceEpoch = a.getAttribute('data-execution-epoch') ??
                                 a.getAttribute('data-usage-latency-epoch') ?? a.getAttribute('data-charges-epoch') ??
-                                a.getAttribute('data-wait-accounting-epoch');
+                                a.getAttribute('data-wait-accounting-epoch') ?? a.getAttribute('data-review-notes-epoch') ??
+                                a.getAttribute('data-artifact-epoch');
+                            const focus = e.detail === 0 ? window.tvWorkflowFocusIntent('detail') : undefined;
                             window.tvRequestWorkflowNavigation(
-                                match[1] === 'step' ? 'index' : 'position', Number(match[2]), {sourceEpoch}
+                                match[1] === 'step' ? 'index' : 'position', Number(match[2]), {...focus, sourceEpoch}
                             );
                         };
                         document.addEventListener('click', window.__tvStepLinkHandler);

@@ -764,9 +764,23 @@ body, p, td, li { font-size: 13px; font-weight: 400; }
     white-space: normal; overflow-wrap: anywhere;
 }
 .wf-navigation-controls > button { font-size: 13px; min-height: 40px; }
-#wf-window .wf-card:focus-visible,
-#wf-toc-container .toc-entry:focus-visible {
-    outline: 2px solid #1d4ed8; outline-offset: -2px;
+#wf-window .wf-select-step {
+    font: inherit; font-size: 11px; font-weight: 700; border: 1px solid transparent;
+    cursor: pointer; min-width: 32px; min-height: 24px;
+}
+/* Read by assistive technology, never shown: names a step control's exact position. */
+.wf-sr-only {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0, 0, 0, 0); clip-path: inset(50%);
+    white-space: nowrap; border: 0; text-transform: none;
+}
+#wf-window .wf-select-step:focus-visible,
+#wf-toc-container .toc-entry:focus-visible,
+#wf-selected-step-heading:focus-visible {
+    outline: 2px solid var(--ov-accent); outline-offset: 2px;
+}
+#wf-selected-step-heading {
+    margin: 0 0 8px; font-size: 14px;
 }
 
 /* ===== Upload row compact styling ===== */
@@ -2334,6 +2348,10 @@ WORKFLOW_CSS = """
     background-color: color-mix(in srgb, var(--ov-accent) 22%, transparent);
     box-shadow: 0 0 0 4px color-mix(in srgb, var(--ov-accent) 45%, transparent),
                 0 8px 28px rgba(29, 78, 216, 0.4);
+}
+@media (prefers-reduced-motion: reduce) {
+    .wf-card, .wf-card.wf-flash { animation: none; transition: none; }
+    .wf-card:hover { transform: none; }
 }
 @keyframes wf-flash-pulse {
     0% {

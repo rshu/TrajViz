@@ -184,7 +184,40 @@ Use `tv.pricing_schemas()` for the input formats.
 
 **Workflow** lets you search the complete recording, page through matching
 steps, and open the selected step's details. Evidence links and the execution
-timeline can jump directly to a step.
+timeline can jump directly to a step. Use the arrow keys, Home, and End to
+move between step controls. Press Enter or Space to open the focused step.
+
+Open **Recorded playback** in Workflow to scrub or step through the current
+filter at a chosen cadence. Recorded user turns provide chapter jumps. Sessions
+with comparable recorded timestamps also support timestamp order.
+
+In **Workflow → Artifacts**, find recorded image, audio, video, and file
+references at their original steps. Select a local PNG, JPEG, or UTF-8 text
+file to preview it alongside a reference. Python exposes the recorded inventory
+through `run.view("artifact_inventory")`. Except for ATIF observation content,
+media returned inside tool outputs is not indexed.
+
+In **Workflow → Review notes**, attach a note to the selected step, inspect its
+history, and download or reopen the review JSON for the exact recording.
+Reviewer aliases are locally declared. Withdrawal keeps prior note revisions.
+Python can inspect a review using `run.view("review_notes", notes=document)`.
+
+In **Workflow → Review extract**, stage selected user or assistant text
+from one or more steps, preview the result, and download a text-only JSON
+extract. Common credential patterns are masked. Review the remaining text for
+private content before sharing. Python supports `prepare_review_extract()`
+with explicit step and part coordinates. Only recorded text parts are offered,
+so custom formats should return message text as `text` parts rather than only
+as `text_preview`. Prompts sent into a sub-agent thread, which Workflow labels
+Task, are exported with the role `task` rather than `user`. An extract holds up
+to 250 text fields and 250,000 characters. Text fields over 50,000 characters
+are not offered, and the panel says how many a step has.
+
+**Analysis bundles** let you preview and download a verified ZIP for offline
+replay, with optional review notes and saved captures. The preview shows which
+components and data classes are present. Message text, tool data, and paths may
+remain in a canonical bundle. Python supports `prepare_analysis_bundle()` and
+`read_analysis_bundle()`.
 
 To inspect a growing native JSONL session, launch
 `agent-trajviz --live-session /path/to/session.jsonl` locally and select

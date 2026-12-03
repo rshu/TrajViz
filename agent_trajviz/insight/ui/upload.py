@@ -147,14 +147,19 @@ _TEMP_ISSUES_EXPORT_PREFIX = "trajviz-issues-"
 _TEMP_TASKS_EXPORT_PREFIX = "trajviz-tasks-"
 _TEMP_TRAJECTORY_EXPORT_PREFIX = "trajviz-trajectory-"
 _TEMP_WAIT_EXPORT_PREFIX = "trajviz-wait-capture-"
+_TEMP_ANALYSIS_BUNDLE_PREFIX = "trajviz-analysis-bundle-"
+_TEMP_REVIEW_EXTRACT_PREFIX = "trajviz-review-extract-"
 _TEMP_EXPORT_PREFIXES = (_TEMP_EXPORT_PREFIX, _TEMP_ISSUES_EXPORT_PREFIX, _TEMP_TASKS_EXPORT_PREFIX,
-                         _TEMP_TRAJECTORY_EXPORT_PREFIX, _TEMP_WAIT_EXPORT_PREFIX)
+                         _TEMP_TRAJECTORY_EXPORT_PREFIX, _TEMP_WAIT_EXPORT_PREFIX, _TEMP_ANALYSIS_BUNDLE_PREFIX,
+                         _TEMP_REVIEW_EXTRACT_PREFIX)
 _EXPORT_KIND_BY_PREFIX = {
     _TEMP_EXPORT_PREFIX: "report",
     _TEMP_ISSUES_EXPORT_PREFIX: "issues",
     _TEMP_TASKS_EXPORT_PREFIX: "tasks",
     _TEMP_TRAJECTORY_EXPORT_PREFIX: "trajectory",
     _TEMP_WAIT_EXPORT_PREFIX: "wait_capture",
+    _TEMP_ANALYSIS_BUNDLE_PREFIX: "analysis_bundle",
+    _TEMP_REVIEW_EXTRACT_PREFIX: "review_extract",
 }
 # Keyed by (Gradio session hash, export kind). One process serves every viewer;
 # replacing an export of the same kind deletes only that kind's previous dir so
@@ -225,12 +230,14 @@ def stage_gradio_download(
     *,
     prefix: str = _TEMP_EXPORT_PREFIX,
     request: gr.Request | None = None,
+    publish_guard=None,
 ):
     """Write a DownloadButton file under Gradio's upload cache; return ``gr.update``.
 
     *writer* receives the temporary directory path and must return the absolute
     file path to serve. On failure the temp dir is removed and the button is
-    disarmed.
+    disarmed. An optional publish context can revoke the replacement after the
+    write but before the new path is registered.
     """
     kind = _EXPORT_KIND_BY_PREFIX.get(prefix)
     if kind is None:
@@ -247,10 +254,12 @@ def stage_gradio_download(
     finally:
         if path is None:
             _remove_temp_export_dir(directory)
-    _replace_temp_export_dir(
-        path, getattr(request, "session_hash", None), kind=kind,
-    )
-    return gr.update(value=path, interactive=True)
+    with publish_guard() if publish_guard is not None else nullcontext(True) as allowed:
+        if allowed:
+            _replace_temp_export_dir(path, getattr(request, "session_hash", None), kind=kind)
+            return gr.update(value=path, interactive=True)
+    _remove_temp_export_dir(directory)
+    return gr.skip()
 
 
 def clear_staged_download(*, prefix: str, request: gr.Request | None = None) -> None:

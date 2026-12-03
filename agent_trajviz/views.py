@@ -48,6 +48,7 @@ if TYPE_CHECKING:
     from .insight.pricing_bindings import PricingBindings
     from .insight.pricing_receipts import PricingReceipt
     from .insight.pricing_terms import PricingTerms
+    from .insight.review_notes import ReviewNotes
 
 #: Version of the layout of :meth:`View.to_dict` and the files :func:`export_json` writes.
 VIEWS_SCHEMA_VERSION = 2
@@ -268,6 +269,28 @@ def _diagnostic_recommendations(
     return build_diagnostic_recommendations(run, offset=offset, limit=limit, validation_links=validation_links)
 
 
+def _artifact_inventory(
+    run: Trajectory, a: Analysis, *, step_position: int | None = None,
+    reference_id: str | None = None, offset: int = 0, limit: int = 100,
+) -> dict[str, Any]:
+    from .insight.artifact_inventory import build_artifact_inventory
+
+    return build_artifact_inventory(run, step_position=step_position, reference_id=reference_id,
+                                    offset=offset, limit=limit)
+
+
+def _review_notes(
+    run: Trajectory, a: Analysis, *, notes: ReviewNotes | Mapping[str, Any] | None = None,
+    offset: int = 0, limit: int = 100, include_withdrawn: bool = False, selected_position: int | None = None,
+    history_note_id: str | None = None, history_offset: int = 0,
+) -> dict[str, Any]:
+    from .insight.review_notes import build_review_notes
+
+    return build_review_notes(run, notes, offset=offset, limit=limit, include_withdrawn=include_withdrawn,
+                              selected_position=selected_position, history_note_id=history_note_id,
+                              history_offset=history_offset)
+
+
 def _field_evidence(run: Trajectory, a: Analysis, step_position: int = 0) -> dict[str, Any]:
     from .insight.evidence import field_evidence_view
 
@@ -428,6 +451,27 @@ _SPECS: dict[str, _Spec] = {
             "offset": "Zero-based proposal offset (default 0).",
             "limit": "Maximum proposals to return, from 1 to 200 (default 100).",
             "validation_links": "Optional snapshot-bound reviewer links between findings and recorded verification attempts.",
+        }),
+    "artifact_inventory": _Spec(
+        "table", "Artifact references",
+        "Recorded media and file references with exact Workflow positions and availability.",
+        _artifact_inventory, {
+            "step_position": "Restrict the page to this exact loaded Workflow position.",
+            "reference_id": "Look up a reference ID independently of the current page.",
+            "offset": "Zero-based reference offset (default 0).",
+            "limit": "Maximum references to return, from 1 to 100 (default 100).",
+        }),
+    "review_notes": _Spec(
+        "summary", "Review notes",
+        "Optional source-bound reviewer notes, revisions, and exact Workflow positions.",
+        _review_notes, {
+            "notes": "Optional validated review notebook or source-bound JSON document.",
+            "offset": "Zero-based note offset (default 0).",
+            "limit": "Maximum notes and history revisions per page, from 1 to 200 (default 100).",
+            "include_withdrawn": "Include withdrawn note heads (default false).",
+            "selected_position": "Restrict notes to this exact loaded Workflow position.",
+            "history_note_id": "Return the history of this note ID.",
+            "history_offset": "Zero-based revision offset (default 0).",
         }),
     "metrics": _Spec(
         "summary", "Session metrics",
@@ -771,6 +815,15 @@ def build_view(run: Trajectory, analysis: Analysis, view_id: str, options: Mappi
     elif view_id == "workflow_diagnostics":
         availability = {"status": "partial" if data["scope"]["indexed_steps"] else "unavailable",
                         "basis": "recorded_structural_workflow_evidence", "fields": {}}
+    elif view_id == "artifact_inventory":
+        scope = data["scope"]
+        availability = {
+            "status": "partial" if scope["total_references"] or not scope["index_complete"] else "unavailable",
+            "basis": "recorded_artifact_references", "fields": {},
+        }
+    elif view_id == "review_notes":
+        availability = {"status": "partial" if data["scope"]["review_id"] is not None else "unavailable",
+                        "basis": "local_reviewer_assertions", "fields": {}}
     elif view_id == "repository_evidence":
         available = data["window"]["total_changes"] or data["window"]["total_tests"]
         availability = {"status": "partial" if available else "unavailable",
@@ -797,7 +850,16 @@ def build_view(run: Trajectory, analysis: Analysis, view_id: str, options: Mappi
             "status": "partial" if recorded != "unavailable" or modeled != "unavailable" else "unavailable",
             "basis": "recorded_charge_observations_and_explicit_local_pricing", "fields": {},
         }
-    return View(view_id, spec.title, spec.kind, spec.description, data, availability)
+    view = View(view_id, spec.title, spec.kind, spec.description, data, availability)
+    sources = run._artifact_input_sources
+    if view_id == "review_notes":
+        from ._fileio import input_sources
+        from .insight.review_notes import review_notes_input_sources
+
+        sources = (*sources, *input_sources(run.source, run.raw), *review_notes_input_sources(options.get("notes")))
+    if sources:
+        object.__setattr__(view, "_input_sources", tuple(dict.fromkeys(sources)))
+    return view
 
 
 def build_views(run: Trajectory, analysis: Analysis, only: Iterable[str] | None = None) -> dict[str, View]:
@@ -889,8 +951,8 @@ def export_json(
     directory is created if needed; existing files of the same names are
     replaced atomically per file. View ids must be valid export filenames and
     cannot collide with ``index`` or ``trajectory``. Output cannot replace
-    files consumed by the trajectory or label views, including either side of
-    a label comparison. Copying the view mapping preserves these safeguards.
+    files consumed by the trajectory, label or review views. Copying the view
+    mapping preserves these safeguards.
     """
     from . import __version__
     from .api import Trajectory
@@ -908,6 +970,8 @@ def export_json(
         seen.add(filename_key)
     out_dir = Path(directory)
     sources = input_sources(source.source, source.raw) if isinstance(source, Trajectory) else []
+    if isinstance(source, Trajectory):
+        sources.extend(source._artifact_input_sources)
     source_values = views.values() if isinstance(source, Trajectory) else source.values()
     sources.extend(path for view in source_values if isinstance(view, View) for path in view._input_sources)
     sources = list(dict.fromkeys(sources))
