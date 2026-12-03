@@ -183,7 +183,7 @@ use `agent-trajviz-converge --help`. Every command provides `--help`.
 | Claude Code | Native session JSONL under `~/.claude/projects/`, including associated subagent logs |
 | Cursor | CLI `stream-json`, or a consolidated Agent transcript family with Composer metadata |
 | OpenCode | Native v1/v2, desktop and Windows session JSON, including parent/child families from the collector |
-| Codex CLI | Persisted `rollout-*.jsonl` under `~/.codex/sessions/`, or a collected session family |
+| Codex CLI | Persisted `rollout-*.jsonl` under `~/.codex/sessions/`, a session-family ZIP, or a collected session family |
 | Pi | Native session JSONL, single-session ZIP, or JSON progress stream; session files use the active history branch |
 | DeepSeek Harness | Native session directories, `session.jsonl`, `session.vN.jsonl[.zstd]`, or legacy session exports |
 | CodeArts | AgentKernel session exports from its `opencode.db` store |
@@ -197,6 +197,13 @@ JSON progress imports use completed `message_end` records to avoid counting stre
 
 Session files with a UTF-16 byte order mark are supported. For OpenTelemetry
 files, see [Saved OTLP captures](https://github.com/rshu/TrajViz#saved-otlp-captures).
+
+**Raw Data → Import details** shows the loaded source members, adapter revision,
+known omissions, and retained fingerprints. The same report is available as
+`run.import_report` or `run.view("import_report").data` and survives portable
+exports. Missing facts remain unknown; the report does not certify complete
+capture or mapping. Custom parsers can use `tv.ParseResult` and the versioned
+`tv.Format` contract while existing iterable callbacks continue to work.
 
 ### Collect sessions and subagents
 

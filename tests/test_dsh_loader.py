@@ -834,7 +834,7 @@ class DshLoaderTests(unittest.TestCase):
         self.assertFalse(any("should not merge" in (s.get("text_preview") or "")
                              for s in steps))
 
-    def test_parent_only_zip_merges_sibling_subagents(self):
+    def test_parent_only_zip_does_not_merge_filesystem_subagents(self):
         session_dir = os.path.join(self.tmp, "beside-zip")
         _write(session_dir, "session.jsonl", self.events)
         _write(session_dir, os.path.join("subagents", "child-1", "session.jsonl"),
@@ -843,7 +843,7 @@ class DshLoaderTests(unittest.TestCase):
         with zipfile.ZipFile(zip_path, "w") as archive:
             archive.write(os.path.join(session_dir, "session.jsonl"), "session.jsonl")
         raw = load_trajectory(zip_path)
-        self.assertEqual(raw["metadata"]["sub_agent_count"], 1)
+        self.assertEqual(raw["metadata"]["sub_agent_count"], 0)
 
     def test_unrelated_parent_session_under_subagents_is_skipped(self):
         session_dir = os.path.join(self.tmp, "mixed-tree")

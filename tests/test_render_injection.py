@@ -199,6 +199,7 @@ EXEMPT_SLOTS = {
     "state_overview_issues": "gr.State (OverviewIssue objects; escaped when build_overview_issues_html renders them)",
     # gr.Code renders into a CodeMirror text node.
     "raw_json": "gr.Code",
+    "import_report_json": "gr.Code",
     # gr.Markdown defaults to sanitize_html=True (DOMPurify runs client-side).
     # The same strings are rendered WITHOUT sanitising by report.py — see
     # ReportInjectionTests.

@@ -254,6 +254,10 @@ _SPECS: dict[str, _Spec] = {
         "summary", "Data quality",
         "Evidence coverage and missing-data reasons over captured operations; capture completeness is unknown.",
         lambda run, a: a.data_quality),
+    "import_report": _Spec(
+        "summary", "Import report",
+        "Adapter version, loaded source members, known omissions and inert declarations; source and mapping completeness remain unknown.",
+        lambda run, a: dict(run.import_report)),
     "session": _Spec(
         "summary", "Session details",
         "Where and how the run happened: model, provider, agent, start and end, session id, title, "
@@ -575,6 +579,8 @@ def build_view(run: Trajectory, analysis: Analysis, view_id: str, options: Mappi
                        if selected.get("evidence") == "captured" and not selected.get("missing_references") else "partial"),
             "basis": selected.get("scope") or "prompt_evidence", "fields": {},
         }
+    elif view_id == "import_report":
+        availability = {"status": "partial", "basis": "loaded_import_provenance", "fields": {}}
     elif view_id == "session_tasks":
         availability = {
             "status": "partial" if data.get("tasks") else "unavailable",

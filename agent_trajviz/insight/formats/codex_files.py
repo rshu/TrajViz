@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import re
 import stat
+import zipfile
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from .parse import _parse_trajectory_text
+from ..import_report import manifest_member
 
 MAX_MEMBER_BYTES = 64 * 1024 * 1024
 MAX_TOTAL_BYTES = 256 * 1024 * 1024
@@ -25,6 +29,8 @@ class CodexSessionFiles:
     children: dict[str, dict] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
     child_hashes: dict[str, str] = field(default_factory=dict)
+    members: list[dict] = field(default_factory=list)
+    parent_member: str = ""
 
 
 def session_meta(events: list) -> dict:
@@ -157,6 +163,8 @@ def discover_codex_children(events: list, source_path: str) -> CodexSessionFiles
         bundle.warnings.append("Symlinked Codex subagent tree was skipped.")
         return bundle
     pending = {}
+    pending_members = {}
+    ambiguous = set()
     total = 0
     inspected = 0
     directory_count = 0
@@ -179,6 +187,9 @@ def discover_codex_children(events: list, source_path: str) -> CodexSessionFiles
                 path = directory / name
                 label = path.relative_to(base).as_posix()
                 inspected += 1
+                child = None
+                data = None
+                identity = None
                 try:
                     # Charge invalid files too; damaged children cannot bypass
                     # either the number of inspections or the byte budget.
@@ -193,14 +204,36 @@ def discover_codex_children(events: list, source_path: str) -> CodexSessionFiles
                         raise ValueError("invalid child thread ID")
                     if path.stem != f"agent-{identity}":
                         raise ValueError("child filename disagrees with its header ID")
-                    if identity in pending:
-                        raise ValueError("duplicate child thread ID")
+                    if identity in pending or identity in ambiguous:
+                        _reject_duplicate(bundle, pending, pending_members, ambiguous, identity)
+                        raise ValueError("ambiguous duplicate child thread ID")
                     pending[identity] = {"events": child, "source_path": str(path),
                                          "parent_thread_id": parent_thread_id(meta),
                                          "sha256": hashlib.sha256(data).hexdigest()}
+                    pending_members[identity] = manifest_member(
+                        label, "child", data=data, payload=child, session_id=identity,
+                        parent_id=parent_thread_id(meta),
+                    )
                 except (OSError, ValueError, UnicodeError, RecursionError) as exc:
                     bundle.warnings.append(f"Codex child {label} could not be read ({exc}); skipped.")
+                    bundle.members.append(manifest_member(label, "child", data=data, payload=child,
+                                                          status="skipped", reason="ambiguous_child_identity"
+                                                          if isinstance(identity, str) and identity in ambiguous else "invalid_native_session"))
+    _attach_children(bundle, pending, pending_members)
+    return bundle
+
+
+def _attach_children(bundle: CodexSessionFiles, pending: dict, pending_members: dict) -> None:
+    """Apply the same recorded parent and inherited-history rules to files and ZIPs."""
+    events = bundle.events
     root = session_meta(events).get("id")
+    root = root if isinstance(root, str) else None
+    if root in pending:
+        pending.pop(root)
+        member = pending_members.pop(root)
+        member.update(status="skipped", reason="root_identity_collision")
+        bundle.members.append(member)
+        bundle.warnings.append("Codex child identity collides with the selected root; skipped.")
     accepted = {root}
     depths = {root: 0}
     for _ in range(MAX_DEPTH):
@@ -213,6 +246,7 @@ def discover_codex_children(events: list, source_path: str) -> CodexSessionFiles
                 continue
             bundle.children[identity] = info
             bundle.child_hashes[f"{info['parent_thread_id']}/{identity}"] = info["sha256"]
+            bundle.members.append(pending_members[identity])
             accepted.add(identity)
             depths[identity] = depth
             changed = True
@@ -220,10 +254,124 @@ def discover_codex_children(events: list, source_path: str) -> CodexSessionFiles
             break
     for identity in sorted(set(pending) - accepted):
         bundle.warnings.append(f"Codex child {identity} has no verified parent in the selected tree; skipped.")
+        member = pending_members[identity]
+        member.update(status="skipped", reason="unverified_parent")
+        bundle.members.append(member)
     expected = _delegation_paths(events)
     found = set(bundle.children)
     found.update(agent_path(session_meta(info["events"])) for info in bundle.children.values())
     if expected - found:
         bundle.warnings.append("Codex delegation was recorded but some child rollouts are missing; "
                                "collect the session with agent-trajviz-collect codex to include them.")
-    return bundle
+
+
+def _reject_duplicate(bundle: CodexSessionFiles, pending: dict, pending_members: dict,
+                       ambiguous: set, identity: str) -> None:
+    """Neither copy of an ambiguous identity may acquire recorded ownership."""
+    ambiguous.add(identity)
+    pending.pop(identity, None)
+    first = pending_members.pop(identity, None)
+    if first is not None:
+        first.update(status="skipped", reason="ambiguous_child_identity")
+        bundle.members.append(first)
+
+
+def parse_codex_zip(file_path: str, *, data: bytes | None = None) -> CodexSessionFiles | dict | None:
+    """Read one bounded native Codex family from an explicit archive only.
+
+    No archive entry is extracted, no native global store is searched, and
+    source paths inside messages never participate in member selection.
+    """
+    from .claude_files import _read_member, _safe_member
+
+    try:
+        with zipfile.ZipFile(io.BytesIO(data) if data is not None else file_path) as archive:
+            members = {}
+            for info in archive.infolist():
+                path = _safe_member(info)
+                if path is None or info.is_dir() or path.suffix != ".jsonl" or "__MACOSX" in path.parts:
+                    continue
+                if path in members:
+                    return {"_error": f"Duplicate JSONL member in zip: {path}"}
+                members[path] = info
+            parents = [path for path in members if "subagents" not in path.parts and not path.name.startswith("agent-")]
+            if not parents:
+                parents = [path for path in members if "subagents" not in path.parts]
+            budget = [0]
+            candidates = []
+            inspected = []
+            # Other native archive adapters retain their own selection rules.
+            # Limit how much this detector reads while looking for a Codex root.
+            for path in sorted(parents, key=str)[:MAX_CHILDREN + 1]:
+                raw = None
+                events = None
+                metadata = {}
+                try:
+                    raw = _read_member(archive, members[path], budget)
+                    events, error = _parse_trajectory_text(raw.decode("utf-8-sig"), str(path))
+                    metadata = session_meta(events) if isinstance(events, list) else {}
+                except (OSError, ValueError, UnicodeError, RecursionError, RuntimeError, zipfile.BadZipFile,
+                        EOFError, zlib.error):
+                    error = "invalid candidate"
+                entry = manifest_member(str(path), "parent", data=raw, payload=events if not error else None,
+                                        session_id=metadata.get("id"), parent_id=parent_thread_id(metadata))
+                if not error and metadata:
+                    candidates.append((path, events))
+                    if len(candidates) > 1:
+                        return {"_error": "Zip contains multiple Codex parent sessions; bundle one session at a time."}
+                else:
+                    entry.update(status="skipped", reason="not_native_codex_session")
+                inspected.append(entry)
+            if not candidates:
+                return None
+            if len(members) > MAX_CHILDREN * 4 or len(parents) > MAX_CHILDREN + 1:
+                return {"_error": "Codex archive member count limit exceeded.", "_error_code": "size_limit"}
+            parent, events = candidates[0]
+            bundle = CodexSessionFiles(events, members=inspected, parent_member=str(parent))
+            roots = {parent.parent / parent.stem / "subagents", parent.parent / "subagents"}
+            pending = {}
+            pending_members = {}
+            ambiguous = set()
+            inspected_children = 0
+            for path, info in sorted(members.items(), key=lambda item: str(item[0])):
+                if path == parent or not any(path.is_relative_to(root) for root in roots):
+                    continue
+                if inspected_children >= MAX_CHILDREN:
+                    bundle.warnings.append(f"Only the first {MAX_CHILDREN} Codex child rollouts were inspected.")
+                    break
+                inspected_children += 1
+                raw = None
+                child = None
+                entry = None
+                identity = None
+                try:
+                    raw = _read_member(archive, info, budget)
+                    child, error = _parse_trajectory_text(raw.decode("utf-8-sig"), str(path))
+                    metadata = session_meta(child) if isinstance(child, list) else {}
+                    identity = metadata.get("id")
+                    entry = manifest_member(str(path), "child", data=raw, payload=child if not error else None,
+                                            session_id=identity, parent_id=parent_thread_id(metadata))
+                    if error or not metadata or not isinstance(identity, str) or not _SAFE_ID.fullmatch(identity):
+                        raise ValueError("invalid child rollout identity")
+                    canonical_name = path.name == f"agent-{identity}.jsonl"
+                    directory_name = path.name == "session.jsonl" and path.parent.name == identity
+                    if not canonical_name and not directory_name:
+                        raise ValueError("child filename disagrees with its header ID")
+                    if identity in pending or identity in ambiguous:
+                        _reject_duplicate(bundle, pending, pending_members, ambiguous, identity)
+                        raise ValueError("ambiguous duplicate child thread ID")
+                    pending[identity] = {"events": child, "source_path": f"{file_path}!/{path}",
+                                         "parent_thread_id": parent_thread_id(metadata),
+                                         "sha256": hashlib.sha256(raw).hexdigest()}
+                    pending_members[identity] = entry
+                except (OSError, ValueError, UnicodeError, RecursionError, RuntimeError, zipfile.BadZipFile,
+                        EOFError, zlib.error) as exc:
+                    bundle.warnings.append(f"Codex child {path} could not be read ({exc}); skipped.")
+                    entry = entry or manifest_member(str(path), "child", data=raw, payload=child)
+                    entry.update(status="skipped", reason="ambiguous_child_identity"
+                                 if isinstance(identity, str) and identity in ambiguous else "invalid_native_session")
+                    bundle.members.append(entry)
+            _attach_children(bundle, pending, pending_members)
+            return bundle
+    except (OSError, ValueError, UnicodeError, RecursionError, RuntimeError, zipfile.BadZipFile, EOFError, zlib.error) as exc:
+        return {"_error": f"Could not read Codex session zip: {exc}"}

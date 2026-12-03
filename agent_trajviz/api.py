@@ -24,7 +24,7 @@ from .insight import loaders
 from .insight.analysis import Analysis
 from .insight.context_usage import context_pressure_series, context_pressure_stats
 from .insight.parser import complete_steps, parse_steps
-from .model import Step
+from .model import ImportReport, Step
 from .plugins import Format
 
 if TYPE_CHECKING:
@@ -119,7 +119,24 @@ class Trajectory:
     @property
     def format_label(self) -> str:
         """Display name of :attr:`format`, for example ``"Codex CLI"``."""
+        frozen = self.raw.get("_format_label")
+        if self.format not in plugins._BUILT_IN and isinstance(frozen, str) and frozen:
+            return frozen
         return FORMATS.get(self.format, self.format)
+
+    @property
+    def import_report(self) -> ImportReport:
+        """Adapter and source-member provenance retained at import time.
+
+        The versioned report includes consumed member identities, known
+        omissions and inert plugin declarations. Unknown source counts and
+        mapping completeness stay explicit. Access returns an independent
+        JSON-ready copy and never opens source paths or verifies current disk
+        contents. Portable exports retain this original import report.
+        """
+        from .insight.import_report import build_import_report
+
+        return cast("ImportReport", build_import_report(self))
 
     @cached_property
     def _analysis(self) -> Analysis:
@@ -199,10 +216,13 @@ class Trajectory:
             "sha256": self.sha256,
             "warnings": list(self.warnings),
             "tokens_estimated": self.tokens_estimated,
+            "import_report": self.import_report,
             "steps": self.steps,
         }
         if include_raw:
-            data["raw"] = {key: value for key, value in self.raw.items() if key != "_input_files"}
+            data["raw"] = {key: value for key, value in self.raw.items() if key not in {
+                "_input_files", "_import_manifest", "_import_members", "_saved_import_report", "_adapter_declarations", "_format_label",
+            }}
         if isinstance(self.raw.get("_otel"), dict):
             # Retain evidence and selection metadata even in lightweight
             # exports, without copying raw span/log bodies or other sessions.
@@ -221,8 +241,8 @@ class Trajectory:
         Raises :class:`ValueError` for a document of another layout or
         version, or malformed normalized records. For partial custom records,
         use :meth:`from_steps`. Without ``raw`` (``to_dict()`` without ``include_raw``) the
-        steps are restored; OTLP exports also retain their selection, timing
-        and evidence metadata. Other formats may lose analyses that read raw
+        steps and import provenance are restored; OTLP exports also retain
+        their selection, timing and evidence metadata. Other formats may lose analyses that read raw
         export metadata. Native prompt reconstruction requires the preserved
         raw evidence; without it, prompt inspection uses estimated transcript
         candidates.
@@ -241,6 +261,14 @@ class Trajectory:
             raise ValueError("not an agent-trajviz trajectory: warnings must be an array")
         raw = data.get("raw")
         raw = dict(raw) if isinstance(raw, Mapping) else {}
+        # A serialized raw namespace cannot grant fresh loader provenance.
+        # Only the validated public report is retained as origin metadata.
+        for key in ("_saved_import_report", "_import_manifest", "_import_members", "_adapter_declarations"):
+            raw.pop(key, None)
+        raw.pop("_format_label", None)
+        label = data.get("format_label")
+        if fmt not in plugins._BUILT_IN and fmt != "ccsession" and isinstance(label, str) and label:
+            raw["_format_label"] = label
         telemetry = data.get("telemetry")
         if fmt == "otlp" and isinstance(telemetry, Mapping):
             raw.setdefault("_otel", {key: value for key, value in telemetry.items()
@@ -262,6 +290,17 @@ class Trajectory:
                              ("_cc_sub_agents", "_claude_code_sub_agents")):
                 if old in raw:
                     raw.setdefault(new, raw.pop(old))
+        if "import_report" in data:
+            from .insight.import_report import restore_import_report, validate_import_report
+
+            report = validate_import_report(data["import_report"])
+            if data["format"] == "ccsession" and report["source"]["format"] == "ccsession":
+                report["source"]["format"] = fmt
+                if report["adapter"]["id"] == "ccsession":
+                    report["adapter"]["id"] = fmt
+            if report["source"]["format"] != fmt:
+                raise ValueError("import report source format does not match the trajectory")
+            raw["_saved_import_report"] = restore_import_report(report, normalized_steps=len(steps))
         return cls(
             format=fmt,
             steps=list(steps),
@@ -467,14 +506,29 @@ def _load_otlp(path: str, *, session_id: str | None = None) -> Trajectory:
     )
 
 
-def _load_registered(fmt: Format, path: str, payload: Any = None, sha256: str | None = None) -> Trajectory:
+def _load_registered(
+    fmt: Format, path: str, payload: Any = None, sha256: str | None = None, *, source_records: int | None = None,
+) -> Trajectory:
     """*path* parsed by the registered format *fmt* (*payload*: the file, already read)."""
+    from .insight.import_report import manifest_member, portable_name, record_count, stamp_file_import
+
     if payload is None:
         payload, sha256, error = loaders.read_payload(path)
         if error is not None:
             raise LoadError(error, code="load_failed", path=path)
+    # Plugin callbacks and lazy iterables may consume or mutate the parsed
+    # container. Source accounting belongs to the already-read snapshot.
+    if source_records is None:
+        source_records = record_count(payload)
     try:
-        steps = list(fmt.parse(payload))
+        parsed = fmt.parse(payload)
+        if isinstance(parsed, plugins.ParseResult):
+            metadata = plugins._copy_declarations(parsed.metadata, name="metadata")
+            provenance = plugins._copy_declarations(parsed.provenance, name="provenance")
+            steps = list(parsed.steps)
+        else:
+            metadata, provenance = {}, {}
+            steps = list(parsed)
     except Exception as exc:
         raise LoadError(f"the {fmt.label} parser failed: {type(exc).__name__}: {exc}",
                         code="parse_failed", path=path) from exc
@@ -483,6 +537,17 @@ def _load_registered(fmt: Format, path: str, payload: Any = None, sha256: str | 
     try:
         run = Trajectory.from_steps(steps, format=fmt.key, source=path, sha256=sha256)
         run.raw["_input_files"] = [str(Path(path).resolve())]
+        run.raw["_format_label"] = fmt.label
+        adapter = {"id": fmt.key, "version": fmt.adapter_version,
+                   "api_version": fmt.adapter_api_version, "dialect": fmt.dialect}
+        run.raw["_adapter_declarations"] = {
+            "adapter": adapter, "basis": "adapter_declared", "capabilities": list(fmt.capabilities),
+            "metadata": metadata, "provenance": provenance,
+        }
+        stamp_file_import(run.raw, format_id=fmt.key, source_path=path, source_sha=sha256,
+                          adapter=adapter, members=[
+                              manifest_member(portable_name(path), "parent", sha256=sha256, records=source_records),
+                          ])
         return run
     except TypeError as exc:
         raise LoadError(f"the {fmt.label} parser returned {exc}", code="parse_failed", path=path) from exc
@@ -501,6 +566,9 @@ def _detect_registered(path: str) -> Trajectory | None:
     payload, sha256, error = loaders.read_payload(path)
     if error is not None:
         return None
+    from .insight.import_report import record_count
+
+    source_records = record_count(payload)
     for fmt, detect in candidates:
         try:
             matched = bool(detect(payload))
@@ -508,7 +576,7 @@ def _detect_registered(path: str) -> Trajectory | None:
             logger.warning("format %r: detect() raised on %s; treated as no match", fmt.key, path, exc_info=True)
             continue
         if matched:
-            return _load_registered(fmt, path, payload, sha256)
+            return _load_registered(fmt, path, payload, sha256, source_records=source_records)
     return None
 
 

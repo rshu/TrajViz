@@ -15,6 +15,7 @@ from pathlib import Path, PurePosixPath
 from .common import decode_session_text
 from .parse import _normalize_payload, _parse_trajectory_text
 from .sniff import _looks_like_claude_code_events
+from ..import_report import manifest_member
 
 _SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 _MAX_MEMBER_BYTES = 64 * 1024 * 1024
@@ -32,6 +33,7 @@ class ClaudeSessionFiles:
     warnings: list[str] = field(default_factory=list)
     child_hashes: dict[str, str] = field(default_factory=dict)
     parent_member: str = ""
+    members: list[dict] = field(default_factory=list)
 
 
 def resolve_session_path(file_path: str) -> tuple[str, str | None]:
@@ -94,26 +96,35 @@ def _parent_agent(path: PurePosixPath | Path) -> str:
 def _add_child(bundle: ClaudeSessionFiles, label: str, data: bytes, *, parent_agent: str = "",
                require_session: bool = False, source_path: str = "") -> None:
     events, error = _events_from_bytes(data, label)
-    if error:
-        bundle.warnings.append(f"Sub-agent log {label} could not be read ({error}); skipped.")
-        return
     root_id = _session_id(bundle.events)
     child_session = _session_id(events)
+    member = manifest_member(label, "child", data=data, payload=events if not error else None,
+                             session_id=child_session, parent_id=parent_agent or root_id)
+    if error:
+        bundle.warnings.append(f"Sub-agent log {label} could not be read ({error}); skipped.")
+        member.update(status="skipped", reason="invalid_native_session")
+        bundle.members.append(member)
+        return
     if (require_session and (not root_id or child_session != root_id)) or (
         root_id and child_session and child_session != root_id
     ):
         # Old versions placed every session's children in the project folder.
         # A different session is not a missing/damaged child of this one.
+        member.update(status="skipped", reason="unrelated_session")
+        bundle.members.append(member)
         return
     aid = _agent_id(PurePosixPath(label))
     if aid in bundle.children:
         bundle.warnings.append(f"Duplicate sub-agent log for {aid}; only the first copy was loaded.")
+        member.update(status="skipped", reason="duplicate_child")
+        bundle.members.append(member)
         return
     bundle.children[aid] = {"events": events, "source_path": source_path,
                             "parent_agent_id": parent_agent}
     # The topology affects attribution/depth even when the file bytes do not.
     # Exclude the relocatable outer folder, but include the owning agent.
     bundle.child_hashes[f"{parent_agent}/{aid}"] = hashlib.sha256(data).hexdigest()
+    bundle.members.append(member)
 
 
 def discover_claude_children(events: list, source_path: str) -> ClaudeSessionFiles:
@@ -159,14 +170,17 @@ def discover_claude_children(events: list, source_path: str) -> ClaudeSessionFil
             size = path.stat().st_size
             if size > _MAX_MEMBER_BYTES or total + size > _MAX_TOTAL_BYTES:
                 bundle.warnings.append(f"Sub-agent log {label} exceeds the session size limit; skipped.")
+                bundle.members.append(manifest_member(label, "child", status="skipped", reason="size_limit"))
                 continue
             with path.open("rb") as handle:
                 data = handle.read(_MAX_MEMBER_BYTES + 1)
             if len(data) > _MAX_MEMBER_BYTES:
                 bundle.warnings.append(f"Sub-agent log {label} exceeds the session size limit; skipped.")
+                bundle.members.append(manifest_member(label, "child", status="skipped", reason="size_limit"))
                 continue
         except OSError as exc:
             bundle.warnings.append(f"Sub-agent log {label} could not be read ({type(exc).__name__}); skipped.")
+            bundle.members.append(manifest_member(label, "child", status="skipped", reason="unreadable"))
             continue
         total += len(data)
         before = len(bundle.children)
@@ -230,17 +244,24 @@ def parse_claude_zip(file_path: str, *, data: bytes | None = None) -> ClaudeSess
                 return None
             budget = [0]
             native_parents = []
+            inspected_parents = []
             for candidate in sorted(parents, key=str):
                 parent_data = _read_member(archive, members[candidate], budget)
                 events, error = _events_from_bytes(parent_data, str(candidate))
+                member = manifest_member(str(candidate), "parent", data=parent_data,
+                                         payload=events if not error else None, session_id=_session_id(events))
                 if not error:
                     native_parents.append((candidate, events))
+                else:
+                    member.update(status="skipped", reason="not_native_session")
+                inspected_parents.append(member)
                 if len(native_parents) > 1:
                     return {"_error": "Zip contains multiple parent sessions; bundle one session at a time."}
             if not native_parents:
                 return None
             parent, events = native_parents[0]
             bundle = ClaudeSessionFiles(events, parent_member=str(parent))
+            bundle.members = inspected_parents
             sid = _session_id(events)
             roots = {parent.parent / parent.stem / "subagents"}
             if not parent.name.startswith("agent-") and _SAFE_ID.fullmatch(sid):
@@ -262,6 +283,7 @@ def parse_claude_zip(file_path: str, *, data: bytes | None = None) -> ClaudeSess
                                require_session=legacy, source_path=f"{file_path}!/{path}")
                 except (OSError, ValueError, RuntimeError, zipfile.BadZipFile, EOFError, zlib.error) as exc:
                     bundle.warnings.append(f"Sub-agent log {path} could not be read ({exc}); skipped.")
+                    bundle.members.append(manifest_member(str(path), "child", status="skipped", reason="unreadable"))
             return bundle
     except (OSError, ValueError, RuntimeError, zipfile.BadZipFile, EOFError, zlib.error) as exc:
         return {"_error": f"Could not read session zip: {exc}"}
