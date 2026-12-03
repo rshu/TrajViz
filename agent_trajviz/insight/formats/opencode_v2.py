@@ -6,6 +6,8 @@ import math
 import re
 from typing import Any
 
+from ..tool_failure import tool_call_failed
+
 
 FOREGROUND_SUBAGENT_JOIN = "opencode_v2_foreground_subagent"
 _FOREGROUND_VERSION = re.compile(r"2\.(?:1|2)\.[0-9]+")
@@ -65,7 +67,11 @@ def _foreground_subagent_target(part: dict) -> str:
         return ""
     if ("background" in inputs and inputs["background"] is not False) or "sessionID" in inputs:
         return ""
-    if not isinstance(state.get("content"), list) or not state["content"]:
+    content = state.get("content")
+    if not isinstance(content, list) or not any(
+        isinstance(item, dict) and item.get("type") == "text"
+        and isinstance(item.get("text"), str) and item["text"].strip() for item in content
+    ):
         return ""
     target = _identifier(metadata.get("sessionID"))
     if not target or any(metadata[key] != target for key in ("sessionId", "session_id") if key in metadata):
@@ -78,9 +84,16 @@ def foreground_subagent_target(call: dict) -> str:
     metadata = _dict(call.get("metadata"))
     native = _dict(metadata.get("opencode_v2_tool"))
     if (metadata.get(FOREGROUND_SUBAGENT_JOIN) is not True or call.get("tool_name") != "subagent"
-            or call.get("tool_id") != native.get("id")):
+            or call.get("tool_id") != native.get("id") or call.get("status") != "completed" or tool_call_failed(call)
+            or metadata.get("error") is True or metadata.get("timeout") is True):
         return ""
-    return _foreground_subagent_target(native)
+    target = _foreground_subagent_target(native)
+    inputs = call.get("input")
+    if (not target or not isinstance(inputs, dict) or inputs.get("background", False) is not False
+            or metadata.get("status", "completed") != "completed"
+            or any(metadata[key] != target for key in ("sessionID", "sessionId", "session_id") if key in metadata)):
+        return ""
+    return target if "sessionID" not in inputs else ""
 
 
 def _content(part: dict, message_id: str, position: int, *, raw_index: int,
@@ -227,6 +240,7 @@ def normalize_opencode_v2(raw: dict, *, capture_charges: bool = False) -> dict:
     warning_errors: list[str] = []
     terminal_error: str | None = None
     control_count = 0
+    native_parents: dict[str, set[str]] = {}
     for raw_index, record in enumerate(records):
         if not isinstance(record, dict):
             continue
@@ -249,6 +263,12 @@ def normalize_opencode_v2(raw: dict, *, capture_charges: bool = False) -> dict:
             continue
         kind = _text(record.get("type"))
         session_id = _text(record.get("sessionID")) or root_id
+        native_session = _identifier(record.get("sessionID"))
+        parent = _identifier(record.get("parentSessionID"))
+        if kind and native_session and parent:
+            # Lifecycle records keep their native parent assertion even though
+            # they do not become normalized Workflow steps.
+            native_parents.setdefault(native_session, set()).add(parent)
         if session_id == root_id and kind in {"user", "assistant", "shell", "compaction"}:
             # A resumed turn supersedes the preceding terminal outcome. Keep
             # that earlier failure in its native record and history warnings.
@@ -289,8 +309,7 @@ def normalize_opencode_v2(raw: dict, *, capture_charges: bool = False) -> dict:
             status = _text(record.get("status"))
             info.update({"type": "compaction" if status == "completed" else f"compaction-{status or 'unknown'}",
                          "reason": record.get("reason", ""), "compaction_status": status})
-        parent = _identifier(record.get("parentSessionID"))
-        if parent and parent != session_id and _identifier(record.get("sessionID")):
+        if native_session and parent and parent != native_session:
             info[_PARENT_SCOPE] = parent
         for key in ("isSubAgent", "parentSessionID", "sessionDepth", "sessionTitle"):
             if key in record:
@@ -377,6 +396,12 @@ def normalize_opencode_v2(raw: dict, *, capture_charges: bool = False) -> dict:
         if kind == "assistant" and not info.get("finish") and not _dict(record.get("time")).get("completed"):
             parts.insert(0, {"type": "step-start"})
         messages.append({"info": info, "parts": parts})
+    conflicting_parents = {session for session, parents in native_parents.items() if len(parents) > 1 or session in parents}
+    if conflicting_parents:
+        for message in messages:
+            info = message["info"]
+            if info.get(_PARENT_SCOPE) and info["sessionID"] in conflicting_parents:
+                del info[_PARENT_SCOPE]
     raw["messages"] = messages
     raw["_opencode_v2"] = True
     raw["_opencode_v2_control_count"] = control_count

@@ -93,7 +93,8 @@ def test_native_foreground_wait_has_exact_original_coords_and_untimed_blocking(t
 
 @pytest.mark.parametrize("variant", [
     "background", "background_conflict", "tool_error", "tool_unsettled", "prose_only", "unrecorded", "unscoped",
-    "different_parent", "conflicting_parent", "missing_child", "conflicting_id", "duplicate_launch", "duplicate_call",
+    "different_parent", "conflicting_parent", "lifecycle_parent_conflict", "lifecycle_self_parent", "invalid_content",
+    "missing_child", "conflicting_id", "duplicate_launch", "duplicate_call",
     "continuation", "future_profile", "unknown_profile", "typed_scope_collision",
 ])
 def test_nonqualifying_receipt_retains_raw_child_turn_with_no_foreground_join(tmp_path, variant):
@@ -122,6 +123,10 @@ def test_nonqualifying_receipt_retains_raw_child_turn_with_no_foreground_join(tm
         child_user["parentSessionID"] = child_reply["parentSessionID"] = "ses_another"
     elif variant == "conflicting_parent":
         child_reply["parentSessionID"] = "ses_another"
+    elif variant in {"lifecycle_parent_conflict", "lifecycle_self_parent"}:
+        data["messages"][5]["parentSessionID"] = "ses_child" if variant == "lifecycle_self_parent" else "ses_another"
+    elif variant == "invalid_content":
+        state["content"] = [None, {"type": "text", "text": ""}]
     elif variant == "missing_child":
         del data["messages"][3:5]
     elif variant == "conflicting_id":
@@ -148,6 +153,28 @@ def test_nonqualifying_receipt_retains_raw_child_turn_with_no_foreground_join(tm
                for row in run.raw["_opencode_v2_messages"])
     assert _joins(run) == []
     assert run.view("wait_accounting").data["waits"] == []
+
+
+@pytest.mark.parametrize(("path", "value"), [
+    (("status",), "error"),
+    (("input", "sessionID"), "ses_other"),
+    (("input", "background"), True),
+    (("metadata", "status"), "running"),
+    (("metadata", "sessionID"), "ses_other"),
+    (("metadata", "field_evidence", "tool_outcomes", "source_refs", 0, "member_id"), "child:other-member.json"),
+])
+def test_replay_rejects_a_launch_with_conflicting_evidence(tmp_path, path, value):
+    run, _ = _load_native(tmp_path, _family())
+    assert len(_joins(run)) == 2
+    for include_raw in (False, True):
+        saved = run.to_dict(include_raw=include_raw)
+        field = saved["steps"][1]["tool_calls"][0]
+        for key in path[:-1]:
+            field = field[key]
+        field[path[-1]] = value
+        replay = tv.Trajectory.from_dict(saved)
+        assert _joins(replay) == []
+        assert replay.view("wait_accounting").data["waits"] == []
 
 
 def test_served_native_join_can_navigate_to_original_parent_call(tasks_dashboard, tmp_path):

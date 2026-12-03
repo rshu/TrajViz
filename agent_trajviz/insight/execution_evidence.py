@@ -251,6 +251,8 @@ def _opencode_native_join_refs(call: dict[str, Any], base: dict[str, Any]) -> tu
     if any(fact["status"] not in {"observed", "derived"} or len(fact["source_refs"]) != 1 for fact in facts):
         return None
     source, outcome = refs[0][0], refs[1][0]
+    if source.get("member_id") != outcome.get("member_id"):
+        return None
     ordinal, part = source.get("raw_index"), source.get("part_index")
     if type(ordinal) is not int or ordinal != base.get("raw_index") or type(part) is not int:
         return None
