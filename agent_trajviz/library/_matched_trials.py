@@ -174,9 +174,15 @@ def _delta(left: Mapping[str, Any], right: Mapping[str, Any], key: str) -> dict[
 
 
 def _distribution(values: list[int | float], *, eligible: int) -> dict[str, Any]:
+    # The measured page is bounded. Recalculate the median once per omitted
+    # pair to show how much one recording can move the observed comparison.
+    without_one = [median(values[:index] + values[index + 1:]) for index in range(len(values))] if len(values) > 1 else []
     return {"eligible": eligible, "included": len(values), "excluded": eligible - len(values),
             "minimum": min(values, default=None), "median": median(values) if values else None,
-            "maximum": max(values, default=None)}
+            "maximum": max(values, default=None),
+            "direction_counts": {"lower": sum(value < 0 for value in values), "same": values.count(0),
+                                 "higher": sum(value > 0 for value in values)},
+            "median_without_one_pair": {"minimum": min(without_one), "maximum": max(without_one)} if without_one else None}
 
 
 def compare_trials(library: SessionLibrary, cohort_id: str, *, baseline: str, candidate: str,

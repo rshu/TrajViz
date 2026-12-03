@@ -87,10 +87,30 @@ def test_complete_recorded_deltas_and_partial_subtotals_are_separate(trials):
     assert partial["candidate"]["recorded"]["measurements"]["tokens"]["known"] == 1
     assert partial["deltas"]["tokens"] == {"value": None, "known_subtotal_delta": -87, "status": "incomplete_coverage"}
     assert weak_timing["deltas"]["session_duration_ns"]["status"] == "mismatched_timing_basis"
-    assert report["distributions"]["tokens"] == {"eligible": 3, "included": 2, "excluded": 1,
-                                                  "minimum": -20, "median": 10, "maximum": 40}
+    assert report["distributions"]["tokens"] == {
+        "eligible": 3, "included": 2, "excluded": 1, "minimum": -20, "median": 10, "maximum": 40,
+        "direction_counts": {"lower": 1, "same": 0, "higher": 1},
+        "median_without_one_pair": {"minimum": -20, "maximum": 40},
+    }
+    legacy = json.loads(json.dumps(report))
+    for distribution in legacy["distributions"].values():
+        del distribution["direction_counts"], distribution["median_without_one_pair"]
+    jsonschema.validate(legacy, schema)
     assert {row["reason"] for row in report["coverage"]["excluded_members"]} == {"other_variant", "missing_peer"}
     assert set(report["limits"].values()) == {"not_established"}
+
+
+def test_single_pair_and_ties_keep_median_range_honest():
+    from agent_trajviz.library._matched_trials import _distribution
+
+    single = _distribution([7], eligible=3)
+    assert single["direction_counts"] == {"lower": 0, "same": 0, "higher": 1}
+    assert single["median_without_one_pair"] is None
+    empty = _distribution([], eligible=3)
+    assert empty["median_without_one_pair"] is None and empty["excluded"] == 3
+    repeated = _distribution([0, 3, 3], eligible=4)
+    assert repeated["direction_counts"] == {"lower": 0, "same": 1, "higher": 2}
+    assert repeated["median_without_one_pair"] == {"minimum": 1.5, "maximum": 3}
 
 
 def test_request_comparison_is_bounded_and_does_not_reveal_literal_text():

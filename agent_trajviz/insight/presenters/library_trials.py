@@ -141,14 +141,24 @@ def render_matched_trials(report: Mapping[str, Any]) -> str:
     else:
         parts.extend(("<div class='trial-scroll' tabindex='0'><table><caption>", text("Candidate minus baseline · this measured page"),
             "</caption><thead><tr>"))
-        parts.extend("<th scope='col'>" + text(label) + "</th>" for label in ("Measurement", "Included pairs", "Minimum", "Median", "Maximum"))
+        parts.extend("<th scope='col'>" + text(label) + "</th>" for label in (
+            "Measurement", "Included pairs", "Minimum", "Median", "Maximum",
+            "Lower / same / higher", "Median range without one pair",
+        ))
         parts.append("</tr></thead><tbody>")
         for metric, label in _METRICS.items():
             distribution = report["distributions"][metric]
-            parts.append("<tr><th scope='row'>" + text(label) + "</th><td>" + text("{included} of {eligible}",
-                included=distribution["included"], eligible=distribution["eligible"]) + "</td>"
-                + "".join("<td>" + _number(distribution[key], metric) + "</td>" for key in ("minimum", "median", "maximum")) + "</tr>")
-        parts.append("</tbody></table></div>")
+            directions = distribution.get("direction_counts")
+            sensitivity = distribution.get("median_without_one_pair")
+            cells = [_number(distribution[key], metric) for key in ("minimum", "median", "maximum")]
+            cells.append(" / ".join(_number(directions[key]) for key in ("lower", "same", "higher")) if directions else "—")
+            cells.append(" – ".join(_number(sensitivity[key], metric) for key in ("minimum", "maximum")) if sensitivity else "—")
+            parts.extend(("<tr><th scope='row'>", text(label), "</th><td>", text("{included} of {eligible}",
+                          included=distribution["included"], eligible=distribution["eligible"]), "</td>"))
+            parts.extend("<td>" + cell + "</td>" for cell in cells)
+            parts.append("</tr>")
+        parts.extend(("</tbody></table></div><p class='trial-note'>",
+                      text("The range shows the medians obtained by leaving out each complete pair on this page in turn."), "</p>"))
     for number, row in enumerate(report["rows"], window["offset"] + 1):
         parts.extend(("<article><h4>", text("Matched pair {number}", number=number), " · <code>", _literal(row["keys"]["task_id"], 200),
                       "</code></h4><p>", text("Baseline"), ": ", text(_SOURCE_STATES.get(row["baseline"]["status"], "Source unavailable")),

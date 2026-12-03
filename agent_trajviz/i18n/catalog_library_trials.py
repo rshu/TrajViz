@@ -80,4 +80,7 @@ ZH_CN = {
     "Candidate position": "候选位置",
     "Recorded text": "记录文本",
     "{count} more request positions": "另有 {count} 个请求位置",
+    "Lower / same / higher": "降低 / 相同 / 升高",
+    "Median range without one pair": "逐一剔除一对后的中位数范围",
+    "The range shows the medians obtained by leaving out each complete pair on this page in turn.": "依次剔除当前页的一对完整试验，计算中位数范围。",
 }
