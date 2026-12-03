@@ -100,14 +100,16 @@ def load_slots(refs: RecommendationRefs) -> dict:
 
 
 def pack_load(enabled: bool = False) -> dict:
+    # Clear selections on upload. Inspect refreshes the choices after Gradio
+    # finishes closing the disabled menus.
     return {
         "recommendation_inspect": gr.update(interactive=enabled),
         "recommendation_previous": gr.update(interactive=False),
         "recommendation_following": gr.update(interactive=False),
-        "recommendation_finding": gr.update(choices=[], value=None, interactive=False),
+        "recommendation_finding": gr.update(value=None, interactive=False),
         "recommendation_position": gr.update(value=None, interactive=False),
         "recommendation_find": gr.update(interactive=False),
-        "recommendation_check": gr.update(choices=[], value=None, interactive=False),
+        "recommendation_check": gr.update(value=None, interactive=False),
         "recommendation_link": gr.update(interactive=False),
         "recommendation_reset": gr.update(interactive=False),
         "recommendation_candidate": None,
