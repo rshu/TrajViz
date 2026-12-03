@@ -3,6 +3,8 @@
 Selected-file identity is independent of any recorded reference. Original
 metadata never enters a generated PNG; no path, URL or source locator is read.
 Pillow is imported only for supported, structurally bounded raster input.
+Text control characters other than TAB, LF and CR are shown as Unicode
+Control Pictures (for example ESC as U+241B).
 """
 from __future__ import annotations
 
@@ -11,6 +13,7 @@ from dataclasses import dataclass, field
 import hashlib
 from importlib import import_module
 import io
+import re
 import struct
 from types import MappingProxyType
 from typing import Any
@@ -26,6 +29,10 @@ MAX_WIDTH = 4096
 MAX_HEIGHT = 4096
 MAX_PIXELS = 16_000_000
 MAX_PREVIEW_EDGE = 1600
+# Used when the PNG at MAX_PREVIEW_EDGE exceeds MAX_PREVIEW_BYTES, as for some
+# detailed photos. Even incompressible RGBA at this edge (4,000,000 pixel bytes
+# plus PNG overhead) fits MAX_PREVIEW_BYTES, so the retry is not refused.
+FALLBACK_PREVIEW_EDGE = 1000
 MAX_PREVIEW_PIXELS = 2_560_000
 MAX_PREVIEW_BYTES = 4_194_304
 MAX_METADATA_BYTES = 1_048_576
@@ -33,6 +40,12 @@ MAX_CHUNKS = 4096
 MAX_JPEG_SCANS = 32
 _PNG = b"\x89PNG\r\n\x1a\n"
 _TEXT_MIMES = frozenset({"text/plain", "text/markdown", "text/x-log", "text/x-diff", "text/x-patch", "application/json"})
+_CONTROLS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def _control_picture(match: re.Match[str]) -> str:
+    code = ord(match[0])
+    return "\u2421" if code == 0x7F else chr(0x2400 + code)
 
 
 class ArtifactPreviewError(TrajVizError, ValueError):
@@ -41,6 +54,11 @@ class ArtifactPreviewError(TrajVizError, ValueError):
     def __init__(self) -> None:
         self.code = "invalid_artifact_preview_input"
         super().__init__("Invalid selected artifact preview input.")
+
+
+def valid_expected_mime(value: object) -> bool:
+    """Whether :func:`build_artifact_preview` accepts ``value`` as ``expected_mime``."""
+    return isinstance(value, str) and len(value) <= 512 and not any(ord(char) < 32 or ord(char) == 127 for char in value)
 
 
 @dataclass(frozen=True)
@@ -91,8 +109,8 @@ def _png(data: bytes) -> tuple[bytes, dict[str, Any]]:
     seen: set[bytes] = set()
     idat_ended = False
     palette_entries = 0
-    metadata: dict[str, Any] = {"format": "PNG", "frames": 1, "metadata_items": 0,
-        "metadata_bytes": 0, "exif_present": False, "icc_present": False, "text_metadata_items": 0}
+    metadata: dict[str, Any] = {"format": "PNG", "frames": 1, "metadata_items": 0, "metadata_bytes": 0,
+        "exif_present": False, "icc_present": False, "text_metadata_items": 0, "additional_image_bytes_ignored": 0}
     clean = bytearray(_PNG)
     while position < len(data):
         _need(position + 12 <= len(data), "truncated_png_chunk")
@@ -152,9 +170,9 @@ def _png(data: bytes) -> tuple[bytes, dict[str, Any]]:
 def _jpeg(data: bytes) -> tuple[bytes, dict[str, Any]]:
     _need(data.startswith(b"\xff\xd8"), "invalid_jpeg_signature")
     position, segments, scans, metadata_bytes = 2, 0, 0, 0
-    frame_seen = False
-    metadata: dict[str, Any] = {"format": "JPEG", "frames": 1, "metadata_items": 0,
-        "metadata_bytes": 0, "exif_present": False, "icc_present": False, "text_metadata_items": 0}
+    frame_seen = multi_picture = False
+    metadata: dict[str, Any] = {"format": "JPEG", "frames": 1, "metadata_items": 0, "metadata_bytes": 0,
+        "exif_present": False, "icc_present": False, "text_metadata_items": 0, "additional_image_bytes_ignored": 0}
     clean = bytearray(b"\xff\xd8")
     while position < len(data):
         _need(data[position] == 255, "invalid_jpeg_marker")
@@ -166,9 +184,13 @@ def _jpeg(data: bytes) -> tuple[bytes, dict[str, Any]]:
         segments += 1
         _need(segments <= MAX_CHUNKS, "image_structure_limit", status="size_limited")
         if marker == 0xD9:
-            _need(frame_seen and scans > 0 and position == len(data), "invalid_jpeg_end")
+            # A multi-picture (MPF) file, such as a phone photo with a depth
+            # or gain map, appends its other images after the primary image's
+            # EOI. Only the primary image is decoded; the appended bytes are
+            # never parsed or copied. Other trailing bytes stay invalid.
+            _need(frame_seen and scans > 0 and (position == len(data) or multi_picture), "invalid_jpeg_end")
             clean.extend(b"\xff\xd9")
-            metadata["metadata_bytes"] = metadata_bytes
+            metadata.update(metadata_bytes=metadata_bytes, additional_image_bytes_ignored=len(data) - position)
             return bytes(clean), metadata
         _need(marker not in {0, 1, 0xD8} and not 0xD0 <= marker <= 0xD7, "invalid_jpeg_marker")
         _need(position + 2 <= len(data), "truncated_jpeg_segment")
@@ -184,7 +206,7 @@ def _jpeg(data: bytes) -> tuple[bytes, dict[str, Any]]:
             metadata["icc_present"] |= marker == 0xE2 and payload.startswith(b"ICC_PROFILE\x00")
             metadata["text_metadata_items"] += marker == 0xFE
             _need(metadata_bytes <= MAX_METADATA_BYTES, "image_metadata_limit", status="size_limited")
-            _need(not (marker == 0xE2 and payload.startswith(b"MPF\x00")), "multiple_or_animated_frames", status="unsupported_preview")
+            multi_picture |= marker == 0xE2 and payload.startswith(b"MPF\x00")
             # Adobe's fixed-size numeric color-transform marker has no user
             # metadata strings. Retain its decoding semantics, never its bytes
             # or info mapping in the generated PNG.
@@ -238,6 +260,21 @@ class _PreviewBuffer(io.BytesIO):
         return super().write(data)
 
 
+def _encode_preview(image_module: Any, image: Any, edge: int) -> bytes:
+    """Scale ``image`` in place to ``edge`` and return its PNG, or raise _OutputLimit."""
+    image.thumbnail((edge, edge), image_module.Resampling.LANCZOS, reducing_gap=3.0)
+    _need(image.width * image.height <= MAX_PREVIEW_PIXELS, "preview_dimension_limit", status="size_limited")
+    # A fresh pixel image prevents input info/EXIF/text/ICC and
+    # decoder-specific attributes from reaching the encoder.
+    with image_module.frombytes(image.mode, image.size, image.tobytes()) as fresh:
+        output = _PreviewBuffer()
+        try:
+            fresh.save(output, format="PNG", optimize=False, compress_level=6)
+            return output.getvalue()
+        finally:
+            output.close()
+
+
 def _raster(data: bytes, mime: str) -> tuple[bytes, dict[str, Any]]:
     cleaned, metadata = _png(data) if mime == "image/png" else _jpeg(data)
     try:
@@ -252,19 +289,18 @@ def _raster(data: bytes, mime: str) -> tuple[bytes, dict[str, Any]]:
             source.load()
             converted = source.convert("RGBA" if source.mode in {"RGBA", "LA"} or "transparency" in source.info else "RGB")
             try:
-                converted.thumbnail((MAX_PREVIEW_EDGE, MAX_PREVIEW_EDGE), image_module.Resampling.LANCZOS, reducing_gap=3.0)
-                _need(converted.width * converted.height <= MAX_PREVIEW_PIXELS, "preview_dimension_limit", status="size_limited")
-                # A fresh pixel image prevents input info/EXIF/text/ICC and
-                # decoder-specific attributes from reaching the encoder.
-                with image_module.frombytes(converted.mode, converted.size, converted.tobytes()) as fresh:
-                    output = _PreviewBuffer()
-                    fresh.save(output, format="PNG", optimize=False, compress_level=6)
-                    result = output.getvalue()
-                    output.close()
-                    metadata.update(preview_width=fresh.width, preview_height=fresh.height,
-                        transform_profile="trajviz_raster_png_pixels_v1", metadata_stripped=True,
-                        exif_orientation_applied=False, icc_transform_applied=False)
-                    return result, metadata
+                reduced = False
+                try:
+                    result = _encode_preview(image_module, converted, MAX_PREVIEW_EDGE)
+                except _OutputLimit:
+                    # Too detailed for MAX_PREVIEW_BYTES at the full edge:
+                    # show the same pixels smaller instead of refusing them.
+                    reduced = True
+                    result = _encode_preview(image_module, converted, FALLBACK_PREVIEW_EDGE)
+                metadata.update(preview_width=converted.width, preview_height=converted.height,
+                    preview_edge_reduced=reduced, transform_profile="trajviz_raster_png_pixels_v1",
+                    metadata_stripped=True, exif_orientation_applied=False, icc_transform_applied=False)
+                return result, metadata
             finally:
                 converted.close()
     except _Reject:
@@ -302,9 +338,15 @@ def build_artifact_preview(data: bytes, *, expected_mime: str | None = None) -> 
     ``expected_mime`` is an optional supported recorded declaration, never a
     filename-derived identity. The caller renders ``text`` as literal escaped
     text and serves only ``preview_bytes`` with its fixed ``preview_mime``.
+    In ``text``, C0 controls other than TAB, LF and CR, and DEL, are replaced
+    by their Unicode Control Pictures; the metadata counts the replacements.
+    A raster whose PNG would exceed ``MAX_PREVIEW_BYTES`` at
+    ``MAX_PREVIEW_EDGE`` is previewed at ``FALLBACK_PREVIEW_EDGE``, and the
+    metadata sets ``preview_edge_reduced``. Of a multi-picture (MPF) JPEG only
+    the primary image is decoded; ``additional_image_bytes_ignored`` counts
+    the appended bytes, which the selected-file checksum still covers.
     """
-    if type(data) is not bytes or expected_mime is not None and (not isinstance(expected_mime, str)
-            or len(expected_mime) > 512 or any(ord(char) < 32 or ord(char) == 127 for char in expected_mime)):
+    if type(data) is not bytes or expected_mime is not None and not valid_expected_mime(expected_mime):
         raise ArtifactPreviewError
     if len(data) > MAX_SELECTED_BYTES:
         return ArtifactPreview("size_limited", "selected_byte_limit", None, len(data), None)
@@ -331,17 +373,20 @@ def build_artifact_preview(data: bytes, *, expected_mime: str | None = None) -> 
             text = data.decode("utf-8")
         except UnicodeError:
             raise _Reject("invalid_bytes", "invalid_utf8") from None
-        _need(all(ord(char) >= 32 and ord(char) != 127 or char in "\r\n\t" for char in text),
-              "unsupported_text_controls", status="unsupported_preview")
         if expected == "application/json":
             from .._analysis_bundle_archive import BundleArchiveError, decode_bundle_json
             try:
                 decode_bundle_json(data, max_bytes=MAX_TEXT_BYTES, max_nodes=100000, max_depth=32)
             except BundleArchiveError:
                 raise _Reject("invalid_bytes", "invalid_or_unbounded_json") from None
+        # Terminal output (ANSI colors, progress backspaces, form feeds) stays
+        # readable and inert: each control is shown as a visible symbol.
+        shown, controls = _CONTROLS.subn(_control_picture, text[:MAX_TEXT_CHARACTERS])
         return ArtifactPreview("ready", None, identity, len(data), "text/plain", "text/plain",
-            text=text[:MAX_TEXT_CHARACTERS], text_truncated=len(text) > MAX_TEXT_CHARACTERS,
-            metadata=MappingProxyType({"transform_profile": "trajviz_utf8_literal_v1", "text_characters": len(text),
-                "visible_characters": min(len(text), MAX_TEXT_CHARACTERS), "json_validated": expected == "application/json"}))
+            text=shown, text_truncated=len(text) > MAX_TEXT_CHARACTERS,
+            metadata=MappingProxyType({
+                "transform_profile": "trajviz_utf8_control_pictures_v1" if controls else "trajviz_utf8_literal_v1",
+                "text_characters": len(text), "visible_characters": min(len(text), MAX_TEXT_CHARACTERS),
+                "control_characters_shown": controls, "json_validated": expected == "application/json"}))
     except _Reject as error:
         return ArtifactPreview(error.status, error.reason, identity, len(data), mime)

@@ -19,13 +19,13 @@ def instructions() -> str:
     return text("Recorded references are shown as text. Choose a local file to preview it alongside a reference.")
 
 
-def status(message: str) -> str:
-    return '<p class="artifact-status" role="status">' + text(message) + '</p>'
+def status(message: str, **params: Any) -> str:
+    return '<p class="artifact-status" role="status">' + text(message, **params) + '</p>'
 
 
 def render_references(rows: list[dict[str, Any]], *, epoch: str) -> str:
     if not rows:
-        return status("No recorded artifact references in this view.")
+        return status("No recognized artifact references in this view. Media inside tool outputs may not be indexed.")
     parts = ['<div class="artifact-reference-scroll" tabindex="0"><table><thead><tr>']
     parts.extend('<th scope="col">' + text(label) + '</th>' for label in
                  ("Workflow position", "Artifact type", "Recorded availability", "Recorded reference"))

@@ -79,8 +79,6 @@ ZH_CN = {
     "Role": "角色", "Step feature": "步骤特征", " or ": " 或 ",
     "Selected step is hidden by the current filters": "当前筛选条件隐藏了已选步骤",
     "Adjust the filters to show it again.": "调整筛选条件以重新显示该步骤。",
-    "Jump to Workflow position {position}": "跳转到工作流位置 {position}",
-    "Inspect Workflow position {position}": "检查工作流位置 {position}",
     "Workflow position {position}": "工作流位置 {position}",
     "Selected Workflow position {position}.": "已选择工作流位置 {position}。",
     "Selected Workflow position {position} is hidden by the current filters.": "当前筛选条件隐藏了已选工作流位置 {position}。",

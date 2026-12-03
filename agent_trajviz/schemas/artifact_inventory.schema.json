@@ -374,6 +374,7 @@
           "enum": [
             "canonical_part",
             "opencode_file",
+            "claude_content",
             "atif_content",
             "atif_observation",
             "codex_presence",

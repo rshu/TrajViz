@@ -9,7 +9,7 @@ import gradio as gr
 
 from ...i18n import translate
 from ..presenters import artifact_inventory as present
-from .local_artifact_upload import LocalArtifactUpload
+from .local_artifact_upload import LocalArtifactUpload, is_client_upload
 from .shared import is_latest_run
 
 _PAGE = 20
@@ -81,9 +81,22 @@ def _selected_bytes(value):
     path = Path(value)
     resolved = path.resolve()
     cache = Path(gr.utils.get_upload_folder()).resolve()
-    if path.is_symlink() or not resolved.is_relative_to(cache):
+    # Gradio skips the move, and with it the upload component's own check,
+    # for a stream or static-file payload.
+    if path.is_symlink() or not resolved.is_relative_to(cache) or not is_client_upload(value):
         raise ValueError("file_unavailable")
     return _load_local_bytes(resolved, max_bytes=MAX_ARTIFACT_BYTES)
+
+
+def _index_failure(code):
+    from ..artifact_inventory import MAX_SNAPSHOT_BYTES, MAX_SNAPSHOT_DEPTH, MAX_SNAPSHOT_NODES
+
+    if code != "snapshot_limit":
+        return present.status("References could not be indexed for this recording.")
+    return present.status("No references were indexed: this recording exceeds the snapshot limit of "
+                          "{items} keys and values, {size} MiB, or {depth} nesting levels.",
+                          items=f"{MAX_SNAPSHOT_NODES:,}", size=f"{MAX_SNAPSHOT_BYTES / 1_048_576:,g}",
+                          depth=MAX_SNAPSHOT_DEPTH)
 
 
 def _choices(rows, locale):
@@ -108,33 +121,60 @@ def bind(refs: ArtifactRefs, shared, navigation, language):
     def valid_run(run, nav, request):
         return run is not None and isinstance(nav, dict) and is_latest_run(getattr(request, "session_hash", None), run)
 
+    def bound(run, nav, state, request):
+        return (valid_run(run, nav, request) and isinstance(state, dict) and state.get("run_id") == id(run)
+                and state.get("epoch") == nav.get("epoch"))
+
     def pack(values):
         return tuple(values.get(key, gr.skip()) for key in fields)
 
-    def result_page(run, nav, value, locale, request, *, offset, index=None):
+    def result_page(run, nav, value, locale, request, *, offset, state=None):
         if not valid_run(run, nav, request):
             return pack({})
-        from ..artifact_inventory import ArtifactInventoryError, build_artifact_inventory, build_artifact_inventory_index
+        from ..artifact_inventory import (ArtifactInventoryError, ArtifactInventoryIndex, build_artifact_inventory,
+                                          build_artifact_inventory_index)
 
+        # The loaded run does not change within its navigation epoch, so the
+        # index already built for it, or the failure to build one, is reused
+        # rather than re-hashing every step.
+        cached = state if bound(run, nav, state, request) else {}
+        index, failure = cached.get("index"), cached.get("failure")
+        if not isinstance(index, ArtifactInventoryIndex) or index.owner_ref() is not run:
+            index = None
         try:
+            if failure is not None:
+                # No filter can show references from a recording that could not be indexed.
+                raise ArtifactInventoryError(failure)
             if value is not None and (type(value) not in (int, float) or not 0 <= value < len(run.steps) or int(value) != value):
                 raise ValueError("invalid_position")
             position = int(value) if value is not None else None
             if index is None:
-                index = build_artifact_inventory_index(run)
+                try:
+                    index = build_artifact_inventory_index(run)
+                except ArtifactInventoryError as exc:
+                    failure = exc.code
+                    raise
             report = build_artifact_inventory(run, step_position=position, offset=offset, limit=_PAGE, index=index)
             if not valid_run(run, nav, request):
                 return pack({})
         except (ArtifactInventoryError, ValueError) as exc:
-            message = ("Some references could not be indexed within the configured limits."
-                       if isinstance(exc, ArtifactInventoryError) and exc.code != "invalid_position"
-                       else "Choose a valid Workflow position or clear the filter.")
             if not valid_run(run, nav, request):
                 return pack({})
+            if failure is not None:
+                message = _index_failure(failure)
+            elif isinstance(exc, ArtifactInventoryError) and exc.code != "invalid_position":
+                message = present.status("References could not be indexed for this recording.")
+            else:
+                message = present.status("Choose a valid Workflow position or clear the filter.")
+            # A rejected filter keeps the built index, and a failed build is
+            # remembered, for the next Inspect on this recording.
+            kept = ({"run_id": id(run), "epoch": nav["epoch"], "offset": 0, "next_offset": None, "position": None,
+                     "index": index, "failure": failure, "references": {}}
+                    if index is not None or failure is not None else {})
             return pack({"previous": gr.update(interactive=False), "following": gr.update(interactive=False),
                 "reference": gr.update(choices=[], value=None, interactive=False), "upload": gr.update(value=None, interactive=False),
-                "preview": gr.update(interactive=False), "results": "", "selected": "", "state": {},
-                "status": present.status(message)})
+                "preview": gr.update(interactive=False), "results": "", "selected": "", "state": kept,
+                "status": message})
         window, rows = report["window"], report["rows"]
         choices = _choices(rows, locale)
         state = {"run_id": id(run), "epoch": nav["epoch"], "offset": window["offset"], "next_offset": window["next_offset"],
@@ -146,18 +186,14 @@ def bind(refs: ArtifactRefs, shared, navigation, language):
             "upload": gr.update(value=None, interactive=bool(choices)), "preview": gr.update(interactive=bool(choices)),
             "selected": "", "state": state})
 
-    def inspect_artifacts(run, nav, position, locale, request: gr.Request):
-        return result_page(run, nav, position, locale, request, offset=0)
-
-    def bound(run, nav, state, request):
-        return (valid_run(run, nav, request) and isinstance(state, dict) and state.get("run_id") == id(run)
-                and state.get("epoch") == nav.get("epoch"))
+    def inspect_artifacts(run, nav, position, state, locale, request: gr.Request):
+        return result_page(run, nav, position, locale, request, offset=0, state=state)
 
     def move_page(run, nav, state, locale, request: gr.Request, *, later):
         if not bound(run, nav, state, request):
             return pack({})
         offset = state["next_offset"] if later else max(0, state["offset"] - _PAGE)
-        return (result_page(run, nav, state["position"], locale, request, offset=offset, index=state["index"])
+        return (result_page(run, nav, state["position"], locale, request, offset=offset, state=state)
                 if offset is not None else pack({}))
 
     def previous_artifacts(run, nav, state, locale, request: gr.Request):
@@ -169,7 +205,7 @@ def bind(refs: ArtifactRefs, shared, navigation, language):
     def preview_local_artifact(run, nav, state, reference, value, request: gr.Request):
         if not bound(run, nav, state, request) or reference not in state["references"]:
             return gr.skip()
-        from ..artifact_preview import build_artifact_preview
+        from ..artifact_preview import build_artifact_preview, valid_expected_mime
         from ..pricing_terms import PricingTermsError
 
         if value is None:
@@ -177,7 +213,12 @@ def bind(refs: ArtifactRefs, shared, navigation, language):
         try:
             row = state["references"][reference]
             mime = row.get("declared_mime") if "declared_mime" not in row.get("truncated_fields", {}) else None
-            preview = build_artifact_preview(_selected_bytes(value), expected_mime=mime)
+            # Types are compared without surrounding whitespace, so trim it
+            # here too. A truncated or still malformed recorded type is
+            # ignored rather than blamed on the selected file.
+            mime = mime.strip() if isinstance(mime, str) else None
+            preview = build_artifact_preview(_selected_bytes(value),
+                                             expected_mime=mime if mime and valid_expected_mime(mime) else None)
             return present.render_selected(preview) if bound(run, nav, state, request) else gr.skip()
         except PricingTermsError as exc:
             message = "The selected file exceeds the preview limits." if exc.code == "size_limit" else "The selected file is unavailable."
@@ -191,7 +232,8 @@ def bind(refs: ArtifactRefs, shared, navigation, language):
         return gr.update(choices=_choices(state["references"].values(), locale), value=reference)
 
     source = [shared.state_run, navigation]
-    refs.inspect.click(inspect_artifacts, inputs=[*source, refs.position, language], outputs=outputs, **concurrency)
+    refs.inspect.click(inspect_artifacts, inputs=[*source, refs.position, refs.state, language], outputs=outputs,
+                       **concurrency)
     for button, callback in ((refs.previous, previous_artifacts), (refs.following, next_artifacts)):
         button.click(callback, inputs=[*source, refs.state, language], outputs=outputs, **concurrency)
     refs.preview.click(preview_local_artifact, inputs=[*source, refs.state, refs.reference, refs.upload],

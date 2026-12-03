@@ -430,8 +430,8 @@ def build_workflow_page(
         projected["_wf_display_shortened"] = shortened
         visible.append(projected)
     selected = window["selected_position"]
-    cards = render_workflow_html(visible, expanded=expanded, context_steps=steps, positions=positions,
-                                 selected_position=selected)
+    # Selection-free, so selecting inside an unchanged window keeps opened sections.
+    cards = render_workflow_html(visible, expanded=expanded, context_steps=steps, positions=positions)
     collapsed = "toc-hidden" in (current_toc or "")
     toc = render_toc_sidebar(visible, collapsed=collapsed, positions=positions, selected_position=selected)
     index = steps[selected].get("index") if selected is not None else None

@@ -383,7 +383,11 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
                     };
                     if (!window.__wfFocusEventsAttached) {
                         window.__wfFocusEventsAttached = true;
-                        const changedFocus = () => { window.__wfFocusRevision = (window.__wfFocusRevision || 0) + 1; };
+                        // __wfSilentFocus marks the Workflow bridge returning focus that Gradio left on
+                        // a reused node: a repair, not a new intent, so pending restorations stay valid.
+                        const changedFocus = () => {
+                            if (!window.__wfSilentFocus) window.__wfFocusRevision = (window.__wfFocusRevision || 0) + 1;
+                        };
                         document.addEventListener('focusin', changedFocus);
                         document.addEventListener('pointerdown', changedFocus);
                     }
@@ -403,7 +407,14 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
                         }
                         if (!control) return;
                         control.focus({preventScroll: true});
-                        control.scrollIntoView({behavior: 'auto', block: 'nearest'});
+                        // tvFocusWorkflowCard already scrolled to the card holding a card
+                        // control; an instant scroll here would cut its smooth scroll short.
+                        if (options.focusTarget !== 'card') {
+                            control.scrollIntoView({behavior: 'auto', block: 'nearest'});
+                        }
+                        // Gradio may have reused the focused node for this control, and
+                        // focusing it again fires no focusin: the caller records its step.
+                        return control;
                     };
                     window.tvFocusWorkflowCard = function (card, opts) {
                         if (!card) return;
@@ -414,9 +425,21 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
                         });
                         const narrow = window.matchMedia?.('(max-width: 768px)').matches;
                         const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-                        const target = narrow && opts.select === false
-                            ? document.getElementById('wf-detail-panel') || card : card;
-                        target.scrollIntoView({behavior: reducedMotion ? 'auto' : 'smooth', block: 'center'});
+                        // Narrow layouts stack the details above the steps; only selections
+                        // without a focus target (pointer, toolbar) scroll there. A keyboard
+                        // selection scrolls to the control it will focus: a card control's
+                        // card here, or a TOC entry or the heading in tvRestoreWorkflowFocus.
+                        let target = card;
+                        if (narrow && opts.select === false && opts.focusTarget !== 'card') {
+                            target = opts.focusTarget ? null : document.getElementById('wf-detail-panel') || card;
+                        }
+                        // A focused card control sits in the card's header, which centring
+                        // a card taller than its list would scroll out of view.
+                        const list = card.closest('.wf-scroll');
+                        const tall = opts.focusTarget === 'card' && list && card.offsetHeight > list.clientHeight;
+                        target?.scrollIntoView({
+                            behavior: reducedMotion ? 'auto' : 'smooth', block: tall ? 'start' : 'center',
+                        });
                         if (opts.select === false) {
                             // The server already committed the selection.
                         } else if (typeof window.tvSelectWorkflowCard === 'function') {

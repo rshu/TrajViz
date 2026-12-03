@@ -194,7 +194,8 @@ with comparable recorded timestamps also support timestamp order.
 In **Workflow → Artifacts**, find recorded image, audio, video, and file
 references at their original steps. Select a local PNG, JPEG, or UTF-8 text
 file to preview it alongside a reference. Python exposes the recorded inventory
-through `run.view("artifact_inventory")`.
+through `run.view("artifact_inventory")`. Except for ATIF observation content,
+media returned inside tool outputs is not indexed.
 
 In **Workflow → Review notes**, attach a note to the selected step, inspect its
 history, and download or reopen the review JSON for the exact recording.

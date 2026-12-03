@@ -415,6 +415,15 @@ def render_filter_chips(
     )
 
 
+def _workflow_position_suffix(position: int) -> str:
+    """Visually hidden end of a step control's name: its exact Workflow position.
+
+    The name starts with the visible ``#N`` label (WCAG 2.5.3) and the position
+    tells late or repeated labels apart.
+    """
+    return "<span class='wf-sr-only'>, " + ui_text("Workflow position {position}", position=position) + "</span>"
+
+
 def render_toc_sidebar(
     steps: list[dict], collapsed: bool = False, *, positions: list[int] | None = None,
     selected_position: int | None = None,
@@ -452,14 +461,14 @@ def render_toc_sidebar(
             interaction = (
                 f' tabindex="{0 if position == tab_position else -1}"'
                 + (" aria-current='step'" if position == selected_position else "")
-                + " " + ui_attrs("Jump to Workflow position {position}", attribute="aria-label", position=position)
             )
         items.append(
             f"<{tag} class='toc-entry'{interaction} data-step-idx='{idx}'{coordinate} style='{toc_indent}'>"
             f"<span class='toc-num'>#{idx}</span>"
             f"<span class='wf-badge' data-wf-role='{html.escape(role, quote=True)}' style='{role_style};font-size:11px;padding:2px 6px;'>"
             f"{ui_text(workflow_role_label(step)) if role in _ROLE_COLORS else html.escape(workflow_role_label(step))}</span>"
-            f"</{close_tag}>"
+            + (_workflow_position_suffix(position) if position is not None else "")
+            + f"</{close_tag}>"
         )
     nav_class = "wf-toc-sidebar toc-hidden" if collapsed else "wf-toc-sidebar"
     return (
@@ -575,7 +584,6 @@ def _model_error_text(step: dict) -> str:
 def render_workflow_html(
     steps: list[dict], *, expanded: bool = False,
     context_steps: list[dict] | None = None, positions: list[int] | None = None,
-    selected_position: int | None = None,
 ) -> str:
     """Render vertical card flow as self-contained HTML with scroll container.
 
@@ -584,6 +592,12 @@ def render_workflow_html(
     header instead of the one-line preview — the former Transcript tab view
     embedded in the card flow. Cards keep their ids/classes, so selection,
     j/k navigation, deep links, and the detail store all work unchanged.
+
+    The HTML never marks the selection: the client sets ``aria-pressed`` and
+    the roving tab stop after each reply. Gradio skips an identical ``gr.HTML``
+    string but patches any other one in place, dropping ``open`` from the
+    ``<details>`` a reader expanded, so selecting a step must leave the string
+    unchanged.
     """
     if not steps:
         return f"<div style='padding:2em;color:var(--ov-muted);text-align:center;'>{ui_text('No steps to display.')}</div>"
@@ -600,8 +614,7 @@ def render_workflow_html(
     has_agents = len(color_map) > 1
     spawn_step_of = _spawn_step_map(context)
     index_counts = Counter(row.get("index") for row in context if type(row.get("index")) is int)
-    tab_position = (selected_position if positions is not None and selected_position in positions
-                    else positions[0] if positions else None)
+    tab_position = positions[0] if positions else None
     shown_spawn: set[str] = set()
 
     cards_html = []
@@ -672,13 +685,11 @@ def render_workflow_html(
             selection_badge = f'<span class="wf-badge" style="{_filled_badge_style(border)}">#{orig_idx}</span>'
         else:
             interactive = ""
-            pressed = "true" if position == selected_position else "false"
             tab_index = "0" if position == tab_position else "-1"
             selection_badge = (
                 f'<button type="button" class="wf-select-step wf-badge" data-step-position="{position}"'
-                f' aria-controls="wf-detail-panel" aria-pressed="{pressed}" tabindex="{tab_index}"'
-                f' {ui_attrs("Inspect Workflow position {position}", attribute="aria-label", position=position)}'
-                f' style="{_filled_badge_style(border)}">#{orig_idx}</button>'
+                f' aria-controls="wf-detail-panel" aria-pressed="false" tabindex="{tab_index}"'
+                f' style="{_filled_badge_style(border)}">#{orig_idx}{_workflow_position_suffix(position)}</button>'
             )
 
         sub_agent_badge = ""

@@ -768,6 +768,12 @@ body, p, td, li { font-size: 13px; font-weight: 400; }
     font: inherit; font-size: 11px; font-weight: 700; border: 1px solid transparent;
     cursor: pointer; min-width: 32px; min-height: 24px;
 }
+/* Read by assistive technology, never shown: names a step control's exact position. */
+.wf-sr-only {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0, 0, 0, 0); clip-path: inset(50%);
+    white-space: nowrap; border: 0; text-transform: none;
+}
 #wf-window .wf-select-step:focus-visible,
 #wf-toc-container .toc-entry:focus-visible,
 #wf-selected-step-heading:focus-visible {
