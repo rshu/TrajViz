@@ -412,11 +412,15 @@ def bind(refs: ReviewRefs, shared, task_refs, *, export, load_events=(), languag
                       "history_revision_preview": history_panel.notice("Choose a saved revision to inspect.")}
         return pack(result) if bound(run, state, request) else pack({})
 
-    def review_clear_history_file(run, state, request: gr.Request):
+    def review_history_file_changed(run, state, value, request: gr.Request):
         if not bound(run, state, request):
             return pack({})
+        staged = state.get("staged_history")
+        preview = gr.update(interactive=value is not None)
+        if staged is not None and value == staged[0]:
+            return pack({"history_preview_file": preview})
         return pack({"state": {**state, "staged_history": None}, "history_file_status": "",
-                     "history_apply_file": gr.update(interactive=False)})
+                     "history_preview_file": preview, "history_apply_file": gr.update(interactive=False)})
 
     def review_preview_history_file(run, state, value, request: gr.Request):
         if not bound(run, state, request):
@@ -463,7 +467,7 @@ def bind(refs: ReviewRefs, shared, task_refs, *, export, load_events=(), languag
     refs.history.restore.click(review_restore_revision, inputs=[*inputs, refs.history.revision, *authors[2:]], **common)
     refs.history.revision.input(review_clear_revision, inputs=inputs, **common)
     refs.history.inspect.click(review_inspect_revision, inputs=[*inputs, refs.history.revision], **common)
-    refs.history.upload.change(review_clear_history_file, inputs=inputs, **common)
+    refs.history.upload.change(review_history_file_changed, inputs=[*inputs, refs.history.upload], **common)
     refs.history.preview_file.click(review_preview_history_file, inputs=[*inputs, refs.history.upload], **common)
     refs.history.apply_file.click(review_apply_history, inputs=[*inputs, refs.history.upload], **common)
     for loaded in load_events:

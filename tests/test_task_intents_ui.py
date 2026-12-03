@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 
+import gradio as gr
 import httpx
 import pytest
 from gradio_client import Client
@@ -97,6 +98,9 @@ def test_served_review_roundtrip_reconciles_full_mixed_session(tasks_dashboard, 
     preview = _http_event(app, a, "inspect_intent_file", legacy_upload)
     assert "Verified 1 intent segments" in preview["task-intents-import-status"]
     assert preview["task-intents-apply-file"]["interactive"]
+    delayed = _http_event(app, a, "intent_file_changed", legacy_upload)
+    assert delayed["task-intents-apply-file"] == gr.skip()
+    assert delayed["task-intents-inspect-file"]["interactive"]
     author = _attribution("Reapply the saved legacy intent JSON.")
     # The browser may send Apply before it has dispatched the upload change.
     refused = _http_event(app, a, "apply_intent_file", {**other_upload, **author})
@@ -197,6 +201,9 @@ def test_intent_history_roundtrip_uses_served_revision_callbacks(tasks_dashboard
     assert call("preview_intent_history_file", first_upload, client=b)["task-intents-history-apply-file"]["interactive"]
     assert "审核 &lt;literal&gt;" in call("apply_intent_history_file", first_upload, client=b)["task-intents-result"]
     assert call("preview_intent_history_file", latest_upload, client=b)["task-intents-history-apply-file"]["interactive"]
+    delayed = call("intent_history_file_changed", latest_upload, client=b)
+    assert delayed["task-intents-history-apply-file"] == gr.skip()
+    assert delayed["task-intents-history-preview-file"]["interactive"]
     assert download(b) == first_file.read_bytes()
     applied = call("apply_intent_history_file", latest_upload, client=b)
     assert "审核 &lt;literal&gt;" in applied["task-intents-result"]

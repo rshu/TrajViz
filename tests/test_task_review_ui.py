@@ -537,6 +537,9 @@ def test_served_group_history_attributes_staged_batch_and_restores_by_exact_revi
         selected = _upload(b, file)
         staged = event("review_preview_history_file", {f"{prefix}-upload": selected}, client=b)
         assert staged[f"{prefix}-apply-file"]["interactive"]
+        delayed = event("review_history_file_changed", {f"{prefix}-upload": selected}, client=b)
+        assert delayed[f"{prefix}-apply-file"] == gr.skip()
+        assert delayed[f"{prefix}-preview-file"]["interactive"]
         other = _upload(b, first_file if file == later_file else later_file)
         wrong = event("review_apply_history", {f"{prefix}-upload": other}, client=b)
         assert "Preview a matching task history" in wrong["tasks-review-status"]

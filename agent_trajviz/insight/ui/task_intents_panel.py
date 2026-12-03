@@ -95,7 +95,7 @@ def load_slots(refs: IntentRefs) -> dict:
 def pack_load(enabled=False) -> dict:
     values = {key: gr.update(interactive=False) for key in ("save", "remove", "prepare", "apply_file")}
     values.update(inspect=gr.update(interactive=enabled), upload=gr.update(value=None, interactive=enabled),
-                  inspect_file=gr.update(interactive=enabled), unit=gr.update(choices=[], value=None, interactive=False),
+                  inspect_file=gr.update(interactive=False), unit=gr.update(choices=[], value=None, interactive=False),
                   selected=gr.update(choices=[], value=None, interactive=False),
                   title="", positions="", result="", status="", import_status="", state={}, download=_export_off())
     values.update(task_history_panel.reset(enabled))
@@ -183,7 +183,7 @@ def _present(review: dict, epoch: str) -> str:
 
 def bind(refs: IntentRefs, shared, navigation, language, load_events):
     components = _components(refs)
-    keys = tuple(key for key in components if key not in ("inspect", "upload", "inspect_file", "history_upload"))
+    keys = tuple(key for key in components if key not in ("inspect", "upload", "history_upload"))
     outputs = [components[key] for key in keys]
     event = {"api_name": False, "concurrency_id": "task-intent-review", "concurrency_limit": 1}
 
@@ -300,11 +300,16 @@ def bind(refs: IntentRefs, shared, navigation, language, load_events):
         except TaskIntentsError:
             return pack(status=_status("Choose an existing intent segment."))
 
-    def invalidate_intent_preview(run, nav, state, request: gr.Request):
+    def intent_file_changed(run, nav, state, value, request: gr.Request):
         if not current(run, nav, request):
             return pack()
         state = initial(run, nav, state)
-        return pack(state={**state, "preview": None}, import_status="", apply_file=gr.update(interactive=False))
+        pending = state.get("preview")
+        preview = gr.update(interactive=value is not None)
+        if pending is not None and value == pending[0]:
+            return pack(inspect_file=preview)
+        return pack(state={**state, "preview": None}, import_status="", inspect_file=preview,
+                    apply_file=gr.update(interactive=False))
 
     def inspect_intent_file(run, nav, state, value, request: gr.Request):
         if not current(run, nav, request):
@@ -410,12 +415,16 @@ def bind(refs: IntentRefs, shared, navigation, language, load_events):
         except (TaskReviewHistoryError, TaskIntentsError):
             return pack(history_revision_preview=_status("The task revision could not be saved.")) if current(run, nav, request) else pack()
 
-    def invalidate_intent_history_file(run, nav, state, request: gr.Request):
+    def intent_history_file_changed(run, nav, state, value, request: gr.Request):
         if not current(run, nav, request):
             return pack()
         state = initial(run, nav, state)
+        pending = state.get("history_preview")
+        preview = gr.update(interactive=value is not None)
+        if pending is not None and value == pending[0]:
+            return pack(history_preview_file=preview)
         return pack(state={**state, "history_preview": None}, history_file_status="",
-                    history_apply_file=gr.update(interactive=False))
+                    history_preview_file=preview, history_apply_file=gr.update(interactive=False))
 
     def preview_intent_history_file(run, nav, state, value, request: gr.Request):
         if not current(run, nav, request):
@@ -476,10 +485,12 @@ def bind(refs: IntentRefs, shared, navigation, language, load_events):
         position = int(prompt) if isinstance(prompt, str) and prompt.isdecimal() and len(prompt) <= 6 else None
         rows = document.to_dict()["segments"]
         choices = [(translate("New intent segment", locale), ""), *((row["title"], row["id"]) for row in rows)]
-        revision_choices = task_history_panel.show(state.get("history"), locale)["history_revision"]["choices"]
-        return (gr.update(choices=choices, value=identifier or ""),
-                gr.update(choices=unit_choices(state, locale, position=position), value=prompt),
-                gr.update(choices=revision_choices, value=revision))
+        units = unit_choices(state, locale, position=position)
+        revisions = task_history_panel.revision_choices(state.get("history"), locale)
+        return (gr.update(choices=choices, value=identifier if any(value == identifier for _, value in choices) else ""),
+                gr.update(choices=units, value=prompt if any(value == prompt for _, value in units) else None),
+                gr.update(choices=revisions, value=revision if type(revision) is int
+                          and any(value == revision for _, value in revisions) else None))
 
     def clear_intent_download_after_load(run, request: gr.Request):
         if is_latest_run(getattr(request, "session_hash", None), run):
@@ -494,18 +505,18 @@ def bind(refs: IntentRefs, shared, navigation, language, load_events):
     refs.save.click(save_intent_segment, inputs=[*inputs, refs.selected, refs.unit, refs.title, refs.positions, language, *attribution],
                     outputs=outputs, **event)
     refs.remove.click(delete_intent_segment, inputs=[*inputs, refs.selected, language, *attribution], outputs=outputs, **event)
-    refs.upload.change(invalidate_intent_preview, inputs=inputs, outputs=outputs, **event)
+    refs.upload.change(intent_file_changed, inputs=[*inputs, refs.upload], outputs=outputs, **event)
     refs.inspect_file.click(inspect_intent_file, inputs=[*inputs, refs.upload], outputs=outputs, **event)
     refs.apply_file.click(apply_intent_file, inputs=[*inputs, refs.upload, language, *attribution], outputs=outputs, **event)
     refs.prepare.click(prepare_intent_download, inputs=inputs, outputs=outputs, **event)
     history.revision.input(invalidate_intent_revision, inputs=inputs, outputs=outputs, **event)
     history.inspect.click(inspect_intent_revision, inputs=[*inputs, history.revision], outputs=outputs, **event)
     history.restore.click(restore_intent_revision, inputs=[*inputs, history.revision, language, *attribution], outputs=outputs, **event)
-    history.upload.change(invalidate_intent_history_file, inputs=inputs, outputs=outputs, **event)
+    history.upload.change(intent_history_file_changed, inputs=[*inputs, history.upload], outputs=outputs, **event)
     history.preview_file.click(preview_intent_history_file, inputs=[*inputs, history.upload], outputs=outputs, **event)
     history.apply_file.click(apply_intent_history_file, inputs=[*inputs, history.upload, language], outputs=outputs, **event)
     history.prepare.click(prepare_intent_history_download, inputs=inputs, outputs=outputs, **event)
     language.change(localize_intent_choices, inputs=[*inputs, refs.selected, refs.unit, history.revision, language],
-                    outputs=[refs.selected, refs.unit, history.revision], **event)
+                    outputs=[refs.selected, refs.unit, history.revision], preprocess=False, **event)
     for loaded in load_events:
         loaded.success(clear_intent_download_after_load, inputs=shared.state_run, **event)

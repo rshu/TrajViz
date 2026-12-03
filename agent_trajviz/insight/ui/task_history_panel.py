@@ -92,7 +92,7 @@ def reset(enabled: bool) -> dict[str, Any]:
         "history_prepare": gr.update(interactive=False),
         "history_download": _export_off(),
         "history_upload": gr.update(value=None, interactive=enabled),
-        "history_preview_file": gr.update(interactive=enabled),
+        "history_preview_file": gr.update(interactive=False),
         "history_apply_file": gr.update(interactive=False),
         "history_file_status": "",
     }
