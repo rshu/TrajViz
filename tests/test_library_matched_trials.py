@@ -113,6 +113,41 @@ def test_single_pair_and_ties_keep_median_range_honest():
     assert repeated["median_without_one_pair"] == {"minimum": 1.5, "maximum": 3}
 
 
+def test_whole_group_measures_beyond_one_page_and_removes_task_trials_together(tmp_path):
+    rows = [
+        (f"a{i}", variant, {"value": value})
+        for i in range(10) for variant, value in (("baseline", 50), ("candidate", 40))
+    ] + [
+        ("b", "baseline", {"value": 10}), ("b", "candidate", {"value": 40}),
+        ("c", "baseline", {"value": 10}), ("c", "candidate", {"value": 40, "incomplete": True}),
+        ("d", "baseline", {"value": 15}), ("d", "candidate", {"value": 32}),
+        ("e", "baseline", {"value": 20}),
+    ]
+    library, root, entries = _catalog(tmp_path, rows)
+    for variant in ("baseline", "candidate"):
+        library.set_match_metadata(entries[f"b-{variant}.json"]["id"], task_id="another task")
+    cohort = _save(library, entries)
+    (root / "d-candidate.json").unlink()
+    page = _compare(library, cohort)
+    assert page["window"]["next_offset"] == 10
+    assert page["distributions"]["tokens"]["included"] == 10
+    report = library.measure_trial_group(cohort["id"], baseline="baseline", candidate="candidate")
+    schema = library_schema("library_trial_group_measurement")
+    jsonschema.Draft202012Validator(schema).validate(report)
+    installed = Path(tv.__file__).parent / "library/schemas/library_trial_group_measurement.schema.json"
+    assert json.loads(installed.read_text(encoding="utf-8")) == schema
+    assert str(root) not in json.dumps(report)
+    assert report["coverage"] == {"pinned_members": 27, "eligible_pairs": 13, "recorded_pairs": 12,
+                                  "excluded_members_by_reason": {"missing_peer": 1}}
+    tokens = report["distributions"]["tokens"]
+    assert (tokens["eligible"], tokens["included"], tokens["median"]) == (13, 11, -20)
+    assert tokens["pair_status_counts"] == {"complete_recorded_pair": 11, "incomplete_coverage": 1,
+                                           "source_unavailable": 1}
+    assert tokens["contributing_tasks"] == 2
+    assert tokens["median_without_one_pair"] == {"minimum": -20, "maximum": -20}
+    assert tokens["median_without_one_task"] == {"minimum": -20, "maximum": 60}
+
+
 def test_request_comparison_is_bounded_and_does_not_reveal_literal_text():
     from agent_trajviz.library._matched_trials import _compare_requests, _requests
 

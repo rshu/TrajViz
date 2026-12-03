@@ -137,7 +137,7 @@ def test_full_public_site_build_has_all_exports_schemas_and_no_source(tmp_path):
     assert report["api_modules"] == list(builder.PUBLIC_MODULES)
     assert report["catalog_views"] == len(tv.VIEW_CATALOG)
     assert report["schemas"] == len(tv.view_schemas())
-    assert report["collection_schemas"] == len(library_schemas()) == 6
+    assert report["collection_schemas"] == len(library_schemas()) == 7
     assert report["pricing_schemas"] == len(tv.pricing_schemas()) == 2
     assert report["timing_schemas"] == 1
     assert json.loads((output / "schema/timing/wait_capture.json").read_text()) == tv.wait_capture_schema()
