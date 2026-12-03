@@ -44,14 +44,16 @@ def _name(value: object) -> str:
     return value
 
 
-def _preflight(data: bytes) -> bool:
-    """Bound the ZIP central directory before constructing a reader index."""
+def _directory_count(data: bytes) -> int | None:
+    """Bound the ZIP central directory and return its declared entry count."""
     end = data.rfind(b"PK\x05\x06", max(0, len(data) - 65_557))
     if end < 0 or end + 22 > len(data):
-        return False
+        return None
     _, disk, start_disk, disk_count, count, size, offset, comment = struct.unpack_from("<4s4H2IH", data, end)
-    return (disk == start_disk == 0 and disk_count == count and 1 <= count <= MAX_DOCUMENTS * 2 + 1
-            and size <= _MAX_DIRECTORY_BYTES and offset + size == end and end + 22 + comment == len(data))
+    if (disk == start_disk == 0 and disk_count == count and 1 <= count <= MAX_DOCUMENTS * 2 + 1
+            and size <= _MAX_DIRECTORY_BYTES and offset + size == end and end + 22 + comment == len(data)):
+        return count
+    return None
 
 
 def _members(archive: zipfile.ZipFile) -> dict[str, zipfile.ZipInfo]:
@@ -94,11 +96,15 @@ def _manifest(data: bytes) -> tuple[str, dict[str, str]]:
         raise _error("Expected a v1 ATIF family manifest with a root and SHA-256 member list.")
     root = _name(value["root"])
     hashes = {}
+    fingerprints = set()
     for member, digest in value["members"].items():
         path = _name(member)
         if not path.endswith(".json") or path == _MANIFEST or not isinstance(digest, str) or not _SHA.fullmatch(digest):
             raise _error("ATIF family members require JSON paths and lowercase SHA-256 digests.")
+        if digest in fingerprints:
+            raise _error("ATIF family members require distinct source fingerprints.")
         hashes[path] = digest
+        fingerprints.add(digest)
     if root not in hashes:
         raise _error("ATIF family root must appear in the member list.")
     return root, hashes
@@ -171,9 +177,12 @@ def _links(family: dict, root: str, warnings: set[str]) -> dict[str, list[Link]]
                         continue
                     if has_embedded:
                         raise _error("An ATIF child reference identifies both an embedded and an archive document.")
-                    target_id = family[target]["_atif_documents"][0]["trajectory_id"]
-                    if identity is not None and identity != target_id:
+                    selected = family[target]["_atif_documents"][0]
+                    if identity is not None and identity != selected["trajectory_id"]:
                         raise _error("An ATIF child reference disagrees with the selected archive document identity.")
+                    session = ref.get("session_id")
+                    if session and selected["session_id"] and session != selected["session_id"]:
+                        raise _error("An ATIF child reference disagrees with the selected archive session identity.")
                     if row["_atif"]["is_copied_context"] is True:
                         warnings.add("Copied-context references alone do not attach ATIF archive members.")
                         continue
@@ -360,7 +369,8 @@ def _load(archive: zipfile.ZipFile, data: bytes, source_path: str, source_sha: s
 
 def parse_atif_archive(data: bytes | None, *, source_path: str, source_sha: str, explicit: bool = False) -> dict | None:
     """Recognize only the dedicated manifest in the already selected ZIP bytes."""
-    if data is None or not _preflight(data):
+    count = _directory_count(data) if data is not None else None
+    if data is None or count is None:
         return {"_error": "Unsupported or over-limit ATIF family ZIP directory.", "_error_code": "invalid_atif_family"} if explicit else None
     recognized = explicit
     try:
@@ -369,6 +379,8 @@ def parse_atif_archive(data: bytes | None, *, source_path: str, source_sha: str,
                 return {"_error": "An ATIF archive requires atif-family.json at its root.",
                         "_error_code": "invalid_atif_family"} if explicit else None
             recognized = True
+            if len(archive.infolist()) != count:
+                raise _error("ATIF archive entry count disagrees with the ZIP directory.")
             return _load(archive, data, source_path, source_sha)
     except _InvalidAtif as error:
         return {"_error": str(error), "_error_code": error.code}

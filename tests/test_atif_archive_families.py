@@ -156,12 +156,35 @@ def test_archive_provenance_and_separate_data_survive_portable_reload(tmp_path, 
     assert restored.steps[-1]["_atif"]["archive_relationship_source_ref"] == run.steps[-1]["_atif"]["archive_relationship_source_ref"]
 
 
+def test_masked_archive_replay_keeps_clock_domains_without_member_identities(tmp_path):
+    path, _ = _archive(tmp_path)
+    original = tv.load(path)
+    member_ids = {step["_atif"]["archive_member_id"] for step in original.steps}
+    payload = tv.prepare_masked_replay(original).to_json_bytes()
+    assert all(member.encode() not in payload for member in member_ids)
+    path.unlink()
+    restored = tv.Trajectory.from_dict(json.loads(payload))
+    aliases = {step["_atif"]["archive_member_id"] for step in restored.steps}
+    assert len(aliases) == len(member_ids) == 3
+    assert all(alias.startswith("replay-member-") for alias in aliases)
+    assert restored.metrics["wall_clock"] is original.metrics["wall_clock"] is None
+    assert restored.metrics["tokens"] == original.metrics["tokens"]
+    assert build_execution_gantt_chart(restored.steps) is None
+    latency = _validate_view(restored, "usage_latency")["latency"]
+    assert latency["session_duration"]["value"] is None
+    assert latency["recorded_timestamp_span"]["value"] is None
+    portable = tv.read_analysis_bundle(tv.prepare_analysis_bundle(restored).to_zip_bytes()).run
+    assert portable.metrics["wall_clock"] is None
+
+
 @pytest.mark.parametrize(("mutation", "pattern"), [
     ("cycle", "cycle or competing owners"),
     ("ambiguous", "cycle or competing owners"),
     ("orphan", "without an unambiguous reference"),
     ("mismatch", "disagree on their session identity"),
     ("different_target", "disagrees with the selected archive document identity"),
+    ("different_session", "disagrees with the selected archive session identity"),
+    ("duplicate_id", "distinct recorded trajectory IDs"),
     ("embedded_and_file", "both an embedded and an archive document"),
     ("traversal", "simple relative POSIX paths"),
     ("missing", "does not name an explicitly listed"),
@@ -180,6 +203,11 @@ def test_ambiguous_and_malformed_graph_is_rejected_as_a_whole(tmp_path, mutation
         docs[_NEXT]["session_id"] = "unrelated"
     elif mutation == "different_target":
         observed[0]["trajectory_id"] = "different"
+    elif mutation == "different_session":
+        observed[0]["session_id"] = "expected-child-session"
+        docs[_CHILD]["session_id"] = "different-child-session"
+    elif mutation == "duplicate_id":
+        docs[_CHILD]["trajectory_id"] = docs[_NEXT]["trajectory_id"]
     elif mutation == "embedded_and_file":
         observed[0]["trajectory_id"] = "embedded"
     elif mutation == "traversal":
@@ -217,6 +245,19 @@ def test_manifest_hash_duplicates_and_nonregular_zip_entries_fail_closed(tmp_pat
     valid, _ = _archive(tmp_path)
     with pytest.raises(tv.LoadError, match="Format mismatch"):
         tv.load(valid, format="codex")
+
+
+def test_copied_document_fingerprint_cannot_attach_as_independent_work(tmp_path):
+    documents = _fixture()
+    child = documents[_CHILD]
+    child.pop("trajectory_id")
+    references = documents[_ROOT]["steps"][1]["observation"]["results"][0]["subagent_trajectory_ref"]
+    references[0].pop("trajectory_id")
+    references.append({"trajectory_path": "subagents/copied.json"})
+    documents["capture/subagents/copied.json"] = child
+    path, _ = _archive(tmp_path, documents)
+    with pytest.raises(tv.LoadError, match="distinct source fingerprints"):
+        tv.load(path)
 
 
 def test_served_field_evidence_reads_qualified_member_after_archive_upload(tasks_dashboard, tmp_path):
