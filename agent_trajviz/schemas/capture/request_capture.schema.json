@@ -72,6 +72,21 @@
             "minimum": 0,
             "maximum": 99999
           },
+          "source_bindings": {
+            "type": "array",
+            "description": "Earlier same-context trajectory value locations explicitly linked to exact components of this saved body.",
+            "maxItems": 200,
+            "items": {
+              "type": "object",
+              "required": ["request_pointer", "step_position", "source_pointer"],
+              "properties": {
+                "request_pointer": {"type": "string", "maxLength": 512, "pattern": "^/body/(system|tools|messages)(?:/|$)"},
+                "step_position": {"type": "integer", "minimum": 0, "maximum": 99999},
+                "source_pointer": {"type": "string", "pattern": "^/(parts/(0|[1-9][0-9]{0,5})/text|tool_calls/(0|[1-9][0-9]{0,5})/(input|output))$"}
+              },
+              "additionalProperties": false
+            }
+          },
           "body": {
             "type": "object",
             "required": [],

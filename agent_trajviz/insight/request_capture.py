@@ -36,7 +36,7 @@ MAX_REQUESTS = 10_000
 MAX_STEPS = 100_000
 BODY_FIELDS = ("system", "tools", "messages", "parameters")
 _OPTIONAL = {"previous_request_id", "session_id", "agent_id", "branch_id", "model", "provider",
-             "timestamp_ms", "response", "redacted_fields"}
+             "timestamp_ms", "response", "redacted_fields", "source_bindings"}
 #: Endings of transport and authentication field names, compared without case,
 #: surrounding whitespace, "_" or "-": openai_api_key, x-goog-api-key,
 #: aws_secret_access_key, Proxy-Authorization and extra_headers all end in one.
@@ -227,6 +227,7 @@ class RequestCapture:
     #: Per request, a canonical JSON digest of each recorded body field.
     field_digests: Mapping[str, Mapping[str, str]] = field(init=False, repr=False)
     lineage_ids: Mapping[str, str] = field(init=False, repr=False)
+    source_bindings: Mapping[str, tuple[Mapping[str, Any], ...]] = field(init=False, repr=False)
 
     def __post_init__(self, steps: Sequence[Mapping[str, Any]]) -> None:
         try:
@@ -301,6 +302,12 @@ def _initialize(capture: RequestCapture, steps: Sequence[Mapping[str, Any]]) -> 
     availability: dict[str, dict[str, str]] = {}
     field_digests: dict[str, dict[str, str]] = {}
     lineage_ids: dict[str, str] = {}
+    source_bindings: dict[str, list[dict]] = {}
+    binding_validator = None
+    if any(isinstance(row, dict) and "source_bindings" in row for row in rows):
+        from .request_source import SourceBindingValidator
+
+        binding_validator = SourceBindingValidator(steps, contexts, capture.expected_snapshot_sha256, document["capture_id"])
     for row in rows:
         _check(isinstance(row, dict) and {"request_id", "canonical_position", "body"} <= set(row)
                and not (set(row) - {"request_id", "canonical_position", "body"} - _OPTIONAL))
@@ -350,6 +357,10 @@ def _initialize(capture: RequestCapture, steps: Sequence[Mapping[str, Any]]) -> 
             _check(previous_id in seen, "unresolved_request_predecessor")
             _check(identities[previous_id] == identity, "cross_lineage_request_predecessor")
             _check(seen[previous_id]["canonical_position"] <= position, "future_request_predecessor")
+        if binding_validator is not None:
+            matched = binding_validator.validate(row, position)
+            if matched:
+                source_bindings[request_id] = matched
         seen[request_id], identities[request_id] = row, identity
         availability[request_id] = {name: "recorded" if name in body else "redacted" if name in redacted else "unavailable"
                                     for name in BODY_FIELDS}
@@ -367,6 +378,7 @@ def _initialize(capture: RequestCapture, steps: Sequence[Mapping[str, Any]]) -> 
     object.__setattr__(capture, "availability", _freeze(availability))
     object.__setattr__(capture, "field_digests", _freeze(field_digests))
     object.__setattr__(capture, "lineage_ids", MappingProxyType(lineage_ids))
+    object.__setattr__(capture, "source_bindings", _freeze(source_bindings))
 
 
 def decode_request_capture(value: Mapping[str, Any], *, expected_snapshot_sha256: str,

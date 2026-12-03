@@ -1140,6 +1140,27 @@
             "provider": {
               "type": "string"
             },
+            "source_bindings": {
+              "type": "array",
+              "description": "Snapshot-bound exact request value matches with capture-declared source locations.",
+              "maxItems": 200,
+              "items": {
+                "type": "object",
+                "required": ["request_pointer", "step_position", "source_pointer", "source_id", "occurrence_id",
+                             "value_sha256", "request_evidence", "origin_evidence"],
+                "properties": {
+                  "request_pointer": {"type": "string", "maxLength": 512, "pattern": "^/body/(system|tools|messages)(?:/|$)"},
+                  "step_position": {"type": "integer", "minimum": 0, "maximum": 99999},
+                  "source_pointer": {"type": "string", "pattern": "^/(parts/(0|[1-9][0-9]{0,5})/text|tool_calls/(0|[1-9][0-9]{0,5})/(input|output))$"},
+                  "source_id": {"type": "string", "pattern": "^source:[0-9a-f]{64}$"},
+                  "occurrence_id": {"type": "string", "pattern": "^inclusion:[0-9a-f]{64}$"},
+                  "value_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+                  "request_evidence": {"const": "recorded_value"},
+                  "origin_evidence": {"const": "declared_exact_match"}
+                },
+                "additionalProperties": false
+              }
+            },
             "response": {
               "type": "object",
               "properties": {

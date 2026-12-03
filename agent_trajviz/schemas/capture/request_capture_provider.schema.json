@@ -32,6 +32,21 @@
           "canonical_position": {"type": "integer", "minimum": 0, "maximum": 99999},
           "request": {"type": "object"},
           "response": {"type": "object"},
+          "source_bindings": {
+            "type": "array",
+            "description": "Links to normalized /body/ locations even when the input request uses provider field names.",
+            "maxItems": 200,
+            "items": {
+              "type": "object",
+              "required": ["request_pointer", "step_position", "source_pointer"],
+              "properties": {
+                "request_pointer": {"type": "string", "maxLength": 512, "pattern": "^/body/(system|tools|messages)(?:/|$)"},
+                "step_position": {"type": "integer", "minimum": 0, "maximum": 99999},
+                "source_pointer": {"type": "string", "pattern": "^/(parts/(0|[1-9][0-9]{0,5})/text|tool_calls/(0|[1-9][0-9]{0,5})/(input|output))$"}
+              },
+              "additionalProperties": false
+            }
+          },
           "previous_request_id": {"$ref": "#/$defs/id"},
           "session_id": {"$ref": "#/$defs/lineageID"},
           "agent_id": {"$ref": "#/$defs/lineageID"},
