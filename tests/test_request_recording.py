@@ -146,17 +146,54 @@ def test_completed_http_exchanges_replay_from_saved_capture(profile, served_prom
         replay = _queue(app, first, "on_prompt_load")
         assert replay[-1]["response"] == output[-1]["response"]
     assert _queue(app, first, "capture_detach")[-1]["scope"] == "trajectory_estimate"
+    default = tv.read_analysis_bundle(tv.prepare_analysis_bundle(attached).to_zip_bytes()).run
+    assert default.request_capture is None
+    selected = tv.prepare_analysis_bundle(attached, include_request_capture=True)
+    bundled = tv.read_analysis_bundle(selected.to_zip_bytes()).run
+    assert bundled.request_capture == saved
+    assert bundled.view("prompt_construction", request_id="client-2").to_dict() == expected
+    with pytest.raises(tv.RequestCaptureError) as wrong_owner:
+        _run().with_request_capture(saved)
+    assert wrong_owner.value.code == "capture_snapshot_mismatch"
+
+
+@pytest.mark.parametrize("profile", [OPENAI_RESPONSES, ANTHROPIC_MESSAGES])
+def test_recorder_retains_schema_field_names_without_credential_values(profile):
+    exchange = {**_completed_pairs(profile)[0], "status_code": 200}
+    tools = exchange["request"]["tools"]
+    parameter_key = "parameters" if profile == OPENAI_RESPONSES else "input_schema"
+    properties = {"api_key": {"type": "string", "writeOnly": True}, "headers": {"type": "object"}}
+    schema = {"type": "object", "properties": {"nested": {"type": "object", "properties": properties}}}
+    tools[0][parameter_key] = schema
+    output_key = "text" if profile == OPENAI_RESPONSES else "output_config"
+    exchange["request"][output_key] = {"format": {"type": "json_schema", "schema": schema}}
+    run = _run()
+    saved = run.record_request_exchanges(profile=profile, capture_id="schema-names", exchanges=[exchange])
+    body = saved["requests"][0]["body"]
+    assert body["tools"][0][parameter_key] == schema
+    assert body["parameters"][output_key]["format"]["schema"] == schema
 
 
 @pytest.mark.parametrize(("case", "code"), [
     ("unauthorized", "unsuccessful_provider_exchange"),
     ("redirect", "unsuccessful_provider_exchange"),
+    ("accepted", "unsuccessful_provider_exchange"),
+    ("no_content", "unsuccessful_provider_exchange"),
+    ("reset_content", "unsuccessful_provider_exchange"),
+    ("partial", "unsuccessful_provider_exchange"),
     ("boolean_status", "unsuccessful_provider_exchange"),
     ("failed_body", "unsuccessful_provider_exchange"),
+    ("unfinished_output", "unsuccessful_provider_exchange"),
+    ("incomplete_response", "unsuccessful_provider_exchange"),
+    ("background_response", "unsupported_provider_exchange"),
+    ("predecessor_mismatch", "provider_request_predecessor_mismatch"),
     ("stream", "unsupported_provider_exchange"),
     ("background", "unsupported_provider_exchange"),
     ("headers", "transport_metadata_not_allowed"),
     ("configuration_path", "transport_metadata_not_allowed"),
+    ("schema_field_default", "transport_metadata_not_allowed"),
+    ("schema_field_example", "transport_metadata_not_allowed"),
+    ("schema_spoof", "transport_metadata_not_allowed"),
     ("nested_response", "transport_metadata_not_allowed"),
     ("serialized_arguments", "transport_metadata_not_allowed"),
     ("duplicate_argument_keys", "invalid_provider_capture_shape"),
@@ -167,16 +204,31 @@ def test_producer_rejects_unsafe_or_unqualified_input_without_echo(case, code):
     run = _run()
     first, second = [{**pair, "status_code": 200} for pair in _completed_pairs(OPENAI_RESPONSES)]
     supplied = "unpersisted synthetic marker"
-    if case in {"unauthorized", "redirect", "boolean_status"}:
-        first["status_code"] = {"unauthorized": 401, "redirect": 302, "boolean_status": True}[case]
+    statuses = {"unauthorized": 401, "redirect": 302, "accepted": 202, "no_content": 204,
+                "reset_content": 205, "partial": 206, "boolean_status": True}
+    if case in statuses:
+        first["status_code"] = statuses[case]
     elif case == "failed_body":
         first["response"]["status"] = "failed"
+    elif case == "unfinished_output":
+        first["response"]["output"][0]["status"] = "in_progress"
+    elif case == "incomplete_response":
+        first["response"]["incomplete_details"] = {"reason": "max_output_tokens"}
+    elif case == "background_response":
+        first["response"]["background"] = True
+    elif case == "predecessor_mismatch":
+        second["request"]["previous_response_id"] = "resp_different"
     elif case in {"stream", "background"}:
         first["request"][case] = True
     elif case == "headers":
         first["request"]["headers"] = {"Authorization": supplied}
     elif case == "configuration_path":
         first["request"]["reasoning"]["configuration_path"] = supplied
+    elif case in {"schema_field_default", "schema_field_example"}:
+        example = {"default": supplied} if case == "schema_field_default" else {"examples": [supplied]}
+        first["request"]["tools"][0]["parameters"]["properties"]["api_key"] = {"type": "string", **example}
+    elif case == "schema_spoof":
+        first["request"]["reasoning"]["properties"] = {"api_key": {"type": "string"}}
     elif case == "nested_response":
         first["response"]["metadata"] = {"extra_headers": {"X-Private": supplied}}
     elif case == "serialized_arguments":
