@@ -406,7 +406,15 @@ def _discard_native_evidence_claims(payload: object) -> None:
 
 def _load_zip_trajectory(file_path: str, format_hint: str | None, source_sha: str,
                          source_data: bytes | None = None) -> dict:
-    """Load a native Claude Code or DSH session bundle."""
+    """Load a supported native or explicit ATIF archive from its selected bytes."""
+    from .formats.atif_files import parse_atif_archive
+
+    atif = parse_atif_archive(source_data, source_path=file_path, source_sha=source_sha,
+                             explicit=format_hint == "atif")
+    if atif is not None:
+        if "_error" not in atif and format_hint in FORMAT_LABELS and format_hint != "atif":
+            return _format_mismatch_error(format_hint, "atif")
+        return atif
     # Preserve DSH's established selection rules: unrelated debug JSONL files
     # are not additional parent sessions in a DSH export.
     parsed = parse_dsh_zip(file_path, data=source_data)

@@ -11,7 +11,7 @@ from urllib.parse import unquote
 
 from ._redact import PLACEHOLDER, redact
 from .errors import TrajVizError
-from .insight.native_evidence import field_evidence, get_field_evidence, is_copied_context, is_deterministic_step
+from .insight.native_evidence import atif_metadata, field_evidence, get_field_evidence, is_copied_context, is_deterministic_step
 from .insight.parser import _STEP_DEFAULTS, _TOOL_DEFAULTS
 from .insight.request_capture import _URL_CREDENTIAL_KEYS, _URL_CREDENTIAL_SUFFIXES, _transport_name
 from .review_extract import _owners, _restricted
@@ -136,6 +136,7 @@ class _Mask:
         self.epoch: int | float | None = None
         self.identifiers: set[str] = set()
         self.lanes: dict[tuple[str, ...], int] = {}
+        self.archive_members: dict[str, int] = {}
         locators: set[str] = set()
         locator_size = 0
         if isinstance(run.source, str) and 3 <= len(run.source) <= 4096:
@@ -375,9 +376,16 @@ class _Mask:
         }
         if step.get("timing_source") == "model_request":
             record["timing_source"] = "model_request"
-        # Preserve usage exclusion flags without carrying native ATIF coordinates.
+        # Keep usage exclusions and independent clocks with local aliases.
+        member = atif_metadata(step).get("archive_member_id")
+        atif: dict[str, Any] = {}
         if copied or deterministic:
-            record["_atif"] = {"is_copied_context": copied, **({"llm_call_count": 0} if deterministic else {})}
+            atif = {"is_copied_context": copied, **({"llm_call_count": 0} if deterministic else {})}
+        if isinstance(member, str) and 0 < len(member) <= 4096:
+            local = self.archive_members.setdefault(member, len(self.archive_members) + 1)
+            atif["archive_member_id"] = f"replay-member-{local}"
+        if atif:
+            record["_atif"] = atif
         return record
 
 

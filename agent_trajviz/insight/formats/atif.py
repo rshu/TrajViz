@@ -1,8 +1,8 @@
 """Public ATIF import, retaining native turns and inert embedded documents.
 
 This adapter uses the published Harbor field contracts without importing a
-Harbor runtime. It neither executes actions nor resolves media, continuation
-or external child references. Source steps are kept whole rather than split
+Harbor runtime. It neither executes actions nor opens any referenced paths.
+An explicit family container may supply additional validated documents. Source steps are kept whole rather than split
 into the evaluator's separate atomic-event representation.
 """
 
@@ -225,6 +225,8 @@ def _token_array_items(raw: Any) -> int:
 def _ref(document: dict, pointer: str, *, call_id: str | None = None) -> dict:
     result = {"session_id": document["session_id"], "trajectory_id": document["trajectory_id"],
               "thread_id": document["thread_id"], "json_pointer": pointer}
+    if document["member_id"] is not None:
+        result["member_id"] = document["member_id"]
     if call_id is not None:
         result["call_id"] = call_id
     return result
@@ -308,7 +310,7 @@ def _step(document: dict, native: dict, index: int, source_path: str, unsupporte
                ("total", "Total Tokens"), ("input", "Input Tokens"), ("output", "Output Tokens"),
                ("reasoning", "Reasoning Tokens"), ("cache_read", "Cache Read"), ("cache_write", "Cache Write"))
                if key not in tokens],
-           "_atif": {"document_pointer": document["pointer"], "parent_document_pointer": document["parent_pointer"],
+           "_atif": {"document_pointer": document["scope"], "parent_document_pointer": document["parent_pointer"],
                      "step_pointer": pointer,
                      "trajectory_id": document["trajectory_id"], "session_id": document["session_id"],
                      "native_step_id": native["step_id"], "timestamp": native.get("timestamp"),
@@ -319,6 +321,9 @@ def _step(document: dict, native: dict, index: int, source_path: str, unsupporte
     lengths = {key: len(metrics[key]) for key in _TOKEN_ARRAYS if isinstance(metrics.get(key), list)}
     if lengths:
         row["_atif"]["token_array_lengths"] = lengths
+    if document["member_id"] is not None:
+        row["_atif"]["archive_member_id"] = document["member_id"]
+        row["_atif"]["native_document_pointer"] = document["pointer"]
     if document["depth"]:
         row.update(parent_agent_id=document["parent_label"], parent_session_id=document["parent_session_id"] or "")
     if metrics.get("cost_usd") is not None:
@@ -327,7 +332,7 @@ def _step(document: dict, native: dict, index: int, source_path: str, unsupporte
         row["_charge_evidence"] = charge_evidence(producer="atif", facts=[recorded_charge(
             metrics["cost_usd"], producer="atif", kind="source_step_charge", basis="atif.metrics.cost_usd",
             accounting_scope="loaded_row", scope_identity={"session_id": document["session_id"],
-                "trajectory_id": document["trajectory_id"], "document_pointer": document["pointer"],
+                "trajectory_id": document["trajectory_id"], "document_pointer": document["scope"],
                 "message_id": str(native["step_id"])},
             source_refs=[_ref(document, _pointer(metrics_pointer, "cost_usd"))],
             currency="USD", currency_basis="native_profile", copied_context=native.get("is_copied_context") is True,
@@ -357,7 +362,7 @@ def _step(document: dict, native: dict, index: int, source_path: str, unsupporte
                      "output": "", "status": "unknown", "duration_ms": None,
                      "metadata": {"field_evidence": evidence, "_outcome_observed": False,
                                   "_output_observed": False, "_atif": {
-                                      "json_pointer": where, "document_pointer": document["pointer"],
+                                      "json_pointer": where, "document_pointer": document["scope"],
                                       "trajectory_id": document["trajectory_id"], "session_id": document["session_id"],
                                       "native_step_id": native["step_id"], "native_call_id": identity,
                                       "is_copied_context": native.get("is_copied_context"), "extra": call.get("extra")},
@@ -452,8 +457,8 @@ def _launch_order(documents: list[dict], launches: dict[str, set], referenced: d
     """
     placed, trailing = defaultdict(list), defaultdict(list)
     for document in documents[1:]:
-        launch = launches.get(document["pointer"], set())
-        anchor = next(iter(launch))[1] if len(launch) == 1 else referenced.get(document["pointer"])
+        launch = launches.get(document["scope"], set())
+        anchor = next(iter(launch))[1] if len(launch) == 1 else referenced.get(document["scope"])
         if anchor is not None:
             placed[anchor].append(document)
         else:
@@ -465,7 +470,7 @@ def _launch_order(documents: list[dict], launches: dict[str, set], referenced: d
             ordered.append(row)
             for child in placed.get(row["id"], ()):
                 emit(child)
-        for child in trailing.get(document["pointer"], ()):
+        for child in trailing.get(document["scope"], ()):
             emit(child)
 
     emit(documents[0])
@@ -477,7 +482,8 @@ def _launch_order(documents: list[dict], launches: dict[str, set], referenced: d
     return ordered
 
 
-def _convert(raw: Any, source_path: str) -> dict:
+def _convert(raw: Any, source_path: str, *, member_id: str | None = None,
+             scope_prefix: str = "", label_prefix: str = "") -> dict:
     unsupported: set[str] = set()
     warnings: set[str] = set()
     documents = []
@@ -514,9 +520,11 @@ def _convert(raw: Any, source_path: str) -> dict:
         if total_steps > MAX_STEPS:
             _fail(_pointer(pointer, "steps"), "step count exceeds the import limit", code="size_limit")
         _extensions(native, _ROOT_KEYS, pointer, unsupported)
-        thread = "atif:" + (pointer or "root")
-        label = agent["name"] if parent is None else f"{agent['name']} [{pointer}]"
-        document = {"native": native, "pointer": pointer, "parent_pointer": parent["pointer"] if parent else None,
+        scope = scope_prefix + pointer
+        thread = "atif:" + (scope or "root")
+        label = f"{agent['name']} [{label_prefix}{pointer}]" if label_prefix or parent else agent["name"]
+        document = {"native": native, "pointer": pointer, "scope": scope, "member_id": member_id,
+                    "parent_pointer": parent["scope"] if parent else None,
                     "depth": depth, "thread_id": thread, "session_id": native.get("session_id"),
                     "trajectory_id": native.get("trajectory_id"), "agent": agent, "label": label,
                     "parent_label": parent["label"] if parent and parent["depth"] else "",
@@ -567,13 +575,14 @@ def _convert(raw: Any, source_path: str) -> dict:
         for reference, row, call_id, _reference_pointer in document["references"]:
             child = document["children"].get(reference.get("trajectory_id"))
             if child is None:
-                warnings.add("Some ATIF child references are unresolved or external; no referenced path was opened.")
+                if member_id is None:
+                    warnings.add("Some ATIF child references are unresolved or external; no referenced path was opened.")
                 continue
-            referenced.setdefault(child["pointer"], row["id"])  # References are recorded in row order.
+            referenced.setdefault(child["scope"], row["id"])  # References are recorded in row order.
             if call_id is not None and not row["_atif"]["is_copied_context"]:
-                launches[child["pointer"]].add((document["pointer"], row["id"], row["message_id"], call_id))
+                launches[child["scope"]].add((document["scope"], row["id"], row["message_id"], call_id))
     for document in documents:
-        launch = launches.get(document["pointer"], set())
+        launch = launches.get(document["scope"], set())
         if len(launch) == 1:
             parent_pointer, parent_id, parent_message_id, call_id = next(iter(launch))
             for row in document["rows"]:
@@ -585,7 +594,7 @@ def _convert(raw: Any, source_path: str) -> dict:
     rows = _launch_order(documents, launches, referenced, rows)
     if unsupported:
         warnings.add("Unrecognized ATIF fields are retained in the source document and are not treated as runtime evidence.")
-    if any(document["native"].get("continued_trajectory_ref") is not None for document in documents):
+    if member_id is None and any(document["native"].get("continued_trajectory_ref") is not None for document in documents):
         warnings.add("ATIF continuation references are retained without loading additional files.")
     timestamps = [row["time_created_ms"] for row in rows
                   if row["time_created_ms"] is not None and row["_atif"].get("is_copied_context") is not True]
@@ -608,7 +617,7 @@ def _convert(raw: Any, source_path: str) -> dict:
             summaries.append(recorded_charge(
                 final["total_cost_usd"], producer="atif", kind="source_aggregate", basis="atif.final_metrics.total_cost_usd",
                 accounting_scope="document_summary", scope_identity={"session_id": document["session_id"],
-                    "trajectory_id": document["trajectory_id"], "document_pointer": document["pointer"]},
+                    "trajectory_id": document["trajectory_id"], "document_pointer": document["scope"]},
                 source_refs=[_ref(document, _pointer(_pointer(document["pointer"], "final_metrics"), "total_cost_usd"))],
                 currency="USD", currency_basis="native_profile",
             ))
@@ -616,10 +625,13 @@ def _convert(raw: Any, source_path: str) -> dict:
                     for field, evidence in row["field_evidence"].items() if field.startswith("tokens."))
     return {"_atif_format": True, "_source_format": "atif", "_atif_parsed_steps": rows, "_atif_document": raw,
             "_charge_evidence": charge_evidence(producer="atif", facts=summaries),
-            "_atif_documents": [{"document_pointer": document["pointer"], "trajectory_id": document["trajectory_id"],
+            "_atif_documents": [{"document_pointer": document["scope"], "trajectory_id": document["trajectory_id"],
                                  "session_id": document["session_id"], "parent_document_pointer": document["parent_pointer"],
                                  "agent": document["agent"], "schema_version": document["native"]["schema_version"],
-                                 "steps": len(document["rows"]), "final_metrics": document["native"].get("final_metrics")}
+                                 "steps": len(document["rows"]), "final_metrics": document["native"].get("final_metrics"),
+                                 **({"member_id": member_id, "native_document_pointer": document["pointer"],
+                                     "continued_trajectory_ref": document["native"].get("continued_trajectory_ref")}
+                                    if member_id is not None else {})}
                                 for document in documents],
             "_atif_unsupported_fields": unsupported_preview, "_atif_unsupported_fields_total": len(unsupported),
             "_load_warnings": sorted(warnings),

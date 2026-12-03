@@ -203,6 +203,9 @@ def source_reference(context: dict, position: int | None, row: dict | None = Non
         pointer = metadata.get("step_pointer")
         if isinstance(pointer, str):
             ref["json_pointer"] = pointer
+            member = metadata.get("archive_member_id")
+            if isinstance(member, str) and 0 < len(member) <= 4096:
+                ref["member_id"] = member
         if isinstance(step.get("thread_id"), str):
             ref["thread_id"] = step["thread_id"]
     return ref

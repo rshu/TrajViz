@@ -8,7 +8,7 @@ from typing import Literal, TypedDict
 from agent_trajviz.tool_vocab import SPAWN_TOOL_NAMES
 
 from .tool_failure import tool_call_failed
-from .native_evidence import get_field_evidence, is_copied_context, is_deterministic_step
+from .native_evidence import get_field_evidence, is_copied_context, is_deterministic_step, spans_atif_archive_members
 from .telemetry_quality import (complete_field, evidence_quality, is_atif_step, is_evidence_step, measurement_step, usable_count)
 
 
@@ -1092,6 +1092,9 @@ def _session_wall_clock_evidence(steps: list[dict], timing: dict | None, *, dura
 
     def result(seconds, basis, evidence) -> SessionWallClockEvidence:
         return {"seconds": seconds, "basis": basis, "evidence": evidence, "clock_comparability": "unknown"}
+
+    if spans_atif_archive_members(active):
+        return result(None, "timing_unavailable", "unavailable")
 
     # A loader summary has no universal marker proving copied history was
     # excluded. Prefer only active-row coordinates when history is present.

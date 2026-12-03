@@ -9,7 +9,7 @@ from bisect import bisect_right
 import plotly.graph_objects as go
 
 from ...i18n import localize_figure
-from ..native_evidence import atif_metadata, is_copied_context
+from ..native_evidence import atif_metadata, is_copied_context, spans_atif_archive_members
 from ..telemetry_quality import is_atif_step
 from ..palette import CHART_ACCENT, TOKEN_COLORS
 from ..timeline_agents import _legend_label, bind_timeline_agents
@@ -176,13 +176,13 @@ def build_execution_gantt_chart(
     sub-agent execution. ``axis_mode`` collapses long idle gaps (a weekend
     away would otherwise flatten every work bar into invisibility); hover
     text always carries real times. Returns None when no step carries a
-    creation timestamp — the caller hides the chart.
+    creation timestamp or several archive members have independent clocks.
     """
     valid = [(position, step) for position, step in enumerate(steps)
              if isinstance(step, dict) and not is_copied_context(step)]
     timed = [(position, step) for position, step in valid
              if _epoch_ms(step.get("time_created_ms")) is not None]
-    if not timed:
+    if not timed or spans_atif_archive_members(s for _, s in valid):
         return None
 
     t0 = min(_epoch_ms(s["time_created_ms"]) for _, s in timed)
