@@ -473,7 +473,7 @@ def bind(refs: IntentRefs, shared, navigation, language, load_events):
             return pack()
         message = ("Task history download ready." if download.get("interactive")
                    else "The task history download could not be prepared.")
-        return pack(history_download=download, history_file_status=_status(message))
+        return pack(history_download=download, status=_status(message))
 
     def localize_intent_choices(run, nav, state, identifier, prompt, revision, locale, request: gr.Request):
         if not current(run, nav, request):

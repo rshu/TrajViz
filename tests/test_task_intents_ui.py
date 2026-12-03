@@ -141,7 +141,9 @@ def test_intent_history_roundtrip_uses_served_revision_callbacks(tasks_dashboard
         return _http_event(app, client, event, values)
 
     def download(client=a):
-        update = call("prepare_intent_history_download", client=client)["task-intents-history-download"]
+        prepared = call("prepare_intent_history_download", client=client)
+        assert "Task history download ready." in prepared["task-intents-status"]
+        update = prepared["task-intents-history-download"]
         assert update["value"]["orig_name"] == "task-intents-history.json"
         return _fetch_download(app, update)
 
