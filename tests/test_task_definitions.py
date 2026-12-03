@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 import copy
 from dataclasses import replace
 import json
@@ -14,6 +15,7 @@ import pytest
 
 import agent_trajviz as tv
 from agent_trajviz.errors import TrajVizError
+from agent_trajviz.insight import task_definitions as definitions_module, task_evidence, tasks as tasks_module
 from agent_trajviz.insight.native_evidence import field_evidence
 from agent_trajviz.insight.task_definitions import (
     MAX_BYTES,
@@ -55,6 +57,22 @@ def _validate(document, run=None):
         document, snapshot_sha256=task_definitions_snapshot_sha256(run), step_count=len(run.steps),
         prompt_positions={unit["prompt_ref"]["step_position"] for unit in ledger["tasks"]},
     )
+
+
+def _count_builds(monkeypatch):
+    """Count the expensive task analyses while keeping their results."""
+    calls = Counter()
+
+    def counted(name, function):
+        def wrapper(*args, **kwargs):
+            calls[name] += 1
+            return function(*args, **kwargs)
+        return wrapper
+
+    for module, name in ((task_evidence, "build_task_evidence"), (tasks_module, "build_task_usage_ledger"),
+                         (definitions_module, "task_definitions_snapshot_sha256")):
+        monkeypatch.setattr(module, name, counted(name, getattr(module, name)))
+    return calls
 
 
 def _conservation(ledger, projected):
@@ -133,6 +151,42 @@ def test_public_view_adds_review_without_changing_the_recorded_unit_contract():
     assert run.view("session_tasks").data == baseline and "reviewed" not in baseline
     assert run.to_dict(include_raw=True) == original
     assert tv.task_definitions_schema() == task_definitions_schema()
+
+
+def test_session_tasks_pins_once_per_run_and_returns_independent_copies(monkeypatch):
+    run = _run()
+    document = _document(run)
+    calls = _count_builds(monkeypatch)
+    first = analyze_session_tasks(run)
+    assert run.task_definitions_snapshot_sha256 == document["source"]["snapshot_sha256"]
+    viewed = run.view("session_tasks", definitions=document).data
+    direct = analyze_session_tasks(run, definitions=document)
+    baseline, reviewed = copy.deepcopy(first), copy.deepcopy(viewed)
+    assert direct == reviewed and {key: value for key, value in reviewed.items() if key != "reviewed"} == baseline
+    # Each result is a separate copy, so a caller's edit cannot reach a later result.
+    first["tasks"][0]["evidence"]["summary"]["files"] = -1
+    first["usage"]["tokens"] = -1
+    viewed["tasks"][0]["step_positions"].append(-1)
+    viewed["reviewed"]["groups"][0]["member_ids"].clear()
+    direct["tasks"][1]["evidence"]["files"].append({"path": "changed"})
+    assert analyze_session_tasks(run) == baseline
+    assert run.view("session_tasks", definitions=document).data == reviewed
+    # Definitions only regroup request units, so the loaded steps are pinned once.
+    assert calls["task_definitions_snapshot_sha256"] == 1
+
+
+def test_snapshot_pin_is_computed_once_per_run_even_when_it_cannot_pin(monkeypatch):
+    run = _run()
+    document = _document(run)
+    monkeypatch.setattr(definitions_module, "MAX_STEPS", len(run.steps) - 1)
+    calls = _count_builds(monkeypatch)
+    for _ in range(2):
+        for read in (lambda: run.task_definitions_snapshot_sha256,
+                     lambda: run.view("session_tasks", definitions=document)):
+            with pytest.raises(TaskDefinitionsError) as error:
+                read()
+            assert error.value.code == "snapshot_limit"
+    assert calls["task_definitions_snapshot_sha256"] == 1
 
 
 @pytest.mark.parametrize("include_raw", [False, True])

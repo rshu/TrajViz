@@ -418,7 +418,12 @@ def analyze_session_tasks(run: Trajectory, *, definitions: Mapping[str, Any] | N
     for task in ledger["tasks"]:
         task["evidence"] = build_task_evidence(run, task, context=context)
     if definitions is not None:
+        from ..api import Trajectory
         from .task_definitions import project_task_groups
 
-        ledger["reviewed"] = project_task_groups(run, ledger, definitions)
+        # A loaded trajectory pins its steps once. Run-like snapshots without
+        # that property are pinned from this ledger.
+        ledger["reviewed"] = project_task_groups(
+            run, ledger, definitions,
+            snapshot_sha256=run.task_definitions_snapshot_sha256 if isinstance(run, Trajectory) else None)
     return ledger

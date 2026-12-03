@@ -93,12 +93,19 @@ def validate_task_definitions(value: Mapping[str, Any], *, snapshot_sha256: str,
     return cast("dict[str, Any]", data)
 
 
-def project_task_groups(run: Trajectory, ledger: dict[str, Any], definitions: Mapping[str, Any]) -> dict[str, Any]:
-    """Group immutable request units and leave their work and outcomes intact."""
+def project_task_groups(run: Trajectory, ledger: dict[str, Any], definitions: Mapping[str, Any], *,
+                        snapshot_sha256: str | None = None) -> dict[str, Any]:
+    """Group immutable request units and leave their work and outcomes intact.
+
+    Pass the run's *snapshot_sha256* when it is already known; otherwise it is
+    computed from *ledger*.
+    """
     from .tasks import _empty_usage, _usage_breakdown
 
     units = {task["prompt_ref"]["step_position"]: task for task in ledger["tasks"]}
-    data = validate_task_definitions(definitions, snapshot_sha256=task_definitions_snapshot_sha256(run, ledger=ledger),
+    if snapshot_sha256 is None:
+        snapshot_sha256 = task_definitions_snapshot_sha256(run, ledger=ledger)
+    data = validate_task_definitions(definitions, snapshot_sha256=snapshot_sha256,
                                      step_count=len(run.steps), prompt_positions=set(units))
     groups, reviewed = [], set()
     for group in data["groups"]:

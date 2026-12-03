@@ -13,13 +13,16 @@ import httpx
 from gradio_client import Client
 
 import agent_trajviz as tv
-from agent_trajviz.i18n import translate, validate_catalog
+from agent_trajviz.i18n import catalog, translate, validate_catalog
+from agent_trajviz.i18n.catalog_task_review import ZH_CN as TASK_REVIEW_ZH_CN
+from agent_trajviz.insight import task_definitions
 from agent_trajviz.insight.presenters.task_review import render_reviewed_groups
 from agent_trajviz.insight.ui import task_review, tasks_tab
 from agent_trajviz.insight.ui.shared import record_latest_run
 from test_tasks_workflow_http import (
     _download, _load, tasks_dashboard as tasks_dashboard,
 )
+from test_task_definitions import _count_builds
 from test_task_evidence_e2e import build_mixed_codex_session
 
 
@@ -111,6 +114,54 @@ def test_split_reverts_whole_group_members_to_automatic_and_reset_clears_review(
     assert reset["payload"] == "" and reset["download"]["interactive"] is False
 
 
+def test_review_clicks_reuse_the_pin_and_drafts_build_no_evidence(editor, monkeypatch):
+    run = run_with_units()
+    state, req = initial(run)  # loading renders the Tasks view once
+    calls = _count_builds(monkeypatch)
+    stage = staged(editor, run, state, req)
+    drafting = calls["build_task_evidence"]
+    result = applied(editor, run, stage["state"], req)
+    before = calls["build_task_evidence"]
+    split = call(editor, "review_split", run, result["state"], req)
+    monkeypatch.setattr(task_review, "_read_upload", lambda *_: copy.deepcopy(result["state"]["applied"]))
+    upload = call(editor, "review_upload", run, split["state"], req, "controlled.json")
+    drafting += calls["build_task_evidence"] - before
+    reapplied = applied(editor, run, upload["state"], req)
+    reset = call(editor, "review_reset", run, reapplied["state"], req)
+    # Every click above succeeded, so none skipped its work by failing early.
+    assert "not applied" in stage["status"] and "not applied" in upload["status"]
+    assert split["state"]["draft"]["groups"] == [] and upload["state"]["draft"]["groups"]
+    assert "Reviewed task groups" in result["task_result"] and "Reviewed task groups" in reapplied["task_result"]
+    assert "Automatic request units restored" in reset["status"] and len(editor[2]) == 3
+    assert editor[2][1]["data"] == editor[2][0]["data"] and "reviewed" not in editor[2][2]["data"]
+    # Stage, Split and Upload only check the draft against the loaded request
+    # units. The snapshot pin belongs to the loaded run, so it is computed once.
+    assert drafting == 0
+    assert calls["task_definitions_snapshot_sha256"] <= 1
+
+
+def test_restaging_a_group_keeps_its_position(editor):
+    run = run_with_units(4)
+    state, req = initial(run)
+    first = staged(editor, run, state, req, members=(0,), title="First")["state"]
+    new = call(editor, "review_group", run, first, req, "")["state"]
+    both = staged(editor, run, new, req, members=(2,), title="Second")["state"]
+    first_id, second_id = (group["id"] for group in both["draft"]["groups"])
+    digest = call(editor, "review_preview", run, both, req)["state"]["validated"]
+    chosen = call(editor, "review_group", run, both, req, first_id)["state"]
+    unchanged = staged(editor, run, chosen, req, members=(0,), title="First")["state"]
+    assert unchanged["draft"]["groups"] == both["draft"]["groups"]
+    assert call(editor, "review_preview", run, unchanged, req)["state"]["validated"] == digest
+    edited = staged(editor, run, unchanged, req, members=(0, 4), title="First renamed")
+    assert edited["state"]["draft"]["groups"] == [
+        {"id": first_id, "title": "First renamed", "prompt_positions": [0, 4]},
+        {"id": second_id, "title": "Second", "prompt_positions": [2]},
+    ]
+    assert edited["group"]["choices"] == [("New group", ""), ("First renamed", first_id), ("Second", second_id)]
+    applied(editor, run, edited["state"], req)
+    assert [group["id"] for group in editor[2][-1]["data"]["reviewed"]["groups"]] == [first_id, second_id]
+
+
 def test_invalid_overlap_and_import_preserve_applied_state(editor, monkeypatch):
     run = run_with_units()
     state, req = initial(run)
@@ -126,6 +177,96 @@ def test_invalid_overlap_and_import_preserve_applied_state(editor, monkeypatch):
     invalid = call(editor, "review_upload", run, state, req, "controlled.json")
     assert "do not match" in invalid["status"] and invalid["state"] == gr.skip()
     assert len(editor[2]) == 1
+
+
+_UNREADABLE = "The task definitions file could not be read. Choose a UTF-8 JSON file of at most 512 KiB."
+_NOT_DEFINITIONS = "This file is not a valid task definitions document."
+_UNSUPPORTED = "This task definitions file uses an unsupported type or schema version."
+_OVERLAPPING = "A request unit can belong to only one group."
+_TOO_LARGE = "This trajectory is too large to pin reviewed task definitions."
+_UNPINNABLE = "This trajectory contains values that cannot be pinned for reviewed task definitions."
+_LONG_QUERY = "Search text can be at most 256 characters."
+_EDITOR_FAILURE = "The review could not be updated. Check the group title and request membership."
+
+
+_UPLOAD_FAILURES = {
+    "missing": _UNREADABLE, "oversized": _UNREADABLE, "not_json": _UNREADABLE, "duplicate_key": _UNREADABLE,
+    "outside_uploads": _UNREADABLE, "not_an_object": _NOT_DEFINITIONS, "missing_groups": _NOT_DEFINITIONS,
+    "duplicate_group": _NOT_DEFINITIONS, "not_a_request": _NOT_DEFINITIONS, "overlapping": _NOT_DEFINITIONS,
+    "newer_schema": _UNSUPPORTED,
+}
+
+
+@pytest.mark.parametrize("case", list(_UPLOAD_FAILURES))
+def test_upload_failures_name_the_file_problem(editor, tmp_path, monkeypatch, case):
+    expected = _UPLOAD_FAILURES[case]
+    run = run_with_units()
+    state, req = initial(run)
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    monkeypatch.setattr(gr.utils, "get_upload_folder", lambda: str(uploads))
+    group = {"id": "kept", "title": "Kept", "prompt_positions": [0]}
+    document = {"type": "agent-trajviz-task-definitions", "schema_version": 1,
+        "source": {"snapshot_sha256": run.task_definitions_snapshot_sha256, "step_count": len(run.steps)},
+        "groups": [group]}
+    contents = {
+        "oversized": b" " * (task_definitions.MAX_BYTES + 1), "not_json": b"{not json",
+        "duplicate_key": b'{"groups": [], "groups": []}', "outside_uploads": json.dumps(document).encode(),
+        "not_an_object": json.dumps([group]).encode(),
+        "missing_groups": json.dumps({key: document[key] for key in ("type", "schema_version", "source")}).encode(),
+        "duplicate_group": json.dumps({**document, "groups": [group, {**group, "prompt_positions": [2]}]}).encode(),
+        "not_a_request": json.dumps({**document, "groups": [{**group, "prompt_positions": [1]}]}).encode(),
+        "overlapping": json.dumps({**document, "groups": [group, {**group, "id": "other"}]}).encode(),
+        "newer_schema": json.dumps({**document, "schema_version": 2}).encode(),
+    }
+    path = (tmp_path if case == "outside_uploads" else uploads) / f"{case}.json"
+    if case in contents:
+        path.write_bytes(contents[case])
+    result = call(editor, "review_upload", run, state, req, str(path))
+    assert expected in result["status"] and _EDITOR_FAILURE not in result["status"]
+    assert path.name not in result["status"] and str(tmp_path) not in result["status"]
+    assert result["state"] == gr.skip() and result["upload"] is None
+    assert f"at most {task_definitions.MAX_BYTES // 1024} KiB" in _UNREADABLE
+
+
+def test_editor_failures_name_their_cause(editor):
+    run = run_with_units()
+    state, req = initial(run)
+    draft = staged(editor, run, state, req, members=(0, 2))["state"]
+    new = call(editor, "review_group", run, draft, req, "")["state"]
+    overlap = staged(editor, run, new, req, members=(2, 4), title="Overlapping")
+    assert _OVERLAPPING in overlap["status"]
+    query = call(editor, "review_query", run, new, req, "x" * 257)
+    assert _LONG_QUERY in query["status"]
+    # The group title and membership are still what a rejected edit can fix.
+    untitled = staged(editor, run, new, req, members=(4,), title=" ")
+    empty = staged(editor, run, new, req, members=(), title="Empty group")
+    assert _EDITOR_FAILURE in untitled["status"] and _EDITOR_FAILURE in empty["status"]
+    assert all(result["state"] == gr.skip() for result in (overlap, query, untitled, empty))
+
+
+@pytest.mark.parametrize("cause", ["snapshot_limit", "invalid_snapshot"])
+def test_unpinnable_trajectory_names_the_pin_failure(editor, monkeypatch, cause):
+    if cause == "snapshot_limit":
+        run, expected = run_with_units(), _TOO_LARGE
+        monkeypatch.setattr(task_definitions, "MAX_STEPS", len(run.steps) - 1)
+    else:
+        # A plugin format can keep a step value that is not JSON.
+        run = tv.Trajectory.from_steps([{**step, "custom": object()} for step in run_with_units().steps])
+        expected = _UNPINNABLE
+    state, req = initial(run)
+    for name, values in (("review_stage", ([0], "Pinned")), ("review_preview", ())):
+        result = call(editor, name, run, state, req, *values)
+        assert expected in result["status"] and result["state"] == gr.skip()
+
+
+def test_review_failure_messages_are_translated():
+    translations = catalog()
+    for message in (_UNREADABLE, _NOT_DEFINITIONS, _UNSUPPORTED, _OVERLAPPING, _TOO_LARGE, _UNPINNABLE, _LONG_QUERY):
+        # An earlier catalog with the same key would win over this one.
+        assert translations[message] == TASK_REVIEW_ZH_CN[message] != message
+        assert translate(message, "zh-CN") == TASK_REVIEW_ZH_CN[message]
+    validate_catalog()
 
 
 def test_paged_multiselect_preserves_members_and_finds_late_units(editor):
@@ -153,6 +294,19 @@ def test_locale_preserves_literal_group_titles_and_reset_language(editor):
     result = applied(editor, run, translated_state, req)
     reset = call(editor, "review_reset", run, result["state"], req)
     assert reset["group"]["choices"][0] == ("新建分组", "")
+
+
+def test_locale_change_without_a_loaded_run_only_relabels_the_empty_editor(editor):
+    # A saved language is restored before any session loads, while the review
+    # state is still the component default; a failed load leaves a cleared one.
+    req = gr.Request(session_hash="review-before-load")
+    for state in ({}, task_review.pack_load()["tasks_review_state"]):
+        kept, dropdown = editor[0]["review_locale"](None, state, "zh-CN", req)
+        assert kept == gr.skip()
+        assert dropdown["choices"] == [("新建分组", "")] and dropdown["value"] == ""
+    loaded = run_with_units()  # the registry holds runs weakly
+    record_latest_run(req.session_hash, loaded)
+    assert editor[0]["review_locale"](None, {}, "zh-CN", req) == (gr.skip(), gr.skip())
 
 
 def test_unstaged_editor_changes_cannot_apply_an_older_preview(editor):

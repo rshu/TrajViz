@@ -226,6 +226,19 @@ class Trajectory:
         return cast("ImportReport", build_import_report(self))
 
     @cached_property
+    def _task_definitions_pin(self) -> tuple[str, None] | tuple[None, str]:
+        # Hashing every step is the slow part of a review click. Steps are
+        # read-only, so each object pins them once and also remembers why they
+        # cannot be pinned; with_* copies are new objects and pin again. Other
+        # errors are not remembered, so the next read tries again.
+        from .insight.task_definitions import TaskDefinitionsError, task_definitions_snapshot_sha256
+
+        try:
+            return task_definitions_snapshot_sha256(self), None
+        except TaskDefinitionsError as exc:
+            return None, exc.code
+
+    @cached_property
     def _analysis(self) -> Analysis:
         # The one orchestration of every analysis; views and properties share it.
         return Analysis(_plain(self.steps), self.raw, self.format)
@@ -328,10 +341,16 @@ class Trajectory:
 
     @property
     def task_definitions_snapshot_sha256(self) -> str:
-        """Exact normalized recording identity for reviewed task definitions."""
-        from .insight.task_definitions import task_definitions_snapshot_sha256
+        """Exact normalized recording identity for reviewed task definitions.
 
-        return task_definitions_snapshot_sha256(self)
+        It is computed once per object; steps are read-only.
+        """
+        pin = self._task_definitions_pin
+        if pin[0] is None:
+            from .insight.task_definitions import TaskDefinitionsError
+
+            raise TaskDefinitionsError(pin[1])
+        return pin[0]
 
     @property
     def metrics(self) -> dict[str, Any]:
