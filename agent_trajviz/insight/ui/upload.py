@@ -155,10 +155,13 @@ _TEMP_BOOKMARKS_PREFIX = "trajviz-workflow-bookmarks-"
 _TEMP_TASK_INTENTS_PREFIX = "trajviz-task-intents-"
 _TEMP_MASKED_REPLAY_PREFIX = "trajviz-masked-replay-"
 _TEMP_LABEL_REVIEW_PREFIX = "trajviz-label-review-"
+_TEMP_TASK_GROUP_HISTORY_PREFIX = "trajviz-task-group-history-"
+_TEMP_TASK_INTENT_HISTORY_PREFIX = "trajviz-task-intent-history-"
 _TEMP_EXPORT_PREFIXES = (_TEMP_EXPORT_PREFIX, _TEMP_ISSUES_EXPORT_PREFIX, _TEMP_TASKS_EXPORT_PREFIX,
                          _TEMP_TRAJECTORY_EXPORT_PREFIX, _TEMP_IMPORT_REPORT_PREFIX, _TEMP_WAIT_EXPORT_PREFIX, _TEMP_ANALYSIS_BUNDLE_PREFIX,
                          _TEMP_REVIEW_EXTRACT_PREFIX, _TEMP_BOOKMARKS_PREFIX, _TEMP_TASK_INTENTS_PREFIX,
-                         _TEMP_MASKED_REPLAY_PREFIX, _TEMP_LABEL_REVIEW_PREFIX)
+                         _TEMP_MASKED_REPLAY_PREFIX, _TEMP_LABEL_REVIEW_PREFIX,
+                         _TEMP_TASK_GROUP_HISTORY_PREFIX, _TEMP_TASK_INTENT_HISTORY_PREFIX)
 _EXPORT_KIND_BY_PREFIX = {
     _TEMP_EXPORT_PREFIX: "report",
     _TEMP_ISSUES_EXPORT_PREFIX: "issues",
@@ -172,6 +175,8 @@ _EXPORT_KIND_BY_PREFIX = {
     _TEMP_TASK_INTENTS_PREFIX: "task_intents",
     _TEMP_MASKED_REPLAY_PREFIX: "masked_replay",
     _TEMP_LABEL_REVIEW_PREFIX: "label_review",
+    _TEMP_TASK_GROUP_HISTORY_PREFIX: "task_group_history",
+    _TEMP_TASK_INTENT_HISTORY_PREFIX: "task_intent_history",
 }
 # Keyed by (Gradio session hash, export kind). One process serves every viewer;
 # replacing an export of the same kind deletes only that kind's previous dir so

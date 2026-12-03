@@ -56,9 +56,9 @@ def task_definitions_snapshot_sha256(run: Trajectory, *, ledger: Mapping[str, An
     return digest.hash.hexdigest()
 
 
-def validate_task_definitions(value: Mapping[str, Any], *, snapshot_sha256: str, step_count: int,
-                              prompt_positions: set[int]) -> dict[str, Any]:
-    """Copy and bind a direct JSON document to known genuine prompt positions."""
+def _document(value: Mapping[str, Any], *, expected_source: tuple[str, int] | None = None,
+              prompt_positions: set[int] | None = None) -> dict[str, Any]:
+    """Copy and check the standalone v1 document and any supplied source constraints."""
     try:
         data = copy_json(value, name="task definitions", max_depth=8, max_nodes=60_000, max_bytes=MAX_BYTES)
     except (TypeError, ValueError, OverflowError, RecursionError):
@@ -70,8 +70,9 @@ def validate_task_definitions(value: Mapping[str, Any], *, snapshot_sha256: str,
     _check(isinstance(source, dict) and set(source) == {"snapshot_sha256", "step_count"})
     _check(isinstance(source["snapshot_sha256"], str) and _SHA256.fullmatch(source["snapshot_sha256"]) is not None)
     _check(type(source["step_count"]) is int and 0 <= source["step_count"] <= MAX_STEPS)
-    _check(source["snapshot_sha256"] == snapshot_sha256 and source["step_count"] == step_count,
-           "task_definitions_snapshot_mismatch")
+    if expected_source is not None:
+        _check((source["snapshot_sha256"], source["step_count"]) == expected_source,
+               "task_definitions_snapshot_mismatch")
     groups = data["groups"]
     _check(isinstance(groups, list) and len(groups) <= MAX_GROUPS)
     ids, used = set(), set()
@@ -85,12 +86,19 @@ def validate_task_definitions(value: Mapping[str, Any], *, snapshot_sha256: str,
         ))
         _check(isinstance(positions, list) and 1 <= len(positions) <= MAX_GROUP_MEMBERS)
         for position in positions:
-            _check(type(position) is int and 0 <= position < step_count and position in prompt_positions,
+            _check(type(position) is int and 0 <= position < source["step_count"]
+                   and (prompt_positions is None or position in prompt_positions),
                    "invalid_task_group_prompt")
             _check(position not in used, "overlapping_task_groups")
             used.add(position)
         ids.add(identifier)
     return cast("dict[str, Any]", data)
+
+
+def validate_task_definitions(value: Mapping[str, Any], *, snapshot_sha256: str, step_count: int,
+                              prompt_positions: set[int]) -> dict[str, Any]:
+    """Copy and bind a direct JSON document to known genuine prompt positions."""
+    return _document(value, expected_source=(snapshot_sha256, step_count), prompt_positions=prompt_positions)
 
 
 def project_task_groups(run: Trajectory, ledger: dict[str, Any], definitions: Mapping[str, Any]) -> dict[str, Any]:

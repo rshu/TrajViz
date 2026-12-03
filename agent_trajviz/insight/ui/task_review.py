@@ -11,7 +11,10 @@ import gradio as gr
 
 from ...i18n import normalize_language, text, translate
 from ..presenters.task_review import render_reviewed_groups
+from ..task_review_history import TaskReviewHistoryError, replay_task_review_revision, validate_task_review_history_import
+from . import task_history_panel as history_panel
 from .shared import is_latest_run
+from .upload import _TEMP_TASK_GROUP_HISTORY_PREFIX, clear_staged_download
 
 _PAGE = 100
 _DOWNLOAD_DEFINITIONS = """(payload) => {
@@ -52,6 +55,7 @@ class ReviewRefs:
     state: Any
     download: Any
     payload: Any
+    history: history_panel.HistoryRefs
 
 
 def status(message: str) -> str:
@@ -76,6 +80,7 @@ def layout() -> ReviewRefs:
             previous = gr.Button("Previous requests", size="sm", interactive=False)
             following = gr.Button("Next requests", size="sm", interactive=False)
         membership = gr.HTML("", elem_id="tasks-review-membership")
+        reviewer, reason = history_panel.author_fields("tasks-review-history")
         with gr.Row():
             stage = gr.Button("Stage group", size="sm", interactive=False)
             split = gr.Button("Split group into request units", size="sm", interactive=False)
@@ -88,12 +93,19 @@ def layout() -> ReviewRefs:
         download = gr.Button("Download applied definitions JSON", size="sm", interactive=False,
                              elem_id="tasks-review-download")
         payload = gr.Textbox(value="", visible=False, interactive=False, elem_id="tasks-review-definition-payload")
+        history = history_panel.layout("tasks-review-history", reviewer, reason)
     return ReviewRefs(upload, group, title, query, members, previous, following, membership,
-                      stage, split, preview, apply, reset, note, result, state, download, payload)
+                      stage, split, preview, apply, reset, note, result, state, download, payload, history)
+
+
+def controls(refs: ReviewRefs) -> dict:
+    """Return editor and revision components in a stable callback order."""
+    return {**{key: getattr(refs, key) for key in ReviewRefs.__dataclass_fields__ if key != "history"},
+            **history_panel.components(refs.history)}
 
 
 def load_slots(refs: ReviewRefs) -> dict:
-    return {"tasks_review_" + key: getattr(refs, key) for key in ReviewRefs.__dataclass_fields__}
+    return {"tasks_review_" + key: component for key, component in controls(refs).items()}
 
 
 def _empty(run=None, report=None) -> dict:
@@ -102,7 +114,7 @@ def _empty(run=None, report=None) -> dict:
              for task in (report or {}).get("tasks", [])]
     return {"base": run, "units": units, "draft": None, "applied": None, "group": None,
             "selected": [], "query": "", "offset": 0, "visible": [], "validated": None,
-            "locale": "en", "editor_dirty": False}
+            "locale": "en", "editor_dirty": False, "history": None, "revision_selection": None, "staged_history": None}
 
 
 def _page(state):
@@ -133,7 +145,7 @@ def pack_load(run=None, report=None) -> dict:
         "stage": gr.update(interactive=enabled), "split": gr.update(interactive=False),
         "preview": gr.update(interactive=enabled), "apply": gr.update(interactive=False),
         "reset": gr.update(interactive=enabled), "status": "", "result": "", "state": state,
-        "download": gr.update(interactive=False), "payload": ""}
+        "download": gr.update(interactive=False), "payload": "", **history_panel.reset(enabled)}
     return {"tasks_review_" + key: value for key, value in values.items()}
 
 
@@ -168,6 +180,10 @@ _FAILURES = {
     "preview_required": "Preview the current draft before applying it.",
     "stage_required": "Stage the edited group before previewing.",
     "invalid_query": "Search text can be at most 256 characters.",
+    "invalid_task_review_history_reviewer": "Enter a reviewer name and reason for the change.",
+    "invalid_task_review_history_reason": "Enter a reviewer name and reason for the change.",
+    "task_review_revision_preview_required": "Inspect the revision before restoring it.",
+    "task_review_history_preview_required": "Preview a matching task history first.",
 }
 # A validation code blames the chosen file on upload but the edited group on stage.
 _ACTION_FAILURES = {
@@ -186,7 +202,8 @@ def _error_message(action: str, exc: Exception) -> str:
     """Name a failure's cause in fixed text, never with a path or uploaded value."""
     from ..task_definitions import TaskDefinitionsError
 
-    code = exc.code if isinstance(exc, TaskDefinitionsError) else exc.args[0] if type(exc) is ValueError and exc.args else None
+    code = (exc.code if isinstance(exc, (TaskDefinitionsError, TaskReviewHistoryError))
+            else exc.args[0] if type(exc) is ValueError and exc.args else None)
     if not isinstance(code, str):
         return _EDITOR_FAILURE
     return _ACTION_FAILURES.get(action, {}).get(code) or _FAILURES.get(code, _EDITOR_FAILURE)
@@ -204,15 +221,36 @@ def _read_upload(value, request):
 
 
 def bind(refs: ReviewRefs, shared, task_refs, *, export, load_events=(), language=None) -> None:
-    fields = list(ReviewRefs.__dataclass_fields__)
-    outputs = [getattr(refs, key) for key in fields] + [task_refs.result_html, task_refs.export_btn]
+    components = controls(refs)
+    fields = list(components)
+    outputs = [*components.values(), task_refs.result_html, task_refs.export_btn]
 
     def pack(updates):
         return tuple(updates.get(key, gr.skip()) for key in fields + ["task_result", "task_export"])
 
-    def handle(run, state, request, *, action, value=None, members=None, title=None):
-        session_hash = getattr(request, "session_hash", None)
-        if run is None or not is_latest_run(session_hash, run) or not isinstance(state, dict) or state.get("base") is not run:
+    def bound(run, state, request):
+        return (run is not None and isinstance(state, dict) and state.get("base") is run
+                and is_latest_run(getattr(request, "session_hash", None), run))
+
+    def sync_history(state, journal):
+        state.update(history=journal, revision_selection=None, staged_history=None)
+        return {**history_panel.show(journal, state["locale"]), "history_reason": ""}
+
+    def project(run, document, request, *, report=None, explicit=False, imported_history=False):
+        from ..presenters.tasks import build_tasks_html
+
+        reviewed = bool(document["groups"]) or explicit
+        definitions = document if reviewed else None
+        if report is None:
+            report = run.view("session_tasks", definitions=document).data if reviewed else run.view("session_tasks").data
+        has_document = reviewed or imported_history
+        return {"task_result": build_tasks_html(run, report),
+                "task_export": export(run, request, definitions=definitions),
+                "download": gr.update(interactive=has_document),
+                "payload": json.dumps(document, ensure_ascii=False, separators=(",", ":")) if has_document else ""}
+
+    def handle(run, state, request, *, action, value=None, members=None, title=None, reviewer=None, reason=None):
+        if not bound(run, state, request):
             return pack({})
         state = dict(state)
         updates = {}
@@ -280,21 +318,40 @@ def bind(refs: ReviewRefs, shared, task_refs, *, export, load_events=(), languag
                 else:
                     if state["validated"] != digest:
                         raise ValueError("preview_required")
-                    from ..presenters.tasks import build_tasks_html
-
+                    journal = history_panel.append(run, state["history"], kind="definitions", result=document,
+                                                   reviewer=reviewer, reason=reason)
                     state["applied"] = document
-                    updates.update(task_result=build_tasks_html(run, report), task_export=export(run, request, definitions=document),
-                        status=status("Reviewed task groups applied."), result="", apply=gr.update(interactive=False),
-                        download=gr.update(interactive=True), payload=json.dumps(document, ensure_ascii=False, separators=(",", ":")))
-            elif action == "reset":
-                from ..presenters.tasks import build_tasks_html
-
-                report = run.view("session_tasks").data
-                locale = state.get("locale", "en")
-                state = {**_empty(run, report), "locale": locale}
-                updates.update(task_result=build_tasks_html(run, report), task_export=export(run, request),
-                    status=status("Automatic request units restored."), result="", title="", query="",
-                    apply=gr.update(interactive=False), upload=None, download=gr.update(interactive=False), payload="")
+                    updates.update(project(run, document, request, report=report, explicit=True), **sync_history(state, journal),
+                                   status=status("Reviewed task groups applied."), result="", apply=gr.update(interactive=False))
+            elif action in {"reset", "restore_revision", "apply_history"}:
+                journal = state["history"]
+                if action == "restore_revision":
+                    selection = state["revision_selection"]
+                    if selection is None or value != selection[1]:
+                        raise ValueError("task_review_revision_preview_required")
+                    restored = history_panel.restore(run, journal, selection, reviewer=reviewer, reason=reason)
+                    message = "The selected revision is already applied." if restored is journal else "Task revision restored."
+                    journal = restored
+                elif action == "apply_history":
+                    staged = state["staged_history"]
+                    if staged is None or value != staged[0]:
+                        raise ValueError("task_review_history_preview_required")
+                    journal = validate_task_review_history_import(run, staged[1], previous=journal, expected_kind="definitions")
+                    message = "Task history applied."
+                else:
+                    if (state["applied"] or {}).get("groups"):
+                        empty = _document(run, {})
+                        journal = history_panel.append(run, journal, kind="definitions", result=empty,
+                                                       reviewer=reviewer, reason=reason)
+                    message = "Automatic request units restored."
+                document = replay_task_review_revision(run, journal) if journal else _document(run, {})
+                state.update(draft=document, applied=document if document["groups"] else None,
+                             group=None, selected=[], query="", offset=0, validated=None, editor_dirty=False)
+                updates.update(project(run, document, request, imported_history=action == "apply_history"),
+                               **sync_history(state, journal),
+                               status=status(message), result="", title="", query="", apply=gr.update(interactive=False), upload=None)
+            if "history_download" in updates and bound(run, state, request):
+                clear_staged_download(prefix=_TEMP_TASK_GROUP_HISTORY_PREFIX, request=request)
             state, page = _page(state)
             choices = [(translate("New group", state.get("locale", "en")), ""),
                        *((group["title"], group["id"]) for group in _document(run, state)["groups"])]
@@ -303,7 +360,7 @@ def bind(refs: ReviewRefs, shared, task_refs, *, export, load_events=(), languag
         except Exception as exc:  # noqa: BLE001 -- no path, prompt or uploaded value in errors
             message = _error_message(action, exc)
             updates = {"status": status(message), "upload": None} if action == "upload" else {"status": status(message)}
-        return pack(updates) if is_latest_run(session_hash, run) else pack({})
+        return pack(updates) if bound(run, state, request) else pack({})
 
     def review_query(run, state, value, request: gr.Request):
         return handle(run, state, request, action="query", value=value)
@@ -323,12 +380,75 @@ def bind(refs: ReviewRefs, shared, task_refs, *, export, load_events=(), languag
         return handle(run, state, request, action="split")
     def review_preview(run, state, request: gr.Request):
         return handle(run, state, request, action="preview")
-    def review_apply(run, state, request: gr.Request):
-        return handle(run, state, request, action="apply")
-    def review_reset(run, state, request: gr.Request):
-        return handle(run, state, request, action="reset")
+    def review_apply(run, state, reviewer, reason, request: gr.Request):
+        return handle(run, state, request, action="apply", reviewer=reviewer, reason=reason)
+    def review_reset(run, state, reviewer, reason, request: gr.Request):
+        return handle(run, state, request, action="reset", reviewer=reviewer, reason=reason)
+    def review_restore_revision(run, state, revision, reviewer, reason, request: gr.Request):
+        return handle(run, state, request, action="restore_revision", value=revision, reviewer=reviewer, reason=reason)
+    def review_apply_history(run, state, value, request: gr.Request):
+        return handle(run, state, request, action="apply_history", value=value)
     def review_upload(run, state, value, request: gr.Request):
         return handle(run, state, request, action="upload", value=value)
+
+    def review_clear_revision(run, state, request: gr.Request):
+        if not bound(run, state, request):
+            return pack({})
+        return pack({"state": {**state, "revision_selection": None}, "history_revision_preview": "",
+                     "history_restore": gr.update(interactive=False)})
+
+    def review_inspect_revision(run, state, revision, request: gr.Request):
+        if not bound(run, state, request):
+            return pack({})
+        journal = state["history"]
+        try:
+            if journal is None or type(revision) is not int:
+                raise TaskReviewHistoryError("task_review_revision_required")
+            preview = history_panel.inspect_revision(run, journal, revision)
+            result = {"state": {**state, "revision_selection": (journal.sha256, revision)},
+                      "history_restore": gr.update(interactive=True), "history_revision_preview": preview}
+        except ValueError:
+            result = {"state": {**state, "revision_selection": None}, "history_restore": gr.update(interactive=False),
+                      "history_revision_preview": history_panel.notice("Choose a saved revision to inspect.")}
+        return pack(result) if bound(run, state, request) else pack({})
+
+    def review_history_file_changed(run, state, value, request: gr.Request):
+        if not bound(run, state, request):
+            return pack({})
+        staged = state.get("staged_history")
+        preview = gr.update(interactive=value is not None)
+        if staged is not None and value == staged[0]:
+            return pack({"history_preview_file": preview})
+        return pack({"state": {**state, "staged_history": None}, "history_file_status": "",
+                     "history_preview_file": preview, "history_apply_file": gr.update(interactive=False)})
+
+    def review_preview_history_file(run, state, value, request: gr.Request):
+        if not bound(run, state, request):
+            return pack({})
+        try:
+            journal = history_panel.read_upload(run, value, state["history"], "definitions")
+            notice = history_panel.notice("Verified {count} task revisions. Apply to open this history.",
+                                          count=len(journal.document["revisions"]))
+        except (OSError, ValueError):
+            journal = None
+            notice = history_panel.notice("The task history could not be verified for this recording.")
+        result = {"state": {**state, "staged_history": (value, journal) if journal is not None else None}, "history_file_status": notice,
+                  "history_apply_file": gr.update(interactive=journal is not None)}
+        return pack(result) if bound(run, state, request) else pack({})
+
+    def review_prepare_history(run, state, request: gr.Request):
+        if not bound(run, state, request) or state["history"] is None:
+            return pack({})
+        download = history_panel.prepare_download(state["history"], _TEMP_TASK_GROUP_HISTORY_PREFIX, request)
+        if not bound(run, state, request):
+            clear_staged_download(prefix=_TEMP_TASK_GROUP_HISTORY_PREFIX, request=request)
+            return pack({})
+        message = "Task history download ready." if download.get("interactive") else "The task history download could not be prepared."
+        return pack({"history_download": download, "status": status(message)})
+
+    def review_clear_history_download(run, request: gr.Request):
+        if is_latest_run(getattr(request, "session_hash", None), run):
+            clear_staged_download(prefix=_TEMP_TASK_GROUP_HISTORY_PREFIX, request=request)
 
     common = {"outputs": outputs, "concurrency_id": "task-review", "trigger_mode": "always_last", "api_name": False}
     inputs = [shared.state_run, refs.state]
@@ -339,26 +459,40 @@ def bind(refs: ReviewRefs, shared, task_refs, *, export, load_events=(), languag
     refs.stage.click(fn=review_stage, inputs=[*inputs, refs.members, refs.title], **common)
     refs.upload.upload(fn=review_upload, inputs=[*inputs, refs.upload], **common)
     for control, fn in ((refs.previous, review_previous), (refs.following, review_following), (refs.split, review_split),
-                        (refs.preview, review_preview), (refs.apply, review_apply), (refs.reset, review_reset)):
+                        (refs.preview, review_preview), (refs.history.prepare, review_prepare_history)):
         control.click(fn=fn, inputs=inputs, **common)
+    authors = [*inputs, refs.history.reviewer, refs.history.reason]
+    refs.apply.click(review_apply, inputs=authors, **common)
+    refs.reset.click(review_reset, inputs=authors, **common)
+    refs.history.restore.click(review_restore_revision, inputs=[*inputs, refs.history.revision, *authors[2:]], **common)
+    refs.history.revision.input(review_clear_revision, inputs=inputs, **common)
+    refs.history.inspect.click(review_inspect_revision, inputs=[*inputs, refs.history.revision], **common)
+    refs.history.upload.change(review_history_file_changed, inputs=[*inputs, refs.history.upload], **common)
+    refs.history.preview_file.click(review_preview_history_file, inputs=[*inputs, refs.history.upload], **common)
+    refs.history.apply_file.click(review_apply_history, inputs=[*inputs, refs.history.upload], **common)
+    for loaded in load_events:
+        loaded.success(review_clear_history_download, inputs=shared.state_run, api_name=False, concurrency_id="task-review")
     refs.download.click(fn=None, inputs=[refs.payload], outputs=None, js=_DOWNLOAD_DEFINITIONS, api_name=False)
 
-    def review_locale(run, state, locale, request: gr.Request):
+    def review_locale(run, state, locale, revision, request: gr.Request):
         if not isinstance(state, dict) or state.get("base") is not run or not is_latest_run(getattr(request, "session_hash", None), run):
-            return gr.skip(), gr.skip()
+            return gr.skip(), gr.skip(), gr.skip()
         locale = normalize_language(locale)
         if run is None:
             # A restored language arrives before any load. There is no review
             # to update, but the disabled editor still shows its only choice.
-            return gr.skip(), gr.update(choices=[(translate("New group", locale), "")], value="")
+            return gr.skip(), gr.update(choices=[(translate("New group", locale), "")], value=""), gr.skip()
         state = {**state, "locale": locale}
         groups = (state.get("draft") or {}).get("groups", [])
         choices = [(translate("New group", locale), ""), *((group["title"], group["id"]) for group in groups)]
-        return state, gr.update(choices=choices, value=state.get("group") or "")
+        revisions = history_panel.revision_choices(state.get("history"), locale)
+        selected = revision if any(value == revision for _, value in revisions) else None
+        return state, gr.update(choices=choices, value=state.get("group") or ""), gr.update(choices=revisions, value=selected)
 
     if language is not None:
-        locale_event = {"fn": review_locale, "inputs": [*inputs, language], "outputs": [refs.state, refs.group],
-                        "concurrency_id": "task-review", "api_name": False}
+        locale_event = {"fn": review_locale, "inputs": [*inputs, language, refs.history.revision],
+                        "outputs": [refs.state, refs.group, refs.history.revision],
+                        "concurrency_id": "task-review", "api_name": False, "preprocess": False}
         language.change(**locale_event)
         for event in load_events:
             event.success(**locale_event)

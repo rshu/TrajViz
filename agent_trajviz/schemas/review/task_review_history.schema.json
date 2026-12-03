@@ -1,0 +1,144 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:agent-trajviz:review:task-review-history:1",
+  "title": "Task review history",
+  "description": "Versioned, source-bound review history for task definitions or intent segments, with exact legacy documents at the baseline and each revision.",
+  "$comment": "Runtime validates each document against the same recording and ownership, verifies the parent digest chain and revision order, and enforces aggregate bytes and nodes.",
+  "type": "object",
+  "required": ["type", "schema_version", "kind", "source", "baseline", "revisions"],
+  "additionalProperties": false,
+  "properties": {
+    "type": {"const": "agent-trajviz-task-review-history"},
+    "schema_version": {"type": "integer", "const": 1},
+    "kind": {"enum": ["definitions", "intents"]},
+    "source": {"$ref": "#/$defs/source"},
+    "baseline": {"$ref": "#/$defs/result"},
+    "revisions": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {"$ref": "#/$defs/revision"}
+    }
+  },
+  "if": {"properties": {"kind": {"const": "definitions"}}},
+  "then": {
+    "properties": {
+      "baseline": {"$ref": "#/$defs/definitions"},
+      "revisions": {"items": {"properties": {"result": {"$ref": "#/$defs/definitions"}}}}
+    }
+  },
+  "else": {
+    "properties": {
+      "baseline": {"$ref": "#/$defs/intents"},
+      "revisions": {"items": {"properties": {"result": {"$ref": "#/$defs/intents"}}}}
+    }
+  },
+  "$defs": {
+    "digest": {"type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[0-9a-f]{64}$"},
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["snapshot_sha256", "step_count"],
+      "properties": {
+        "snapshot_sha256": {"$ref": "#/$defs/digest"},
+        "step_count": {"type": "integer", "minimum": 0, "maximum": 100000}
+      }
+    },
+    "result": {
+      "oneOf": [{"$ref": "#/$defs/definitions"}, {"$ref": "#/$defs/intents"}]
+    },
+    "revision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["revision", "parent_sha256", "reviewer", "timestamp", "reason", "result"],
+      "properties": {
+        "revision": {"type": "integer", "minimum": 1, "maximum": 100},
+        "parent_sha256": {"$ref": "#/$defs/digest"},
+        "reviewer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^\\S(?:.*\\S)?$",
+          "not": {"pattern": "[\\u0000-\\u001F\\u007F\\uD800-\\uDFFF]"}
+        },
+        "timestamp": {"type": "string", "format": "date-time"},
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "pattern": "\\S",
+          "not": {"pattern": "[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F\\uD800-\\uDFFF]"}
+        },
+        "result": {"$ref": "#/$defs/result"}
+      }
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+      "not": {"pattern": "[^A-Za-z0-9_.-]"}
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S",
+      "not": {"pattern": "[\\u0000-\\u001F\\u007F\\uD800-\\uDFFF]"}
+    },
+    "position": {"type": "integer", "minimum": 0, "maximum": 99999},
+    "definitions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "schema_version", "source", "groups"],
+      "properties": {
+        "type": {"const": "agent-trajviz-task-definitions"},
+        "schema_version": {"type": "integer", "const": 1},
+        "source": {"$ref": "#/$defs/source"},
+        "groups": {"type": "array", "maxItems": 500, "items": {"$ref": "#/$defs/group"}}
+      }
+    },
+    "group": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "prompt_positions"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "title": {"$ref": "#/$defs/title", "maxLength": 512},
+        "prompt_positions": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10000,
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/position"}
+        }
+      }
+    },
+    "intents": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "schema_version", "source", "segments"],
+      "properties": {
+        "type": {"const": "agent-trajviz-task-intents"},
+        "schema_version": {"type": "integer", "const": 1},
+        "source": {"$ref": "#/$defs/source"},
+        "segments": {"type": "array", "maxItems": 500, "items": {"$ref": "#/$defs/segment"}}
+      }
+    },
+    "segment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "prompt_position", "step_positions"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "title": {"$ref": "#/$defs/title", "maxLength": 120},
+        "prompt_position": {"$ref": "#/$defs/position"},
+        "step_positions": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100000,
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/position"}
+        }
+      }
+    }
+  }
+}

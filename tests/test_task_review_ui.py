@@ -6,6 +6,7 @@ import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from uuid import uuid4
 
 import gradio as gr
 import pytest
@@ -19,6 +20,7 @@ from agent_trajviz.insight import task_definitions
 from agent_trajviz.insight.presenters.task_review import render_reviewed_groups
 from agent_trajviz.insight.ui import task_review, tasks_tab
 from agent_trajviz.insight.ui.shared import record_latest_run
+from test_label_review_ui import _fetch_download, _http_event, _upload
 from test_tasks_workflow_http import (
     _download, _load, tasks_dashboard as tasks_dashboard,
 )
@@ -60,8 +62,10 @@ def initial(run, name="review-one"):
 
 
 def call(editor, name, run, state, request, *values):
+    if name in {"review_apply", "review_reset"} and not values:
+        values = ("Local reviewer", "Verify intent grouping")
     result = editor[0][name](run, state, *values, request)
-    names = [*task_review.ReviewRefs.__dataclass_fields__, "task_result", "task_export"]
+    names = [*task_review.controls(editor[1].review), "task_result", "task_export"]
     return dict(zip(names, result, strict=True))
 
 
@@ -286,7 +290,7 @@ def test_locale_preserves_literal_group_titles_and_reset_language(editor):
     run = run_with_units()
     state, req = initial(run)
     stage = staged(editor, run, state, req, title="Keep English 原文")
-    translated_state, dropdown = editor[0]["review_locale"](run, stage["state"], "zh-CN", req)
+    translated_state, dropdown, _ = editor[0]["review_locale"](run, stage["state"], "zh-CN", None, req)
     assert dropdown["choices"][0] == ("新建分组", "")
     assert dropdown["choices"][1][0] == "Keep English 原文"
     result = applied(editor, run, translated_state, req)
@@ -299,12 +303,12 @@ def test_locale_change_without_a_loaded_run_only_relabels_the_empty_editor(edito
     # state is still the component default; a failed load leaves a cleared one.
     req = gr.Request(session_hash="review-before-load")
     for state in ({}, task_review.pack_load()["tasks_review_state"]):
-        kept, dropdown = editor[0]["review_locale"](None, state, "zh-CN", req)
-        assert kept == gr.skip()
+        kept, dropdown, revision = editor[0]["review_locale"](None, state, "zh-CN", None, req)
+        assert kept == revision == gr.skip()
         assert dropdown["choices"] == [("新建分组", "")] and dropdown["value"] == ""
     loaded = run_with_units()  # the registry holds runs weakly
     record_latest_run(req.session_hash, loaded)
-    assert editor[0]["review_locale"](None, {}, "zh-CN", req) == (gr.skip(), gr.skip())
+    assert editor[0]["review_locale"](None, {}, "zh-CN", None, req) == (gr.skip(), gr.skip(), gr.skip())
 
 
 def test_unstaged_editor_changes_cannot_apply_an_older_preview(editor):
@@ -374,7 +378,8 @@ def test_applied_download_contains_review_and_localized_labels_preserve_data(edi
 
 def _session_review(app, client, name, values=None):
     callback = next(fn for fn in app.fns.values() if getattr(fn.fn, "__name__", "") == name)
-    values = values or {}
+    values = {"tasks-review-history-reviewer": "Local reviewer", "tasks-review-history-reason": "Verify intent grouping",
+              **(values or {})}
     inputs = [None if isinstance(component, gr.State) else values.get(component.elem_id, component.value)
               for component in callback.inputs]
     response = asyncio.run(app.process_api(callback, inputs, state=app.state_holder[client.session_hash],
@@ -470,3 +475,79 @@ def test_served_uploaded_review_is_validated_before_staging_and_clears_on_load(t
     loaded = _load(app, client, path)
     assert "Reviewed task groups" not in loaded["session-tasks-report"]
     assert "reviewed" not in _download(app, client)[2]["data"]
+
+
+def test_served_group_history_attributes_staged_batch_and_restores_by_exact_revision(tasks_dashboard, tmp_path):
+    app = tasks_dashboard
+    native, _ = build_mixed_codex_session(tmp_path / "group-history", marker="GROUP_HISTORY")
+    trajectory = tv.load(native)
+    assert len(trajectory.steps) == 195
+    source = tmp_path / "session.json"
+    source.write_text(json.dumps(trajectory.to_dict(include_raw=True)), encoding="utf-8")
+    upload_url = app.local_url.rstrip("/") + "/gradio_api/upload"
+    a, b = [SimpleNamespace(session_hash=uuid4().hex, upload_url=upload_url) for _ in range(2)]
+    prefix = "tasks-review-history"
+
+    def event(name, values=None, *, client=a):
+        return _http_event(app, client, name, values)
+
+    for client in (a, b):
+        event("_do_load", {"Trajectory (.json / .jsonl / .zstd / .zip)": _upload(client, source),
+                           "Format": "", "Captured session": None}, client=client)
+    original = _download(app, a)[2]["data"]
+    assert len(original["tasks"]) == 5
+    assert original["usage"]["tokens"] == 35_153
+    positions = [task["prompt_ref"]["step_position"] for task in original["tasks"]]
+    event("review_stage", {"tasks-review-members": positions[:2], "tasks-review-title": "Review first requests"})
+    event("review_group", {"tasks-review-group": ""})
+    event("review_stage", {"tasks-review-members": positions[2:4], "tasks-review-title": "Review later requests"})
+    event("review_preview")
+    rejected = event("review_apply")
+    assert "Enter a reviewer name and reason" in rejected["tasks-review-status"]
+    assert _download(app, a)[2]["data"] == original
+
+    authors = {f"{prefix}-reviewer": "核查者 <literal>", f"{prefix}-reason": "Visible intent <mark> 原文"}
+    accepted = event("review_apply", authors)
+    assert "1 saved task revisions" in accepted[f"{prefix}-history"]
+    assert "&lt;literal&gt;" in accepted[f"{prefix}-history"]
+    assert "&lt;mark&gt;" in accepted[f"{prefix}-history"]
+    reviewed = _download(app, a)[2]["data"]
+    assert reviewed["usage"] == original["usage"]
+    assert _download(app, b)[2]["data"] == original
+
+    first_file = tmp_path / "first-history.json"
+    first_file.write_bytes(_fetch_download(app, event("review_prepare_history")[f"{prefix}-download"]))
+    first = tv.read_task_review_history(trajectory, first_file.read_bytes())
+    assert len(first.document["revisions"]) == 1
+    assert [row["prompt_positions"] for row in tv.replay_task_review_revision(trajectory, first)["groups"]] == [
+        positions[:2], positions[2:4]]
+    preview = event("review_inspect_revision", {f"{prefix}-revision": 1})
+    assert f"#tv-position-{positions[2]}" in preview[f"{prefix}-revision-preview"]
+    event("review_inspect_revision", {f"{prefix}-revision": 0})
+    mismatched = event("review_restore_revision", {**authors, f"{prefix}-revision": 1})
+    assert "Inspect the revision before restoring" in mismatched["tasks-review-status"]
+    event("review_restore_revision", {**authors, f"{prefix}-revision": 0})
+    assert _download(app, a)[2]["data"] == original
+
+    later_file = tmp_path / "later-history.json"
+    later_file.write_bytes(_fetch_download(app, event("review_prepare_history")[f"{prefix}-download"]))
+    later = tv.read_task_review_history(trajectory, later_file.read_bytes())
+    assert len(later.document["revisions"]) == 2
+    for file, projection in ((first_file, reviewed), (later_file, original)):
+        selected = _upload(b, file)
+        staged = event("review_preview_history_file", {f"{prefix}-upload": selected}, client=b)
+        assert staged[f"{prefix}-apply-file"]["interactive"]
+        delayed = event("review_history_file_changed", {f"{prefix}-upload": selected}, client=b)
+        assert delayed[f"{prefix}-apply-file"] == gr.skip()
+        assert delayed[f"{prefix}-preview-file"]["interactive"]
+        other = _upload(b, first_file if file == later_file else later_file)
+        wrong = event("review_apply_history", {f"{prefix}-upload": other}, client=b)
+        assert "Preview a matching task history" in wrong["tasks-review-status"]
+        imported = event("review_apply_history", {f"{prefix}-upload": selected}, client=b)
+        assert imported["tasks-review-download"]["interactive"]
+        if projection is original:
+            assert json.loads(imported["tasks-review-definition-payload"])["groups"] == []
+        assert _download(app, b)[2]["data"] == projection
+    refused = event("review_preview_history_file", {f"{prefix}-upload": _upload(b, first_file)}, client=b)
+    assert not refused[f"{prefix}-apply-file"]["interactive"]
+    assert _download(app, b)[2]["data"] == original

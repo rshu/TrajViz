@@ -9,6 +9,8 @@ change the public API (the names exported from `agent_trajviz`).
 
 ### Added
 
+- Record and replay attributed revisions for task groups and intent segments.
+
 - Review imported step labels at exact Workflow positions, with revision
   history, original and reviewed charts, and offline JSON replay.
 
