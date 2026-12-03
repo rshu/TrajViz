@@ -44,6 +44,7 @@ from .patterns import (
     detect_tool_selection_antipatterns,
     detect_tool_sequences,
 )
+from .telemetry_quality import field_observed
 from .tool_failure import tool_call_failed
 from .tool_output import tool_output_text
 
@@ -305,8 +306,7 @@ def _metrics_lines(metrics: dict, steps: list[dict]) -> list[str]:
         (step.get("tokens") or {}).get("total", 0)
         for step in steps
         if isinstance(step.get("tokens"), dict)
-        and ((step.get("_otel") or {}).get("fields", {}).get("tokens.total") == "observed"
-             or "_otel" not in step)
+        and ("_otel" not in step or field_observed(step, "tokens.total"))
     ]
     if totals:
         lines.append(

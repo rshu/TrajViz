@@ -12,10 +12,11 @@ import pytest
 from gradio_client import Client
 
 import agent_trajviz as tv
+from agent_trajviz.insight.assistant import _metrics_lines
 from agent_trajviz.insight.formats.otlp_claude import convert_otlp_claude
 from agent_trajviz.insight.formats.otlp_files import read_otlp_capture
 from agent_trajviz.insight.native_evidence import get_field_evidence
-from test_otlp_mapping_e2e import _attributes, _batch, _log, _span
+from test_otlp_mapping_e2e import _attributes, _batch, _log, _span, _write
 from test_otlp_quality import strict
 from test_otlp_recorded_latest import CONTENT, REDACTED
 from test_tasks_workflow_http import _call, _function, _load
@@ -145,6 +146,81 @@ def test_legacy_normalized_otlp_placeholders_do_not_override_capture_flags():
         for key in ("tool_inputs", "tool_outputs"):
             assert fields[key] == {"status": "unavailable", "basis": "captured_operation", "reason": "not_recorded",
                                    "source_refs": []}
+
+
+def test_selected_response_never_inherits_another_source_truncation_flag(tmp_path):
+    span = _span(1, "llm_request", request_id="one", response="Complete span response")
+    log = _log("assistant_response", request_id="one", response="Truncated log response", response_truncated=True)
+    run = tv.load(_write(tmp_path, [span], [log]))
+    view = run.view("field_evidence").data
+    assert view["values"]["text"] == "Complete span response"
+    field = view["fields"]["text"]
+    assert field["status"] == "observed"
+    assert len(field["source_refs"]) == 1
+    assert "/resourceSpans/" in field["source_refs"][0]["json_pointer"]
+
+
+def test_executed_partial_inputs_take_precedence_over_a_complete_permission_proposal(tmp_path):
+    tool = _span(1, "tool", tool_name="Bash", tool_use_id="rewritten")
+    logs = [_log("tool_decision", tool_use_id="rewritten", decision="accept", tool_input={"command": "proposed"}),
+            _log("tool_result", tool_use_id="rewritten", success=True, tool_parameters={"full_command": "executed"},
+                 tool_parameters_truncated=True)]
+    run = tv.load(_write(tmp_path, [tool], logs))
+    call = run.steps[0]["tool_calls"][0]
+    assert call["input"]["command"] == "executed"
+    field = run.view("field_evidence").data["tool_calls"][0]["fields"]["tool_inputs"]
+    assert field["status"] == "partial" and field["reason"] == "truncated"
+    refs = field["source_refs"]
+    assert len(refs) == 2 and all("/logRecords/1/" in row["json_pointer"] for row in refs)
+
+
+def test_permission_only_inputs_keep_source_coordinates_without_claiming_execution(tmp_path):
+    tool = _span(1, "tool", tool_name="Read", tool_use_id="denied")
+    decision = _log("tool_decision", tool_use_id="denied", decision="reject", tool_input={"file_path": "proposed.py"})
+    run = tv.load(_write(tmp_path, [tool], [decision]))
+    assert run.steps[0]["tool_calls"][0]["input"] == {}
+    field = run.view("field_evidence").data["tool_calls"][0]["fields"]["tool_inputs"]
+    assert field["status"] == "unavailable" and field["reason"] == "permission_proposal_only"
+    assert len(field["source_refs"]) == 1 and "/logRecords/0/" in field["source_refs"][0]["json_pointer"]
+
+
+def test_replay_usage_respects_explicit_provenance_ahead_of_legacy_coverage_flags(tmp_path):
+    usage = {"output_tokens": 1, "cache_read_tokens": 0, "cache_creation_tokens": 0}
+    spans = [_span(1, "llm_request", input_tokens=111, **usage),
+             _span(2, "llm_request", start=1, end=2, input_tokens=222, **usage)]
+    raw = tv.load(_write(tmp_path, spans)).to_dict()
+    telemetry = raw["steps"][0]["_otel"]
+    assert telemetry["fields"]["tokens.input"] == "observed"
+    telemetry["field_evidence"]["tokens.input"].update(status="unavailable", reason="redacted")
+    telemetry["field_evidence"]["tokens.total"].update(status="unavailable", reason="redacted")
+    telemetry["field_evidence"]["duration"].update(status="unknown", reason="malformed_field_evidence")
+    restored = tv.Trajectory.from_dict(raw)
+    assert restored.view("data_quality").data["fields"]["tokens.input"]["observed"] == 1
+    assert restored.metrics["tokens"]["input"] == 222
+    assert restored.metrics["tokens"]["total"] == 223
+    assert restored.metrics["total_duration"] == 1
+    assert "step_tokens_min/max/avg: 223 / 223 / 223" in _metrics_lines(restored.metrics, restored.steps)
+
+
+def test_replay_tool_duration_does_not_use_an_unavailable_value(tmp_path):
+    tool = _span(1, "tool", tool_name="Read", tool_use_id="read")
+    execution = _span(2, "tool.execution", parent=1)
+    raw = tv.load(_write(tmp_path, [tool, execution])).to_dict()
+    evidence = raw["steps"][0]["tool_calls"][0]["metadata"]["_otel"]["field_evidence"]
+    evidence["duration"].update(status="unavailable", reason="invalid_clock_interval")
+    view = tv.Trajectory.from_dict(raw).view("tool_durations")
+    assert view.availability["status"] == "unavailable"
+    assert not view.data["tools"]
+
+
+def test_reversed_elapsed_clock_retains_invalid_endpoint_coordinates(tmp_path):
+    run = tv.load(_write(tmp_path, [_span(1, "llm_request", start=2, end=1)]))
+    view = run.view("field_evidence").data
+    assert view["values"]["duration"] is None
+    field = view["fields"]["duration"]
+    assert field["status"] == "unavailable" and field["reason"] == "invalid_clock_interval"
+    assert [ref["json_pointer"].rsplit("/", 1)[-1] for ref in field["source_refs"]] == [
+        "startTimeUnixNano", "endTimeUnixNano"]
 
 
 def test_mixed_dialect_uses_exact_alias_log_event_and_resource_locations(tmp_path):

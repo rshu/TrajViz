@@ -71,7 +71,7 @@ def _source_ref(record, pointer):
     return ref
 
 
-def _attribute_ref(record, key, event_index=None):
+def _attribute_ref(record, key, event_index=None, *, resource=False):
     source, raw = record.get("source", {}), record.get("raw", {})
     pointer = source.get("json_pointer")
     if not isinstance(pointer, str):
@@ -79,7 +79,7 @@ def _attribute_ref(record, key, event_index=None):
     if event_index is not None:
         raw = raw["events"][event_index]
         pointer = f"{pointer}/events/{event_index}"
-    elif key not in record.get("attributes", {}):
+    elif resource or key not in record.get("attributes", {}):
         raw = record.get("resource_raw", {})
         pointer = source.get("resource_pointer")
     if not isinstance(pointer, str):
@@ -315,7 +315,8 @@ def _content(attrs, origins, keys, meta, field):
         if key not in attrs:
             continue
         value = attrs[key]
-        refs = [_attribute_ref(*origins[key])]
+        record, source_key, *event_index = origins[key]
+        refs = [_attribute_ref(record, source_key, *event_index)]
         if _redacted(value):
             _field(meta, field, "unavailable", reason="redacted", refs=refs)
             continue
@@ -324,21 +325,30 @@ def _content(attrs, origins, keys, meta, field):
                 _field(meta, field, "unavailable", reason="invalid", refs=refs)
             continue
         flag = f"{key}_truncated"
-        marked = _boolean(attrs.get(flag)) is True
+        # A truncation flag describes its own payload, even when another
+        # operation supplies the same attribute through a correlated record.
+        resource = not event_index and source_key not in record.get("attributes", {})
+        layer = (record["events"][event_index[0]].get("attributes", {}) if event_index else
+                 record.get("resource" if resource else "attributes", {}))
+        marked = _boolean(layer.get(flag)) is True
         truncated = marked or (isinstance(value, str) and "[TRUNCATED" in value)
         if marked:
-            refs.append(_attribute_ref(*origins[flag]))
+            refs.append(_attribute_ref(record, flag, *event_index, resource=resource))
         _field(meta, field, "partial" if truncated else "observed", reason="truncated" if truncated else None, refs=refs)
         return value
     return None
 
 
 def _duration_evidence(meta, record):
+    start, end = record.get("start_time_unix_nano"), record.get("end_time_unix_nano")
     if _interval(record)[2] is not None:
         _field(meta, "duration", "derived", basis="otlp.recorded_clock_difference",
                refs=(_property_ref(record, "startTimeUnixNano"), _property_ref(record, "endTimeUnixNano")))
-    else:
+    elif _number(_attrs(record).get("duration_ms")) is not None:
         _field(meta, "duration", "observed", refs=(_attribute_ref(record, "duration_ms"),))
+    elif isinstance(start, int) and isinstance(end, int) and 0 < end < start:
+        _field(meta, "duration", "unavailable", reason="invalid_clock_interval",
+               refs=(_property_ref(record, "startTimeUnixNano"), _property_ref(record, "endTimeUnixNano")))
 
 
 def _json_object(value):
@@ -536,8 +546,7 @@ def _base_step(span, sid, kind, *, role, agent, parents):
     step["duration"] = duration / 1000 if duration is not None else None
     step["timing_source"] = "otlp_span" if start is not None else "otlp_reported"
     step["_otel"] = _metadata(span, kind)
-    if duration is not None:
-        _duration_evidence(step["_otel"], span)
+    _duration_evidence(step["_otel"], span)
     step["parent_agent_id"] = parents.get(agent, "")
     step["parent_session_id"] = sid if agent else ""
     step["message_id"] = _text(attrs.get("message.uuid"))
@@ -626,7 +635,7 @@ def _tool(span, children, related):
         meta["execution_end_time_unix_nano"] = end
         if duration is not None:
             call["metadata"]["timing_source"] = "otlp_execution"
-            _duration_evidence(meta, execution)
+        _duration_evidence(meta, execution)
         call["status"] = _outcome(execution, meta)
         error = _text(_attrs(execution).get("error")) or _text(execution.get("status", {}).get("message"))
         call["error"] = error or None
@@ -638,7 +647,8 @@ def _tool(span, children, related):
     # executed call; a preceding decision describes what was proposed.
     related_by_precedence = sorted(related, key=lambda log: _event_name(log) != "tool_result")
     log_sources = [(log, _attrs(log)) for log in related_by_precedence]
-    attrs_with_logs, origins = _attributes_with_sources([(span, attrs), *log_sources])
+    capture_sources = [(log, values) for log, values in log_sources if _event_name(log) != "tool_decision"]
+    attrs_with_logs, origins = _attributes_with_sources([(span, attrs), *capture_sources])
     for log, values in log_sources:
         if _event_name(log) == "tool_result":
             log_success = _boolean(values.get("success"))
@@ -658,10 +668,11 @@ def _tool(span, children, related):
         raw_input = _content(attrs_with_logs, origins, ("tool_parameters",), meta, "tool_inputs")
     if raw_input is not None:
         parsed = _json_object(raw_input)
-        refs = meta["field_evidence"]["tool_inputs"]["source_refs"]
+        fact = meta["field_evidence"]["tool_inputs"]
+        refs = fact["source_refs"]
         if parsed is not None:
             call["input"] = parsed
-            if parameters_only:
+            if parameters_only and fact["reason"] != "truncated":
                 # tool_parameters is a documented subset, unlike tool_input.
                 _field(meta, "tool_inputs", "partial", reason="selected_attributes_only", refs=refs)
             if "command" not in call["input"]:
@@ -669,7 +680,7 @@ def _tool(span, children, related):
                 if isinstance(command, str):
                     call["input"]["command"] = command
         else:
-            _field(meta, "tool_inputs", "unavailable", reason="invalid_json", refs=refs)
+            _field(meta, "tool_inputs", "unavailable", reason=fact["reason"] or "invalid_json", refs=refs)
             meta["raw_input"] = raw_input
     else:
         keys = ("file_path", "full_command", "skill_name", "subagent_type")
@@ -686,6 +697,14 @@ def _tool(span, children, related):
             if redacted_keys:
                 refs = [_attribute_ref(*origins[key]) for key in redacted_keys]
                 _field(meta, "tool_inputs", "unavailable", reason="redacted", refs=refs)
+            elif meta["reasons"].get("tool_inputs") == "not_recorded":
+                _, proposal_origins = _attributes_with_sources(
+                    (log, values) for log, values in log_sources if _event_name(log) == "tool_decision"
+                )
+                proposed = [_attribute_ref(*proposal_origins[key])
+                            for key in ("tool_input", "tool_parameters", *keys) if key in proposal_origins]
+                if proposed:
+                    _field(meta, "tool_inputs", "unavailable", reason="permission_proposal_only", refs=proposed)
     output = _content(attrs_with_logs, origins, ("new_context", "tool_output"), meta, "tool_outputs")
     for index, event in enumerate(span.get("events", [])):
         if event.get("name") == "tool.output":

@@ -56,7 +56,7 @@ def complete_field(quality: dict, field: str) -> bool:
 
 
 def field_observed(step: dict, field: str) -> bool:
-    """Numeric guard: ATIF permits observed/derived; legacy natives are unchanged.
+    """Use direct and derived evidence for ATIF and telemetry measurements.
 
     The original six-state sidecar is retained. A derived value becoming usable
     here does not relabel it as a direct source observation.
@@ -67,12 +67,13 @@ def field_observed(step: dict, field: str) -> bool:
         ):
             return False
         return get_field_evidence(step, field)["status"] in {"observed", "derived"}
-    metadata = step.get("_otel")
-    return not isinstance(metadata, dict) or metadata.get("fields", {}).get(field) == "observed"
+    return not is_otel_step(step) or get_field_evidence(step, field)["status"] in {"observed", "derived"}
 
 
 def tool_field_observed(tool: dict, field: str) -> bool:
     native_metadata = tool.get("metadata") or {}
+    if isinstance(native_metadata.get("_otel"), dict):
+        return get_field_evidence(tool, field, tool=True)["status"] in {"observed", "derived"}
     if field == "tool_outcomes" and native_metadata.get("_outcome_observed") is False:
         return False
     if field == "tool_inputs" and native_metadata.get("_input_observed") is False:
@@ -83,8 +84,7 @@ def tool_field_observed(tool: dict, field: str) -> bool:
         if native_metadata["_atif"].get("is_copied_context") is True:
             return False
         return get_field_evidence(tool, field, tool=True)["status"] in {"observed", "derived"}
-    metadata = native_metadata.get("_otel")
-    return not isinstance(metadata, dict) or metadata.get("fields", {}).get(field) == "observed"
+    return True
 
 
 def _items(steps: list[dict], field: str) -> list[dict]:
@@ -189,8 +189,8 @@ def supports(steps: list[dict], field: str, *, require_complete: bool = True) ->
         usable = sum(item["status"] in {"observed", "derived"} for item in items)
         return bool(items) and usable == len(items) if require_complete else usable > 0
     items = _items(steps, field)
-    observed = sum(item.get("fields", {}).get(field) == "observed" for item in items)
-    return bool(items) and observed == len(items) if require_complete else observed > 0
+    usable = sum(get_field_evidence({"_otel": item}, field)["status"] in {"observed", "derived"} for item in items)
+    return bool(items) and usable == len(items) if require_complete else usable > 0
 
 
 def public_token_totals(totals: dict, quality: dict) -> dict:
