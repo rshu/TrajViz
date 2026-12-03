@@ -694,10 +694,11 @@ def bind(refs: WorkflowRefs, shared: SharedState, *, language=None, load_events=
     # Gradio 6's frontend runs .then dependents only after a run succeeds. After
     # a run raises it runs only .failure dependents, and it drops any run that
     # always_last deferred behind the failed one. Each outcome settles playback.
-    navigation_event.then(inputs=refs.navigation_request, outputs=None, api_name=False, queue=False, js=(
+    # Gradio 6.14 requires an explicit None to register a JavaScript-only hook.
+    navigation_event.then(fn=None, inputs=refs.navigation_request, outputs=None, api_name=False, queue=False, js=(
         "(intent) => { setTimeout(() => window.tvPlaybackTransportSettled?.(intent), 0); return []; }"
     ))
-    navigation_event.failure(inputs=refs.navigation_request, outputs=None, api_name=False, queue=False, js=(
+    navigation_event.failure(fn=None, inputs=refs.navigation_request, outputs=None, api_name=False, queue=False, js=(
         "(intent) => { setTimeout(() => window.tvPlaybackTransportSettled?.(intent, {failed: true}), 0); return []; }"
     ))
     for component in (refs.wf_view_mode, refs.wf_filter_hidden, refs.wf_search):
