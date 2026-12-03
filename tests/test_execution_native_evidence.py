@@ -230,10 +230,42 @@ def test_otlp_summary_limits_disclose_omitted_spans_and_links(monkeypatch):
     monkeypatch.setattr(otlp_claude, "MAX_SPANS", 2)
     mapped = convert_otlp_claude(decode_otlp_bytes(json.dumps(payload).encode()))
     bundles = _sidecars(mapped["_otlp_parsed_steps"])
-    assert sum(bundle["truncated"]["spans"] for bundle in bundles) == 2
+    # Limits apply per operation: the tool call keeps two of its three spans.
+    assert [bundle["truncated"]["spans"] for bundle in bundles] == [0, 1]
     assert sum(bundle["truncated"]["links"] for bundle in bundles) == 72
-    assert sum(len(bundle["spans"]) for bundle in bundles) == 3
+    assert sum(len(bundle["spans"]) for bundle in bundles) == 4
     assert mapped["token_usage"]["total_tokens"] == 7
+
+
+def test_otlp_tool_child_spans_are_owned_by_their_tool_call(tmp_path):
+    from agent_trajviz.insight.execution_evidence import build_execution_index
+    from test_otlp_mapping_e2e import _write
+
+    # Three spans per tool for 40 tools exceed one bundle's span limit.
+    tools = range(10, 130, 3)
+    records = [_span(1, "interaction", user_prompt="Read the recorded files."),
+               _span(2, "llm_request", parent=1, request_id="req", input_tokens=1, output_tokens=1,
+                     cache_read_tokens=0, cache_creation_tokens=0)]
+    for number in tools:
+        records += [_span(number, "tool", parent=1, request_id="req", tool_name="Read", tool_use_id=f"call-{number}"),
+                    _span(number + 1, "tool.blocked_on_user", parent=number, decision="accept"),
+                    _span(number + 2, "tool.execution", parent=number, success=True)]
+    run = tv.load(_write(tmp_path, records), format="otlp")
+    index = build_execution_index(run)
+    children = [node for node in index.nodes if node["kind"] == "span"]
+    assert sorted(node["label"] for node in children) == (
+        ["Recorded execution"] * len(tools) + ["Recorded permission_wait"] * len(tools))
+    assert index.scope["index_complete"] is True
+    assert not any(bundle["truncated"]["spans"] for bundle in _sidecars(run.steps))
+    calls = [call for step in run.steps for call in step["tool_calls"]]
+    assert len(calls) == len(tools) == 40
+    for call in calls:
+        number = int(call["metadata"]["_otel"]["span_id"], 16)
+        spans = call["metadata"]["_execution_evidence"]["spans"]
+        assert sorted(int(span["span_id"], 16) for span in spans) == [number, number + 1, number + 2]
+    # Each interval is stored with, and anchored to, the call that owns it.
+    owners = {f"{number + offset:016x}": f"call-{number}" for number in tools for offset in (1, 2)}
+    assert all(node["source_ref"]["call_id"] == owners[node["native_span"]["span_id"]] for node in children)
 
 
 @pytest.mark.parametrize("include_raw", [False, True])

@@ -301,12 +301,15 @@ def render_execution_evidence(data: Mapping[str, Any], *, epoch: str = "") -> st
                     for row in _rows(overlap.get("pairs"), 40)]
     clock_note = ("Clock comparability is qualified for this captured scope." if overlap.get("clock_comparability") == "qualified"
                   else "Clock comparability is not established.")
+    nested_pairs = _integer(overlap.get("excluded_nested_pairs"))
+    nested_note = ("<p>" + text("Pairs in which one record contains the other are not overlap candidates: {count}",
+                                count=nested_pairs) + "</p>" if nested_pairs else "")
     overlap_html = ("<details><summary>" + text("Recorded timestamp overlap") + "</summary><p>"
                     + text("Timestamp overlap alone does not establish parallel work.") + " "
                     + text(clock_note) + "</p>"
                     + _table("Recorded overlap candidates", ["Left record", "Right record", "Overlap", "Left timing", "Right timing"], overlap_rows)
                     + "<p>" + text("Showing {shown} of {returned} returned overlap candidates.", shown=len(overlap_rows), returned=_integer(overlap.get("returned_pairs")) or 0) + "</p>"
-                    + _reasons(overlap.get("reason_codes")) + "<p>"
+                    + nested_note + _reasons(overlap.get("reason_codes")) + "<p>"
                     + text("Qualified parallel execution" if parallel.get("status") == "qualified" else "Parallel execution not established")
                     + "</p>" + _reasons(parallel.get("reason_codes")) + "</details>")
     findings = _rows(data.get("findings"), 20)

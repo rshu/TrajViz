@@ -191,8 +191,11 @@ def _execution_span(span, *, remaining_links=MAX_LINKS, remaining_refs=MAX_REFS,
 def _capture_execution_graph(steps, spans):
     """Retain each selected span once, including ancestors with no transcript row.
 
-    Structural context spans attach to one display host solely for portable
-    storage. Their native span identity remains separate from that host.
+    A span is stored with its nearest selected ancestor that is a step or tool
+    call, so execution and permission-wait spans stay with their operation and
+    each bundle limit applies per operation. Structural context spans with no
+    such ancestor attach to one display host solely for portable storage.
+    Their native span identity remains separate from that host.
     """
     if not steps:
         return
@@ -201,10 +204,10 @@ def _capture_execution_graph(steps, spans):
         owners[_id(step.get("_otel", {}))] = step
         for call in step.get("tool_calls", []):
             owners[_id(call.get("metadata", {}).get("_otel", {}))] = call["metadata"]
-    fallback = steps[0]
+    nearest = _inherit_graph_values(spans, {_id(span): span for span in spans}, owners)
     grouped = {}
     for span in spans:
-        owner = owners.get(_id(span), fallback)
+        owner = nearest.get(_id(span)) or steps[0]
         bundle = grouped.setdefault(id(owner), {"owner": owner, "spans": [], "links": 0, "source_refs": 0,
                                                 "kept_links": 0, "kept_refs": 0, "kept_ref_bytes": 0, "omitted": 0})
         if len(bundle["spans"]) >= MAX_SPANS:
@@ -809,6 +812,10 @@ def convert_otlp_claude(capture: OtlpCapture, session_id: str | None = None) -> 
     steps = [step for step in steps if step["id"] not in attached]
     _capture_execution_graph(steps, spans)
     for step in steps:
+        # A child's launch call from span ancestry, stamped as the native converter does.
+        spawned_by = agent_info.get(step["agent"], {}).get("spawned_by")
+        if spawned_by:
+            step["_spawn_call_id"] = spawned_by
         if not step["tool_calls"]:
             continue
         for field in ("tool_inputs", "tool_outputs", "tool_outcomes"):

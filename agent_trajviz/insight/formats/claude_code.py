@@ -329,10 +329,14 @@ def _merge_messages(records: list[dict]) -> list[dict]:
         entry["model"] = as_text(msg.get("model")) or entry["model"]
     for entry in merged:
         if entry.get("compaction"):
+            entry["uuids"] = [as_text(entry["record"].get("uuid"))]
             continue
         content = []
         tool_positions = {}
-        for blocks in entry.pop("pieces").values():
+        pieces = entry.pop("pieces")
+        # Native records merged into this entry can each be a later record's parent.
+        entry["uuids"] = [piece for piece in pieces if isinstance(piece, str)]
+        for blocks in pieces.values():
             # A full-message snapshot can follow earlier single-block records.
             # A matching prefix is a replay, while identical text blocks from
             # distinct UUIDs remain distinct legitimate content blocks.
@@ -457,6 +461,58 @@ def _generated_user_entries(entries: list[dict], records: list[dict]) -> set[int
     return generated
 
 
+def _parent_uuid(record: dict) -> str | None:
+    """A record's native parent: ``""`` for a root, ``None`` when malformed."""
+    parent = record.get("parentUuid")
+    return "" if parent in (None, "") else as_text(parent) or None
+
+
+def _stamp_parent_steps(steps: list[dict], links: dict[str, str | None], owners: dict[str, str]) -> None:
+    """Stamp ``_parent_step_id``, the nearest step above each step's native parent.
+
+    ``parentUuid`` usually names a tool-result, attachment, progress or system
+    record that never becomes a step. The stamp is ``""`` when the recorded
+    chain reaches a root first. It stays unset when the parent is itself a
+    step's ID, or the chain names an absent record, conflicts or cycles.
+    ``links`` (UUID -> parent) and ``owners`` (UUID -> step ID) cover one stream.
+    """
+    found: dict[str, str | None] = {}
+
+    def first_owned(uuid: str) -> str | None:
+        """The first step-owned UUID at or above ``uuid``; ``""`` at a root, else ``None``."""
+        trail: dict[str, None] = {}
+        while uuid not in owners and uuid not in found:
+            parent = links.get(uuid)
+            if parent is None or uuid in trail:
+                result = None
+                break
+            trail[uuid] = None
+            if not parent:
+                result = ""
+                break
+            uuid = parent
+        else:
+            result = uuid if uuid in owners else found[uuid]
+        found.update(dict.fromkeys(trail, result))
+        return result
+
+    for step in steps:
+        own, parent = step["id"], step["parent_id"]
+        if not parent:
+            continue
+        hit, blocks = first_owned(parent), set()
+        while hit and own and owners[hit] == own and hit not in blocks:
+            # A replay can order a later block of this step before its first.
+            blocks.add(hit)
+            above = links.get(hit)
+            hit = first_owned(above) if above else above
+        if hit is None or hit in blocks or hit and not owners[hit]:
+            continue  # Incomplete or cyclic, or a step without a native ID.
+        nearest = owners[hit] if hit else ""
+        if nearest != parent:
+            step["_parent_step_id"] = nearest
+
+
 def _tool_results(records: list[dict]) -> dict[str, dict]:
     results = {}
     for record in _ordered(records):
@@ -578,6 +634,9 @@ def convert_claude_code_events(events: list[dict], *, source_path: str | None = 
     root_agent = source_name[6:-6] if source_name.startswith("agent-") and source_name.endswith(".jsonl") else ""
     actual: dict[str, list[dict]] = {"": []}
     inline: dict[str, list[dict]] = {}
+    # Native parent links of every record, per stream and agent, for ancestry.
+    actual_links: dict[str, dict[str, str | None]] = {}
+    inline_links: dict[str, dict[str, str | None]] = {}
     info: dict[str, dict] = {"": {"source_path": source_path or ""}}
     control_events: list[dict] = []
     prompt_records: list[dict] = []
@@ -594,7 +653,8 @@ def convert_claude_code_events(events: list[dict], *, source_path: str | None = 
             if value not in (None, ""):
                 agent_info.setdefault(name, value)
 
-    def scan(records: list, owner: str, target: dict[str, list[dict]], depth: int = 0,
+    def scan(records: list, owner: str, target: dict[str, list[dict]],
+             links: dict[str, dict[str, str | None]], depth: int = 0,
              stream_path: str = "", source_index: int | None = None):
         if depth > 32:
             return
@@ -607,6 +667,13 @@ def convert_claude_code_events(events: list[dict], *, source_path: str | None = 
             own_agent = as_text(record.get("agentId")) or owner
             if own_agent:
                 note_agent(own_agent, parent=owner if own_agent != owner else "")
+            uuid = as_text(record.get("uuid"))
+            if uuid:
+                # Records that never become steps still link a step to its parent.
+                known = links.setdefault(own_agent, {})
+                parent_uuid = _parent_uuid(record)
+                if known.setdefault(uuid, parent_uuid) != parent_uuid:
+                    known[uuid] = None  # Conflicting copies leave the link unknown.
             if _is_interruption_marker(record):
                 control_events.append({"kind": "request_interrupted", "agent_id": own_agent,
                                        "timestamp": record.get("timestamp"),
@@ -658,9 +725,9 @@ def convert_claude_code_events(events: list[dict], *, source_path: str | None = 
             nested.setdefault("cwd", record.get("cwd"))
             nested.setdefault("agentId", child)
             nested["_inline_progress"] = True
-            scan([nested], child, inline, depth + 1, stream_path, record["_source_index"])
+            scan([nested], child, inline, inline_links, depth + 1, stream_path, record["_source_index"])
 
-    scan(events, root_agent, actual, stream_path=source_path or "")
+    scan(events, root_agent, actual, actual_links, stream_path=source_path or "")
     for child, bundle in (child_event_lists or {}).items():
         child = as_text(child)
         if not child:
@@ -673,9 +740,10 @@ def convert_claude_code_events(events: list[dict], *, source_path: str | None = 
                    spawned_by=as_text(fields.get("spawned_by")),
                    source_path=fields.get("source_path"),
                    parent_session_id=fields.get("parent_session_id"))
-        scan(records, child, actual, stream_path=as_text(fields.get("source_path")))
+        scan(records, child, actual, actual_links, stream_path=as_text(fields.get("source_path")))
 
     streams = dict(actual)
+    stream_links = dict(actual_links)
     warnings = list(child_warnings or [])
     for control in control_events:
         owner = f"sub-agent {control['agent_id']}" if control["agent_id"] else "the main agent"
@@ -685,6 +753,7 @@ def convert_claude_code_events(events: list[dict], *, source_path: str | None = 
         # there and in several progress snapshots with different wrapper UUIDs.
         if not any(r.get("type") in ("user", "assistant") for r in actual.get(child, [])):
             streams[child] = records
+            stream_links[child] = inline_links.get(child, {})
             warnings.append(f"Sub-agent {child} has no complete child log; loaded inline progress snapshots only.")
     for child in info:
         if child and not any(r.get("type") in ("user", "assistant") for r in streams.get(child, [])):
@@ -694,6 +763,8 @@ def convert_claude_code_events(events: list[dict], *, source_path: str | None = 
     turn_durations = []
     for agent, records in streams.items():
         results = _tool_results(records)
+        first_step = len(steps)
+        step_owners: dict[str, str] = {}  # Native UUID merged into a step -> its ID.
         for record in records:
             if record.get("type") == "system" and record.get("subtype") == "turn_duration":
                 duration = record.get("durationMs")
@@ -783,7 +854,12 @@ def convert_claude_code_events(events: list[dict], *, source_path: str | None = 
                 step["session_title"] = as_text(agent_info.get("description"))
                 if agent_info.get("spawned_by"):
                     step["_spawn_call_id"] = agent_info["spawned_by"]
+            for uuid in entry["uuids"]:
+                if uuid:
+                    step_owners.setdefault(uuid, step["id"])
             steps.append(step)
+        # Task boundaries and launch ownership still read the raw parent_id.
+        _stamp_parent_steps(steps[first_step:], stream_links.get(agent, {}), step_owners)
 
     def agent_depth(agent: str) -> int:
         seen = set()

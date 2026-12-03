@@ -191,7 +191,9 @@ def _bind_inspector(refs: EvidenceRefs, shared: SharedState, workflow_navigation
     refs.accordion.expand(fn=inspect, api_name=False, **common)
     refs.previous_window.click(fn=previous, api_name=api_name + "_previous", **common)
     refs.next_window.click(fn=following, api_name=api_name + "_next", **common)
-    refs.focus_selected.change(fn=inspect, api_name=api_name + "_focus", **common)
+    # Only a user toggle inspects; each load resets the box programmatically.
+    # Checkbox fires select for a click, Space and Enter. Input misses Enter.
+    refs.focus_selected.select(fn=inspect, api_name=api_name + "_focus", **common)
     workflow_navigation_state.change(fn=selected, api_name=False, **common)
     if isinstance(refs, WaitRefs):
         attach_outputs = [*outputs, refs.attach, refs.detach, refs.export, refs.attachment_status]

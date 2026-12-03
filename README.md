@@ -154,7 +154,8 @@ Open **Execution and delegation** in Workflow to trace tool calls, results,
 spans and available child-agent relationships back to their recorded steps.
 The `execution_evidence` view exposes the same bounded graph and its coverage
 through Python. Timestamp overlap and critical-path eligibility are reported
-separately.
+separately. Overlap candidates leave out pairs where one record contains the
+other, such as a step and its own tool call.
 
 **Wait observations** shows saved wait requests, returns, and measured intervals.
 Attach a local `trajviz_monotonic_v1` capture to inspect qualified timing for

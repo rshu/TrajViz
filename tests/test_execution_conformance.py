@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 import agent_trajviz as tv
+from agent_trajviz.i18n import translate
 from agent_trajviz.insight.presenters.execution import build_execution_outputs, render_execution_evidence
 
 
@@ -88,6 +89,16 @@ def test_captured_timestamp_overlap_is_not_labelled_parallel_or_critical_path():
     assert "Critical path unavailable" in markup
     assert "Qualified captured scope" not in markup
     assert "Supported blocking evidence" in markup
+
+
+def test_overlap_section_discloses_pairs_left_out_as_recorded_containment():
+    template = "Pairs in which one record contains the other are not overlap candidates: {count}"
+    value = data()
+    assert template.format(count=0) not in render_execution_evidence(value)
+    value["recorded_timestamp_overlaps"]["excluded_nested_pairs"] = 61
+    assert template.format(count=61) in render_execution_evidence(value, epoch="one")
+    translated = translate(template, "zh-CN", count=61)
+    assert translated != template.format(count=61) and "61" in translated
 
 
 def test_owned_qualification_labels_require_the_actual_qualified_sections():

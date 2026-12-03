@@ -498,6 +498,10 @@
           "type": "integer",
           "minimum": 0
         },
+        "excluded_nested_pairs": {
+          "type": "integer",
+          "minimum": 0
+        },
         "returned_pairs": {
           "type": "integer",
           "minimum": 0
@@ -525,6 +529,7 @@
         "clock_comparability",
         "eligible_intervals",
         "total_pairs",
+        "excluded_nested_pairs",
         "returned_pairs",
         "truncated",
         "pairs",

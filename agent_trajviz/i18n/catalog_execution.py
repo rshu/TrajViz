@@ -30,6 +30,7 @@ ZH_CN = {
     "Recorded tokens": "已记录的 Token 用量",
     "Relations omitted by the window limit: {count}": "当前窗口因数量限制省略了 {count} 个关系",
     "Showing {shown} of {returned} returned overlap candidates.": "显示返回的 {returned} 个重叠候选中的 {shown} 个。",
+    "Pairs in which one record contains the other are not overlap candidates: {count}": "存在包含关系的 {count} 对记录不计为重叠候选。",
     "Step, span or context": "步骤、Span 或上下文",
     "Steps with recorded cache usage": "有缓存用量记录的步骤",
     "Steps with recorded token usage": "有 Token 用量记录的步骤",
