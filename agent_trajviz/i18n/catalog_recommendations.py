@@ -50,7 +50,15 @@ ZH_CN = {
     "Record the matched return, including process exit and error details when supplied.":
         "记录匹配的返回结果，包括已提供的进程退出信息和错误详情。",
     "Compare recorded experiment": "比较已记录实验",
-    "Choose a finding and baseline check position above.": "请先在上方选择发现和基线检查位置。",
+    "Choose a finding and baseline check position above. Use the same user request and check command in both trajectories.":
+        "请先在上方选择发现和基线检查位置。两条轨迹应包含相同的用户请求和检查命令。",
+    "Choose a position with exactly one recorded check in each trajectory.": "请在每条轨迹中选择只记录了一项检查的位置。",
+    "Choose a check with a recorded result in each trajectory.": "请在每条轨迹中选择一项有记录结果的检查。",
+    "Choose the same recorded command in both trajectories.": "请选择两条轨迹中记录的同一个检查命令。",
+    "Choose two recordings of the same user request.": "请选择包含相同用户请求的两条轨迹。",
+    "Choose positions from one recorded request in each trajectory.": "请在每条轨迹中选择属于同一条已记录请求的位置。",
+    "Choose trajectories with the full user request recorded.": "请选择完整记录了用户请求的轨迹。",
+    "Choose checks that follow the finding and candidate intervention.": "请选择在基线发现和候选干预之后执行的检查。",
     "Candidate trajectory": "候选轨迹",
     "Candidate intervention position": "候选干预位置",
     "Candidate check position": "候选检查位置",

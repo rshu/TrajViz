@@ -765,7 +765,7 @@ def bind(
     navigation: gr.State | None = None,
 ) -> tuple:
     workflow_diagnostics_panel.bind(refs.workflow_observations, shared, navigation=navigation, language=language)
-    recommendation_panel.bind(refs.recommendations, shared, language=language)
+    recommendation_panel.bind(refs.recommendations, shared, language=language, navigation=navigation)
     overview_section_names = OVERVIEW_SECTION_NAMES
     overview_sections = _resolve_overview_sections(refs)
 

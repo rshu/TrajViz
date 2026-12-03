@@ -12,6 +12,7 @@ from ...i18n import text, translate
 from ..presenters.recommendations import ACTION_TITLES, render_recommendations
 from ..recommendation_validation import RecommendationValidationError
 from ..workflow_diagnostics import WorkflowDiagnosticsError
+from .local_artifact_upload import LocalArtifactUpload, is_client_upload
 from .shared import SharedState, is_latest_run
 
 logger = logging.getLogger(__name__)
@@ -19,6 +20,15 @@ _PAGE = 12
 _UNPINNABLE = "Suggested checks cannot pin this recording. It is too large or contains unsupported values."
 _LINK_FAILURES = {"validation_snapshot_unavailable": _UNPINNABLE,
                   "verification_precedes_finding": "Choose a recorded check made after this finding."}
+_EXPERIMENT_FAILURES = {
+    "ambiguous_check_position": "Choose a position with exactly one recorded check in each trajectory.",
+    "check_outcome_unavailable": "Choose a check with a recorded result in each trajectory.",
+    "check_command_mismatch": "Choose the same recorded command in both trajectories.",
+    "request_text_mismatch": "Choose two recordings of the same user request.",
+    "request_ownership_unavailable": "Choose positions from one recorded request in each trajectory.",
+    "request_text_unavailable": "Choose trajectories with the full user request recorded.",
+    "recorded_order_mismatch": "Choose checks that follow the finding and candidate intervention.",
+}
 
 
 @dataclass
@@ -32,7 +42,7 @@ class RecommendationRefs:
     check: gr.Dropdown
     link: gr.Button
     reset: gr.Button
-    candidate: gr.File
+    candidate: LocalArtifactUpload
     intervention: gr.Number
     followup_check: gr.Number
     compare: gr.Button
@@ -63,9 +73,12 @@ def layout() -> RecommendationRefs:
             link = gr.Button("Link recorded check", interactive=False, size="sm", elem_id="suggested-checks-link")
             reset = gr.Button("Clear related checks", interactive=False, size="sm", elem_id="suggested-checks-clear")
         with gr.Accordion("Compare recorded experiment", open=False):
-            gr.Markdown("Choose a finding and baseline check position above.")
-            candidate = gr.File(label="Candidate trajectory", type="filepath", file_types=[".json", ".jsonl", ".zip", ".zstd"],
-                                elem_id="suggested-checks-candidate")
+            gr.HTML("<p>" + text(
+                "Choose a finding and baseline check position above. Use the same user request and check command in both trajectories.",
+            ) + "</p>")
+            candidate = LocalArtifactUpload(label="Candidate trajectory", type="filepath",
+                                            file_types=[".json", ".jsonl", ".zip", ".zstd"],
+                                            elem_id="suggested-checks-candidate")
             with gr.Row():
                 intervention = gr.Number(label="Candidate intervention position", value=None, minimum=0, precision=0,
                                          elem_id="suggested-checks-intervention", min_width=150)
@@ -124,16 +137,17 @@ def _proposal_choices(proposals, language):
     return choices
 
 
-def bind(refs: RecommendationRefs, shared: SharedState, *, language=None) -> None:
+def bind(refs: RecommendationRefs, shared: SharedState, *, language=None, navigation=None) -> None:
     fields = tuple(key for key in RecommendationRefs.__dataclass_fields__ if key != "inspect")
     outputs = [getattr(refs, key) for key in fields]
     locale = language if language is not None else gr.State("en")
-    inputs = [shared.state_run, refs.state, locale]
+    navigation = navigation if navigation is not None else gr.State(None)
+    inputs = [shared.state_run, refs.state, locale, navigation]
 
     def pack(updates):
         return tuple(updates.get(key, gr.skip()) for key in fields)
 
-    def show(run, state, locale, offset, *, selected=None):
+    def show(run, state, locale, nav, offset, *, selected=None):
         receipt = state.get("receipt")
         report = run.view("diagnostic_recommendations", offset=offset, limit=_PAGE, validation_links=receipt,
                           candidate=state.get("candidate"), experiment=state.get("experiment")).data
@@ -154,10 +168,16 @@ def bind(refs: RecommendationRefs, shared: SharedState, *, language=None) -> Non
             "previous": gr.update(interactive=window["offset"] > 0),
             "following": gr.update(interactive=window["next_offset"] is not None),
             "reset": gr.update(interactive=bool(receipt["links"] or state.get("experiment"))),
-            "result": render_recommendations(report),
+            "result": render_recommendations(report, epoch=nav.get("epoch") if isinstance(nav, dict) else None),
         }
 
-    def handle(run, state, locale, request, *, action, position=None, finding=None, check=None):
+    def without_experiment(run, state, locale, nav):
+        if not state.get("experiment"):
+            return {}
+        updates = show(run, {**state, "candidate": None, "experiment": None}, locale, nav, state["offset"])
+        return {key: updates[key] for key in ("state", "result", "reset")}
+
+    def handle(run, state, locale, nav, request, *, action, position=None, finding=None, check=None):
         session_hash = getattr(request, "session_hash", None)
         if run is None or not is_latest_run(session_hash, run):
             return pack({})
@@ -171,9 +191,9 @@ def bind(refs: RecommendationRefs, shared: SharedState, *, language=None) -> Non
                 if offset is None:
                     return pack({})
                 if action == "reset":
-                    state = {**state, "receipt": {**state["receipt"], "links": []}, "candidate": None, "experiment": None}
-                state = {**state, "checks": set(), "check_position": None}
-                updates = show(run, state, locale, offset)
+                    state = {**state, "receipt": {**state["receipt"], "links": []}}
+                state = {**state, "checks": set(), "check_position": None, "candidate": None, "experiment": None}
+                updates = show(run, state, locale, nav, offset)
                 updates.update(check=gr.update(choices=[], value=None, interactive=False), link=gr.update(interactive=False),
                                status=_note("Related checks cleared.") if action == "reset" else "")
             elif action == "find":
@@ -198,7 +218,7 @@ def bind(refs: RecommendationRefs, shared: SharedState, *, language=None) -> Non
                 if association in receipt["links"]:
                     return pack({"status": _note("That recorded check is already linked.")})
                 draft = {**state, "receipt": {**receipt, "links": [*receipt["links"], association]}}
-                updates = show(run, draft, locale, state["offset"], selected=finding)
+                updates = show(run, draft, locale, nav, state["offset"], selected=finding)
                 updates["status"] = _note("Linked the recorded check to this finding.")
             else:
                 return pack({})
@@ -212,23 +232,23 @@ def bind(refs: RecommendationRefs, shared: SharedState, *, language=None) -> Non
             updates = {"status": _note("Suggested checks are unavailable for this session.")}
         return pack(updates) if is_latest_run(session_hash, run) else pack({})
 
-    def inspect_recommendations(run, state, locale, request: gr.Request):
-        return handle(run, state, locale, request, action="inspect")
+    def inspect_recommendations(run, state, locale, nav, request: gr.Request):
+        return handle(run, state, locale, nav, request, action="inspect")
 
-    def previous_recommendations(run, state, locale, request: gr.Request):
-        return handle(run, state, locale, request, action="previous")
+    def previous_recommendations(run, state, locale, nav, request: gr.Request):
+        return handle(run, state, locale, nav, request, action="previous")
 
-    def next_recommendations(run, state, locale, request: gr.Request):
-        return handle(run, state, locale, request, action="next")
+    def next_recommendations(run, state, locale, nav, request: gr.Request):
+        return handle(run, state, locale, nav, request, action="next")
 
-    def reset_recommendations(run, state, locale, request: gr.Request):
-        return handle(run, state, locale, request, action="reset")
+    def reset_recommendations(run, state, locale, nav, request: gr.Request):
+        return handle(run, state, locale, nav, request, action="reset")
 
-    def find_recorded_checks(run, state, locale, position, request: gr.Request):
-        return handle(run, state, locale, request, action="find", position=position)
+    def find_recorded_checks(run, state, locale, nav, position, request: gr.Request):
+        return handle(run, state, locale, nav, request, action="find", position=position)
 
-    def link_recorded_check(run, state, locale, finding, check, position, request: gr.Request):
-        return handle(run, state, locale, request, action="link", finding=finding, check=check, position=position)
+    def link_recorded_check(run, state, locale, nav, finding, check, position, request: gr.Request):
+        return handle(run, state, locale, nav, request, action="link", finding=finding, check=check, position=position)
 
     common = {"outputs": outputs, "api_name": False, "concurrency_id": "suggested-checks", "trigger_mode": "always_last",
               "show_progress": "minimal"}
@@ -238,10 +258,11 @@ def bind(refs: RecommendationRefs, shared: SharedState, *, language=None) -> Non
     refs.find.click(fn=find_recorded_checks, inputs=[*inputs, refs.position], **common)
     refs.link.click(fn=link_recorded_check, inputs=[*inputs, refs.finding, refs.check, refs.position], **common)
 
-    def compare_recorded_checks(run, state, locale, finding, position, upload, action_position, check_position, request: gr.Request):
+    def compare_recorded_checks(run, state, locale, nav, finding, position, upload, action_position, check_position,
+                                request: gr.Request):
         from ..._fileio import SourceReadScope
         from ...api import _load
-        from ..recommendation_experiments import recommendation_experiment_receipt
+        from ..recommendation_experiments import RecommendationExperimentError, recommendation_experiment_receipt
 
         session_hash = getattr(request, "session_hash", None)
         if (run is None or not isinstance(state, dict) or state.get("run") is not run
@@ -252,10 +273,13 @@ def bind(refs: RecommendationRefs, shared: SharedState, *, language=None) -> Non
         if proposal is None or not isinstance(upload, str) or any(
             type(value) not in {float, int} or not 0 <= value < 2**53 or int(value) != value for value in positions
         ):
-            return pack({"status": _note("Choose a finding, a candidate file and three recorded positions.")})
+            updates = without_experiment(run, state, locale, nav)
+            updates["status"] = _note("Choose a finding, a candidate file and three recorded positions.")
+            return pack(updates) if is_latest_run(session_hash, run) else pack({})
         try:
             path = Path(upload)
-            if session_hash is not None and not path.resolve().is_relative_to(Path(gr.utils.get_upload_folder()).resolve()):
+            if (not is_client_upload(upload) or path.is_symlink()
+                    or not path.resolve().is_relative_to(Path(gr.utils.get_upload_folder()).resolve())):
                 raise ValueError("invalid_upload")
             with SourceReadScope(path):
                 candidate = _load(path, allow_plugins=False)
@@ -264,23 +288,45 @@ def bind(refs: RecommendationRefs, shared: SharedState, *, language=None) -> Non
                 candidate_check=int(check_position), intervention=int(action_position),
             )
             updates = show(run, {**state, "candidate": candidate, "experiment": experiment},
-                           locale, state["offset"], selected=finding)
+                           locale, nav, state["offset"], selected=finding)
             updates["status"] = _note("Linked both observed verification results.")
+        except RecommendationExperimentError as error:
+            updates = without_experiment(run, state, locale, nav)
+            updates["status"] = _note(_EXPERIMENT_FAILURES.get(
+                error.code, "The selected recordings and positions could not form a matched check pair.",
+            ))
         except (TrajVizError, ValueError, OSError):
-            updates = {"status": _note("The selected recordings and positions could not form a matched check pair.")}
+            updates = without_experiment(run, state, locale, nav)
+            updates["status"] = _note("The selected recordings and positions could not form a matched check pair.")
         except Exception:  # noqa: BLE001 -- malformed input stays inside the selected local file
             logger.exception("Recorded experiment comparison failed")
-            updates = {"status": _note("Recorded experiment comparison is unavailable.")}
+            updates = without_experiment(run, state, locale, nav)
+            updates["status"] = _note("Recorded experiment comparison is unavailable.")
         return pack(updates) if is_latest_run(session_hash, run) else pack({})
 
     refs.compare.click(fn=compare_recorded_checks,
                        inputs=[*inputs, refs.finding, refs.position, refs.candidate, refs.intervention, refs.followup_check], **common)
 
+    def clear_experiment_draft(run, state, locale, nav, request: gr.Request):
+        session_hash = getattr(request, "session_hash", None)
+        if (run is None or not isinstance(state, dict) or state.get("run") is not run
+                or not is_latest_run(session_hash, run)):
+            return pack({})
+        updates = without_experiment(run, state, locale, nav)
+        if updates:
+            updates["status"] = ""
+        return pack(updates) if is_latest_run(session_hash, run) else pack({})
+
+    for event in (refs.finding.input, refs.position.input, refs.candidate.upload, refs.candidate.clear,
+                  refs.intervention.input, refs.followup_check.input):
+        event(fn=clear_experiment_draft, inputs=inputs, **common)
+
     def localize_suggestions(run, state, locale, finding, request: gr.Request):
         if not isinstance(state, dict) or state.get("run") is not run or not is_latest_run(getattr(request, "session_hash", None), run):
             return gr.skip()
-        return gr.update(choices=_proposal_choices(state["proposals"], locale), value=finding)
+        selected = finding if isinstance(finding, str) and finding in state["findings"] else None
+        return gr.update(choices=_proposal_choices(state["proposals"], locale), value=selected)
 
     if language is not None:
-        language.change(fn=localize_suggestions, inputs=[*inputs, refs.finding], outputs=refs.finding,
-                        api_name=False, concurrency_id="suggested-checks")
+        language.change(fn=localize_suggestions, inputs=[shared.state_run, refs.state, locale, refs.finding],
+                        outputs=refs.finding, api_name=False, preprocess=False, concurrency_id="suggested-checks")

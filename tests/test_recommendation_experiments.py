@@ -83,6 +83,25 @@ def test_qualifies_distinct_and_compatible_recorded_pairs(mismatch, code):
     assert error.value.code == code
 
 
+@pytest.mark.parametrize("protected_side", ["baseline", "candidate"])
+def test_experiment_view_export_protects_each_recording(tmp_path, protected_side):
+    baseline, candidate = _pair()
+    paths = {}
+    for side, run in (("baseline", baseline), ("candidate", candidate)):
+        name = "diagnostic_recommendations" if side == protected_side else side
+        path = tmp_path / f"{name}.json"
+        path.write_text(json.dumps(run.to_dict(include_raw=True)), encoding="utf-8")
+        paths[side] = path
+    baseline, candidate = (tv.load(paths[side]) for side in ("baseline", "candidate"))
+    view = baseline.view("diagnostic_recommendations", candidate=candidate, experiment=_receipt(baseline, candidate))
+    protected = paths[protected_side]
+    original = protected.read_bytes()
+    with pytest.raises(ValueError, match="would overwrite input source"):
+        tv.export_json({view.id: view}, tmp_path)
+    assert protected.read_bytes() == original
+    assert not (tmp_path / "index.json").exists()
+
+
 def test_served_report_compares_selected_observed_checks_and_clears(tasks_dashboard, tmp_path):
     baseline, candidate = _pair()
     first, second = tmp_path / "baseline.json", tmp_path / "candidate.json"
@@ -94,14 +113,24 @@ def test_served_report_compares_selected_observed_checks_and_clears(tasks_dashbo
     selected = initial["suggested-checks-finding"]["choices"][1][1]
     with httpx.Client(base_url=tasks_dashboard.local_url, timeout=30) as http, second.open("rb") as file:
         [uploaded] = http.post("/gradio_api/upload", files={"files": (second.name, file)}).raise_for_status().json()
-    result = _queue(tasks_dashboard, client, "suggested-checks-compare", values={
+    values = {
         "suggested-checks-finding": selected, "suggested-checks-position": 71,
         "suggested-checks-candidate": {"path": uploaded, "orig_name": second.name, "meta": {"_type": "gradio.FileData"}},
         "suggested-checks-intervention": 70, "suggested-checks-followup": 71,
-    })
+    }
+    result = _queue(tasks_dashboard, client, "suggested-checks-compare", values=values)
     markup = result["suggested-checks-result"]
     assert "Linked both observed verification results" in result["suggested-checks-status"]
     assert all(text in markup for text in ("Reviewer-linked recorded experiment", "1 failed", "1 passed"))
+    assert "data-workflow-observations-epoch=" in markup
+    edited = _queue(tasks_dashboard, client, "suggested-checks-followup", event="input")
+    assert "Reviewer-linked recorded experiment" not in edited["suggested-checks-result"]
+    assert edited["suggested-checks-status"] == ""
+    _queue(tasks_dashboard, client, "suggested-checks-compare", values=values)
+    failed = _queue(tasks_dashboard, client, "suggested-checks-compare", values={**values, "suggested-checks-followup": 70})
+    assert "Reviewer-linked recorded experiment" not in failed["suggested-checks-result"]
+    assert "exactly one recorded check" in failed["suggested-checks-status"]
+    _queue(tasks_dashboard, client, "suggested-checks-compare", values=values)
     reset = _queue(tasks_dashboard, client, "suggested-checks-clear")
     assert "Reviewer-linked recorded experiment" not in reset["suggested-checks-result"]
     assert _load(tasks_dashboard, client, None)["suggested-checks-result"] == ""
