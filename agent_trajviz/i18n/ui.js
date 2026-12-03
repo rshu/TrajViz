@@ -4,7 +4,14 @@
     window.__tvLanguageBound = true;
     const translations = window.__tvTranslations || {};
     let language = "en";
+    let restoringLanguage = true;
+    let pendingLanguage = null;
+    const languageRadio = '#tv-language-selector input[type="radio"]';
+    const languageArrowKeys = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]);
     const figures = new WeakMap();
+    const tabCaptionKeys = new WeakMap();
+    const tabCaptionSelector = ".tv-local-tab-captions > .tab-wrapper > .tab-container[role=tablist] > button, "
+        + ".tv-local-tab-captions > .tab-wrapper > .overflow-menu > .overflow-dropdown > button";
     const normalize = value => value === "zh-CN" ? "zh-CN" : "en";
     const format = (template, args) => template.replace(/\{([A-Za-z_]\w*)(?::([^}]*))?\}/g,
         (match, key, spec) => {
@@ -114,8 +121,22 @@
                     || JSON.stringify(node.layout?.meta?.tv_i18n) !== fingerprint)) plot(node);
         });
     }
+    function localizeTabCaption(button) {
+        // Preserve the native measuring buttons and localize the rendered
+        // navigation text without replacing nodes or changing selection.
+        for (const child of button.childNodes) {
+            if (child.nodeType !== 3) continue;
+            const key = tabCaptionKeys.get(child) ?? child.textContent.trim();
+            if (!Object.prototype.hasOwnProperty.call(translations, key)) continue;
+            tabCaptionKeys.set(child, key);
+            const caption = window.tvTranslate(key);
+            if (child.textContent !== caption) child.textContent = caption;
+        }
+    }
     function apply(root) {
         if (!(root instanceof Element)) return;
+        if (root.matches(tabCaptionSelector)) localizeTabCaption(root);
+        root.querySelectorAll(tabCaptionSelector).forEach(localizeTabCaption);
         const alias = {
             "Drop File Here": "Drop File Here", "将文件拖放到此处": "Drop File Here",
             "Click to Upload": "Click to Upload", "点击上传": "Click to Upload",
@@ -189,6 +210,39 @@
         }
         document.dispatchEvent(new CustomEvent("trajviz:language", {detail: language}));
     };
+    function holdStartupLanguageGesture(event) {
+        if (!restoringLanguage || !event.isTrusted || event.defaultPrevented || !(event.target instanceof Element)) return;
+        const label = event.target.closest("#tv-language-selector label");
+        let option = label?.querySelector('input[type="radio"]');
+        if (!option || option.disabled) return;
+        if (event.type === "keydown") {
+            if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+            if (languageArrowKeys.has(event.key)) {
+                // Each arrow moves to the other choice in this two-option selector.
+                const options = document.querySelectorAll(languageRadio);
+                option = Array.from(options).find(input => input !== option && !input.disabled);
+                if (!option) return;
+            } else if (event.key !== " ") {
+                return;
+            }
+        }
+        pendingLanguage = normalize(option.value);
+        event.preventDefault();
+        option.focus({preventScroll: true});
+    }
+    window.tvFinishLanguageRestore = value => {
+        const restored = normalize(value);
+        const requested = pendingLanguage;
+        restoringLanguage = false;
+        pendingLanguage = null;
+        window.tvSetLanguage(restored);
+        if (requested === null || requested === restored) return;
+        document.querySelector(`${languageRadio}[value="${requested}"]`)?.click();
+    };
+    // Reserve a single user choice while Gradio restores its saved preference.
+    // Capture first so the widget cannot apply a transient locale during startup.
+    document.addEventListener?.("click", holdStartupLanguageGesture, true);
+    document.addEventListener?.("keydown", holdStartupLanguageGesture, true);
     function start() {
         apply(document.body);
         new MutationObserver(records => {
@@ -207,6 +261,8 @@
                 const parent = record.target instanceof Element ? record.target : record.target.parentElement;
                 const marked = parent?.closest("[data-tv-i18n]");
                 if (marked) mark(marked);
+                const tab = parent?.closest(tabCaptionSelector);
+                if (tab) localizeTabCaption(tab);
                 for (const added of record.addedNodes) apply(added);
                 // Plotly fills a graph div after mounting its descendants.
                 const graph = record.target instanceof Element && record.target.closest(".js-plotly-plot");

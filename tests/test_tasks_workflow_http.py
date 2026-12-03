@@ -185,12 +185,28 @@ def test_both_language_options_preserve_task_evidence_and_download(tasks_dashboa
                and any(getattr(component, "elem_id", None) == "tv-language-selector" for component in fn.inputs)]
     assert len(changes) == 1
     change = changes[0]
+    task_tab = next(
+        component for component in tasks_dashboard.blocks.values()
+        if isinstance(component, gr.Tab) and component.elem_id == "session-tasks"
+    )
+    groups = [
+        component for component in tasks_dashboard.blocks.values()
+        if isinstance(component, gr.Tabs) and task_tab in component.children
+    ]
+    assert len(groups) == 1
+    assert "tv-local-tab-captions" in groups[0].elem_classes
+    assert task_tab.label == "Tasks"
+    assert task_tab not in change.outputs
     assert all(getattr(component, "elem_id", None) != "session-tasks-report" for component in change.outputs)
-    for language, label in (("zh-CN", "任务"), ("en", "Tasks")):
+    download_output = next(
+        index for index, component in enumerate(change.outputs)
+        if getattr(component, "elem_id", None) == "session-tasks-export"
+    )
+    for language, label in (("zh-CN", "下载任务证据 JSON"), ("en", "Download task evidence JSON")):
         updates = asyncio.run(tasks_dashboard.process_api(
             change, [language], state=tasks_dashboard.state_holder[client.session_hash],
             request=gr.Request(session_hash=client.session_hash), session_hash=client.session_hash))["data"]
-        assert any(isinstance(value, dict) and value.get("label") == label for value in updates)
+        assert updates[download_output]["label"] == label
         _button, _url, downloaded = _download(tasks_dashboard, client)
         assert downloaded == original
     assert "LITERAL-REQUEST-1: Repair request coalescing" in body

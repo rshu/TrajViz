@@ -112,6 +112,19 @@ def test_compact_language_control_preserves_two_fixed_labels_and_canonical_value
     assert selector.value == "en"
 
 
+def test_language_only_replays_input_after_the_preference_response():
+    app, _, _, refs = _language_fixture()
+    selector_id = refs["language"]._id
+    dependencies = app.get_config_file()["dependencies"]
+    change = next(dep for dep in dependencies if "window.tvSetLanguage" in (dep["js"] or ""))
+    restore = next(dep for dep in dependencies if selector_id in dep["outputs"])
+    complete = next(dep for dep in dependencies if "window.tvFinishLanguageRestore" in (dep["js"] or ""))
+    assert change["targets"] == [(selector_id, "input")]
+    assert complete["trigger_after"] == restore["id"]
+    assert complete["inputs"] == [selector_id]
+    assert complete["outputs"] == []
+
+
 def test_language_updates_preserve_credentials_selections_results_and_numbers():
     app, change, restore, refs = _language_fixture()
     updates = _updates(change, "zh-CN")
@@ -140,6 +153,28 @@ def test_language_updates_preserve_credentials_selections_results_and_numbers():
     assert preference.secret == "trajviz-ui-language-v1"
     restored = _updates(restore, "zh-CN")
     assert restored[refs["language"]._id]["value"] == "zh-CN"
+
+
+def test_client_tab_captions_keep_nested_tab_props_stable():
+    with gr.Blocks(analytics_enabled=False) as app:
+        language = language_selector()
+        with gr.Tabs(), gr.Tab("Workflow") as main_tab, gr.Tabs(elem_classes=["existing"]) as secondary_tabs:
+            with gr.Tab("Analysis", id="analysis") as analysis_tab:
+                search = gr.Textbox(label="Search")
+            with gr.Tab("Settings", id="settings") as settings_tab:
+                gr.Textbox(label="Model")
+        bind_language(app, language, client_tab_groups=(secondary_tabs,))
+
+    assert secondary_tabs.elem_classes == ["existing", "tv-local-tab-captions"]
+    for event in app.fns.values():
+        if getattr(event.fn, "__name__", "") in {"change", "restore"}:
+            updates = _updates(event, "zh-CN")
+            assert updates[main_tab._id]["label"] == "工作流"
+            assert updates[search._id]["label"] == "搜索"
+            assert analysis_tab._id not in updates
+            assert settings_tab._id not in updates
+    assert (analysis_tab.label, settings_tab.label) == ("Analysis", "Settings")
+    assert (analysis_tab.id, settings_tab.id) == ("analysis", "settings")
 
 
 def test_two_language_sessions_do_not_change_global_component_defaults():
@@ -451,6 +486,16 @@ class Element {
             while (parent && parent.attributes.id !== 'main-tabs') parent = parent.parentElement;
             return Boolean(parent);
         }
+        if (selector.startsWith('.tv-local-tab-captions > .tab-wrapper')) {
+            if (this.tag !== 'button') return false;
+            const container = this.parentElement;
+            const hasClass = (node, name) => (node?.attributes.class || '').split(' ').includes(name);
+            const wrapper = hasClass(container, 'tab-container') && container.attributes.role === 'tablist'
+                ? container.parentElement
+                : hasClass(container, 'overflow-dropdown') && hasClass(container.parentElement, 'overflow-menu')
+                    ? container.parentElement.parentElement : null;
+            return hasClass(wrapper, 'tab-wrapper') && hasClass(wrapper.parentElement, 'tv-local-tab-captions');
+        }
         if (selector === 'button[aria-dropeffect="copy"]')
             return this.tag === 'button' && this.attributes['aria-dropeffect'] === 'copy';
         if (selector === 'input[type="file"][data-testid="file-upload"]')
@@ -527,6 +572,101 @@ console.log('scoped upload prose preserves filenames and evidence');
 
 def test_native_upload_prose_aliases_preserve_filenames_and_unmarked_content():
     _run_frontend_test(_UPLOAD_TEST, "scoped upload prose preserves filenames and evidence")
+
+_STARTUP_LANGUAGE_TEST = _DOM_HARNESS + r"""
+const listeners = new Map();
+function radio(value) {
+    const input = new Element('input', {type: 'radio', value});
+    input.value = value;
+    input.focus = () => { document.activeElement = input; };
+    input.click = () => clicks.push(input.value);
+    const label = new Element('label', {}, [input]);
+    label.matches = name => name === '#tv-language-selector label';
+    input.matches = name => name === 'input[type="radio"]';
+    return input;
+}
+const choices = [radio('en'), radio('zh-CN')], clicks = [];
+const body = new Element('body', {}, choices.map(input => input.parentElement));
+const document = {
+    body, readyState: 'complete', documentElement: {lang: 'en'},
+    addEventListener: (name, callback, capture) => { assert.equal(capture, true); listeners.set(name, callback); },
+    querySelectorAll: query => query === '#tv-language-selector input[type="radio"]' ? choices : [],
+    querySelector: query => choices.find(input => query.endsWith(`[value="${input.value}"]`)) || null,
+    dispatchEvent: () => {},
+};
+const window = {};
+vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), {
+    window, document, Element, WeakMap, Promise, JSON, console,
+    MutationObserver: class { observe() {} },
+    CustomEvent: class {},
+});
+function activate(type, input, properties = {}) {
+    const event = {
+        type, target: input, isTrusted: true, defaultPrevented: false,
+        preventDefault() { this.defaultPrevented = true; },
+        ...properties,
+    };
+    listeners.get(type)(event);
+    return event;
+}
+assert.equal(activate('click', choices[1], {isTrusted: false}).defaultPrevented, false);
+assert.equal(activate('click', choices[0]).defaultPrevented, true);
+assert.equal(activate('keydown', choices[0], {key: 'ArrowRight'}).defaultPrevented, true);
+assert.equal(document.activeElement, choices[1]);
+assert.equal(activate('keydown', choices[0], {key: ' '}).defaultPrevented, true);
+assert.deepEqual(clicks, []);
+window.tvFinishLanguageRestore('zh-CN');
+assert.deepEqual(clicks, ['en']);
+assert.equal(activate('click', choices[0]).defaultPrevented, false);
+console.log('startup language input waits for the restore and replays the latest choice');
+"""
+
+
+def test_startup_language_retains_click_and_keyboard_intent_until_restore():
+    _run_frontend_test(_STARTUP_LANGUAGE_TEST, "startup language input waits for the restore and replays the latest choice")
+
+
+_TAB_CAPTION_TEST = _DOM_HARNESS + r"""
+const caption = () => new Element('button', {'data-tab-id': 'settings'}, [new Text('Settings')]);
+const measured = caption(), visible = caption(), overflow = caption(), outside = caption();
+const protectedTabs = new Element('div', {class: 'tv-local-tab-captions'}, [
+    new Element('div', {class: 'tab-wrapper'}, [
+        new Element('div', {class: 'tab-container visually-hidden'}, [measured]),
+        new Element('div', {class: 'tab-container', role: 'tablist'}, [visible]),
+        new Element('span', {class: 'overflow-menu'}, [
+            new Element('div', {class: 'overflow-dropdown'}, [overflow]),
+        ]),
+    ]),
+]);
+const body = new Element('body', {}, [protectedTabs, outside]);
+const document = {body, readyState: 'complete', documentElement: {lang: 'en'},
+    querySelector: () => null, dispatchEvent: () => {}};
+const window = {__tvTranslations: {'Settings': '设置'}};
+let observerCallback;
+vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), {
+    window, document, Element, WeakMap, Promise, JSON, console,
+    MutationObserver: class { constructor(callback) { observerCallback = callback; } observe() {} },
+    CustomEvent: class { constructor(name, options) { this.name = name; this.detail = options.detail; } },
+});
+window.tvSetLanguage('zh-CN');
+for (const button of [visible, overflow]) assert.equal(button.textContent, '设置');
+assert.equal(measured.textContent, 'Settings');
+assert.equal(outside.textContent, 'Settings');
+const oldText = visible.childNodes[0], fresh = new Text('Settings');
+oldText.replaceWith(fresh);
+observerCallback([{type: 'childList', target: visible, addedNodes: [fresh]}]);
+assert.equal(visible.childNodes[0], fresh);
+assert.equal(visible.textContent, '设置');
+assert.equal(visible.getAttribute('data-tab-id'), 'settings');
+window.tvSetLanguage('en');
+for (const button of [measured, visible, overflow, outside]) assert.equal(button.textContent, 'Settings');
+console.log('secondary tab captions preserve native text nodes and identifiers');
+"""
+
+
+def test_client_tab_captions_localize_desktop_mobile_and_lazily_inserted_text():
+    _run_frontend_test(_TAB_CAPTION_TEST, "secondary tab captions preserve native text nodes and identifiers")
+
 
 
 _MUTATION_TEST = _DOM_HARNESS + r"""
