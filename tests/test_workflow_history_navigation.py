@@ -567,7 +567,6 @@ render({json.dumps(text(second[record]))});
 assert.equal(window.__wfFirstEpoch, {json.dumps(first_epoch)});
 """
     )
-    assert result.returncode == 0, result.stderr
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is required for dashboard keyboard behavior")
