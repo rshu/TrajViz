@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING, Any, cast
 
 from .._json_contracts import copy_json
 from ..errors import TrajVizError
+from .execution_capture import matching_codex_result_fields
+from .native_evidence import get_field_evidence
 
 if TYPE_CHECKING:
     from ..api import Trajectory
@@ -21,6 +23,7 @@ MAX_LINKS = 100
 MAX_INPUT_BYTES = 256 * 1024
 MAX_OUTPUT_BYTES = 16 * 1024 * 1024
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
+_OPERATION_ID = re.compile(r"call:(\d+):(\d+)\Z")
 
 
 class RecommendationValidationError(TrajVizError, ValueError):
@@ -79,10 +82,131 @@ def _has_reference(value: object, count: int) -> bool:
     return type(position) is int and 0 <= position < count
 
 
+def _follows_finding(run: Trajectory, reference: Mapping[str, Any], finding: Mapping[str, Any]) -> bool:
+    """Whether a check call was recorded after the finding's last operation.
+
+    Within a step, input list order alone cannot establish that results arrived
+    before the check started. Use exact Codex result receipts in the same member
+    and session; a missing result or a truncated operation list stays unknown.
+    """
+    position: int = reference["step_position"]
+    last: int = finding["last_position"]
+    if position != last:
+        return position > last
+    if run.format != "codex":
+        return False
+    index, operations = reference.get("tool_call_index"), finding.get("operation_ids")
+    if type(index) is not int or finding.get("operation_ids_truncated") or not isinstance(operations, list) or not operations:
+        return False
+    raw_index, member, session = (reference.get(key) for key in ("raw_index", "member_id", "session_id"))
+    calls = run.steps[position].get("tool_calls")
+    if type(raw_index) is not int or not member or not session or not isinstance(calls, list):
+        return False
+    observed = False
+    for operation in operations:
+        match = _OPERATION_ID.fullmatch(operation) if isinstance(operation, str) else None
+        if match is None:
+            return False
+        if int(match[1]) != position:
+            continue
+        earlier = int(match[2])
+        if earlier >= index or earlier >= len(calls) or not isinstance(calls[earlier], dict):
+            return False
+        tool = calls[earlier]
+        if "tool_outcomes" not in matching_codex_result_fields(tool):
+            return False
+        refs = get_field_evidence(tool, "tool_outcomes", tool=True)["source_refs"]
+        if not refs or any(ref.get("member_id") != member or ref.get("session_id") != session
+                           or type(ref.get("raw_index")) is not int or ref["raw_index"] >= raw_index
+                           for ref in refs):
+            return False
+        observed = True
+    return observed
+
+
+# Linkages whose paired result is missing, ambiguous, hidden or still running.
+_UNOBSERVED_LINKAGES = frozenset({
+    "missing_exact_native_result", "missing_result", "ambiguous_call_id", "unobserved_result", "running_session",
+})
+
+
+def _mapping(value: object) -> Mapping[str, Any]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _recorded_call(run: Trajectory, reference: Mapping[str, Any]) -> Mapping[str, Any]:
+    step = run.steps[reference["step_position"]]
+    for key, index in (("tool_calls", reference.get("tool_call_index")), ("parts", reference.get("part_index"))):
+        values = step.get(key)
+        call = values[index] if type(index) is int and isinstance(values, list) and 0 <= index < len(values) else None
+        if isinstance(call, Mapping):
+            return call
+    return {}
+
+
+def _background_job(command: str) -> bool:
+    """Whether an unquoted ``&`` after a command sends it to the background.
+
+    ``&&``, ``|&``, redirections such as ``2>&1``, ``<&0`` or ``&>``, a leading
+    call operator (PowerShell's ``& pytest``) and ``#`` comments do not. The
+    scan is conservative: an unterminated quote, or an ``&`` in a heredoc body,
+    counts as a launch.
+    """
+    quote, words, index = "", False, 0
+    while index < len(command):
+        char, before = command[index], command[index - 1:index]
+        if quote:
+            if char == "\\" and quote == '"':
+                index += 1
+            elif char == quote:
+                quote = ""
+        elif char == "\\":
+            index, words = index + 1, True
+        elif char in "'\"":
+            quote, words = char, True
+        elif char == "#" and before in ("", " ", "\t", "\n", ";", "&", "|", "(", ")"):
+            index = command.find("\n", index)
+            if index < 0:
+                break
+            continue
+        elif command.startswith(("&&", "||"), index):
+            index, words = index + 1, False
+        elif char == "&":
+            if before == "|":
+                words = False
+            elif words and before not in ("<", ">") and command[index + 1:index + 2] != ">":
+                return True
+        elif char in ";|(\n":
+            words = False
+        elif not char.isspace():
+            words = True
+        index += 1
+    return bool(quote)
+
+
+def _outcome_withheld(run: Trajectory, row: Mapping[str, Any]) -> bool:
+    """Whether the paired result only acknowledges a launch, cancellation or interruption.
+
+    Such a result carries no outcome of the check itself. A later poll of a
+    background task, such as Claude Code's BashOutput, is not paired with it.
+    """
+    call = _recorded_call(run, row["source_ref"])
+    inputs, metadata = _mapping(call.get("input")), _mapping(call.get("metadata"))
+    output, command = call.get("output"), inputs.get("command") or inputs.get("cmd")
+    return (inputs.get("run_in_background") is True or bool(metadata.get("backgroundTaskId"))
+            or metadata.get("interrupted") is True
+            or isinstance(output, str) and output.lstrip().startswith("<tool_use_error>")
+            or _background_job(command if isinstance(command, str) else row["command"]))
+
+
 def validate_recommendation_links(
     run: Trajectory, value: Mapping[str, Any], *, findings: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Resolve an explicit receipt against exact same-recording evidence IDs.
+
+    Each linked check must be recorded after the last operation of its
+    finding; an earlier check, or one of the finding's own operations, fails
+    with ``verification_precedes_finding``.
 
     ``findings`` is a private composition seam for a full index that the caller
     has just built from this run. It is never an input-document or view option;
@@ -105,13 +229,14 @@ def validate_recommendation_links(
         findings = _build_workflow_diagnostics_index(run)["rows"]
     _check(isinstance(findings, Sequence) and not isinstance(findings, (str, bytes)) and len(findings) <= 10_000,
            "validation_finding_index_unavailable")
-    finding_ids = set()
+    indexed: dict[str, Mapping[str, Any]] = {}
     for finding in findings:
-        _check(isinstance(finding, Mapping) and _identifier(finding.get("id")), "validation_finding_index_unavailable")
-        _check(finding["id"] not in finding_ids, "validation_finding_index_unavailable")
-        finding_ids.add(finding["id"])
+        _check(isinstance(finding, Mapping) and _identifier(finding.get("id"))
+               and type(finding.get("last_position")) is int, "validation_finding_index_unavailable")
+        _check(finding["id"] not in indexed, "validation_finding_index_unavailable")
+        indexed[finding["id"]] = finding
     for link in data["links"]:
-        _check(link["finding_id"] in finding_ids, "unknown_validation_finding")
+        _check(link["finding_id"] in indexed, "unknown_validation_finding")
     report = build_verification_lineage(run)
     verifications = {}
     for row in report["rows"]:
@@ -124,9 +249,9 @@ def validate_recommendation_links(
         _check(_has_reference(row.get("source_ref"), len(run.steps)), "invalid_verification_reference")
         result = row.get("result_source_ref")
         _check(result is None or _has_reference(result, len(run.steps)), "invalid_verification_reference")
-        observed = result is not None and row.get("linkage") not in {
-            "missing_exact_native_result", "missing_result", "ambiguous_call_id", "unobserved_result", "running_session",
-        }
+        _check(_follows_finding(run, row["source_ref"], indexed[link["finding_id"]]), "verification_precedes_finding")
+        observed = (result is not None and row.get("linkage") not in _UNOBSERVED_LINKAGES
+                    and not _outcome_withheld(run, row))
         output.append({"finding_id": link["finding_id"], "verification_id": link["verification_id"],
             "association": "reviewer_supplied",
             "status": "recorded_check_observed" if observed else "recorded_attempt_linked", "verification": row})

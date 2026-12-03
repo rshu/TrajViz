@@ -765,7 +765,8 @@ def build_view(run: Trajectory, analysis: Analysis, view_id: str, options: Mappi
             "basis": "recorded_turns_with_derived_task_evidence", "fields": {},
         }
     elif view_id == "diagnostic_recommendations":
-        availability = {"status": "partial" if data["coverage"]["proposals"] else "unavailable",
+        # Zero proposals from an index is a result (coverage.proposals), not missing data.
+        availability = {"status": "partial" if data["scope"]["indexed_steps"] else "unavailable",
                         "basis": "rule_proposals_and_optional_reviewed_recorded_checks", "fields": {}}
     elif view_id == "workflow_diagnostics":
         availability = {"status": "partial" if data["scope"]["indexed_steps"] else "unavailable",

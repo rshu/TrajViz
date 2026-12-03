@@ -62,6 +62,7 @@ _ACTIONS = {"edit": "Edit", "write": "Write", "patch": "Patch"}
 _RESULTS = {"succeeded": "Success recorded", "failed": "Failure recorded", "unknown": "Result unknown"}
 _TEST_RESULTS = {"passed": "Passed", "failed": "Failed", "skipped": "Skipped",
                  "error": "Error", "not_run": "Not run"}
+_FAILING = frozenset({"failed", "error"})
 _REVISION_REASONS = {
     "workspace_dirty": "The recorded worktree was dirty.",
     "workspace_state_unknown": "Worktree cleanliness was not recorded.",
@@ -141,7 +142,8 @@ def _test_facts(row: Mapping[str, Any]) -> str:
     if tests.get("status") == "recorded":
         total = tests["total_results"]
         label = text("{count} explicit test records", count=total)
-        named = tests["results"][:5]
+        # Failures and errors come first (a stable sort keeps recorded order).
+        named = sorted(tests["results"], key=lambda item: item["status"] not in _FAILING)[:5]
         if named:
             items = "".join("<li>" + _code(item["test_id"]) + " · " + text(_TEST_RESULTS[item["status"]]) + "</li>"
                             for item in named)
@@ -149,9 +151,11 @@ def _test_facts(row: Mapping[str, Any]) -> str:
             label = f"<details><summary>{label}</summary><ul>{items}</ul>{more}</details>"
         results.append(label)
         if summary.get("status") != "reported":
-            failed = sum(item["status"] in {"failed", "error"} for item in named)
+            # Every retained typed result; beyond the retention cap the count is a lower bound.
+            failed = sum(item["status"] in _FAILING for item in tests["results"])
             if failed:
-                results.append(text("Recorded failures or errors shown · {count}", count=failed))
+                results.append(text("Recorded failures or errors · at least {count}" if tests.get("truncated_results")
+                                    else "Recorded failures or errors · {count}", count=failed))
     return "<br>".join(results)
 
 

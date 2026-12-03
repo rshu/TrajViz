@@ -30,8 +30,10 @@ def render_recommendations(report: Mapping[str, Any]) -> str:
     if not report["rows"]:
         parts.extend(("<p role='status'>", text("No suggested checks on this page."), "</p>"))
     for row in report["rows"]:
-        parts.extend(("<article style='margin:12px 0'><h3>", text(ACTION_TITLES[row["action_code"]]), "</h3><p>",
-                      text(row["proposal_text"]), "</p><p>", text("Check not run · Effect unmeasured"),
+        preview = row["recorded_preview"]
+        literal = "<p><code>" + html.escape(preview[:240]) + "</code></p>" if preview else ""
+        parts.extend(("<article style='margin:12px 0'><h3>", text(ACTION_TITLES[row["action_code"]]), "</h3>",
+                      literal, "<p>", text(row["proposal_text"]), "</p><p>", text("Check not run · Effect unmeasured"),
                       " · ", _links(row["source_refs"]), "</p><details><summary>",
                       text("Acceptance observations"), "</summary><ul>"))
         parts.extend("<li>" + text(item["expected"]) + "</li>" for item in row["acceptance_plan"]["observations"])

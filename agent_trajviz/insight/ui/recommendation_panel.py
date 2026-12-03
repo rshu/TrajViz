@@ -8,10 +8,15 @@ import gradio as gr
 
 from ...i18n import text, translate
 from ..presenters.recommendations import ACTION_TITLES, render_recommendations
+from ..recommendation_validation import RecommendationValidationError
+from ..workflow_diagnostics import WorkflowDiagnosticsError
 from .shared import SharedState, is_latest_run
 
 logger = logging.getLogger(__name__)
 _PAGE = 12
+_UNPINNABLE = "Suggested checks cannot pin this recording. It is too large or contains unsupported values."
+_LINK_FAILURES = {"validation_snapshot_unavailable": _UNPINNABLE,
+                  "verification_precedes_finding": "Choose a recorded check made after this finding."}
 
 
 @dataclass
@@ -77,9 +82,25 @@ def pack_load(enabled: bool = False) -> dict:
     }
 
 
+def _hint(preview: str, limit: int = 60) -> str:
+    """The recorded input preview on one short line. Recorded data is never translated."""
+    words = " ".join(preview.split())
+    return words if len(words) <= limit else words[:limit - 1] + "…"
+
+
 def _proposal_choices(proposals, language):
-    return [(f"#{row['source_ref']['step_position']} · {translate(ACTION_TITLES[row['action_code']], language)}",
-             row["finding_ids"][0]) for row in proposals]
+    choices, labels = [], set()
+    for row in proposals:
+        parts = (f"#{row['source_ref']['step_position']}", translate(ACTION_TITLES[row["action_code"]], language),
+                 _hint(row["recorded_preview"]))
+        label = base = " · ".join(part for part in parts if part)
+        number = 1
+        while label in labels:  # Identical previews at one position stay distinct, in card order.
+            number += 1
+            label = f"{base} ({number})"
+        labels.add(label)
+        choices.append((label, row["finding_ids"][0]))
+    return choices
 
 
 def bind(refs: RecommendationRefs, shared: SharedState, *, language=None) -> None:
@@ -158,8 +179,11 @@ def bind(refs: RecommendationRefs, shared: SharedState, *, language=None) -> Non
                 updates["status"] = _note("Linked the recorded check to this finding.")
             else:
                 return pack({})
-        except ValueError:
-            updates = {"status": _note("The selected check could not be linked to this recording.")}
+        except WorkflowDiagnosticsError:  # The recording exceeds the snapshot budget or holds a non-JSON value.
+            updates = {"status": _note(_UNPINNABLE)}
+        except RecommendationValidationError as error:
+            message = _LINK_FAILURES.get(error.code, "The selected check could not be linked to this recording.")
+            updates = {"status": _note(message)}
         except Exception:  # noqa: BLE001 -- unsupported evidence stays local to the server log
             logger.exception("Suggested checks failed")
             updates = {"status": _note("Suggested checks are unavailable for this session.")}
