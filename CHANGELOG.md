@@ -9,6 +9,9 @@ change the public API (the names exported from `agent_trajviz`).
 
 ### Added
 
+- Show qualified foreground OpenCode subagent follow-up receipts separately
+  from the original launch and child-session usage.
+
 - Inspect recorded file versions, hunk ranges, moves, and Git observations
   with links to Workflow steps and task requests.
 

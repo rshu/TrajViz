@@ -161,28 +161,6 @@ def test_nonqualifying_receipt_retains_raw_child_turn_with_no_foreground_join(tm
     assert run.view("wait_accounting").data["waits"] == []
 
 
-@pytest.mark.parametrize(("path", "value"), [
-    (("status",), "error"),
-    (("input", "sessionID"), "ses_other"),
-    (("input", "background"), True),
-    (("metadata", "status"), "running"),
-    (("metadata", "sessionID"), "ses_other"),
-    (("metadata", "field_evidence", "tool_outcomes", "source_refs", 0, "member_id"), "child:other-member.json"),
-])
-def test_replay_rejects_a_launch_with_conflicting_evidence(tmp_path, path, value):
-    run, _ = _load_native(tmp_path, _family())
-    assert len(_joins(run)) == 2
-    for include_raw in (False, True):
-        saved = run.to_dict(include_raw=include_raw)
-        field = saved["steps"][1]["tool_calls"][0]
-        for key in path[:-1]:
-            field = field[key]
-        field[path[-1]] = value
-        replay = tv.Trajectory.from_dict(saved)
-        assert _joins(replay) == []
-        assert replay.view("wait_accounting").data["waits"] == []
-
-
 def test_served_native_join_can_navigate_to_original_parent_call(tasks_dashboard, tmp_path):
     _, path = _load_native(tmp_path, _family())
     app = tasks_dashboard

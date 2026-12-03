@@ -25,6 +25,7 @@ from agent_trajviz.tool_vocab import (
 )
 
 from .formats.common import as_text
+from .formats.opencode_v2 import native_subagent_resume_requested
 from .metrics import effective_agent, tagged_subagent_display_label
 from .parser import spawned_child_session_id, step_token_segments, usable_token_count
 
@@ -1195,13 +1196,16 @@ def _stringify(value: Any) -> str:
 
 
 def _is_spawn_call(tool_call: dict) -> bool:
+    metadata = tool_call.get("metadata") or {}
+    if native_subagent_resume_requested(metadata):
+        return False
     name = str(tool_call.get("tool_name") or "")
     if name.lower() in _SPAWN_NAMES_LOWER:
         return True
     inp = tool_call.get("input")
     if isinstance(inp, dict) and inp.get("subagent_type"):
         return True
-    return bool(spawned_child_session_id(tool_call.get("metadata") or {}))
+    return bool(spawned_child_session_id(metadata))
 
 
 def _raw_blob_tokens(raw: dict | None, keys: tuple[str, ...]) -> int:
