@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .request_capture import _OPTIONAL, _TRANSPORT_KEYS, OPENAI_RESPONSES, _check, _identifier
+from .request_capture import _OPTIONAL, _TRANSPORT_KEYS, OPENAI_RESPONSES, _check, _identifier, _transport_name
 
 _PAIR_KEYS = {"request_id", "canonical_position", "request", "response"}
 _PAIR_OPTIONAL = _OPTIONAL - {"model", "provider", "response"}
@@ -25,9 +25,8 @@ _IDENTIFIER_SETTINGS = {"model", "previous_message_id", "previous_response_id"}
 
 
 def _guard_transport_keys(value: dict) -> None:
-    for name in value:
-        key = name.strip().lower().replace("_", "").replace("-", "")
-        _check(key not in _PROVIDER_TRANSPORT_KEYS, "transport_metadata_not_allowed")
+    _check(not any(_transport_name(name, _PROVIDER_TRANSPORT_KEYS) for name in value),
+           "transport_metadata_not_allowed")
 
 
 def _shape(value, required=(), optional=()) -> dict:
