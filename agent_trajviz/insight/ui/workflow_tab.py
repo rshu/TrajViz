@@ -16,7 +16,7 @@ from ..presenters.workflow import (
 from ..rendering import AGENT_ALL_FILTER, render_filter_chips, workflow_agent_chip_options
 from ..session import LoadedSession
 from ..workflow_navigation import resolve_navigation
-from . import artifacts_panel, execution_panel, review_extract_panel, review_notes_panel
+from . import artifacts_panel, execution_panel, playback_panel, review_extract_panel, review_notes_panel
 from .shared import SharedState, is_latest_run, safe_callback
 
 WORKFLOW_JS = r"""
@@ -213,18 +213,20 @@ WORKFLOW_JS = r"""
                             window.__wfPendingNavigation = window.__wfPendingNavigation || {};
                             window.__wfNavigationSequence = window.__wfNavigationSequence || 0;
                             window.tvNavigateWorkflow = function(kind, value, opts) {
-                                if (kind !== 'position' && kind !== 'index') return false;
+                                if (!['position', 'index', 'playback_config', 'playback_seek', 'playback_chapters'].includes(kind)) return false;
                                 if (!Number.isSafeInteger(value) || value < 0) return false;
                                 var meta = window.__wfNavigation;
                                 if (!meta || !meta.epoch) return false;
                                 opts = opts || {};
+                                if (window.tvPlaybackDeferManual?.(kind, value, opts)) return true;
                                 var seq = ++window.__wfNavigationSequence;
                                 window.__wfPendingNavigation[seq] = opts;
                                 Object.keys(window.__wfPendingNavigation).forEach(function(key) {
                                     if (Number(key) < seq - 32) delete window.__wfPendingNavigation[key];
                                 });
                                 var sent = window.tvSetGradioText('#wf-navigation-request', JSON.stringify({
-                                    epoch: meta.epoch, kind: kind, value: value, request_id: seq
+                                    epoch: meta.epoch, kind: kind, value: value, request_id: seq,
+                                    playback_order: opts.playbackOrder, playback_tick: opts.playbackTick === true || undefined
                                 }));
                                 if (!sent) delete window.__wfPendingNavigation[seq];
                                 return Boolean(sent);
@@ -307,6 +309,7 @@ WORKFLOW_JS = r"""
                                 window.__wfNavigationSequence = Math.max(window.__wfNavigationSequence, meta.request_id);
                                 window.__wfSelectedPosition = meta.selected_position;
                                 window.__wfSelectedStep = meta.location_kind === 'index' ? String(meta.location_value) : null;
+                                queueMicrotask(() => window.tvPlaybackAcceptNavigation?.(meta));
                                 document.querySelectorAll('.wf-card[data-step-position]').forEach(function(card) {
                                     var active = Number(card.dataset.stepPosition) === meta.selected_position;
                                     card.classList.toggle('wf-active', active);
@@ -327,7 +330,9 @@ WORKFLOW_JS = r"""
                                         window.tvRestoreWorkflowLocation?.();
                                     }
                                     if (meta.total_steps > 0) window.__wfHasLoadedTrajectory = true;
-                                } else if (!meta.error && meta.selected_position != null && (options || meta.action === 'step' || meta.action === 'go')) {
+                                } else if (!meta.error && meta.selected_position != null &&
+                                    (options || meta.action === 'step' || meta.action === 'go') &&
+                                    !['playback_config', 'playback_chapters'].includes(meta.action)) {
                                     var staleOptions = options && options.generation != null && options.generation !== window.__tvWorkflowRequest;
                                     var workflowActive = typeof window.tvActiveMainTab !== 'function' || window.tvActiveMainTab() === 'Workflow';
                                     if (staleOptions || !workflowActive) return;
@@ -335,7 +340,8 @@ WORKFLOW_JS = r"""
                                     window.tvRecordWorkflowLocation?.(meta.location_kind, meta.location_value, options);
                                     var card = document.querySelector('.wf-card[data-step-position="' + meta.selected_position + '"]');
                                     if (card && !meta.selected_hidden) {
-                                        if (window.tvFocusWorkflowCard) window.tvFocusWorkflowCard(card, {select:false});
+                                        if (options.playbackTick) card.scrollIntoView({block:'nearest', behavior:'auto'});
+                                        else if (window.tvFocusWorkflowCard) window.tvFocusWorkflowCard(card, {select:false});
                                         else card.scrollIntoView({block:'nearest', behavior:'auto'});
                                     }
                                     var detailPanel = document.querySelector('#wf-detail-panel')?.closest('.detail-panel');
@@ -422,6 +428,7 @@ def layout(wf_load_record: gr.HTML) -> WorkflowRefs:
         review_notes = review_notes_panel.layout()
         artifacts = artifacts_panel.layout()
         review_extract = review_extract_panel.layout()
+        playback_panel.layout()
         with gr.Row(equal_height=True, elem_classes=["wf-toolbar"]):
             wf_toc_toggle = gr.Button("TOC", variant="secondary", scale=0, min_width=50)
             wf_view_mode = gr.Radio(
@@ -539,6 +546,7 @@ def bind(refs: WorkflowRefs, shared: SharedState, *, language=None, load_events=
         selected, offset = state.get("selected_position"), state.get("offset", 0)
         center, error = action == "filter", False
         request_id = state.get("request_id", 0)
+        playback_kind = None
         if action == "navigate":
             if not isinstance(intent, dict) or intent.get("epoch") != state.get("epoch"):
                 return tuple(gr.skip() for _ in outputs)
@@ -546,11 +554,15 @@ def bind(refs: WorkflowRefs, shared: SharedState, *, language=None, load_events=
             if type(seq) is not int or seq <= request_id:
                 return tuple(gr.skip() for _ in outputs)
             request_id = seq
-            target = resolve_navigation(steps, kind=intent.get("kind"), value=intent.get("value"))
-            if target is None:
-                error = True
+            kind = intent.get("kind")
+            if kind in ("playback_config", "playback_seek", "playback_chapters"):
+                playback_kind = kind
             else:
-                selected, center = target, True
+                target = resolve_navigation(steps, kind=kind, value=intent.get("value"))
+                if target is None:
+                    error = True
+                else:
+                    selected, center = target, True
         elif action in {"previous_window", "next_window"}:
             offset = state.get("previous_offset" if action == "previous_window" else "next_offset")
             if offset is None:
@@ -568,6 +580,14 @@ def bind(refs: WorkflowRefs, shared: SharedState, *, language=None, load_events=
                 selected, center = selected_target, True
         elif action == "reveal":
             center = True
+        projection, playback_state, playback_action, target, playback_error = playback_panel.project(
+            run, steps, state, filter_csv, keyword, selected, playback_kind, intent,
+        )
+        if playback_action:
+            action = playback_action
+            error = playback_error
+            if target is not None:
+                selected, center = target, True
         page = build_workflow_page(
             steps, epoch=state["epoch"], filter_csv=filter_csv, keyword=keyword,
             selected_position=selected, offset=offset, center_selection=center,
@@ -579,6 +599,12 @@ def bind(refs: WorkflowRefs, shared: SharedState, *, language=None, load_events=
         )
         if not is_latest_run(getattr(request, "session_hash", None), run):
             return tuple(gr.skip() for _ in outputs)
+        if projection is not None:
+            from ..presenters.workflow import render_navigation_response
+
+            meta = {**page["navigation_state"], "playback": projection}
+            page["navigation_response"] = render_navigation_response(meta)
+            page["navigation_state"] = {**meta, **playback_state}
         packed = _page_outputs(page)
         return tuple(packed[name] for name in output_names)
 
@@ -604,10 +630,13 @@ def bind(refs: WorkflowRefs, shared: SharedState, *, language=None, load_events=
 
     refs.wf_toc_toggle.click(fn=on_toc_toggle, inputs=[refs.toc_html], outputs=[refs.toc_html])
     event_options = {"concurrency_id": "workflow-navigation", "concurrency_limit": 1, "trigger_mode": "always_last"}
-    refs.navigation_request.change(
+    navigation_event = refs.navigation_request.change(
         fn=navigate, inputs=[*inputs, refs.navigation_request], outputs=outputs,
         api_name="workflow_navigate", **event_options,
     )
+    navigation_event.then(inputs=refs.navigation_request, outputs=None, api_name=False, queue=False, js=(
+        "(intent) => { setTimeout(() => window.tvPlaybackTransportSettled?.(intent), 0); return []; }"
+    ))
     for component in (refs.wf_view_mode, refs.wf_filter_hidden, refs.wf_search):
         component.change(fn=do_filter_workflow, inputs=inputs, outputs=outputs, **event_options)
 

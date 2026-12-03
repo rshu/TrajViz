@@ -9,6 +9,9 @@ change the public API (the names exported from `agent_trajviz`).
 
 ### Added
 
+- Scrub and play recorded Workflow steps at a chosen cadence, with direct jumps
+  to recorded user turns.
+
 - Preview and export explicitly selected message text as a review extract.
   Mask common credential patterns before preparing the downloadable JSON.
 
