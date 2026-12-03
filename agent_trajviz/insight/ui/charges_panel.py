@@ -1,6 +1,7 @@
 """Inspect saved charges and apply local pricing in the current browser session."""
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 import logging
 from pathlib import Path
@@ -114,9 +115,15 @@ def pack_load() -> dict[str, Any]:
 
 
 def _selected_positions(value: str, eligible: frozenset[int]) -> list[int]:
-    """Resolve inclusive user-entered ranges to unique canonical positions."""
+    """Resolve inclusive user-entered ranges to the model responses inside them.
+
+    A range may cross user turns and tool rows; it selects only eligible
+    positions. A part that holds none, or repeats a response selected by an
+    earlier part, is rejected. Spans are sliced, never materialized.
+    """
     if not isinstance(value, str) or not 1 <= len(value.strip()) <= 16_384:
         raise PricingBindingsError("invalid_selection")
+    ordered = sorted(eligible)
     positions: set[int] = set()
     for part in value.split(","):
         match = _RANGE.fullmatch(part.strip())
@@ -124,11 +131,16 @@ def _selected_positions(value: str, eligible: frozenset[int]) -> list[int]:
             raise PricingBindingsError("invalid_position")
         first = int(match[1])
         last = int(match[2]) if match[2] is not None else first
-        if not first <= last <= MAX_POSITION or last - first + 1 + len(positions) > MAX_SELECTED_POSITIONS:
+        if not first <= last <= MAX_POSITION:
             raise PricingBindingsError("invalid_position")
-        selected = set(range(first, last + 1))
-        if not eligible.issuperset(selected) or positions.intersection(selected):
+        start, stop = bisect_left(ordered, first), bisect_right(ordered, last)
+        if start == stop:
             raise PricingBindingsError("invalid_position")
+        if len(positions) + stop - start > MAX_SELECTED_POSITIONS:
+            raise PricingBindingsError("position_limit")
+        selected = ordered[start:stop]
+        if not positions.isdisjoint(selected):
+            raise PricingBindingsError("conflicting_positions")
         positions.update(selected)
     return sorted(positions)
 

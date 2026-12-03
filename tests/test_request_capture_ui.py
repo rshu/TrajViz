@@ -5,6 +5,7 @@ import copy
 import asyncio
 from html.parser import HTMLParser
 import json
+import re
 from types import SimpleNamespace
 
 import gradio as gr
@@ -13,6 +14,7 @@ import httpx
 from gradio_client import Client
 
 from agent_trajviz.i18n import catalog, translate
+from agent_trajviz.i18n.catalog_request_capture import ZH_CN
 from agent_trajviz.insight.ui import prompt_capture, prompt_tab
 from agent_trajviz.insight.ui.shared import record_latest_run
 from test_prompt_browser_regressions import _function, _load_http, served_prompt_app as served_prompt_app
@@ -152,6 +154,26 @@ def test_saved_capture_loads_automatically_but_clear_is_local():
     assert replaced[-1]["id"] == "captured-1"
 
 
+def test_failed_upload_keeps_the_saved_capture_of_a_loaded_export(monkeypatch):
+    run = Run({"capture_id": "already-saved"})
+    functions, _refs = callbacks(run)
+    def failed(_value, _request):
+        raise OSError("controlled unreadable upload")
+    monkeypatch.setattr(prompt_capture, "read_upload", failed)
+    loaded = functions["on_prompt_load"](run, "en")
+    native = functions["capture_source"](run, loaded[4], "trajectory", "en")
+    for state in (loaded[4], native[4]):
+        failure = functions["capture_attach"](run, "another-capture.json", state, "en")
+        assert failure[-1]["id"] == "captured-1" and failure[4]["has_capture"] is True
+        assert failure[1]["interactive"] is True and failure[2]["interactive"] is True
+        assert failure[2]["value"] == "auto" and "could not be attached" in failure[3]
+    assert run.request_capture == {"capture_id": "already-saved"}
+    real = actual_run()
+    saved = real.with_request_capture(capture_document(real))
+    failure = functions["capture_attach"](saved, "another-capture.json", prompt_capture.initial_state(saved), "en")
+    assert failure[-1]["capture_basis"] == "recorded_client_json" and failure[4]["has_capture"] is True
+
+
 def test_two_clients_language_and_replacement_do_not_share_local_capture(monkeypatch):
     run = Run()
     functions, _refs = callbacks(run)
@@ -251,6 +273,85 @@ def test_actual_capture_parameters_plot_lane_and_missing_fields_render_correctly
     missing = prompt_tab.outputs(run.with_request_capture(document))
     assert "Recorded request parameters" not in missing[2]
     assert "Request parameter changes" not in missing[4]
+
+
+def test_capture_change_reasons_are_localized():
+    run = actual_run()
+    document = capture_document(run)
+    document["requests"][0]["body"] = {"system": "Recorded rule"}
+    document["requests"][1]["body"] = {"messages": [{"id": "user-1", "role": "user", "content": "Original Settings 文本"}]}
+    changes, detail = prompt_tab.outputs(run.with_request_capture(document))[4:]
+    unavailable = "The saved requests have no fields recorded in both snapshots."
+    assert detail["changes"]["available"] is False and detail["changes"]["reason"] == unavailable
+    parser = Tags()
+    parser.feed(changes)
+    assert unavailable in {attributes.get("data-tv-i18n") for _tag, attributes in parser.items}
+    compared = prompt_tab.outputs(run.with_request_capture(capture_document(run)))[-1]["changes"]["reason"]
+    assert compared == "Only fields recorded in both saved client requests are compared."
+    translations = catalog()
+    for reason in (unavailable, compared):
+        assert reason in ZH_CN and translations[reason] == ZH_CN[reason] != reason, reason
+
+
+def test_request_capture_labels_resolve_to_their_own_chinese():
+    translations = catalog()
+    # catalog() keeps the first entry for a key, so a label another panel already
+    # owns would show that panel's wording here (for example "before intervention").
+    assert {key: translations[key] for key in ZH_CN} == ZH_CN
+    run = actual_run()
+    detail = prompt_tab.outputs(run.with_request_capture(capture_document(run)))[-1]
+    body = prompt_capture.provenance_html(detail) + prompt_capture.parameter_changes_html(detail)
+    columns = re.findall(r"<th scope='col'><span data-tv-i18n=\"([^\"]+)\"", body)
+    terms = re.findall(r"<dt><span data-tv-i18n=\"([^\"]+)\"", body)
+    assert len(columns) == 3 and len(terms) >= 4
+    for key in columns + terms:
+        assert key in ZH_CN, key
+
+
+def provenance_terms(body):
+    """Map each provenance term's localization key to the keys rendered in its value."""
+    terms = {}
+    for term, value in re.findall(r"<dt>(.*?)</dt><dd>(.*?)</dd>", body):
+        terms[re.search(r'data-tv-i18n="([^"]+)"', term).group(1)] = re.findall(r'data-tv-i18n="([^"]+)"', value)
+    return terms
+
+
+def test_complete_capture_reports_no_omitted_fields():
+    run = actual_run()
+    detail = prompt_tab.outputs(run.with_request_capture(capture_document(run)))[-1]
+    assert detail["known_fields"] == ["system", "tools", "messages", "parameters"] and detail["omitted_fields"] == []
+    terms = provenance_terms(prompt_capture.provenance_html(detail))
+    assert terms["Omitted request fields"] == ["No fields omitted"]
+    assert terms["Known request fields"] == ["Instructions", "Tool definitions", "Messages", "Request parameters"]
+    assert catalog()["No fields omitted"] == ZH_CN["No fields omitted"] != "No fields omitted"
+    # Without recorded field lists, neither list claims that nothing was omitted.
+    unknown = {**detail, "known_fields": [], "omitted_fields": None}
+    terms = provenance_terms(prompt_capture.provenance_html(unknown))
+    assert terms["Known request fields"] == ["Not recorded"] and terms["Omitted request fields"] == ["Not recorded"]
+
+
+def test_oversized_capture_says_it_is_too_large(monkeypatch, tmp_path):
+    from agent_trajviz.insight import request_capture as capture_module
+
+    run = actual_run()
+    document = capture_document(run)
+    path = tmp_path / "oversized-capture.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    monkeypatch.setattr(capture_module, "MAX_BYTES", 100)
+    too_large = "Request capture is too large to attach."
+    # The decoder's budget and the local reader's file cap report the same reason.
+    with pytest.raises(capture_module.RequestCaptureError) as decoded:
+        run.with_request_capture(document)
+    with pytest.raises(capture_module.RequestCaptureError) as read:
+        capture_module.read_request_capture_file(path)
+    for error in (decoded.value, read.value):
+        assert error.code == "size_limit" and prompt_capture.error_message(error) == too_large
+    assert prompt_capture.error_message(capture_module.RequestCaptureError()) == "Request capture could not be attached."
+    monkeypatch.setattr(prompt_capture, "read_upload", lambda _value, _request: document)
+    functions, _refs = callbacks(run)
+    failure = functions["capture_attach"](run, "upload", prompt_capture.initial_state(run), "en")
+    assert too_large in failure[3] and failure[4]["has_capture"] is False
+    assert catalog()[too_large] == ZH_CN[too_large] == "请求记录过大，无法附加。"
 
 
 def _session_callback(app, client, name, *, file=None, source="auto", selection=None, language="en"):

@@ -14,6 +14,9 @@ change the public API (the names exported from `agent_trajviz`).
 
 - Review exact content presence and attributable compaction checkpoints in
   saved client request chains.
+  Recordings with unmapped compaction records, such as Codex compactions or
+  OpenCode tool-output pruning, report `unmapped` instead of claiming that
+  none occurred.
 
 - Attach saved client request JSON in Prompt Evolution and compare recorded
   settings and content along explicit request lineages.

@@ -123,14 +123,15 @@
         "total_checkpoints": {
           "type": "integer",
           "minimum": 0,
-          "description": "Number of attributable recorded checkpoints before the40-row display cap. A zero must be interpreted with checkpoint_status: ambiguous_owner/no_predecessor do not prove absence."
+          "description": "Number of attributable recorded checkpoints before the 40-row display cap. A zero must be interpreted with checkpoint_status: ambiguous_owner, no_predecessor and unmapped do not prove absence. unmapped means the recording format can contain compaction records that are not mapped to checkpoints."
         },
         "checkpoint_status": {
           "enum": [
             "recorded",
             "none_observed",
             "ambiguous_owner",
-            "no_predecessor"
+            "no_predecessor",
+            "unmapped"
           ]
         }
       },

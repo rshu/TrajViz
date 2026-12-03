@@ -173,13 +173,20 @@ MAX_RECEIPT_DIRECTORIES = 4096
 
 
 class SourceReadScope:
-    """Private bounded, immutable physical snapshots for a library import."""
+    """Private bounded, immutable physical snapshots for a library import.
+
+    ``verify_cached=False`` checks a file against the disk only while it is
+    first read. Later opens serve exactly those verified bytes, for a caller
+    that publishes their own digest rather than a receipt of the current file.
+    """
 
     def __init__(self, selected: str | Path, *, approved_roots: Iterable[str | Path] = (),
                  include_family: bool = False, remaining_bytes: int | None = None,
-                 excluded_paths: Iterable[str | Path] = (), source_limit: int = 256 * 1024 * 1024) -> None:
+                 excluded_paths: Iterable[str | Path] = (), source_limit: int = 256 * 1024 * 1024,
+                 verify_cached: bool = True) -> None:
         self.selected = lexical_path(selected)
         self.include_family = include_family
+        self.verify_cached = verify_cached
         self.roots = tuple(lexical_path(path) for path in approved_roots)
         self.excluded = {lexical_path(path) for path in excluded_paths}
         self.source_limit = source_limit
@@ -298,7 +305,8 @@ class SourceReadScope:
         entry = self.files[target]
         if entry["byte_size"] > limit:
             self.fail("size_limit")
-        self._verify(target, entry)
+        if self.verify_cached:
+            self._verify(target, entry)
         return _SourceBuffer(entry["data"], self, target)
 
     def __enter__(self) -> SourceReadScope:
@@ -308,8 +316,9 @@ class SourceReadScope:
     def verify(self) -> None:
         if self.failure is not None:
             raise self.failure
-        for path, entry in self.files.items():
-            self._verify(path, entry)
+        if self.verify_cached:
+            for path, entry in self.files.items():
+                self._verify(path, entry)
         for path, identity in self.directories.items():
             try:
                 descriptor = _source_descriptor(path, directory=True)

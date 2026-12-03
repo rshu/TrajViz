@@ -11,7 +11,7 @@ import plotly.graph_objects as go
 
 from ...i18n import paired_text, text as ui_text
 from ..formats.common import as_text
-from ..context_usage import PRESSURE_ALL_AGENTS, _explicit_compaction_events, step_context_occupancy
+from ..context_usage import PRESSURE_ALL_AGENTS, _explicit_compaction_events, step_occupancy_tokens
 from ..formatting import (
     format_banner_html,
     format_behavioral_md,
@@ -497,7 +497,7 @@ def build_token_summary_html(session: LoadedSession) -> str:
                 else:
                     cache_read += segments["cache_read"]
                     fresh += segments["fresh"] + segments["cache_write"]
-                    peak = max(peak, step_context_occupancy(s)["occupancy"])
+                    peak = max(peak, step_occupancy_tokens(s))
         else:
             prompt_covered = False
         total = usable_token_count(tokens.get("total", 0)) if field_observed(s, "tokens.total") else None

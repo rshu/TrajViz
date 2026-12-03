@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Mapping
+from itertools import islice
 from typing import TYPE_CHECKING, Any
 
 from .native_evidence import is_copied_context
@@ -19,6 +20,10 @@ _FIELDS = ("system", "tools", "messages")
 _MAX_HISTORY = 200
 _MAX_COMPONENTS = 200
 _MAX_CHECKPOINTS = 40
+# Readers that turn every native compaction record they read into a
+# checkpoint step, a compaction part or a summary turn. CodeArts uses the
+# OpenCode reader. Tool-output pruning is checked separately.
+_MAPPED_COMPACTION_FORMATS = frozenset({"codearts", "icode", "opencode", "otlp", "pi"})
 
 
 def _request_ref(record: Mapping[str, Any]) -> dict:
@@ -45,20 +50,22 @@ def _components_by_request(capture: RequestCapture, history: list[Mapping[str, A
 
 
 def _presence(history: list[Mapping[str, Any]], indexes: dict, selected: Mapping[str, Any]) -> tuple[list[dict], int]:
-    rows, total = [], 0
-    for field in _FIELDS:
-        current = indexes[selected["request_id"]][field]
-        if current is None:
-            continue
+    recorded = {field: values for field, values in indexes[selected["request_id"]].items() if values is not None}
+    # Share the row cap so many values in one field cannot crowd out another.
+    # A field below its equal share keeps every value and passes the unused
+    # rows on. Rounding gives spare rows to larger fields, messages first on a tie.
+    shares, remaining = {}, _MAX_COMPONENTS
+    for count, field in enumerate(sorted(recorded, key=lambda name: len(recorded[name]))):
+        shares[field] = min(len(recorded[field]), remaining // (len(recorded) - count))
+        remaining -= shares[field]
+    rows = []
+    for field, current in recorded.items():
         # Each hash represents one exact value, regardless of multiplicity.
         # It cannot prove that two identical copies are the same instance.
-        total += len(current)
         positions = {}
         for offset, value in enumerate(_recorded_components(selected, field)):
             positions.setdefault(_hash(_plain(value)), offset)
-        for fingerprint, copies in current.items():
-            if len(rows) >= _MAX_COMPONENTS:
-                break
+        for fingerprint, copies in islice(current.items(), shares[field]):
             present, absent, unknown, consecutive = [], 0, 0, 0
             suffix = True
             for record in history:
@@ -78,7 +85,7 @@ def _presence(history: list[Mapping[str, Any]], indexes: dict, selected: Mapping
                 "present_boundaries": len(present), "absent_boundaries": absent,
                 "unknown_boundaries": unknown, "consecutive_observed_boundaries": consecutive,
             })
-    return rows, total
+    return rows, sum(len(values) for values in recorded.values())
 
 
 def _comparison(indexes: dict, selected: Mapping[str, Any], previous: Mapping[str, Any] | None) -> list[dict]:
@@ -98,31 +105,61 @@ def _comparison(indexes: dict, selected: Mapping[str, Any], previous: Mapping[st
     return rows
 
 
+def _maps_native_compaction(run: Trajectory) -> bool:
+    """Whether a missing checkpoint shows that no compaction was recorded.
+
+    The listed readers map every native compaction record they read. OpenCode
+    and CodeArts also prune old tool outputs, which only a tool call's
+    ``time_compacted`` stamp records, so a run with any stamp cannot show
+    absence. Claude Code maps compact boundaries but not microcompaction, so
+    its converter counts the records it skipped. Codex drops its compaction
+    records. The other built-in formats, plugin formats, custom steps and
+    exports without the Claude Code count cannot show absence either.
+    """
+    if run.format in _MAPPED_COMPACTION_FORMATS:
+        return not any(isinstance(call, dict) and call.get("time_compacted") is not None
+                       for step in run.steps for call in step.get("tool_calls") or ())
+    skipped = run.raw.get("_claude_code_unmapped_compactions")
+    return run.format == "claude_code" and type(skipped) is int and skipped == 0
+
+
 def _compactions(run: Trajectory, capture: RequestCapture, selected: Mapping[str, Any],
                  previous: Mapping[str, Any] | None) -> tuple[list[dict], int, str]:
     if previous is None:
         return [], 0, "no_predecessor"
     before, after = previous["canonical_position"], selected["canonical_position"]
     steps = run.steps
-    owner = _context(steps[after], after)
-    checkpoints, total = [], 0
+    owner, target = _context(steps[after], after), dict(steps[after])
+    checkpoints, total, after_record = [], 0, False
     for position in range(before + 1, after):
         step = dict(steps[position])
+        if is_copied_context(step):
+            continue
+        if _context(step, position) != owner and not _matching_child_checkpoint(step, target):
+            continue
         parts = step.get("parts")
         recorded = _is_compaction(step) or (isinstance(parts, list) and any(
             isinstance(part, dict) and part.get("type") == "compaction" for part in parts
         ))
-        if not recorded or is_copied_context(step):
-            continue
-        if _context(step, position) != owner and not _matching_child_checkpoint(step, dict(steps[after])):
+        # OpenCode writes each compaction summary as an assistant turn. Newer
+        # versions record a compaction part on the user turn just before it,
+        # and the pair is one compaction. Older versions record only the summary.
+        summary = step.get("role") == "assistant" and step.get("summary") is True
+        counted = recorded or (summary and not after_record)
+        after_record = recorded or summary
+        if not counted:
             continue
         total += 1
         if len(checkpoints) < _MAX_CHECKPOINTS:
             checkpoints.append({"step_position": position})
     if not total:
-        return [], 0, "none_observed"
-    siblings = []
+        return [], 0, "none_observed" if _maps_native_compaction(run) else "unmapped"
+    siblings, descendants = [], {selected["request_id"]}
     for row in capture.requests:
+        # Validation keeps each predecessor earlier in the capture, so one
+        # pass finds every request that continues from the selected one.
+        if row.get("previous_request_id") in descendants:
+            descendants.add(row["request_id"])
         position = row["canonical_position"]
         if _context(steps[position], position) == owner:
             siblings.append(row)
@@ -130,8 +167,10 @@ def _compactions(run: Trajectory, capture: RequestCapture, selected: Mapping[str
     # Multiple declared branches sharing the same canonical owner can make a
     # native checkpoint ambiguous. A fork with a competing anchored request
     # inside this predecessor window has the same problem even with one ID.
+    # The selected request's own successors can share its position; they
+    # continue this lineage after it and do not compete for its checkpoints.
     competing = any(
-        before < row["canonical_position"] <= after and row["request_id"] != selected["request_id"] for row in siblings
+        before < row["canonical_position"] <= after and row["request_id"] not in descendants for row in siblings
     )
     if len(contexts) > 1 or competing:
         return [], 0, "ambiguous_owner"

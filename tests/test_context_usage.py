@@ -2,7 +2,11 @@
 
 import json
 import unittest
+from pathlib import Path
+from unittest import mock
 
+import agent_trajviz as tv
+from agent_trajviz.insight import native_evidence
 from agent_trajviz.insight.context_usage import (
     PRESSURE_ALL_AGENTS,
     PRESSURE_MAIN_AGENT,
@@ -12,9 +16,13 @@ from agent_trajviz.insight.context_usage import (
     format_context_usage_html,
     format_token_count,
     parse_usage_snapshot,
+    step_context_occupancy,
+    step_occupancy_tokens,
     usage_snapshot_choices,
 )
 from agent_trajviz.insight.formatting import format_context_pressure_html
+from agent_trajviz.insight.native_evidence import field_evidence
+from agent_trajviz.insight.parser import parse_steps
 from agent_trajviz.tool_vocab import SPAWN_TOOL_NAMES
 
 
@@ -492,3 +500,79 @@ class HtmlTests(unittest.TestCase):
         self.assertIn("% window", html)
         self.assertIn("% loaded", html)
         self.assertIn("128k", html)
+
+
+def _compacting_session(n_steps: int = 1000, every: int = 50) -> list[dict]:
+    """Growing prompts with recorded counter evidence and a checkpoint every *every* steps."""
+    steps, occupancy = [], 20_000
+    for idx in range(n_steps):
+        if idx % every == every - 1:
+            steps.append({**_step(idx, role="compaction"), "is_compaction_checkpoint": True})
+            occupancy = 20_000
+            continue
+        occupancy += 500
+        step = _step(idx, tokens=_tokens(inp=300, cache_read=occupancy - 300))
+        step["field_evidence"] = {
+            f"tokens.{field}": field_evidence("observed", basis="controlled_usage")
+            for field in ("input", "cache_read")
+        }
+        steps.append(step)
+    return steps
+
+
+class OccupancyEvidenceReadTests(unittest.TestCase):
+    def test_occupancy_only_path_matches_full_occupancy(self):
+        fixtures = Path(__file__).parent / "fixtures"
+        sources = {name: tv.load(fixtures / name).steps for name in (
+            "claude_current/session-current.jsonl", "codex_current/root.jsonl", "otlp",
+            "icode_minimal.json", "cursor_minimal.json", "codeagent_minimal.json",
+            "codearts_minimal.json", "dsh_native_v4/root/session.v4.jsonl",
+        )}
+        sources["opencode"] = parse_steps({"messages": [{"info": {"role": "assistant", "tokens": {
+            "input": 10, "output": 4, "reasoning": 2, "cache": {"read": 20, "write": 3},
+        }}, "parts": []}]})
+        sources["compacting"] = _compacting_session(120, 40)
+        unusable = (-1, True, None, "100", float("nan"), float("inf"), 10 ** 400)
+        counters = {"total": 120, "input": 100, "output": 20}
+        edge_tokens = [
+            {"context_window": 100, "total": 500, "input": 300, "cache_read": 200},
+            {"context_window": 0, **counters},
+            *({"context_window": value, **counters} for value in unusable),
+            {"prompt_peak": 100},
+            {"prompt_peak": 100, "prompt_peak_cache_read": 40, "total": 700, "input": 500, "cache_read": 400},
+            *({"prompt_peak": 100, "prompt_peak_cache_read": value} for value in (*unusable, 101)),
+            *({"prompt_peak": value, **counters, "cache_read": 40} for value in unusable),
+            {**counters, "cache_read": 40},
+            {"total": 120, "input": 60, "output": 20, "cache_read": 40},
+            {"total": 120, "input": 10, "output": 20, "cache_read": 40, "cache_write": 50},
+            {"total": 120.5, "input": 60.25, "output": 20, "cache_read": 40.25},
+            {"total": 120},
+            {},
+        ]
+        edge = [{**_step(idx), "tokens": tokens} for idx, tokens in enumerate(edge_tokens)]
+        edge.append({"index": len(edge), "role": "assistant", "tokens": None})
+        stamped = _step(len(edge), tokens={**counters, "cache_read": 0})
+        stamped["field_evidence"] = {"tokens.cache_read": field_evidence("unavailable", basis="controlled_usage")}
+        marked = _step(len(edge) + 1, tokens={**counters, "cache_read": 0})
+        marked["_cache_read_observed"] = False
+        sources["edge"] = [*edge, stamped, marked]
+
+        for name, steps in sources.items():
+            self.assertTrue(steps, name)
+            expected = [step_context_occupancy(step)["occupancy"] for step in steps]
+            # The size alone never needs the counters' recorded evidence.
+            with mock.patch.object(native_evidence, "get_field_evidence", side_effect=AssertionError):
+                actual = [step_occupancy_tokens(step) for step in steps]
+            self.assertEqual(actual, expected, name)
+
+    def test_snapshot_choices_read_field_evidence_linearly(self):
+        """Each compaction's lookups need the prompt size, not its cache split."""
+        steps = _compacting_session()
+        with mock.patch.object(native_evidence, "get_field_evidence",
+                               wraps=native_evidence.get_field_evidence) as reads:
+            choices = usage_snapshot_choices(steps, agent_key=PRESSURE_MAIN_AGENT)
+        self.assertEqual(len(choices), 1 + 20)
+        self.assertEqual(choices[1], ("Before compaction · step 48 (44.5k)", "48"))
+        # At most one fresh/cache split (two counter reads) per step, however
+        # many compactions the window had.
+        self.assertLessEqual(reads.call_count, 2 * len(steps))

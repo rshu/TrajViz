@@ -617,12 +617,15 @@ def _parts(entry: dict, results: dict[str, dict]) -> list[dict]:
 
 def convert_claude_code_events(events: list[dict], *, source_path: str | None = None,
                                child_event_lists: dict | None = None,
-                               child_warnings: list[str] | None = None) -> dict:
+                               child_warnings: list[str] | None = None,
+                               selected_file_only: bool = False) -> dict:
     """Convert a native parent transcript and its optional child transcripts.
 
     ``child_event_lists`` maps an agent ID to records, or to a bundle containing
     ``events``, ``source_path``, ``parent_agent_id`` and ``spawned_by``. The loader
     owns filesystem discovery; conversion never opens paths or scans sessions.
+    ``selected_file_only`` means the loader did not look for child logs in other
+    files, so a referenced child is reported as not read rather than unavailable.
     """
     if not isinstance(events, list) or not _looks_like_claude_code_events(events):
         return {"_error": "Claude Code expects native session JSONL records with nested message objects.",
@@ -748,16 +751,20 @@ def convert_claude_code_events(events: list[dict], *, source_path: str | None = 
     for control in control_events:
         owner = f"sub-agent {control['agent_id']}" if control["agent_id"] else "the main agent"
         warnings.append(f"Claude Code recorded a request interruption for {owner}; its transcript may be incomplete.")
+    unread = "transcripts outside the selected file were not read."
     for child, records in inline.items():
         # An actual transcript is authoritative. The same response can appear
         # there and in several progress snapshots with different wrapper UUIDs.
         if not any(r.get("type") in ("user", "assistant") for r in actual.get(child, [])):
             streams[child] = records
             stream_links[child] = inline_links.get(child, {})
-            warnings.append(f"Sub-agent {child} has no complete child log; loaded inline progress snapshots only.")
+            warnings.append(f"Sub-agent {child} was loaded from inline progress snapshots only; {unread}"
+                            if selected_file_only else
+                            f"Sub-agent {child} has no complete child log; loaded inline progress snapshots only.")
     for child in info:
         if child and not any(r.get("type") in ("user", "assistant") for r in streams.get(child, [])):
-            warnings.append(f"Sub-agent {child} was referenced but its transcript is unavailable.")
+            warnings.append(f"Sub-agent {child} was referenced; {unread}" if selected_file_only
+                            else f"Sub-agent {child} was referenced but its transcript is unavailable.")
 
     steps = []
     turn_durations = []
@@ -940,6 +947,12 @@ def convert_claude_code_events(events: list[dict], *, source_path: str | None = 
         "trajectory": [], "_claude_code_format": True, "_claude_code_parsed_steps": steps,
         "_claude_code_sub_agents": sub_agents, "_claude_code_turn_durations": turn_durations,
         "_claude_code_control_events": control_events,
+        # Compaction records that no step represents. Without a zero here,
+        # a missing checkpoint cannot show that no compaction occurred.
+        "_claude_code_unmapped_compactions": sum(
+            record.get("type") == "system" and record.get("subtype") == "microcompact_boundary"
+            for record in all_records
+        ),
         "_claude_prompt_records": prompt_records,
         "_load_warnings": list(dict.fromkeys(warnings)),
     }

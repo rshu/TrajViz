@@ -3,7 +3,7 @@
   "$id": "urn:agent-trajviz:pricing-terms:1",
   "title": "Versioned local pricing terms",
   "description": "Explicit local flat token pricing. Missing rates are unknown; zero strings are rates. No resources are fetched.",
-  "$comment": "The stdlib validator additionally enforces unique rule IDs and provider/model pairs, aware period ordering, duplicate JSON-key rejection and independent 1MiB/10000-node/depth32 budgets.",
+  "$comment": "The stdlib validator additionally enforces unique rule IDs and provider/model pairs, aware period ordering, duplicate JSON-key rejection and independent 1MiB/14042-node/depth32 budgets. The node budget admits every document within the rule and provenance limits.",
   "type": "object",
   "required": [
     "schema_version",
@@ -155,10 +155,12 @@
             ],
             "properties": {
               "input": {
+                "description": "How the recorded input count relates to cache counts. uniform prices the input count at the input rate. includes_cache: the input count includes cache reads and writes. excludes_cache: it includes neither. includes_cache_read: it includes cache reads and the source has no cache-write meter, so fresh input is input minus cache reads (any cache writes in the input are priced as fresh input) and a cache_write rate is not allowed.",
                 "enum": [
                   "uniform",
                   "includes_cache",
-                  "excludes_cache"
+                  "excludes_cache",
+                  "includes_cache_read"
                 ]
               },
               "output": {
@@ -260,6 +262,30 @@
                   "not": {
                     "required": [
                       "input"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "metering": {
+                  "properties": {
+                    "input": {
+                      "const": "includes_cache_read"
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "rates_per_million": {
+                  "not": {
+                    "required": [
+                      "cache_write"
                     ]
                   }
                 }

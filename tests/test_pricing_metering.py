@@ -33,10 +33,13 @@ def _component(result, name):
     ("uniform", "excludes_reasoning", "0.0039"), ("includes_cache", "uniform", "0.0031"),
     ("includes_cache", "includes_reasoning", "0.0032"), ("includes_cache", "excludes_reasoning", "0.0035"),
     ("excludes_cache", "uniform", "0.0037"), ("excludes_cache", "includes_reasoning", "0.0038"),
-    ("excludes_cache", "excludes_reasoning", "0.0041"),
+    ("excludes_cache", "excludes_reasoning", "0.0041"), ("includes_cache_read", "uniform", "0.0032"),
+    ("includes_cache_read", "includes_reasoning", "0.0033"), ("includes_cache_read", "excludes_reasoning", "0.0036"),
 ])
 def test_all_declared_uniform_and_split_layouts_have_exact_nonoverlapping_oracles(input_mode, output_mode, expected):
     rates = {"input": "2"} if input_mode == "uniform" else {"fresh_input": "2", "cache_read": "0.5", "cache_write": "1"}
+    if input_mode == "includes_cache_read":
+        del rates["cache_write"]
     rates["output"] = "3"
     if output_mode != "uniform":
         rates["reasoning"] = "4"
@@ -47,6 +50,13 @@ def test_all_declared_uniform_and_split_layouts_have_exact_nonoverlapping_oracle
         assert _component(result, "fresh_input")["quantity"] == 700
         assert _component(result, "fresh_input")["quantity_status"] == "derived"
         assert _component(result, "fresh_input")["source_fields"] == ["input", "cache_read", "cache_write"]
+    if input_mode == "includes_cache_read":
+        # Fresh input excludes cache reads; a recorded cache-write counter is not a meter of this layout.
+        assert _component(result, "fresh_input")["quantity"] == 800
+        assert _component(result, "fresh_input")["quantity_status"] == "derived"
+        assert _component(result, "fresh_input")["source_fields"] == ["input", "cache_read"]
+        assert [item["name"] for item in result["components"]][:2] == ["fresh_input", "cache_read"]
+        assert "cache_write" not in {item["name"] for item in result["components"]}
     if output_mode == "includes_reasoning":
         assert _component(result, "output")["quantity"] == 400
         assert _component(result, "output")["quantity_status"] == "derived"
@@ -137,6 +147,42 @@ def test_known_inclusive_cache_contradiction_invalidates_the_whole_input_group(w
         assert item["status"] == "invalid" and item["amount"] is None
         assert "cache_components_exceed_input" in item["reason_codes"]
     assert result["complete_amount"] is None and not result["is_lower_bound"]
+
+
+def test_input_including_cache_reads_completes_without_a_recorded_cache_write_count():
+    # Codex and ATIF input counts include cache reads, and neither format records a cache-write count.
+    counts = {"input": 1000, "cache_read": 200, "cache_write": 0, "output": 500}
+    statuses = {**STATES, "cache_write": "unavailable"}
+    rates = {"fresh_input": "2", "cache_read": "0.5", "output": "3"}
+    result = _call(input_mode="includes_cache_read", rates=rates, counts=counts, statuses=statuses)
+    assert result["status"] == "complete" and result["complete_amount"] == "0.0032"
+    assert not result["reason_codes"] and result["coverage"]["missing_quantities"] == 0
+    # With a cache-write meter, fresh input stays unknown for these counts, even at a zero cache-write rate.
+    inclusive = _call(input_mode="includes_cache", rates={**rates, "cache_write": "0"},
+                      counts=counts, statuses=statuses)
+    assert inclusive["status"] == "partial" and inclusive["complete_amount"] is None
+    assert _component(inclusive, "fresh_input")["status"] == "unpriced"
+
+
+def test_cache_reads_cannot_exceed_an_input_that_includes_them():
+    rates = {"fresh_input": "0", "cache_read": "0", "output": "0"}
+    result = _call(input_mode="includes_cache_read", rates=rates,
+                   counts={"input": 100, "cache_read": 101, "output": 0}, statuses=STATES)
+    for name in ("fresh_input", "cache_read"):
+        item = _component(result, name)
+        assert item["status"] == "invalid" and item["amount"] is None
+        assert "cache_components_exceed_input" in item["reason_codes"]
+    assert result["complete_amount"] is None and not result["is_lower_bound"]
+    residual = _call(input_mode="includes_cache_read", rates=rates,
+                     counts={"input": 100, "cache_read": 100, "output": 0}, statuses=STATES)
+    assert _component(residual, "fresh_input")["quantity"] == 0 and residual["complete_amount"] == "0"
+
+
+def test_input_including_cache_reads_has_no_cache_write_rate():
+    with pytest.raises(MeteringError) as error:
+        _call(input_mode="includes_cache_read",
+              rates={"fresh_input": "1", "cache_read": "1", "cache_write": "0", "output": "1"})
+    assert error.value.code == "invalid_rates"
 
 
 def test_reasoning_cannot_exceed_inclusive_output_but_can_exceed_exclusive_output():

@@ -6,7 +6,7 @@ from collections.abc import Mapping
 import json
 from typing import Any
 
-from .request_capture import BODY_FIELDS, RequestCapture, _plain
+from .request_capture import BODY_FIELDS, RequestCapture, _plain, _text
 
 _LIMITATIONS = [
     "Saved client request content is scoped to this attachment. Provider receipt and processing are unverified.",
@@ -31,24 +31,30 @@ def inspect_captured(capture: RequestCapture | None, steps: list[dict], request_
         body = recorded["body"]
         parameters = body.get("parameters", {})
         model = recorded.get("model", parameters.get("model", ""))
-        actor = recorded.get("agent_id") or step.get("agent")
         child = step.get("is_sub_agent") is True or bool(step.get("parent_agent_id"))
+        agent = recorded.get("agent_id") or (step.get("agent") if child else "")
+        # As in capture lineage and the trajectory view, a child's own session
+        # names it when no agent label was recorded.
+        sid, parent = _text(step.get("session_id")), _text(step.get("parent_session_id"))
+        actor = agent or (sid if child and sid and parent and sid != parent else "")
         index = step.get("index")
         events = [{"kind": "request_snapshot", "label": "Request snapshot recorded", "evidence": "captured"}]
         if predecessor is not None:
+            # Compare JSON digests, as groups_changed and the parameter table compare
+            # JSON text: Python equality would treat false, 0 and 0.0 as unchanged.
+            digests, older = capture.field_digests[identifier], capture.field_digests[predecessor["request_id"]]
             for field, kind, label in (
                 ("system", "system_changed", "System instructions changed"),
                 ("tools", "tools_changed", "Tool definitions changed"),
                 ("parameters", "parameters_changed", "Request parameters changed"),
             ):
-                older = predecessor["body"]
-                if field in body and field in older and body[field] != older[field]:
+                if field in digests and field in older and digests[field] != older[field]:
                     events.append({"kind": kind, "label": label, "evidence": "captured"})
         catalog[identifier] = {
             "id": identifier, "label": f"Client request {identifier}", "evidence": "captured",
             "scope": "recorded_request", "capture_basis": "recorded_client_json",
             "session_id": str(recorded.get("session_id") or step.get("session_id") or ""),
-            "agent_id": str(recorded.get("agent_id") or (actor if child else "") or ""),
+            "agent_id": str(agent or ""),
             "actor_kind": "subagent" if child and actor else "unknown_child" if child else "main",
             "actor_name": str(actor or "") if child else "",
             "model": model if isinstance(model, str) else "",

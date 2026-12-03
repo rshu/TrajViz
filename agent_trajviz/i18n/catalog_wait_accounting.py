@@ -111,9 +111,12 @@ ZH_CN = {
     "Timing capture JSON": "计时记录 JSON",
     "Timing capture attached.": "已附加计时记录。",
     "Timing capture could not be attached.": "无法附加计时记录。",
-    "This timing capture belongs to a different trajectory.": "此计时记录属于另一条轨迹。",
+    "This timing capture does not match these steps; it may belong to another recording, or the steps may have been edited or read differently by this TrajViz version.":
+        "此计时记录与这些步骤不匹配：它可能属于另一条轨迹，或者这些步骤已被编辑，或被此版本的 TrajViz 以不同方式读取。",
     "This timing capture uses an unsupported profile.": "此计时记录的格式不受支持。",
     "Timing capture cleared.": "已清除计时记录。",
+    "Timing capture cleared from this panel. The loaded file and the Raw Data download still include the saved timing capture.":
+        "已从此面板清除计时记录。已加载的文件和“原始数据”中的下载文件仍包含已保存的计时记录。",
     "Timing capture saved with the recording.": "计时记录已随轨迹一同保存。",
     "Export trajectory with timing capture": "导出含计时记录的轨迹",
     "Exact nanoseconds": "精确纳秒数",

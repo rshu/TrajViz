@@ -149,6 +149,13 @@ To inspect a growing native JSONL session, launch
 **Refresh live source**. Each refresh opens a complete snapshot. A partial
 record leaves the previous snapshot visible, and a rewritten or replaced
 file requires explicit acceptance.
+Only the selected file is read, so sub-agent transcripts stored in separate
+files are not included.
+Analysis treats each snapshot as a finished recording. The status of the
+displayed snapshot counts tool calls still waiting for a result and says how
+the Tool Success and Issues cards count them until their results arrive. It
+also notes a failed call with no successful call in a later step yet. The
+brief that **AI Trajectory Analysis** sends to the model names the same calls.
 
 Open **Execution and delegation** in Workflow to trace tool calls, results,
 spans and available child-agent relationships back to their recorded steps.
@@ -162,7 +169,8 @@ Attach a local `trajviz_monotonic_v1` capture to inspect qualified timing for
 its recorded scope. In Python, use `run.with_wait_capture(capture)` and
 `run.view("wait_accounting")`. The schema is available from
 `tv.wait_capture_schema()`. Full and lightweight trajectory exports carry the
-attachment.
+attachment; the dashboard's **Export trajectory with timing capture** saves the
+full form.
 
 **Prompt Evolution** follows request evidence and transcript candidates across
 the workflow.
@@ -188,11 +196,28 @@ JSON with `run.with_request_capture(capture)`. Use
 with `run.with_request_capture(None)` before sharing an export without captured
 request content.
 
+Remove credentials before saving. Attaching fails with code
+`transport_metadata_not_allowed` when `parameters`, at any depth, has a name
+ending like a header, cookie, credential, API key, access token, secret,
+password, authorization, base URL or endpoint field, or a string shaped like a
+provider key, private key or URL credential. Field names inside a JSON Schema,
+such as a response format's `properties`, are exempt. Tools and messages are
+kept exactly as recorded and are not checked.
+
+A capture can hold up to 10,000 requests, 500,000 JSON values and 32 nesting
+levels. Both the file and the capture serialized with `json.dumps(capture)`
+must fit within 8 MiB. The serialized form uses `\uXXXX` escapes for non-ASCII
+characters. An oversized capture raises `tv.RequestCaptureError` with code
+`size_limit`.
+
 Open **Context diagnostics** in the captured request’s **Changes** view to
 see exact content retained, removed, or added and any recorded compaction
 checkpoints between the two requests. The `context_lifetime` view reports
 where visible components occur along the saved request chain. Omitted fields
 break continuity, and counts describe exact recorded content only.
+When compaction records may be missing from the checkpoints, as with Codex
+compactions, Claude Code microcompaction or OpenCode tool-output pruning, the
+view reports `unmapped` instead of claiming that no compaction occurred.
 
 Categories describe content independently of message roles: system prompt, tool
 definitions, rules, skills, MCP, subagent definitions, summarized conversation,

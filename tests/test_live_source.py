@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import hashlib
 import json
 import os
@@ -14,6 +15,7 @@ import pytest
 import agent_trajviz as tv
 from agent_trajviz import _fileio, plugins
 from agent_trajviz._fileio import SourceReadError
+from agent_trajviz.insight import loaders
 from agent_trajviz.insight.live_source import LiveSource
 from tests.test_claude_native import make_tree, record
 
@@ -23,6 +25,15 @@ FIXTURES = Path(__file__).parent / "fixtures"
 
 def _jsonl(events: list[dict], *, separator: str = "\n") -> bytes:
     return (separator.join(json.dumps(event, ensure_ascii=False) for event in events) + separator).encode("utf-8")
+
+
+_UTF16 = {"le": (codecs.BOM_UTF16_LE, "utf-16-le"), "be": (codecs.BOM_UTF16_BE, "utf-16-be")}
+
+
+def _utf16(records: bytes, order: str, *, bom: bool = True) -> bytes:
+    """UTF-8 *records* as UTF-16 in *order*; only the start of a file carries the BOM."""
+    mark, codec = _UTF16[order]
+    return (mark if bom else b"") + records.decode("utf-8").encode(codec)
 
 
 def _codex_event(second: int, kind: str, payload: dict) -> dict:
@@ -53,16 +64,19 @@ def _pi_events() -> list[dict]:
     ]
 
 
-@pytest.mark.parametrize("native_format", ["codex", "claude_code", "pi"])
-def test_open_native_stream_records_actual_source_identity(tmp_path, native_format):
-    source = tmp_path / "session.jsonl"
-    events = {
+def _native_events(native_format: str) -> list[dict]:
+    return {
         "codex": _codex_events(),
         "claude_code": [record("user", "Inspect parsing", 1),
                         record("assistant", [{"type": "text", "text": "Inspecting"}], 2)],
         "pi": _pi_events(),
     }[native_format]
-    data = _jsonl(events)
+
+
+@pytest.mark.parametrize("native_format", ["codex", "claude_code", "pi"])
+def test_open_native_stream_records_actual_source_identity(tmp_path, native_format):
+    source = tmp_path / "session.jsonl"
+    data = _jsonl(_native_events(native_format))
     source.write_bytes(data)
 
     observed = LiveSource(source).refresh()
@@ -257,6 +271,105 @@ def test_split_utf8_tail_is_not_repaired_or_published_prematurely(tmp_path):
     assert complete.status == "appended" and complete.revision is not None
     assert complete.revision.run.steps[-1]["text_preview"] == "检查中文与🧭"
     assert complete.revision.run.steps == tv.load(source).steps
+
+
+@pytest.mark.parametrize("order", ["le", "be"])
+@pytest.mark.parametrize("native_format", ["codex", "claude_code", "pi"])
+def test_bom_marked_utf16_session_opens_like_a_direct_load(tmp_path, native_format, order):
+    source = tmp_path / "session.jsonl"
+    data = _utf16(_jsonl(_native_events(native_format)), order)
+    source.write_bytes(data)
+
+    observed = LiveSource(source).refresh()
+
+    assert observed.status == "opened" and observed.revision is not None
+    assert observed.revision.byte_size == len(data)
+    assert observed.revision.sha256 == hashlib.sha256(data).hexdigest() == observed.revision.run.sha256
+    assert observed.revision.run.format == native_format
+    assert len(observed.revision.run.steps) == 2
+    assert observed.revision.run.steps == tv.load(source).steps
+
+
+@pytest.mark.parametrize("order", ["le", "be"])
+def test_utf16_append_without_a_second_bom_matches_saved_replay(tmp_path, order):
+    source = tmp_path / "session.jsonl"
+    source.write_bytes(_utf16(_jsonl(_codex_events()), order))
+    follower = LiveSource(source)
+    first = follower.refresh().revision
+    assert first is not None and first.run.steps[-1]["finish"] == ""
+    with source.open("ab") as handle:
+        handle.write(_utf16(_jsonl([_codex_event(5, "event_msg", {"type": "task_complete"})]), order, bom=False))
+
+    observed = follower.refresh(first)
+
+    assert observed.status == "appended" and observed.revision is not None
+    assert observed.revision.number == 2 and observed.revision.file_id == first.file_id
+    assert observed.revision.run.steps[-1]["finish"] == "stop"
+    assert observed.revision.run.steps == tv.load(source).steps
+
+
+@pytest.mark.parametrize("order", ["le", "be"])
+@pytest.mark.parametrize("cut", ["code unit", "surrogate pair", "terminator"])
+def test_incomplete_utf16_tail_keeps_the_last_accepted_snapshot(tmp_path, order, cut):
+    source = tmp_path / "session.jsonl"
+    source.write_bytes(_utf16(_jsonl(_codex_events()), order))
+    follower = LiveSource(source)
+    first = follower.refresh().revision
+    assert first is not None
+    line = _jsonl([_codex_event(5, "response_item", {"type": "message", "role": "user",
+                   "content": [{"type": "input_text", "text": "检查中文与🧭"}]})])
+    appended = _utf16(line, order, bom=False)
+    # Every character before the emoji is one two-byte code unit; the emoji is a surrogate pair.
+    text = line.decode("utf-8")
+    split = {"code unit": 2 * text.index("中") + 1, "surrogate pair": 2 * text.index("🧭") + 2,
+             "terminator": len(appended) - 2}[cut]
+    with source.open("ab") as handle:
+        handle.write(appended[:split])
+
+    pending = follower.refresh(first)
+
+    assert pending.status == "pending_tail" and pending.revision is first
+    with source.open("ab") as handle:
+        handle.write(appended[split:])
+    complete = follower.refresh(first)
+    assert complete.status == "appended" and complete.revision is not None
+    assert complete.revision.run.steps[-1]["text_preview"] == "检查中文与🧭"
+    assert complete.revision.run.steps == tv.load(source).steps
+
+
+@pytest.mark.parametrize("order", ["le", "be"])
+@pytest.mark.parametrize("malformed", ['{"type": broken}\n', "\udc00\n"], ids=["json", "unpaired surrogate"])
+def test_terminated_invalid_utf16_record_never_publishes(tmp_path, order, malformed):
+    source = tmp_path / "session.jsonl"
+    source.write_bytes(_utf16(_jsonl(_codex_events()), order))
+    follower = LiveSource(source)
+    first = follower.refresh().revision
+    assert first is not None
+    with source.open("ab") as handle:
+        handle.write(malformed.encode(_UTF16[order][1], "surrogatepass"))
+
+    observed = follower.refresh(first)
+
+    assert observed.status == "invalid_record" and observed.revision is first
+
+
+@pytest.mark.parametrize("order", ["le", "be"])
+def test_utf16_bom_without_records_waits_then_opens(tmp_path, order):
+    source = tmp_path / "session.jsonl"
+    mark, codec = _UTF16[order]
+    source.write_bytes(mark)
+    follower = LiveSource(source)
+    assert follower.refresh().status == "waiting_for_records"
+    with source.open("ab") as handle:
+        handle.write("\n\r\n  \n".encode(codec))
+    assert follower.refresh().status == "waiting_for_records"
+    with source.open("ab") as handle:
+        handle.write(_utf16(_jsonl(_codex_events()), order, bom=False))
+
+    opened = follower.refresh()
+
+    assert opened.status == "opened" and opened.revision is not None
+    assert opened.revision.run.steps == tv.load(source).steps
 
 
 @pytest.mark.parametrize("separator", ["\n", "\r\n", "\r"])
@@ -500,6 +613,65 @@ def test_exact_file_scope_does_not_read_available_claude_child_files(tmp_path, m
     assert identities and set(identities) == {(info.st_dev, info.st_ino)}
 
 
+def test_file_only_claude_snapshot_does_not_call_unread_child_files_unavailable(tmp_path):
+    source, child = make_tree(tmp_path)
+    assert not tv.load(source).warnings
+
+    observed = LiveSource(source).refresh()
+
+    assert observed.status == "opened" and observed.revision is not None
+    assert list(observed.revision.run.warnings) == [
+        "Sub-agent a was referenced; transcripts outside the selected file were not read.",
+    ]
+    # A direct load that looked for the child and found nothing keeps saying so.
+    child.unlink()
+    assert list(tv.load(source).warnings) == ["Sub-agent a was referenced but its transcript is unavailable."]
+
+
+def test_file_only_claude_inline_progress_does_not_claim_the_child_log_is_absent(tmp_path):
+    source = tmp_path / "session-1.jsonl"
+    snapshot = record("assistant", [{"type": "text", "text": "Child answer"}], 3, agent="a")
+    source.write_bytes(_jsonl([
+        record("user", "Investigate the parser", 0),
+        record("assistant", [{"type": "tool_use", "id": "spawn-a", "name": "Agent",
+                              "input": {"prompt": "Inspect parsing"}}], 1),
+        {"type": "progress", "sessionId": "session-1", "parentToolUseID": "spawn-a",
+         "timestamp": "2026-01-01T00:00:04Z", "data": {"type": "agent_progress", "agentId": "a", "message": snapshot}},
+    ]))
+
+    observed = LiveSource(source).refresh()
+
+    assert observed.status == "opened" and observed.revision is not None
+    assert {step["agent"] for step in observed.revision.run.steps} == {"", "a"}
+    assert list(observed.revision.run.warnings) == [
+        "Sub-agent a was loaded from inline progress snapshots only; "
+        "transcripts outside the selected file were not read.",
+    ]
+    assert list(tv.load(source).warnings) == [
+        "Sub-agent a has no complete child log; loaded inline progress snapshots only.",
+    ]
+
+
+def test_file_only_codex_snapshot_reports_unread_child_rollouts(tmp_path):
+    folder = tmp_path / "capture"
+    shutil.copytree(FIXTURES / "codex_current", folder)
+    source = folder / "root.jsonl"
+    direct = tv.load(source)
+    assert len(direct.steps) == 4 and not direct.warnings
+
+    observed = LiveSource(source).refresh()
+
+    assert observed.status == "opened" and observed.revision is not None
+    assert len(observed.revision.run.steps) == 2
+    assert list(observed.revision.run.warnings) == [
+        "Codex delegation was recorded; child rollouts outside the selected file were not read.",
+    ]
+    plain = tmp_path / "plain.jsonl"
+    plain.write_bytes(_jsonl(_codex_events()))
+    without_delegation = LiveSource(plain).refresh().revision
+    assert without_delegation is not None and not without_delegation.run.warnings
+
+
 def test_follow_does_not_execute_registered_format_callbacks_or_processes(tmp_path):
     source = tmp_path / "session.jsonl"
     source.write_bytes(_jsonl(_codex_events()))
@@ -561,7 +733,8 @@ def test_disappearing_source_keeps_its_last_accepted_revision(tmp_path):
     assert missing.status == "source_missing" and missing.revision is first
 
 
-def test_mutation_between_snapshot_read_and_normalization_never_publishes(tmp_path, monkeypatch):
+@pytest.mark.parametrize("stage", ["normalization", "native loader"])
+def test_append_during_normalization_publishes_the_verified_snapshot(tmp_path, monkeypatch, stage):
     source = tmp_path / "session.jsonl"
     source.write_bytes(_jsonl(_codex_events()))
     follower = LiveSource(source)
@@ -569,16 +742,129 @@ def test_mutation_between_snapshot_read_and_normalization_never_publishes(tmp_pa
     assert first is not None
     with source.open("ab") as handle:
         handle.write(_jsonl([_codex_event(4, "event_msg", {"type": "task_complete"})]))
+    verified = source.read_bytes()
+    expected_steps = tv.load(source).steps
+    late = _jsonl([_codex_event(5, "response_item", {"type": "message", "role": "user",
+                                                     "content": [{"type": "input_text", "text": "Late request"}]})])
+    owner, name = (tv.api, "_load") if stage == "normalization" else (loaders, "load_trajectory")
+    original = getattr(owner, name)
+
+    def append_then_load(*args, **kwargs):
+        with source.open("ab") as handle:
+            handle.write(late)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(owner, name, append_then_load)
+    observed = follower.refresh(first)
+    monkeypatch.setattr(owner, name, original)
+
+    assert observed.status == "appended" and observed.revision is not None
+    assert observed.revision.byte_size == len(verified)
+    assert observed.revision.sha256 == hashlib.sha256(verified).hexdigest()
+    assert observed.revision.run.steps == expected_steps
+    following = follower.refresh(observed.revision)
+    assert following.status == "appended" and following.revision is not None
+    assert following.revision.byte_size == len(verified) + len(late)
+    assert following.revision.run.steps[-1]["text_preview"] == "Late request"
+    assert following.revision.run.steps == tv.load(source).steps
+
+
+def test_replacement_during_normalization_is_reported_by_the_next_refresh(tmp_path, monkeypatch):
+    source = tmp_path / "session.jsonl"
+    source.write_bytes(_jsonl(_codex_events()))
+    follower = LiveSource(source)
+    first = follower.refresh().revision
+    assert first is not None
+    with source.open("ab") as handle:
+        handle.write(_jsonl([_codex_event(4, "event_msg", {"type": "task_complete"})]))
+    verified = source.read_bytes()
     original_load = tv.api._load
 
-    def mutate_then_load(*args, **kwargs):
-        with source.open("ab") as handle:
-            handle.write(_jsonl([_codex_event(5, "event_msg", {"type": "task_complete"})]))
+    def replace_then_load(*args, **kwargs):
+        replacement = tmp_path / "replacement.jsonl"
+        replacement.write_bytes(_jsonl(_codex_events()[:2]))
+        replacement.replace(source)
         return original_load(*args, **kwargs)
 
-    monkeypatch.setattr(tv.api, "_load", mutate_then_load)
+    monkeypatch.setattr(tv.api, "_load", replace_then_load)
     observed = follower.refresh(first)
+    monkeypatch.setattr(tv.api, "_load", original_load)
+
+    assert observed.status == "appended" and observed.revision is not None
+    assert observed.revision.sha256 == hashlib.sha256(verified).hexdigest()
+    assert observed.revision.file_id == first.file_id
+    blocked = follower.refresh(observed.revision)
+    assert blocked.status == "replaced_needs_confirmation" and blocked.revision is observed.revision
+
+
+def test_live_refresh_verifies_the_disk_only_during_its_initial_read(tmp_path, monkeypatch):
+    source = tmp_path / "session.jsonl"
+    source.write_bytes(_jsonl(_codex_events()))
+    follower = LiveSource(source)
+    first = follower.refresh().revision
+    assert first is not None
+    with source.open("ab") as handle:
+        handle.write(_jsonl([_codex_event(4, "event_msg", {"type": "task_complete"})]))
+    original = _fileio.SourceReadScope._verify
+    calls = []
+
+    def verify(self, path, entry):
+        calls.append("descriptor" in entry)
+        return original(self, path, entry)
+
+    monkeypatch.setattr(_fileio.SourceReadScope, "_verify", verify)
+    observed = follower.refresh(first)
+
+    assert observed.status == "appended"
+    # The single check holds the descriptor the bytes were read from.
+    assert calls == [True]
+
+
+def test_change_during_the_initial_read_is_still_rejected(tmp_path, monkeypatch):
+    source = tmp_path / "session.jsonl"
+    source.write_bytes(_jsonl(_codex_events()))
+    follower = LiveSource(source)
+    first = follower.refresh().revision
+    assert first is not None
+    with source.open("ab") as handle:
+        handle.write(_jsonl([_codex_event(4, "event_msg", {"type": "task_complete"})]))
+    original_read = os.read
+    appended = []
+
+    def read(descriptor, size):
+        chunk = original_read(descriptor, size)
+        if chunk and not appended:
+            appended.append(True)
+            with source.open("ab") as handle:
+                handle.write(_jsonl([_codex_event(5, "event_msg", {"type": "task_complete"})]))
+        return chunk
+
+    monkeypatch.setattr(_fileio.os, "read", read)
+    observed = follower.refresh(first)
+
+    assert appended
     assert observed.status == "changed_during_read" and observed.revision is first
+
+
+def test_read_failure_inside_the_loader_is_not_reported_as_an_unsupported_source(tmp_path, monkeypatch):
+    source = tmp_path / "session.jsonl"
+    source.write_bytes(_jsonl(_codex_events()))
+    outside = tmp_path / "outside.jsonl"
+    outside.write_bytes(_jsonl(_codex_events()))
+
+    def load_outside_scope(*_args, **_kwargs):
+        # Format loaders turn read errors into an error result, as they do for
+        # a scope violation raised while they read.
+        try:
+            _fileio.open_source(outside)
+        except SourceReadError:
+            pass
+        return {"_error": "Could not read this file as a trajectory."}
+
+    monkeypatch.setattr(loaders, "load_trajectory", load_outside_scope)
+    observed = LiveSource(source).refresh()
+
+    assert observed.status == "scope_unavailable" and observed.revision is None
 
 
 def test_selected_source_limit_is_checked_before_reading_bytes(tmp_path, monkeypatch):

@@ -105,17 +105,23 @@ def test_unsupported_rate_values_fail_without_coercion(value):
 
 
 @pytest.mark.parametrize("input_mode,input_keys", [("uniform", {"input"}), ("includes_cache", {"fresh_input", "cache_read", "cache_write"}),
-                                                   ("excludes_cache", {"fresh_input", "cache_read", "cache_write"})])
+                                                   ("excludes_cache", {"fresh_input", "cache_read", "cache_write"}),
+                                                   ("includes_cache_read", {"fresh_input", "cache_read"})])
 @pytest.mark.parametrize("output_mode,output_keys", [("uniform", {"output"}), ("includes_reasoning", {"output", "reasoning"}),
                                                      ("excludes_reasoning", {"output", "reasoning"})])
 def test_all_metering_profiles_allow_only_their_disjoint_rate_categories(input_mode, input_keys, output_mode, output_keys):
-    keys = input_keys | output_keys
-    terms = validate_pricing_terms(document(rules=[rule(metering={"input": input_mode, "output": output_mode},
-                                                       rates_per_million=dict.fromkeys(keys, "1"))]))
+    # The bundled schema and the validator accept the same rate categories for every profile.
+    validator = Draft202012Validator(pricing_terms_schema(), format_checker=FormatChecker())
+    keys, metering = input_keys | output_keys, {"input": input_mode, "output": output_mode}
+    declared = document(rules=[rule(metering=metering, rates_per_million=dict.fromkeys(keys, "1"))])
+    validator.validate(declared)
+    terms = validate_pricing_terms(declared)
     assert set(terms.rules[0].rates_per_million) == keys
     for key in {"input", "fresh_input", "cache_read", "cache_write", "output", "reasoning"} - keys:
-        assert_invalid(document(rules=[rule(metering={"input": input_mode, "output": output_mode},
-                                            rates_per_million={key: "0"})]), "invalid_metering")
+        undeclared = document(rules=[rule(metering=metering, rates_per_million={key: "0"})])
+        assert_invalid(undeclared, "invalid_metering")
+        with pytest.raises(ValidationError):
+            validator.validate(undeclared)
 
 
 @pytest.mark.parametrize("metering", [{}, {"input": "uniform"}, {"input": [], "output": "uniform"},
@@ -265,6 +271,31 @@ def test_file_and_mapping_resource_limits_are_enforced_before_expensive_work(tmp
     with pytest.raises(PricingTermsError) as caught:
         load_pricing_terms(source)
     assert caught.value.code == "size_limit"
+
+
+def _split_rule(number, rates, **overrides):
+    return rule(rule_id=f"rule-{number}", model_id=f"Model/{number}",
+                metering={"input": "excludes_cache", "output": "excludes_reasoning"},
+                rates_per_million=dict.fromkeys(rates, "1.25"), **overrides)
+
+
+def test_node_budget_admits_every_document_within_the_rule_limit():
+    schema = pricing_terms_schema()
+    rates = ("fresh_input", "cache_read", "cache_write", "output", "reasoning")  # the largest disjoint rate set
+    provenance = {f"source-{number}": "Local terms" for number in range(schema["properties"]["provenance"]["maxProperties"])}
+    maximal = document(rules=[_split_rule(number, rates, display_decimals=2) for number in range(MAX_RULES)],
+                       effective_period={"start": "2026-01-01T00:00:00Z", "end": "2027-01-01T00:00:00Z"},
+                       provenance=provenance)
+    # Every field the contract accepts is set, so a new optional field must fit the budget too.
+    assert set(maximal) == set(schema["properties"])
+    assert set(maximal["rules"][0]) == set(schema["properties"]["rules"]["items"]["properties"])
+    Draft202012Validator(schema, format_checker=FormatChecker()).validate(maximal)
+    terms = validate_pricing_terms(maximal)
+    assert len(terms.rules) == MAX_RULES
+    assert validate_pricing_terms(terms.to_dict()).sha256 == terms.sha256
+    four_rates = [_split_rule(number, rates[:4]) for number in range(MAX_RULES + 1)]
+    assert len(validate_pricing_terms(document(rules=four_rates[:769])).rules) == 769
+    assert_invalid(document(rules=four_rates), "invalid_terms")
 
 
 def test_exact_file_byte_boundary_is_allowed(tmp_path):

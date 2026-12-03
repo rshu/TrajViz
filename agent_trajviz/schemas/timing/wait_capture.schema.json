@@ -3,7 +3,7 @@
   "$id": "urn:agent-trajviz:monotonic-wait-capture:1",
   "title": "Explicit recorded monotonic timing capture",
   "description": "Opt-in recording in one monotonic origin, pinned to an exact canonical trajectory snapshot. Source data describes recorded claims and does not authenticate a runtime. No referenced resources are fetched.",
-  "$comment": "The stdlib decoder additionally enforces exact Python integer wire values, source snapshot/step-count equality, in-range canonical positions, unique scoped IDs, alias and owner consistency, exact event/segment bounds, valid actual joins and closure. Limits:8MiB/500000 JSON nodes/depth24. Source complete does not imply every field is measured. Copied canonical positions are reapplied from the loaded trajectory.",
+  "$comment": "The stdlib decoder additionally enforces exact Python integer wire values, source snapshot/step-count equality, in-range canonical positions, IDs unique within each array (each array is its own ID namespace), alias and owner consistency, exact event/segment bounds, valid actual joins and closure. Limits:8MiB/500000 JSON nodes/depth24. Source complete does not imply every field is measured. Copied canonical positions are reapplied from the loaded trajectory. No string may contain an unpaired UTF-16 surrogate; the decoder rejects one anywhere. Patterns use Unicode code points (the ECMA-262 u flag, as JSON Schema recommends), so paired characters such as emoji are valid in IDs.",
   "type": "object",
   "required": [
     "type",
@@ -221,7 +221,7 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 512,
-      "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?(?![\\s\\S])"
+      "pattern": "^[^\\s\\u0000-\\u001f\\u007f\\ud800-\\udfff](?:[^\\u0000-\\u001f\\u007f\\ud800-\\udfff]*[^\\s\\u0000-\\u001f\\u007f\\ud800-\\udfff])?(?![\\s\\S])"
     },
     "source_ref": {
       "type": "object",

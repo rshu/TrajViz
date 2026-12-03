@@ -164,6 +164,7 @@ def _convert_claude_events(payload: list, *, source_path: str | None = None) -> 
     bundle = discover_claude_children(payload, source_path) if source_path else ClaudeSessionFiles(payload)
     result = convert_claude_code_events(
         payload, source_path=source_path, child_event_lists=bundle.children, child_warnings=bundle.warnings,
+        selected_file_only=bundle.selected_file_only,
     )
     result["_claude_code_child_hashes"] = bundle.child_hashes
     result["_import_members"] = bundle.members

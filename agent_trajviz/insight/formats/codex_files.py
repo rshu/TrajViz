@@ -167,6 +167,12 @@ def discover_codex_children(events: list, source_path: str) -> CodexSessionFiles
     source = Path(source_path)
     tree = source.with_suffix("") / "subagents"
     base = source.parent
+    scope = source_read_scope()
+    if scope is not None and not scope.include_family:
+        # Child rollouts were never looked for, so they are not reported missing.
+        if _delegation_paths(events):
+            bundle.warnings.append("Codex delegation was recorded; child rollouts outside the selected file were not read.")
+        return bundle
     if not allow_family_directory(tree):
         return bundle
     if any(path.is_symlink() for path in (tree, tree.parent)):

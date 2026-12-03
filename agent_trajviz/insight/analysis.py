@@ -21,7 +21,7 @@ from .context_usage import (
     detect_compaction_aftermath,
     detect_premature_compactions,
     pressure_agent_choices,
-    step_context_occupancy,
+    step_occupancy_tokens,
 )
 from .diagnostics import (
     annotate_clusters_with_agents,
@@ -106,7 +106,7 @@ def _top_growth_rows(message_rows: list[dict], limit: int, steps: list[dict] | N
             if segments["reading"] == "total_only" and "context_window" not in tokens and "prompt_peak" not in tokens:
                 successor.pop(agent, None)
                 continue
-            prompt = step_context_occupancy(step)["occupancy"]
+            prompt = step_occupancy_tokens(step)
         if prompt <= 0:
             continue
         nxt = successor.get(agent)

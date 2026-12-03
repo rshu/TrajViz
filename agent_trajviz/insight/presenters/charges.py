@@ -52,6 +52,7 @@ LABELS = {
     "loaded_row": "Loaded row", "document_summary": "Document summary", "whole_session_all_branches": "All session branches",
     "distinct": "Distinct source ownership", "source_exact": "Source-exact identity", "explicit_user_binding": "Explicit user selection",
     "uniform_input": "Uniform input", "includes_cache": "Input includes cache", "excludes_cache": "Input excludes cache",
+    "includes_cache_read": "Input includes cache reads; no cache-write meter",
     "uniform_output": "Uniform output", "includes_reasoning": "Output includes reasoning", "excludes_reasoning": "Output excludes reasoning",
     "pricing_terms_not_supplied": "No pricing terms supplied", "identity_unqualified": "Identity needs explicit selection",
     "no_exact_rule": "No exact pricing rule", "outside_pricing_period": "Outside declared pricing period",
@@ -65,6 +66,7 @@ LABELS = {
     "source_inherited": "Inherited identity", "adapter_default": "Adapter default identity",
     "recorded_identity": "Source-exact identity", "unmatched": "No exact pricing rule",
     "not_restricted": "No pricing date restriction", "recorded_in_period": "Recorded date within pricing period",
+    "recorded_step_time_in_period": "Recorded step time within pricing period",
     "identity_not_source_qualified": "Identity needs explicit selection", "pricing_rule_not_found": "No exact pricing rule",
     "timestamp_not_qualified": "Recorded date unavailable", "outside_terms_period": "Outside declared pricing period",
     "explicit_historical_scenario": "Explicit historical pricing assumption",
@@ -78,6 +80,7 @@ LABELS = {
     "recorded_currency_mismatch": "Different currencies", "recorded_scope_not_comparable": "Recorded scope incompatible",
     "multiple_recorded_currencies": "Multiple recorded currencies", "no_eligible_usage": "No eligible model usage",
     "charge_snapshot_limit": "Recording exceeds the charge inspection limit",
+    "recorded_identity_differs_from_rule": "Recorded provider or model differs from the selected rule",
     "invalid_field_status": "Quantity evidence is invalid", "quantity_not_recorded": "Required quantity missing",
     "invalid_count": "Quantity is invalid", "count_limit_exceeded": "Quantity exceeds pricing limit",
     "unsafe_float_count": "Floating-point quantity is not exact", "estimated_quantity_excluded": "Estimated quantity excluded",
@@ -242,9 +245,13 @@ def _coverage(value: Any, fields: tuple[tuple[str, str], ...]) -> str:
     return " · ".join(text(label) + ": " + _literal(data.get(key)) for key, label in fields)
 
 
+_MISMATCH_COVERAGE = ("identity_mismatch_rows", LABELS["recorded_identity_differs_from_rule"])
 _MODELED_COVERAGE = (("eligible_rows", "Eligible model responses"), ("matched_rows", "Matched rows"),
                      ("complete_rows", "Complete rows"), ("partial_rows", "Partial rows"),
-                     ("unpriced_rows", "Unpriced"), ("invalid_rows", "Invalid"))
+                     ("unpriced_rows", "Unpriced"), ("invalid_rows", "Invalid"), _MISMATCH_COVERAGE)
+_DISCOVERY_COVERAGE = (("explicit_binding_rows", "Explicit user selection"),
+                       ("automatic_match_rows", "Source-exact identity"),
+                       ("needs_binding_rows", "Identity needs explicit selection"), _MISMATCH_COVERAGE)
 _RECORDED_COVERAGE = (("eligible_rows", "Eligible model responses"), ("rows_with_recorded_amount", "Rows with recorded amounts"),
                       ("rows_missing_recorded_amount", "Rows without recorded amounts"),
                       ("included_observations", "Included"), ("excluded_observations", "Excluded"),
@@ -386,8 +393,7 @@ def render_pricing_bindings_discovery(data: Mapping[str, Any], *, epoch: str = "
                      _literal(row.get("timestamp")) + _reasons(row.get("reason_codes"))])
     return (STYLE + "<section class='charges'><details><summary>" + text("Eligible model responses") + " · "
             + _literal(discovery.get("eligible_rows")) + "</summary><p>"
-            + _coverage(discovery, (("explicit_binding_rows", "Explicit user selection"), ("automatic_match_rows", "Source-exact identity"),
-                                     ("needs_binding_rows", "Identity needs explicit selection"))) + "</p>"
+            + _coverage(discovery, _DISCOVERY_COVERAGE) + "</p>"
             + _table("Recorded identity", ["Workflow position", "Provider / model", "Pricing rule", "Date and evidence"], rows)
             + "<p>" + text("Showing {shown} of {total} rows.", shown=len(rows), total=_count(discovery.get("eligible_rows")) or 0)
             + "</p></details></section>")

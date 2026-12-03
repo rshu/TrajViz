@@ -17,6 +17,15 @@ from .upload import _TEMP_WAIT_EXPORT_PREFIX, _export_off, clear_staged_download
 
 logger = logging.getLogger(__name__)
 
+# Attach failures the panel explains; every other code is "could not be attached".
+# A step count that contradicts a matching pin is a flaw in the capture, not
+# another recording, so it stays generic.
+_CAPTURE_FAILURES = {
+    "capture_snapshot_mismatch": ("This timing capture does not match these steps; it may belong to another recording, "
+                                  "or the steps may have been edited or read differently by this TrajViz version."),
+    "unsupported_wait_capture_profile": "This timing capture uses an unsupported profile.",
+}
+
 
 @dataclass
 class EvidenceRefs:
@@ -217,11 +226,7 @@ def _bind_inspector(refs: EvidenceRefs, shared: SharedState, workflow_navigation
                 rendered = show(run, workflow_state, {**_empty_state(), "epoch": epoch, "attachment": attachment},
                                 follow, request=request)
             except (OSError, TypeError, ValueError) as exc:
-                message = {
-                    "capture_snapshot_mismatch": "This timing capture belongs to a different trajectory.",
-                    "capture_step_count_mismatch": "This timing capture belongs to a different trajectory.",
-                    "unsupported_wait_capture_profile": "This timing capture uses an unsupported profile.",
-                }.get(getattr(exc, "code", ""), "Timing capture could not be attached.")
+                message = _CAPTURE_FAILURES.get(getattr(exc, "code", ""), "Timing capture could not be attached.")
                 return (*skipped[:-4], None, *skipped[-3:-1], status(message))
             if not is_latest_run(session_hash, run):
                 return skipped
@@ -233,7 +238,8 @@ def _bind_inspector(refs: EvidenceRefs, shared: SharedState, workflow_navigation
             else:
                 def write(directory):
                     target = Path(directory) / "trajectory-with-timing.json"
-                    write_json_atomic(target, attachment.to_dict())
+                    # The complete form, like the Raw tab download: reopening must keep every analysis.
+                    write_json_atomic(target, attachment.to_dict(include_raw=True))
                     return str(target)
 
                 download = stage_gradio_download(write, prefix=_TEMP_WAIT_EXPORT_PREFIX, request=request)
@@ -241,6 +247,10 @@ def _bind_inspector(refs: EvidenceRefs, shared: SharedState, workflow_navigation
                     clear_staged_download(prefix=_TEMP_WAIT_EXPORT_PREFIX, request=request)
                     return skipped
             message = "Timing capture cleared." if clear else "Timing capture attached."
+            if clear and run._wait_capture is not None:
+                # Clear is panel-local: the loaded run, and the Raw Data download staged from it, keep their capture.
+                message = ("Timing capture cleared from this panel. "
+                           "The loaded file and the Raw Data download still include the saved timing capture.")
             return (*rendered, None, gr.update(interactive=not clear), download, status(message))
 
         def attach(run, workflow_state, _state, follow, uploaded, request: gr.Request):

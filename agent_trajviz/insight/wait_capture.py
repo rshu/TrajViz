@@ -40,10 +40,23 @@ MAX_WINDOW = 200
 _STATES = {"observed", "derived", "estimated", "partial", "unavailable", "unknown"}
 
 
+# The pin covers the step count, so only a pin mismatch means other steps. A
+# count that disagrees with a matching pin is a flaw in the capture itself.
+# Every caller shares these texts, so they give no load-specific advice.
+_MESSAGES = {
+    "capture_snapshot_mismatch": (
+        "The timing capture does not match these trajectory steps; it may belong to another recording, "
+        "or the steps may have been edited or read differently by this TrajViz version."
+    ),
+}
+
+
 class WaitCaptureError(ValueError):
+    """Fixed-message rejection; messages never echo recorded values."""
+
     def __init__(self, code: str = "invalid_wait_capture"):
         self.code = code
-        super().__init__("Invalid explicit monotonic timing capture.")
+        super().__init__(_MESSAGES.get(code, "Invalid explicit monotonic timing capture."))
 
 
 def _check(condition: bool, code: str = "invalid_wait_capture") -> None:
@@ -53,7 +66,7 @@ def _check(condition: bool, code: str = "invalid_wait_capture") -> None:
 
 def _id(value: Any) -> bool:
     return (isinstance(value, str) and 0 < len(value) <= 512 and value == value.strip()
-            and not any(ord(char) < 32 or ord(char) == 127 for char in value))
+            and not any(ord(char) < 32 or ord(char) == 127 or 0xD800 <= ord(char) <= 0xDFFF for char in value))
 
 
 def _count(value: Any, maximum: int = MAX_NS) -> bool:
@@ -136,6 +149,13 @@ def _join_edge_id(identity: str, label: str, target: str) -> str:
     return "join:" + hashlib.sha256((identity + "\0" + label + "\0" + target).encode()).hexdigest()
 
 
+def _scoped_edge_id(array: str, identity: Any) -> str:
+    # IDs are unique only within their own array, so a segment and a
+    # prerequisite may share one. Name each edge inside its array.
+    _check(_id(identity))
+    return array + ":" + hashlib.sha256(identity.encode()).hexdigest()
+
+
 def _wait_totals(joins: list[dict[str, Any]], *, complete: bool) -> dict[str, Any]:
     eligible = [row for row in joins if row["blocking_continuation"] and not row["copied"]]
     known = [row for row in eligible if row["exclusive_blocked_ns"] is not None]
@@ -204,6 +224,12 @@ def _initialize(capture: WaitCapture) -> None:
     _check(isinstance(capture.document, Mapping))
     document = copy_json(capture.document, name="timing capture", max_depth=MAX_DEPTH,
                          max_nodes=MAX_NODES, max_bytes=MAX_BYTES)
+    # An unpaired UTF-16 surrogate (a JavaScript string cut through an emoji) is
+    # not text and cannot be sent as UTF-8. Reject it: replacing it could merge ids.
+    try:
+        json.dumps(document, ensure_ascii=False).encode("utf-8")
+    except UnicodeEncodeError:
+        raise WaitCaptureError("invalid_capture_text") from None
     _object(document, {"type", "schema_version", "profile", "capture_id", "source", "clock", "scope",
                        "intervals", "events", "segments", "prerequisites", "joins"})
     _check(document["type"] == CAPTURE_TYPE)
@@ -239,8 +265,8 @@ def _initialize(capture: WaitCapture) -> None:
     for row in interval_rows:
         _object(row, {"id", "operation_id", "owner_id", "kind", "start_ns", "end_ns", "evidence", "exclusive",
                       "copied", "envelope", "alias_of", "source_refs"})
-        _check(_id(row["owner_id"]) and _enum(row["kind"], {"execution", "permission_wait"})
-               and _enum(row["evidence"], _STATES))
+        _check(_id(row["operation_id"]) and _id(row["owner_id"])
+               and _enum(row["kind"], {"execution", "permission_wait"}) and _enum(row["evidence"], _STATES))
         refs = _refs(row["source_refs"], capture.step_count)
         value = LeafInterval(row["id"], row["operation_id"], row["owner_id"], scope.scope_id, scope.snapshot_id,
             clock, row["start_ns"], row["end_ns"], category=row["kind"], evidence=row["evidence"],
@@ -296,15 +322,17 @@ def _initialize(capture: WaitCapture) -> None:
             continue
         if interval.evidence not in {"observed", "derived"} or left.at_ns is None or right.at_ns is None:
             continue
-        edges.append(EventEdge(row["id"], left.event_id, right.event_id, interval.category, "exclusive_leaf",
-                               interval.operation_id, interval.owner_id, _refs(row["source_refs"], capture.step_count)))
+        edges.append(EventEdge(_scoped_edge_id("segment", row["id"]), left.event_id, right.event_id, interval.category,
+                               "exclusive_leaf", interval.operation_id, interval.owner_id,
+                               _refs(row["source_refs"], capture.step_count)))
     for row in dependency_rows:
         _object(row, {"id", "from_event_id", "to_event_id", "semantics", "source_refs"})
         _check(_id(row["from_event_id"]) and _id(row["to_event_id"]) and row["semantics"] == "specific")
         _check(row["from_event_id"] in events and row["to_event_id"] in events, "missing_capture_endpoint")
         refs = _refs(row["source_refs"], capture.step_count)
         if row["from_event_id"] not in copied_events and row["to_event_id"] not in copied_events and not _is_copied(refs, copied_positions):
-            edges.append(EventEdge(row["id"], row["from_event_id"], row["to_event_id"], "prerequisite", "specific", source_refs=refs))
+            edges.append(EventEdge(_scoped_edge_id("prerequisite", row["id"]), row["from_event_id"], row["to_event_id"],
+                                   "prerequisite", "specific", source_refs=refs))
     _unique(dependency_rows)
     joins: list[dict[str, Any]] = []
     for row in join_rows:

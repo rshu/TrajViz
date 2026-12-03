@@ -34,6 +34,19 @@ def _source(path, marker, count):
     return path
 
 
+def _conversation(path):
+    """Model responses separated by user turns, as in a recorded conversation."""
+    messages = []
+    for position, role in enumerate(("user", "assistant", "assistant", "user", "assistant", "user", "assistant")):
+        info = {"role": role, "id": f"{role}-{position}", "sessionID": "turns"}
+        if role == "assistant":
+            info.update(modelID="runner", providerID="local", cost=0, time={"created": 1_700_000_000_000 + position},
+                        tokens={"input": 100, "output": 20, "reasoning": 0, "cache": {"read": 0, "write": 0}})
+        messages.append({"info": info, "parts": [{"type": "text", "text": f"TURN-{position}"}]})
+    path.write_text(json.dumps({"info": {"id": "turns"}, "messages": messages}), encoding="utf-8")
+    return path
+
+
 def _terms(path, pricing_id, currency, input_rate, output_rate):
     payload = {"schema_version": 1, "pricing_id": pricing_id, "pricing_version": "v1", "currency": currency,
                "rules": [{"rule_id": "native", "provider_id": "local", "model_id": "runner",
@@ -114,3 +127,23 @@ def test_served_charges_apply_reopen_page_and_reset(tasks_dashboard, tmp_path):
     assert stale_state["active"] is None and stale_state["terms"] is None
     _, (_, _, unchanged) = _call_charges(app, second, "inspect")
     assert unchanged["active"] == other_state["active"]
+
+
+def test_served_ranges_cross_user_turns_and_bind_the_responses_inside(tasks_dashboard, tmp_path):
+    app = tasks_dashboard
+    client = Client(app.local_url, verbose=False)
+    _load(app, client, _conversation(tmp_path / "turns.json"))
+    terms = _terms(tmp_path / "terms.json", "turn-terms", "USD", "2", "3")
+    _call_charges(app, client, "load", handle_file(str(terms)))
+
+    _added, (run, _, state) = _call_charges(app, client, "add", "scenario", "0–6", False)
+    assert sorted(run._charges_index.eligible_positions) == [1, 2, 4, 6]
+    assert state["selections"] == [{"rule_id": "scenario", "positions": [1, 2, 4, 6], "allow_outside_period": False}]
+    turns, (_, _, unchanged) = _call_charges(app, client, "add", "native", "3, 5", False)
+    assert "invalid or already assigned" in turns["charges-pricing-status"]
+    assert unchanged["selections"] == state["selections"]
+
+    applied, (run, _, state) = _call_charges(app, client, "apply")
+    assert "Pricing applied." in applied["charges-pricing-status"]
+    coverage = run.view("charges", receipt=state["active"]).data["modeled"]["coverage"]
+    assert coverage["explicit_binding_rows"] == 4 and coverage["automatic_match_rows"] == 0

@@ -34,6 +34,9 @@ class ClaudeSessionFiles:
     child_hashes: dict[str, str] = field(default_factory=dict)
     parent_member: str = ""
     members: list[dict] = field(default_factory=list)
+    # True when the read scope covers only the selected file, so child logs
+    # stored in other files were never looked for.
+    selected_file_only: bool = False
 
 
 def resolve_session_path(file_path: str) -> tuple[str, str | None]:
@@ -142,6 +145,7 @@ def discover_claude_children(events: list, source_path: str) -> ClaudeSessionFil
     bundle = ClaudeSessionFiles(events)
     scope = source_read_scope()
     if scope is not None and not scope.include_family:
+        bundle.selected_file_only = True
         return bundle
     source = Path(source_path).resolve()
     base = source.parent

@@ -187,6 +187,20 @@ def test_preview_is_a_frozen_declared_terms_preview_and_does_not_apply_pricing()
     assert "No pricing terms loaded." in render_pricing_terms_preview(None)
 
 
+def test_every_declared_metering_mode_has_an_authored_localized_label():
+    from agent_trajviz.insight.presenters.charges import LABELS
+    from agent_trajviz.insight.pricing_terms import INPUT_MODES, OUTPUT_MODES
+    translated = {**catalog(), **ZH_CN}
+    for mode in (INPUT_MODES | OUTPUT_MODES) - {"uniform"}:
+        assert mode in LABELS and LABELS[mode] in translated, mode
+    declared = validate_pricing_terms({"schema_version": 1, "pricing_id": "local-example", "pricing_version": "v1",
+        "currency": "USD", "rules": [{"rule_id": "rule-1", "provider_id": "Provider", "model_id": "Model",
+        "metering": {"input": "includes_cache_read", "output": "uniform"},
+        "rates_per_million": {"fresh_input": "1", "cache_read": "0.1", "output": "2"}}]})
+    body = render_pricing_terms_preview(declared)
+    assert LABELS["includes_cache_read"] in body and "includes_cache_read" not in body
+
+
 def test_selection_preview_is_bounded_compact_and_explicit_about_date_override():
     selection = [{"rule_id": "rule-1", "positions": [1, 4, 5, 6, 7, 8], "allow_outside_period": True}]
     before = copy.deepcopy(selection)

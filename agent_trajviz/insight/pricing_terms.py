@@ -23,14 +23,21 @@ from .._json_contracts import copy_json
 from ..errors import TrajVizError
 
 MAX_BYTES = 1_048_576
-MAX_NODES = 10_000
 MAX_DEPTH = 32
 MAX_RULES = 1000
+# The node budget counts JSON values and admits every document within the rule
+# limit. A rule has at most 14: its object, three identifiers, the metering
+# object and two modes, the rates object and five rates, and display_decimals.
+# The rest has at most 42: the root, four scalars, the effective period and its
+# two bounds, the rules array, and the provenance object with 32 values.
+_RULE_NODES = 14
+_DOCUMENT_NODES = 42
+MAX_NODES = _DOCUMENT_NODES + MAX_RULES * _RULE_NODES
 MAX_ID_LENGTH = 512
 MAX_RATE_INTEGRAL_DIGITS = 24
 MAX_RATE_SCALE = 18
 DEFAULT_DISPLAY_DECIMALS = 6
-INPUT_MODES = frozenset({"uniform", "includes_cache", "excludes_cache"})
+INPUT_MODES = frozenset({"uniform", "includes_cache", "excludes_cache", "includes_cache_read"})
 OUTPUT_MODES = frozenset({"uniform", "includes_reasoning", "excludes_reasoning"})
 _RATE = re.compile(r"(?:0|[1-9][0-9]{0,23})(?:\.[0-9]{1,18})?\Z")
 _CURRENCY = re.compile(r"[A-Z]{3}\Z")
@@ -176,7 +183,12 @@ class PricingRule:
         _require(isinstance(metering, dict) and set(metering) == {"input", "output"}, "invalid_metering")
         _require(isinstance(metering["input"], str) and isinstance(metering["output"], str)
                  and metering["input"] in INPUT_MODES and metering["output"] in OUTPUT_MODES, "invalid_metering")
-        allowed = ({"input"} if metering["input"] == "uniform" else {"fresh_input", "cache_read", "cache_write"})
+        if metering["input"] == "uniform":
+            allowed = {"input"}
+        elif metering["input"] == "includes_cache_read":
+            allowed = {"fresh_input", "cache_read"}  # The source has no cache-write meter.
+        else:
+            allowed = {"fresh_input", "cache_read", "cache_write"}
         allowed |= {"output"} if metering["output"] == "uniform" else {"output", "reasoning"}
         _require(isinstance(rates, dict) and not (set(rates) - allowed), "invalid_metering")
         normalized = {key: canonical_rate(value) for key, value in sorted(rates.items())}

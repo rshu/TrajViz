@@ -102,9 +102,9 @@ def test_chart_keeps_total_and_gaps_unknown_components_without_zero_stack_fill()
         assert traces[name].stackgroup is None
         assert traces[name].connectgaps is False
         assert traces[name].showlegend is False
-    assert "Fresh: Not recorded" in traces["Occupancy"].hovertext[0]
-    assert "Cache read: Not recorded" in traces["Occupancy"].hovertext[0]
-    assert "Cache read: 100" not in traces["Occupancy"].hovertext[0]
+    occupancy = traces["Occupancy"]
+    assert "Fresh: %{text}<br>Cache read: %{hovertext}" in occupancy.hovertemplate
+    assert tuple(occupancy.text) == tuple(occupancy.hovertext) == ("Not recorded", "Not recorded")
 
 
 def test_mixed_unknown_and_known_components_do_not_interpolate_missing_as_zero():
@@ -123,14 +123,13 @@ def test_overlay_hover_handles_unknown_components_and_localizes_owned_words():
     a, b = row(context_window=100), row(1, context_window=80)
     b["session_id"] = "child<literal>"
     fig = build_context_pressure_chart([a, b])
-    assert any("Not recorded" in str(trace.hovertext) for trace in fig.data)
-    assert all("Cache read: 100" not in str(trace.hovertext) for trace in fig.data)
-    assert "&lt;" in str(fig.data[1].hovertext) and "<literal>" not in str(fig.data[1].hovertext)
+    for trace in fig.data[:2]:
+        assert tuple(trace.text) == tuple(trace.hovertext) == ("Not recorded",)
+    assert "&lt;" in fig.data[1].meta[0] and "<literal>" not in fig.data[1].meta[0]
     meta = fig.layout.meta["tv_i18n"]["trace_labels"]
-    source = meta["0"]["hovertext"][0]
-    assert source["labels"]["fresh"] == "Not recorded"
-    assert translate(source["labels"]["fresh"], "zh-CN") != "Not recorded"
-    assert "缓存读取" in translate(source["template"], "zh-CN")
+    assert meta["0"]["text"] == meta["0"]["hovertext"] == ["Not recorded"]
+    assert translate(meta["0"]["text"][0], "zh-CN") != "Not recorded"
+    assert "缓存读取：%{hovertext}" in translate(meta["0"]["hovertemplate"], "zh-CN")
     validate_catalog()
 
 
@@ -160,6 +159,34 @@ def test_public_projection_and_full_light_replay_keep_null_components_and_counte
 def test_unknown_cache_cannot_crash_occupancy_drop_detection():
     series = context_pressure_series([row(total=1000, input=1000), row(1, total=100, input=100)])
     assert not series["compactions"]
+
+
+@pytest.mark.parametrize(("field", "extra", "expected"), [
+    # An unusable explicit window or peak falls back to the step's counters.
+    ("context_window", {}, (5, None, None)),
+    ("prompt_peak", {}, (5, None, None)),
+    # An unusable peak cache count leaves the peak's split unknown.
+    ("prompt_peak_cache_read", {"prompt_peak": 100}, (100, None, None)),
+])
+def test_out_of_range_token_extras_are_ignored_not_fatal(field, extra, expected):
+    saved = tv.Trajectory.from_steps([
+        {"role": "user", "text_preview": "hi"},
+        {"role": "assistant", "tokens": {"total": 10, "input": 5, "output": 5}},
+    ]).to_dict()
+    tokens = saved["steps"][1]["tokens"]
+    tokens.update(extra)
+    # A JSON integer beyond float range loads as an unbounded Python int.
+    tokens[field] = 10 ** 400
+    run = tv.Trajectory.from_dict(json.loads(json.dumps(saved)))
+    assert run.steps[1]["tokens"][field] == 10 ** 400
+
+    occupancy = step_context_occupancy(run.steps[1])
+    assert tuple(occupancy[key] for key in ("occupancy", "fresh", "cache_read")) == expected
+    for view_id in ("summary", "issues", "context_usage"):
+        run.view(view_id)
+    point = run.view("context_pressure").data["series"]["agents"][0]["points"][0]
+    assert point["occupancy"] == expected[0]
+    run.views()
 
 
 def test_native_parser_does_not_insert_missing_peak_cache_counter():
