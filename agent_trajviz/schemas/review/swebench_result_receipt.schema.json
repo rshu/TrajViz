@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:agent-trajviz:review:swebench-result-receipt:1",
+  "title": "Recorded SWE-bench report receipt",
+  "description": "Exact artifact and evaluated-state identity recorded on an observed verification result.",
+  "type": "object",
+  "required": ["profile", "instance_id", "repository_id", "base_revision", "patch_sha256", "report_sha256"],
+  "properties": {
+    "profile": {"const": "swebench_report_v1"},
+    "instance_id": {"type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*(?![\\s\\S])"},
+    "repository_id": {"type": "string", "maxLength": 257, "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}/[A-Za-z0-9][A-Za-z0-9_.-]{0,127}(?![\\s\\S])"},
+    "base_revision": {"type": "string", "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})(?![\\s\\S])"},
+    "patch_sha256": {"$ref": "#/$defs/digest"},
+    "report_sha256": {"$ref": "#/$defs/digest"}
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "digest": {"type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[0-9a-f]{64}(?![\\s\\S])"}
+  }
+}

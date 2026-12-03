@@ -8,6 +8,7 @@ import gradio as gr
 
 from ...i18n import text
 from ..presenters.repository_evidence import render_repository_evidence
+from . import evaluator_panel
 from .shared import SharedState, is_latest_run
 
 logger = logging.getLogger(__name__)
@@ -21,6 +22,7 @@ class RepositoryEvidenceRefs:
     previous: gr.Button
     following: gr.Button
     state: gr.State
+    evaluator: evaluator_panel.EvaluatorRefs
 
 
 def layout() -> RepositoryEvidenceRefs:
@@ -34,11 +36,13 @@ def layout() -> RepositoryEvidenceRefs:
             following = gr.Button("Next evidence", interactive=False, size="sm",
                                   elem_id="repository-evidence-next")
         state = gr.State(None)
-    return RepositoryEvidenceRefs(inspect, result, previous, following, state)
+        evaluator = evaluator_panel.layout()
+    return RepositoryEvidenceRefs(inspect, result, previous, following, state, evaluator)
 
 
 def load_slots(refs: RepositoryEvidenceRefs) -> dict:
-    return {"repository_evidence_" + key: getattr(refs, key) for key in RepositoryEvidenceRefs.__dataclass_fields__}
+    return {**{"repository_evidence_" + key: getattr(refs, key) for key in RepositoryEvidenceRefs.__dataclass_fields__
+               if key != "evaluator"}, **evaluator_panel.load_slots(refs.evaluator)}
 
 
 def pack_load(enabled: bool = False) -> dict:
@@ -48,10 +52,13 @@ def pack_load(enabled: bool = False) -> dict:
         "repository_evidence_previous": gr.update(interactive=False),
         "repository_evidence_following": gr.update(interactive=False),
         "repository_evidence_state": None,
+        **evaluator_panel.pack_load(enabled),
     }
 
 
 def bind(refs: RepositoryEvidenceRefs, shared: SharedState) -> None:
+    evaluator_panel.bind(refs.evaluator, shared)
+
     def show(run, state, request, direction):
         session_hash = getattr(request, "session_hash", None)
         unchanged = (gr.skip(),) * 4

@@ -32,6 +32,8 @@ from .insight.pricing_receipts import PricingReceipt, load_pricing_input
 from .insight.pricing_terms import (
     PricingPeriod, PricingRule, PricingTerms, PricingTermsError, load_pricing_terms, pricing_schemas, pricing_terms_schema,
 )
+from .insight.evaluator_report import EvaluatorReportError, inspect_swebench_report
+from .insight.evaluator_results import link_swebench_report, swebench_result_receipt_schema
 from .insight.recommendation_validation import RecommendationValidationError, recommendation_validation_links_schema
 from .insight.request_capture import RequestCaptureError, request_capture_schema
 from .insight.review_notes import (
@@ -159,6 +161,10 @@ __all__ = [
     "save_task_intent_segment",
     "task_intents_schema",
     "validate_task_intents",
+    "EvaluatorReportError",
+    "inspect_swebench_report",
+    "link_swebench_report",
+    "swebench_result_receipt_schema",
     "WorkflowBookmarks",
     "WorkflowBookmarksError",
     "create_workflow_bookmarks",
