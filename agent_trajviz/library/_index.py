@@ -11,6 +11,7 @@ import math
 import os
 from pathlib import Path
 import sqlite3
+import stat
 from typing import Any, cast
 import unicodedata
 import uuid
@@ -866,6 +867,11 @@ class SessionLibrary:
             raise LibraryError("Choose entries or a registered root to forget.")
         with self._connection(write=True) as connection:
             ids = list(entry_ids) if entry_ids is not None else [row[0] for row in connection.execute("SELECT id FROM entries WHERE root_id=?", (root_id,))]
+            if entry_ids is not None and root_id is not None:
+                for identity in ids:
+                    owner = connection.execute("SELECT root_id FROM entries WHERE id=?", (identity,)).fetchone()
+                    if owner is None or owner[0] != root_id:
+                        raise LibraryError("A selected entry is outside the registered root.", code="scope_unavailable")
             removed = self._forget_entries(connection, ids)
             self._generation(connection, advance=True)
             return {"removed": removed}
@@ -877,13 +883,23 @@ class SessionLibrary:
             removed += connection.execute("DELETE FROM entries WHERE id=?", (identity,)).rowcount
         return removed
 
+    def _retention_catalog(self) -> tuple[str, int, int]:
+        try:
+            path = _path(self.path)
+            entry = path.stat(follow_symlinks=False)
+        except OSError as exc:
+            raise LibraryError("The catalog path is unavailable.", code="scope_unavailable") from exc
+        if not stat.S_ISREG(entry.st_mode):
+            raise LibraryError("The catalog path is unavailable.", code="scope_unavailable")
+        return os.path.normcase(str(path)), entry.st_dev, entry.st_ino
+
     def prune_index(
         self, before: str, *, root_id: str | None = None, expected_plan: str | None = None,
     ) -> dict[str, str | int | None]:
         """Preview or apply retention for entries indexed before a zoned cutoff.
 
-        The preview returns an exact plan token. Supply it for the same cutoff
-        and scope to remove those catalog entries and indexed text atomically.
+        The preview returns an exact plan token. Supply it for the same
+        catalog, cutoff and scope to remove those entries and text atomically.
         The source files, registered roots and saved cohort definitions are
         preserved. A subsequent refresh may index the same sources again.
         """
@@ -897,26 +913,29 @@ class SessionLibrary:
             or any(char not in "0123456789abcdef" for char in expected_plan)
         ):
             raise LibraryError("Supply the plan token printed by the retention preview.")
+        catalog = self._retention_catalog()
         with self._connection(write=expected_plan is not None) as connection:
             if root_id is not None and connection.execute("SELECT 1 FROM roots WHERE id=?", (root_id,)).fetchone() is None:
                 raise LibraryError("The selected root was not found.", code="not_found")
             # indexed_at is written by _now as a sortable UTC ISO timestamp.
-            ids = [row[0] for row in connection.execute(
-                "SELECT id FROM entries WHERE indexed_at < ? AND (? IS NULL OR root_id = ?) ORDER BY id",
+            # A refresh can change a failed entry between generation updates.
+            selected = [tuple(row) for row in connection.execute(
+                "SELECT id,root_id,revision,indexed_at,status FROM entries "
+                "WHERE indexed_at < ? AND (? IS NULL OR root_id = ?) ORDER BY id",
                 (cutoff, root_id, root_id),
             )]
             generation = self._generation(connection)
             library_id = connection.execute("SELECT value FROM meta WHERE key='id'").fetchone()[0]
-            plan = _digest(["index-retention-v1", library_id, generation, cutoff, root_id, ids])
+            plan = _digest(["index-retention-v2", catalog, library_id, generation, cutoff, root_id, selected])
+            if catalog != self._retention_catalog() or (expected_plan is not None and plan != expected_plan):
+                raise LibraryError("The retention plan changed. Preview the selection again.", code="stale_retention_plan")
             removed = 0
             if expected_plan is not None:
-                if plan != expected_plan:
-                    raise LibraryError("The retention plan changed. Preview the selection again.", code="stale_retention_plan")
-                removed = self._forget_entries(connection, ids)
+                removed = self._forget_entries(connection, [row[0] for row in selected])
                 if removed:
                     self._generation(connection, advance=True)
             return {"schema_version": 1, "basis": "indexed_at", "before": cutoff,
-                    "root_id": root_id, "matched": len(ids), "removed": removed, "plan": plan}
+                    "root_id": root_id, "matched": len(selected), "removed": removed, "plan": plan}
 
     def remove_root(self, root_id: str, *, forget: bool = True) -> dict[str, int]:
         """Unregister a scope; optionally retain only unavailable entry metadata."""

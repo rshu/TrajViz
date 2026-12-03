@@ -110,10 +110,10 @@ The panel is available on local launches. Scripts can use
 `agent_trajviz.library.SessionLibrary` and its standalone JSON schemas.
 
 Use `agent-trajviz-library --db catalog.sqlite prune --before 2026-01-01T00:00:00Z`
-to preview removal of older index entries. Repeat with `--apply PLAN` using the
-returned plan token to remove the matching catalog entries and indexed text.
-The cutoff uses the catalog's indexing time. A later refresh can reindex
-the original recordings.
+to preview removal of older index entries and their searchable text. Repeat on
+the same catalog file with `--apply PLAN` using the returned token. A copied or
+replaced catalog requires a new preview. The cutoff uses indexing time, and a
+later refresh can reindex the original recordings.
 
 In **Session library → Matched trials**, choose a pinned group and two variants.
 Compare recorded user text by request order and inspect changes in recorded
