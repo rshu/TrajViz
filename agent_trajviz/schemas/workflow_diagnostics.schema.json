@@ -919,7 +919,8 @@
             "missing",
             "ambiguous",
             "conflicting",
-            "aligned"
+            "aligned",
+            "position_only"
           ]
         },
         "declared": {
@@ -941,7 +942,7 @@
           "if": {
             "properties": {
               "alignment": {
-                "const": "aligned"
+                "enum": ["aligned", "position_only"]
               }
             }
           },
@@ -980,7 +981,7 @@
           "maxLength": 120
         },
         "basis": {
-          "const": "unique_workflow_index_and_recorded_identity"
+          "const": "declared_workflow_coordinate_and_recorded_identity"
         },
         "label_records": {
           "type": "integer",
@@ -991,6 +992,7 @@
           "additionalProperties": false,
           "required": [
             "aligned",
+            "position_only",
             "ambiguous",
             "conflicting",
             "unmatched",
@@ -998,6 +1000,10 @@
           ],
           "properties": {
             "aligned": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "position_only": {
               "type": "integer",
               "minimum": 0
             },

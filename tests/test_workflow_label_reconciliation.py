@@ -50,13 +50,14 @@ def test_structural_and_declared_fields_are_independent_and_exact():
     compared = _compare(run, labels)
     projection = compared.pop("label_comparison")
     assert compared == original
-    assert projection["alignment_counts"] == {"aligned": 3, "ambiguous": 0, "conflicting": 0, "unmatched": 0, "invalid": 0}
+    assert projection["alignment_counts"] == {"aligned": 0, "position_only": 3, "ambiguous": 0,
+                                               "conflicting": 0, "unmatched": 0, "invalid": 0}
     one, four = projection["rows"][0], projection["rows"][4]
     assert (one["declared"]["phase"], one["structural"]["status"]) == ("user", "not_applicable")
     assert (four["declared"]["phase"], four["structural"]["phase"]) == ("implement", "verify")
     assert four["declared"]["json_pointer"] == "/steps/0"
     assert four["structural"]["source_refs"][0]["step_position"] == four["step_position"] == 4
-    assert four["alignment"] == "aligned"
+    assert four["alignment"] == "position_only"
     later = _compare(run, labels, label_offset=84, label_limit=3)["label_comparison"]
     assert [row["step_position"] for row in later["rows"]] == [84, 85, 86]
     assert later["rows"][1]["structural"]["reason"] == "no_recorded_tools"
@@ -64,7 +65,7 @@ def test_structural_and_declared_fields_are_independent_and_exact():
     html = render_workflow_label_comparison(projection, epoch="valid-epoch")
     assert _ATTACK not in html and "&lt;img" in html
     assert "href='#tv-position-4' data-workflow-observations-epoch='valid-epoch'" in html
-    assert "Declared phase" in html and "Structural phase" in html
+    assert "Declared phase" in html and "Structural phase" in html and "Position match only" in html
     assert translate("Label comparison", "zh-CN") == "标签对照"
 
 
@@ -79,9 +80,10 @@ def test_duplicate_conflicting_and_invalid_claims_are_withheld_without_fuzzy_ali
         {"index": 5, "phase": "unknown", "action": "unknown"},
     )
     result = _compare(run, data)["label_comparison"]
-    assert result["alignment_counts"] == {"aligned": 1, "ambiguous": 2, "conflicting": 3, "unmatched": 1, "invalid": 1}
+    assert result["alignment_counts"] == {"aligned": 0, "position_only": 1, "ambiguous": 2,
+                                          "conflicting": 3, "unmatched": 1, "invalid": 1}
     assert [row["alignment"] for row in result["rows"][:6]] == [
-        "missing", "ambiguous", "conflicting", "conflicting", "conflicting", "aligned",
+        "missing", "ambiguous", "conflicting", "conflicting", "conflicting", "position_only",
     ]
     assert all(row["declared"] is None for row in result["rows"][:5])
     assert result["rows"][5]["declared"]["phase"] is None
@@ -90,6 +92,30 @@ def test_duplicate_conflicting_and_invalid_claims_are_withheld_without_fuzzy_ali
     assert duplicated["alignment_counts"]["ambiguous"] == 1
     for row in duplicated["rows"][5:7]:
         assert row["alignment"] == "ambiguous" and row["workflow_index"] is None and row["declared"] is None
+
+
+def test_explicit_positions_disambiguate_indices_and_preserve_source_conflicts():
+    run = _workflow()
+    run.steps[5].update(index=4, message_id="observed-message", session_id=None)
+    sid = run.steps[4]["session_id"]
+    assert sid
+    result = _compare(run, _labels(
+        {"index": 4, "phase": "position unresolved"},
+        {"index": 4, "step_position": 4, "session_id": sid, "phase": "session matched"},
+        {"step_position": 5, "message_id": "observed-message", "phase": "message matched"},
+        {"step_position": 6, "session_id": sid, "raw_index": False, "phase": "malformed"},
+        {"step_position": 7, "index": 6, "phase": "contradictory coordinate"},
+    ))["label_comparison"]
+    assert result["alignment_counts"] == {"aligned": 2, "position_only": 0, "ambiguous": 1,
+                                          "conflicting": 2, "unmatched": 0, "invalid": 0}
+    first, second, malformed, contradictory = result["rows"][4:8]
+    assert first["workflow_index"] is second["workflow_index"] is None
+    assert [first["declared"]["phase"], second["declared"]["phase"]] == ["session matched", "message matched"]
+    assert malformed["declared"] is contradictory["declared"] is None
+    missing_session = _compare(run, _labels({"step_position": 5, "session_id": sid, "phase": "legacy"}))
+    assert missing_session["label_comparison"]["rows"][5]["alignment"] == "position_only"
+    wrong_message = _compare(run, _labels({"step_position": 5, "message_id": "unrelated-message"}))
+    assert wrong_message["label_comparison"]["rows"][5]["alignment"] == "conflicting"
 
 
 def test_bounded_reader_keeps_recorded_paths_inert(tmp_path, monkeypatch):
@@ -126,7 +152,7 @@ def test_served_import_paging_clear_and_snapshot_isolation(tasks_dashboard, tmp_
     started = _queue(app, a, _INSPECT)
     epoch = {_EPOCH: started[_EPOCH]}
     opened = _queue(app, a, _PREFIX+"upload", event="upload", values=epoch, path=labels)
-    assert "3 of 3 labels aligned" in opened[_RESULT]
+    assert "3 labels match by position only." in opened[_RESULT]
     assert _ATTACK not in opened[_RESULT] and "&lt;img" in opened[_RESULT]
     assert "href='#tv-position-4'" in opened[_RESULT]
     next_rows = _queue(app, a, _PREFIX+"next", values=epoch)

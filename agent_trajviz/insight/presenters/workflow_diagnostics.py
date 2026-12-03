@@ -111,6 +111,8 @@ def render_workflow_label_comparison(report: Mapping[str, Any], *, epoch: str) -
         else:
             phase = _label_caption("phase", declared["phase"], report["taxonomy_version"])
             action = _label_caption("action", declared["action"], report["taxonomy_version"])
+            if row["alignment"] == "position_only":
+                phase += "<br><small>" + text("Position match only") + "</small>"
         observed = (text(_PHASE_NAMES[structural["phase"]]) if structural["phase"] is not None
                     else text(_LABEL_STRUCTURE[structural["reason"]]))
         rows.append(f"<tr><th scope='row'>{step}</th><td>{phase}</td><td>{action}</td>"
@@ -118,8 +120,10 @@ def render_workflow_label_comparison(report: Mapping[str, Any], *, epoch: str) -
     headings = ("Workflow evidence", "Declared phase", "Declared action", "Structural phase", "Recorded operations")
     columns = "".join("<th scope='col'>" + text(label) + "</th>" for label in headings)
     stats = report["alignment_counts"]
-    overview = text("{aligned} of {total} labels aligned by unique step index.", aligned=stats["aligned"],
+    overview = text("{aligned} of {total} labels match recorded session or message IDs.", aligned=stats["aligned"],
                     total=report["label_records"])
+    if stats["position_only"]:
+        overview += " " + text("{count} labels match by position only.", count=stats["position_only"])
     withheld = sum(stats[key] for key in ("ambiguous", "conflicting", "unmatched", "invalid"))
     context = text("Declared labels describe the imported taxonomy. Structural phases summarize recorded tool activity.")
     window = report["window"]

@@ -9,6 +9,7 @@ import gradio as gr
 from ...i18n import text
 from ..presenters.workflow_diagnostics import render_workflow_label_comparison
 from ..workflow_label_reconciliation import WorkflowLabelsError, read_workflow_labels_file
+from .local_artifact_upload import LocalArtifactUpload, is_client_upload
 from .shared import is_latest_run
 
 _PAGE = 20
@@ -16,7 +17,7 @@ _PAGE = 20
 
 @dataclass
 class WorkflowLabelsRefs:
-    upload: gr.UploadButton
+    upload: LocalArtifactUpload
     result: gr.HTML
     status: gr.HTML
     previous: gr.Button
@@ -28,8 +29,8 @@ class WorkflowLabelsRefs:
 def layout() -> WorkflowLabelsRefs:
     with gr.Accordion("Compare imported labels", open=False, elem_id="workflow-label-comparison"):
         gr.HTML("<p>" + text("Inspect the recording, then upload its label file to compare it with recorded tool activity.") + "</p>")
-        upload = gr.UploadButton("Open labels JSON", file_types=[".json"], file_count="single",
-                                 interactive=False, elem_id="workflow-label-comparison-upload")
+        upload = LocalArtifactUpload(label="Open labels JSON", file_types=[".json"], type="filepath", height=92,
+                                     interactive=False, elem_id="workflow-label-comparison-upload")
         result = gr.HTML("", elem_id="workflow-label-comparison-result")
         status = gr.HTML("", elem_id="workflow-label-comparison-status")
         with gr.Row():
@@ -80,7 +81,8 @@ def bind(refs: WorkflowLabelsRefs, shared, navigation, epoch) -> None:
                 if not isinstance(value, str):
                     raise WorkflowLabelsError("Invalid upload.")
                 path = Path(value)
-                if not path.resolve().is_relative_to(Path(gr.utils.get_upload_folder()).resolve()):
+                if not (path.resolve().is_relative_to(Path(gr.utils.get_upload_folder()).resolve())
+                        and is_client_upload(value)):
                     raise WorkflowLabelsError("Invalid upload location.")
                 document = read_workflow_labels_file(path)
                 offset = 0

@@ -23,7 +23,9 @@ ZH_CN = {
     "Declared action": "声明的操作",
     "Structural phase": "结构阶段",
     "Label comparison": "标签对照",
-    "{aligned} of {total} labels aligned by unique step index.": "共 {total} 条标签，{aligned} 条已按唯一的步骤索引对齐。",
+    "{aligned} of {total} labels match recorded session or message IDs.": "共 {total} 条标签，{aligned} 条与已记录的会话或消息 ID 匹配。",
+    "{count} labels match by position only.": "{count} 条标签仅按位置匹配。",
+    "Position match only": "仅位置匹配",
     "Declared labels describe the imported taxonomy. Structural phases summarize recorded tool activity.":
         "声明的标签来自导入的分类体系，结构阶段概括已记录的工具活动。",
     "Showing positions {first}–{last} of {total} indexed steps.": "共索引 {total} 个步骤，显示位置 {first} 至 {last}。",
