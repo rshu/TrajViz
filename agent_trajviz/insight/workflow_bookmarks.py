@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any, cast
 from .._analysis_bundle_archive import BundleArchiveError, decode_bundle_json
 from .._json_contracts import copy_json
 from ..errors import TrajVizError
-from .review_notes import ReviewNotesError, review_snapshot_sha256
+from .review_notes import ReviewNotesError, _portable_review_snapshot_sha256, review_snapshot_sha256
 
 if TYPE_CHECKING:
     from ..api import Trajectory
@@ -138,13 +138,23 @@ class WorkflowBookmarks:
         return self
 
 
-def workflow_bookmarks_snapshot_sha256(run: Trajectory) -> str:
-    """Use a distinct bookmark namespace over stable review snapshot content."""
+def _bookmark_binding(run: Trajectory, *, legacy: bool = False) -> str:
     try:
-        source = review_snapshot_sha256(run)
+        if legacy:
+            source = review_snapshot_sha256(run)
+            prefix = b"trajviz_workflow_bookmarks_snapshot_v1\0"
+        else:
+            source = _portable_review_snapshot_sha256(run)
+            kind = b"estimated" if run.tokens_estimated else b"recorded"
+            prefix = b"trajviz_workflow_bookmarks_portable_v1\0" + kind + b"\0"
     except (ReviewNotesError, TypeError, ValueError, OverflowError, RecursionError):
         raise WorkflowBookmarksError("invalid_workflow_bookmarks_source") from None
-    return hashlib.sha256(b"trajviz_workflow_bookmarks_snapshot_v1\0" + source.encode("ascii")).hexdigest()
+    return hashlib.sha256(prefix + source.encode("ascii")).hexdigest()
+
+
+def workflow_bookmarks_snapshot_sha256(run: Trajectory) -> str:
+    """Pin ordered recording rows while ignoring physical import labels."""
+    return _bookmark_binding(run)
 
 
 def create_workflow_bookmarks(run: Trajectory) -> WorkflowBookmarks:
@@ -160,9 +170,10 @@ def validate_workflow_bookmarks(
     """Revalidate exact source identity; never reanchor or mutate a document."""
     selected = value if isinstance(value, WorkflowBookmarks) else WorkflowBookmarks(value)
     source = selected.document["source"]
-    _check(source["step_count"] == len(run.steps)
-           and source["snapshot_sha256"] == workflow_bookmarks_snapshot_sha256(run),
-           "workflow_bookmarks_snapshot_mismatch")
+    _check(source["step_count"] == len(run.steps), "workflow_bookmarks_snapshot_mismatch")
+    pin = source["snapshot_sha256"]
+    if pin != workflow_bookmarks_snapshot_sha256(run):
+        _check(pin == _bookmark_binding(run, legacy=True), "workflow_bookmarks_snapshot_mismatch")
     return selected
 
 

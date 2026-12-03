@@ -106,20 +106,18 @@ def layout(*, library_path: str | None = None) -> UploadRefs:
         language = language_selector()
 
     library_refs = None
-    with (gr.Column(elem_classes=["upload-row"]) as upload_accordion,
-          gr.Tabs(elem_id="trajectory-source-tabs") if library_path else nullcontext()):
-        with gr.Tab("Upload file") if library_path else nullcontext():
-            fields = _input_fields()
-        if library_path:
-            from . import library
-            with gr.Tab("Session library"):
-                library_refs = library.layout()
+    with gr.Column(elem_classes=["upload-row"]) as upload_accordion:
+        with gr.Tabs(elem_id="trajectory-source-tabs") if library_path else nullcontext():
+            with gr.Tab("Upload file") if library_path else nullcontext():
+                fields = _input_fields()
+            if library_path:
+                from . import library
+                with gr.Tab("Session library"):
+                    library_refs = library.layout()
+        label_badge_html = gr.HTML("", elem_classes=["label-status-badge"])
 
-    with gr.Column(visible=False) as summary_area:
+    with gr.Column(visible=False, elem_id="trajectory-warning-summary") as summary_area:
         summary_banner = gr.HTML("", container=False, padding=False)
-        # Hidden until Load Labels fills it — an empty gr.HTML still paints a
-        # padded block (~20px) between the upload row and the KPI strip.
-        label_badge_html = gr.HTML("", visible=False, elem_classes=["label-status-badge"])
 
     return UploadRefs(
         upload_accordion=upload_accordion,

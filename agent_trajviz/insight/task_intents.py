@@ -15,10 +15,11 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, cast
 
 from .._analysis_bundle_archive import BundleArchiveError, decode_bundle_json
-from .._json_contracts import copy_json
+from .._json_contracts import SnapshotDigest, copy_json
 from ..errors import TrajVizError
 from .native_evidence import get_field_evidence
 from .parser import usable_token_count
+from .review_notes import _portable_review_snapshot_sha256
 from .task_definitions import TaskDefinitionsError, task_definitions_snapshot_sha256
 from .tasks import _count_usage, _empty_usage, _usage_breakdown, build_task_usage_ledger
 
@@ -153,13 +154,28 @@ class TaskIntents:
         return self
 
 
-def task_intents_snapshot_sha256(run: Trajectory, *, ledger: Mapping[str, Any] | None = None) -> str:
-    """Pin canonical source content and resolved recorded-unit ownership."""
+def _legacy_intents_binding(run: Trajectory, ledger: Mapping[str, Any]) -> str:
     try:
         digest = task_definitions_snapshot_sha256(run, ledger=ledger)
     except (TaskDefinitionsError, TypeError, ValueError, KeyError, OverflowError, RecursionError):
         raise TaskIntentsError("invalid_task_intents_source") from None
     return hashlib.sha256(b"trajviz_task_intents_snapshot_v1\0" + digest.encode("ascii")).hexdigest()
+
+
+def task_intents_snapshot_sha256(run: Trajectory, *, ledger: Mapping[str, Any] | None = None) -> str:
+    """Pin portable recording rows and the exact recorded task partition."""
+    try:
+        if ledger is None:
+            ledger = build_task_usage_ledger(run)
+        source = _portable_review_snapshot_sha256(run)
+        digest = SnapshotDigest(max_bytes=268_435_456, max_nodes=8_000_000, error_type=TaskIntentsError)
+        digest.add(["trajviz_task_intents_portable_v1", source, run.tokens_estimated])
+        for task in ledger["tasks"]:
+            digest.add([task["prompt_ref"]["step_position"], task["step_positions"]])
+        digest.add(ledger["unassigned_step_positions"])
+    except (TypeError, ValueError, KeyError, OverflowError, RecursionError):
+        raise TaskIntentsError("invalid_task_intents_source") from None
+    return digest.hash.hexdigest()
 
 
 def _context(run: Trajectory) -> tuple[dict[str, Any], dict[int, dict[str, Any]], dict[int, int], str]:
@@ -181,11 +197,14 @@ def _coerce(value: TaskIntents | Mapping[str, Any]) -> TaskIntents:
 
 
 def _validate(
-    run: Trajectory, selected: TaskIntents, units: dict[int, dict[str, Any]], owners: dict[int, int], digest: str,
+    run: Trajectory, selected: TaskIntents, units: dict[int, dict[str, Any]], owners: dict[int, int],
+    digest: str, ledger: Mapping[str, Any],
 ) -> TaskIntents:
     source = selected.document["source"]
-    _check(source["step_count"] == len(run.steps) and source["snapshot_sha256"] == digest,
-           "task_intents_snapshot_mismatch")
+    _check(source["step_count"] == len(run.steps), "task_intents_snapshot_mismatch")
+    pin = source["snapshot_sha256"]
+    if pin != digest:
+        _check(pin == _legacy_intents_binding(run, ledger), "task_intents_snapshot_mismatch")
     for segment in selected.document["segments"]:
         prompt = segment["prompt_position"]
         _check(prompt in units, "invalid_task_intent_prompt")
@@ -204,8 +223,8 @@ def create_task_intents(run: Trajectory) -> TaskIntents:
 def validate_task_intents(run: Trajectory, doc: TaskIntents | Mapping[str, Any]) -> TaskIntents:
     """Check the snapshot pin and verify ownership of every selected position."""
     selected = _coerce(doc)
-    _, units, owners, digest = _context(run)
-    return _validate(run, selected, units, owners, digest)
+    ledger, units, owners, digest = _context(run)
+    return _validate(run, selected, units, owners, digest, ledger)
 
 
 def read_task_intents(run: Trajectory, data: bytes) -> TaskIntents:
@@ -234,8 +253,8 @@ def save_task_intent_segment(
     positions = list(step_positions)
     _positions(positions, len(run.steps))
     selected = _coerce(doc)
-    _, units, owners, digest = _context(run)
-    _validate(run, selected, units, owners, digest)
+    ledger, units, owners, digest = _context(run)
+    _validate(run, selected, units, owners, digest, ledger)
     data = selected.to_dict()
     existing = {row["id"]: index for index, row in enumerate(data["segments"])}
     identifier = segment_id
@@ -248,7 +267,7 @@ def save_task_intent_segment(
     else:
         _check(len(data["segments"]) < MAX_SEGMENTS, "task_intents_limit")
         data["segments"].append(row)
-    return _validate(run, TaskIntents(data), units, owners, digest)
+    return _validate(run, TaskIntents(data), units, owners, digest, ledger)
 
 
 def remove_task_intent_segment(
@@ -301,7 +320,7 @@ def build_task_intent_review(run: Trajectory, doc: TaskIntents | Mapping[str, An
     """Project reviewer labels and a conserved partition, without work judgments."""
     selected = _coerce(doc)
     ledger, units, owners, digest = _context(run)
-    _validate(run, selected, units, owners, digest)
+    _validate(run, selected, units, owners, digest, ledger)
     segments = []
     by_prompt: dict[int, list[str]] = {}
     used: set[int] = set()

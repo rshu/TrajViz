@@ -47,7 +47,7 @@ if TYPE_CHECKING:
 # deliberately unstyled and every embedder must spread this at launch — without
 # it the page is served bare, including the light-mode pinning below.
 LAUNCH_PRESENTATION = presentation({
-    "css": APP_CSS + prompt_tab.CSS + live.CSS,
+    "css": APP_CSS + overview_tab.CSS + awe_tab.CSS + prompt_tab.CSS + live.CSS,
     "head": '<meta name="color-scheme" content="light">',
     # The application has its own Settings panel; avoid a second settings menu.
     "footer_links": ["gradio"],
@@ -166,14 +166,17 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
         from functools import partial
         workspace_outputs = [upload_refs.upload_accordion, sidebar_refs.analysis_sidebar,
                              overview_kpi_html, upload_refs.summary_area]
+        # Re-entry must read the AWE mode after any queued source change.
+        workspace_events = {"concurrency_id": "insight-workspace", "concurrency_limit": 1}
         for tab in main_tabs.children:
             if isinstance(tab, gr.Tab):
                 tab.select(fn=partial(on_main_tab_select, tab_label=tab.label),
                            inputs=[shared.state_run, state_awe_mode],
-                           outputs=[*workspace_outputs, awe_source], api_name=False)
+                           outputs=[*workspace_outputs, awe_source], api_name=False, **workspace_events)
         awe_source.input(
             fn=on_awe_workspace_select, inputs=[shared.state_run, awe_source],
             outputs=[state_awe_mode, *workspace_outputs, trajectory_workspace, saved_workspace], api_name=False,
+            trigger_mode="always_last", **workspace_events,
         )
 
         slots = merge_load_slots(

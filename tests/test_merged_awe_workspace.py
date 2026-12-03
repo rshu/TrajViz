@@ -108,6 +108,10 @@ def test_saved_evidence_views_only_change_the_requested_panel(app):
         assert [update["visible"] for update in event.fn(value)] == [
             position == index for position in range(len(selector.choices))
         ]
+    for (_, value), pane in zip(selector.choices, event.outputs, strict=True):
+        assert "awe-saved-pane" in pane.elem_classes
+        selector_rule = f'input[value={json.dumps(value)}]:checked) #{pane.elem_id}'
+        assert selector_rule in insight.LAUNCH_PRESENTATION["css"]
 
 
 @pytest.mark.parametrize("mode,expected", [("inspection", True), ("saved", False)])
@@ -140,6 +144,15 @@ def test_returning_to_awe_restores_the_selected_source(app, mode):
     assert [other[i]["visible"] for i in (0, 2, 3)] == [True] * 3
     assert "awe-sidebar-hidden" not in other[1]["elem_classes"]
     assert "value" not in other[-1]
+
+
+def test_awe_reentry_and_source_changes_read_state_in_request_order(app):
+    source = _function(app, "on_awe_workspace_select")
+    awe = _function(app, "on_main_tab_select", tab_label="AWE")
+    workflow = _function(app, "on_main_tab_select", tab_label="Workflow")
+    assert source.concurrency_id == awe.concurrency_id == workflow.concurrency_id
+    assert source.concurrency_limit == awe.concurrency_limit == workflow.concurrency_limit == 1
+    assert source.trigger_mode == "always_last"
 
 
 def test_inspection_without_a_loaded_run_retains_upload_controls(app):

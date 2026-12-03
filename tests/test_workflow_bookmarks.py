@@ -7,8 +7,10 @@ from dataclasses import FrozenInstanceError, replace
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import socket
 import subprocess
+from zipfile import ZipFile
 
 import pytest
 
@@ -298,6 +300,68 @@ def test_physical_labels_and_optional_overlays_do_not_change_binding():
     assert renamed.document["source"] == doc.document["source"]
 
 
+@pytest.mark.parametrize("relative", [
+    "codex_current/root.jsonl", "native_claude_code/astropy__astropy-13033.jsonl",
+])
+def test_native_sidecars_reopen_after_rename_wrapping_and_evidence_enrichment(tmp_path, relative):
+    source = Path(__file__).parent / "fixtures" / relative
+    run = tv.load(source)
+    task = next(task for task in run.view("session_tasks").data["tasks"] if len(task["step_positions"]) > 1)
+    prompt = task["prompt_ref"]["step_position"]
+    step = task["step_positions"][1]
+    bookmark = tv.save_workflow_bookmark(run, tv.create_workflow_bookmarks(run), step_position=step, title="Review step")
+    intent = tv.save_task_intent_segment(run, tv.create_task_intents(run), prompt_position=prompt,
+                                         step_positions=[step], title="Review work")
+
+    renamed = tmp_path / "renamed.jsonl"
+    shutil.copyfile(source, renamed)
+    if (children := source.with_suffix("")).is_dir():
+        shutil.copytree(children, renamed.with_suffix(""))
+    zipped = tmp_path / "session.zip"
+    with ZipFile(zipped, "w") as archive:
+        for path in [renamed, *renamed.with_suffix("").rglob("*.jsonl")]:
+            archive.write(path, arcname=path.relative_to(tmp_path))
+
+    enriched = run.to_dict()
+    enriched["steps"][step]["field_evidence"] = {"extra": {"status": "derived"}}
+    by_zip = tv.load(zipped)
+    assert run.sha256 != by_zip.sha256
+    for replay in (tv.load(renamed), by_zip, tv.Trajectory.from_dict(enriched)):
+        assert tv.read_workflow_bookmarks(replay, bookmark.to_json_bytes()).to_dict() == bookmark.to_dict()
+        assert tv.read_task_intents(replay, intent.to_json_bytes()).to_dict() == intent.to_dict()
+
+    with renamed.open("ab") as output:
+        output.write(b"\n")
+    changed = tv.load(renamed)
+    assert len(changed.steps) == len(run.steps)
+    with pytest.raises(tv.WorkflowBookmarksError) as bookmark_error:
+        tv.read_workflow_bookmarks(changed, bookmark.to_json_bytes())
+    assert bookmark_error.value.code == "workflow_bookmarks_snapshot_mismatch"
+    with pytest.raises(tv.TaskIntentsError) as intent_error:
+        tv.read_task_intents(changed, intent.to_json_bytes())
+    assert intent_error.value.code == "task_intents_snapshot_mismatch"
+
+
+def test_legacy_bookmark_and_intent_sidecars_stay_editable_on_exact_original_rows():
+    run = tv.Trajectory.from_steps([{"role": "user", "text_preview": "Question"},
+        {"role": "assistant", "text_preview": "Reply", "tokens": {"total": 5, "input": 3, "output": 2}}])
+    bookmark = tv.create_workflow_bookmarks(run).to_dict()
+    intent = tv.create_task_intents(run).to_dict()
+    bookmark["source"]["snapshot_sha256"] = "5e4fd39f8c94f0a138a482177c948661edc59efd195ceb5146afb1836105631d"
+    intent["source"]["snapshot_sha256"] = "31655e4db15528448534cca41a25ab9cf2a7c95193219024b1c522db136a83fe"
+    bookmark["bookmarks"].append({"id": "original", "step_position": 1, "title": "Old bookmark"})
+    intent["segments"].append({"id": "original", "prompt_position": 0, "step_positions": [1], "title": "Old intent"})
+    bookmark = tv.read_workflow_bookmarks(run, json.dumps(bookmark).encode())
+    intent = tv.read_task_intents(run, json.dumps(intent).encode())
+    edited_bookmark = tv.save_workflow_bookmark(run, bookmark, step_position=1, title="Edited bookmark", bookmark_id="original")
+    edited_intent = tv.save_task_intent_segment(run, intent, prompt_position=0, step_positions=[1],
+                                               title="Edited intent", segment_id="original")
+    assert edited_bookmark.document["source"] == bookmark.document["source"]
+    assert edited_intent.document["source"] == intent.document["source"]
+    assert edited_bookmark.document["bookmarks"][0]["title"] == "Edited bookmark"
+    assert edited_intent.document["segments"][0]["title"] == "Edited intent"
+
+
 def test_empty_source_has_empty_bound_document_without_a_fabricated_position():
     run = tv.Trajectory(format="custom", steps=[])
     doc = bookmarks.create_workflow_bookmarks(run)
@@ -359,7 +423,7 @@ def test_source_snapshot_failure_is_fixed_and_does_not_echo_unselected_source(mo
     def failed(run):
         raise ReviewNotesError("PRIVATE_SOURCE_DETAIL")
 
-    monkeypatch.setattr(bookmarks, "review_snapshot_sha256", failed)
+    monkeypatch.setattr(bookmarks, "_portable_review_snapshot_sha256", failed)
     with pytest.raises(bookmarks.WorkflowBookmarksError) as caught:
         bookmarks.create_workflow_bookmarks(recording(4))
     assert caught.value.code == "invalid_workflow_bookmarks_source"
