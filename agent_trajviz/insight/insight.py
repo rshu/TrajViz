@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import gradio as gr
 
 from ..i18n.ui import bind_language, presentation
@@ -19,6 +21,7 @@ from .ui import (
     charges_panel,
     comparison_tab,
     execution_panel,
+    live,
     overview_tab,
     patterns_tab,
     prompt_tab,
@@ -35,19 +38,23 @@ from .ui import (
 from .ui.load import bind_load, merge_load_slots
 from .ui.shared import SharedState
 
+if TYPE_CHECKING:
+    from .live_source import LiveSource
+
 # Gradio 6 moved `css`/`head` from the Blocks constructor to `launch()` (passing
 # them to gr.Blocks is warned about and silently dropped), so `build_ui()` is
 # deliberately unstyled and every embedder must spread this at launch — without
 # it the page is served bare, including the light-mode pinning below.
 LAUNCH_PRESENTATION = presentation({
-    "css": APP_CSS + prompt_tab.CSS,
+    "css": APP_CSS + prompt_tab.CSS + live.CSS,
     "head": '<meta name="color-scheme" content="light">',
     # The application has its own Settings panel; avoid a second settings menu.
     "footer_links": ["gradio"],
 })
 
 
-def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None) -> gr.Blocks:
+def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None,
+             live_source: LiveSource | None = None) -> gr.Blocks:
     """Build the full Gradio Blocks UI.
 
     ``allow_server_paths=False`` removes every input that names a path on the
@@ -56,6 +63,9 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
     whenever the app is reachable from other machines.
     ``library_path`` is an operator-supplied existing local catalog, never a
     browser-provided path. It is disabled when server paths are disallowed.
+    ``live_source`` is an optional fixed local read capability. Its manual
+    refresh controls are omitted without inspecting it when server paths are
+    disallowed.
     """
     load_env_files()
 
@@ -81,6 +91,10 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
         settings_refs = sidebar_refs.settings
         configured_library = library_path if allow_server_paths else None
         upload_refs = upload.layout(library_path=configured_library) if configured_library else upload.layout()
+        live_refs = None
+        if live_source is not None and allow_server_paths:
+            with upload_refs.upload_accordion:
+                live_refs = live.layout()
         state_awe_mode = gr.State("inspection")
         # Global health strip stays above the main navigation.
         overview_kpi_html = gr.HTML(
@@ -171,6 +185,9 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
             from .ui import library
             load_events += library.bind(upload_refs.library, db_path=configured_library,
                                         slots=slots, state_dark=shared.state_dark)
+        if live_refs is not None and live_source is not None:
+            load_events += live.bind(live_refs, source=live_source, shared=shared,
+                                     slots=slots, load_events=load_events)
         upload.bind_export(upload_refs, shared, load_events)
 
         sidebar_events = sidebar.bind(sidebar_refs, shared, load_events, language=upload_refs.language,

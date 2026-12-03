@@ -140,6 +140,12 @@ Use `tv.pricing_schemas()` for the input formats.
 steps, and open the selected step's details. Evidence links and the execution
 timeline can jump directly to a step.
 
+To inspect a growing native JSONL session, launch
+`agent-trajviz --live-session /path/to/session.jsonl` locally and select
+**Refresh live source**. Each refresh opens a complete snapshot. A partial
+record leaves the previous snapshot visible, and a rewritten or replaced
+file requires explicit acceptance.
+
 Open **Execution and delegation** in Workflow to trace tool calls, results,
 spans and available child-agent relationships back to their recorded steps.
 The `execution_evidence` view exposes the same bounded graph and its coverage

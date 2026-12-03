@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+from dataclasses import replace
 import json
 import os
 import socket
@@ -15,7 +16,8 @@ from gradio_client import Client, handle_file
 
 from agent_trajviz.insight import assistant, insight, issue_judge
 from agent_trajviz.insight.presenters.issues import OverviewIssue
-from agent_trajviz.insight.ui import overview_tab
+from agent_trajviz.insight.ui import overview_tab, sidebar
+from agent_trajviz.insight.ui.shared import record_latest_run
 
 _TRAJECTORY = Path(__file__).parent / "fixtures" / "codearts_minimal.json"
 _ENV = {
@@ -247,3 +249,24 @@ def test_language_toggle_handlers_make_no_model_calls_and_preserve_active_state_
     _assert_language(recorded_transport[-1], "Simplified Chinese")
     assert recorded_transport[-1]["config"].api_key == "session-secret"
     assert recorded_transport[-1]["config"].model == "session-model"
+
+
+def test_inflight_analysis_reply_cannot_update_a_replaced_run(served_app, monkeypatch):
+    app, url = served_app
+    client = Client(url, verbose=False)
+    _load(app, client)
+    handler = _handler(app, "on_analysis_ask")
+    old = app.state_holder[client.session_hash][handler.inputs[0]._id]
+    replacement = replace(old)
+    request = gr.Request(session_hash=client.session_hash)
+    calls = []
+
+    def complete_old_reply(*_args, **_kwargs):
+        calls.append("requested")
+        record_latest_run(client.session_hash, replacement)
+        return [{"role": "assistant", "content": "reply from the previous revision"}]
+
+    monkeypatch.setattr(sidebar, "answer_question", complete_old_reply)
+    assert handler.fn(old, "Explain this run", [], "brief", request=request) == (gr.skip(), gr.skip())
+    assert handler.fn(old, "Ask again", [], "brief", request=request) == (gr.skip(), gr.skip())
+    assert calls == ["requested"]
