@@ -9,6 +9,9 @@ change the public API (the names exported from `agent_trajviz`).
 
 ### Added
 
+- Review recorded waits and attach a snapshot-pinned monotonic timing capture
+  for scoped execution overlap, blocked time and critical-path accounting.
+
 - Inspect saved charges separately from local, versioned token-price estimates
   in Overview and the `charges` view. Reopen pricing receipts against the same recording.
 

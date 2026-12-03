@@ -583,7 +583,8 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
                             if (!match) return;
                             e.preventDefault();
                             const sourceEpoch = a.getAttribute('data-execution-epoch') ??
-                                a.getAttribute('data-usage-latency-epoch') ?? a.getAttribute('data-charges-epoch');
+                                a.getAttribute('data-usage-latency-epoch') ?? a.getAttribute('data-charges-epoch') ??
+                                a.getAttribute('data-wait-accounting-epoch');
                             window.tvRequestWorkflowNavigation(
                                 match[1] === 'step' ? 'index' : 'position', Number(match[2]), {sourceEpoch}
                             );

@@ -6,9 +6,10 @@ as paths, URLs, commands, capabilities, or permission to perform an action.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 
@@ -93,3 +94,65 @@ def copy_json(
         raise TypeError(f"{name} contains non-JSON data: {type(item).__name__}")
 
     return copy(value, 0)
+
+
+class SnapshotDigest:
+    """Length-framed incremental hashing avoids duplicating transcript bodies."""
+
+    def __init__(self, *, max_bytes: int, max_nodes: int, error_type: Callable[[str], ValueError]) -> None:
+        self.max_bytes = max_bytes
+        self.max_nodes = max_nodes
+        self.error_type = error_type
+        self.hash = hashlib.sha256()
+        self.bytes = 0
+        self.nodes = 0
+        self.active: set[int] = set()
+
+    def write(self, value: bytes) -> None:
+        self.bytes += len(value)
+        if self.bytes > self.max_bytes:
+            raise self.error_type("snapshot_limit")
+        self.hash.update(value)
+
+    def add(self, value: Any, depth: int = 0) -> None:
+        self.nodes += 1
+        if self.nodes > self.max_nodes or depth > 64:
+            raise self.error_type("snapshot_limit")
+        if value is None:
+            self.write(b"N;")
+        elif type(value) is bool:
+            self.write(b"T;" if value else b"F;")
+        elif type(value) is int:
+            size = max(1, (value.bit_length() + 7) // 8)
+            if size > self.max_bytes - self.bytes:
+                raise self.error_type("snapshot_limit")
+            self.write(b"I" + str(size).encode() + (b"-" if value < 0 else b"+"))
+            self.write(abs(value).to_bytes(size, "big"))
+        elif type(value) is float:
+            self.write(b"D" + (value.hex() if math.isfinite(value) else "nan" if math.isnan(value) else "+inf" if value > 0 else "-inf").encode() + b";")
+        elif isinstance(value, str):
+            if len(value) > self.max_bytes - self.bytes:
+                raise self.error_type("snapshot_limit")
+            self.write(b"S" + str(len(value)).encode() + b":")
+            for start in range(0, len(value), 4096):
+                self.write(value[start:start + 4096].encode("utf-8", "surrogatepass"))
+        elif isinstance(value, (Mapping, list, tuple)):
+            identity = id(value)
+            if identity in self.active:
+                raise self.error_type("invalid_snapshot")
+            self.active.add(identity)
+            try:
+                self.write((b"M" if isinstance(value, Mapping) else b"L") + str(len(value)).encode() + b":")
+                if isinstance(value, Mapping):
+                    if any(not isinstance(key, str) for key in value):
+                        raise self.error_type("invalid_snapshot")
+                    for key in sorted(value):
+                        self.add(key, depth + 1)
+                        self.add(value[key], depth + 1)
+                else:
+                    for item in value:
+                        self.add(item, depth + 1)
+            finally:
+                self.active.remove(identity)
+        else:
+            raise self.error_type("invalid_snapshot")
