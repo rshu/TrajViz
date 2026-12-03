@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import io
 import json
+from threading import Event
 from urllib.parse import urljoin
 from unittest.mock import patch
 from zipfile import ZipFile
 
+import gradio as gr
 from gradio_client import Client
 import httpx
 import pytest
@@ -17,6 +20,7 @@ import agent_trajviz as tv
 from agent_trajviz._analysis_bundle_archive import build_bundle_archive
 from agent_trajviz.i18n import translate, validate_catalog
 from agent_trajviz.insight.presenters import artifact_inventory as artifact_presenter
+from agent_trajviz.insight.ui import analysis_bundle_panel
 from agent_trajviz.insight.ui.shared import record_latest_run
 from test_analysis_bundle_ui import _upload
 from test_artifact_inventory import controlled_artifacts_run
@@ -162,3 +166,47 @@ def test_served_bundled_asset_export_import_and_exact_reference_preview(tasks_da
     assert app.state_holder[b.session_hash][preview_callback.inputs[-1]._id] is None
     assert translate("Preview bundled artifact", "zh-CN") == "预览包中的产物"
     validate_catalog()
+
+
+def test_replacing_the_selected_file_cancels_running_and_queued_artifact_exports(tasks_dashboard, tmp_path, monkeypatch):
+    app = tasks_dashboard
+    client = Client(app.local_url, verbose=False)
+    run = _run(12)
+    source = tmp_path / "recording.json"
+    source.write_text(json.dumps(run.to_dict()), encoding="utf-8")
+    _load(app, client, source)
+    report = _session_review(app, client, "inspect_artifacts", {"artifact-position": 11})
+    reference = report["artifact-reference"]["value"]
+    first, second = tmp_path / "first.txt", tmp_path / "second.txt"
+    first.write_bytes(b"First explicitly selected attachment.")
+    second.write_bytes(b"Second explicitly selected attachment.")
+    original = {"analysis-bundle-artifact": True, "analysis-bundle-revision": "1",
+                "analysis-bundle-artifact-revision": "3", "artifact-reference": reference,
+                "artifact-upload": _upload(client, first)}
+    replacement = {**original, "analysis-bundle-artifact-revision": "4", "artifact-upload": _upload(client, second)}
+    old = _session_review(app, client, "preview_bundle_export", original)["analysis-bundle-download"]["value"]
+    assert httpx.get(urljoin(app.local_url, old["url"]), timeout=5).is_success
+    pause, resume = Event(), Event()
+    prepare = analysis_bundle_panel.prepare_analysis_bundle
+
+    def wait_for_replacement(*args, **kwargs):
+        pause.set()
+        assert resume.wait(10)
+        return prepare(*args, **kwargs)
+
+    monkeypatch.setattr(analysis_bundle_panel, "prepare_analysis_bundle", wait_for_replacement)
+    with ThreadPoolExecutor() as pool:
+        pending = pool.submit(_session_review, app, client, "preview_bundle_export", original)
+        try:
+            assert pause.wait(10)
+            changed = _session_review(app, client, "artifact_selection_changed", replacement)
+            assert changed["analysis-bundle-download"]["interactive"] is False
+            assert not httpx.get(urljoin(app.local_url, old["url"]), timeout=5).is_success
+        finally:
+            resume.set()
+        assert pending.result(timeout=10)["analysis-bundle-download"] == gr.skip()
+    assert _session_review(app, client, "preview_bundle_export", original)["analysis-bundle-download"] == gr.skip()
+    prepared = _session_review(app, client, "preview_bundle_export", replacement)["analysis-bundle-download"]["value"]
+    archive = httpx.get(urljoin(app.local_url, prepared["url"]), timeout=5)
+    archive.raise_for_status()
+    assert tv.read_analysis_bundle(archive.content).artifact(reference).text == "Second explicitly selected attachment."
