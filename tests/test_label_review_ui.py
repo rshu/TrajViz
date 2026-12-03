@@ -1,6 +1,7 @@
 """Label review callbacks and the real browser HTTP transport preserve originals."""
 from __future__ import annotations
 
+import asyncio
 import copy
 import json
 from types import SimpleNamespace
@@ -138,8 +139,39 @@ def test_import_is_staged_and_rejects_rollback(editor):
     assert denied["apply_file"]["interactive"] is False
     assert denied["state"]["doc"].sha256 == second["state"]["doc"].sha256
     assert staged["state"]["doc"] is None and staged["apply_file"]["interactive"] is True
-    imported = call(editor, "apply_label_review_file", run, staged["state"], "en", request)
+    late = call(editor, "label_review_file_changed", run, staged["state"], "inert", request)
+    assert late["state"] == late["apply_file"] == gr.skip()
+    assert late["preview_file"]["interactive"]
+    wrong = call(editor, "apply_label_review_file", run, staged["state"], "another", "en", request)
+    assert wrong["state"]["doc"] is None and not wrong["apply_file"]["interactive"]
+    imported = call(editor, "apply_label_review_file", run, staged["state"], "inert", "en", request)
     assert imported["state"]["doc"].sha256 == first["state"]["doc"].sha256
+
+
+def test_label_locale_uses_valid_selection_before_gradio_choices_update():
+    from gradio.state_holder import SessionState
+
+    run, labels = source_fixture()
+    state, request = start(run, labels)
+    try:
+        with gr.Blocks(analytics_enabled=False) as app:
+            source = gr.State()
+            language = gr.Radio(["en", "zh-CN"], value="en")
+            refs = panel.layout()
+            panel.bind(refs, SimpleNamespace(state_run=source, state_dark=gr.State(False)), [], [], (), language=language)
+        snapshot = SessionState(app)
+        snapshot[source._id] = run
+        snapshot[refs.state._id] = {**state, "position": 100}
+        _index, callback = _function(app, "localize_label_choices")
+        value = '["validate","validation_run"]'
+        assert not refs.label.choices
+        data = [None, None, value, "zh-CN"]
+        result = asyncio.run(app.process_api(callback, data, state=snapshot, request=request,
+                                             session_hash=request.session_hash))["data"][0]
+        assert result["value"] == value
+        assert any(label == "验证 · 执行验证" for label, identity in result["choices"] if identity == value)
+    finally:
+        record_latest_run(request.session_hash, None)
 
 
 def test_late_edit_result_cannot_replace_a_new_trajectory(editor):
@@ -263,9 +295,10 @@ def test_actual_http_upload_charts_review_download_import_history_and_isolation(
     assert "_labeled_path" not in first_doc
     review_file = tmp_path / "downloaded-review.json"
     review_file.write_bytes(first_bytes)
-    staged = event("preview_label_review_file", {"label-review-upload": _upload(b, review_file)}, client=b)
+    uploaded = {"label-review-upload": _upload(b, review_file)}
+    staged = event("preview_label_review_file", uploaded, client=b)
     assert staged["label-review-apply-file"]["interactive"] is True
-    event("apply_label_review_file", client=b)
+    event("apply_label_review_file", uploaded, client=b)
     b_history = event("inspect_original_label", {"label-review-position": 100}, client=b)
     assert "Revision 1" in b_history["label-review-history"]
     b_bytes = _fetch_download(app, event("prepare_label_review_download", client=b)["label-review-download"])

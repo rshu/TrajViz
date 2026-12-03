@@ -97,7 +97,7 @@ def pack_load(run=None, labels=None) -> dict:
             **{key: gr.update(value="", interactive=False) for key in ("reviewer", "rationale")},
             **{key: gr.update(interactive=False) for key in ("save", "withdraw", "prepare", "apply_file")},
             "status": "", "history": "", "view": gr.update(value="original", interactive=False), "download": _export_off(),
-            "upload": gr.update(value=None, interactive=enabled), "preview_file": gr.update(interactive=enabled),
+            "upload": gr.update(value=None, interactive=enabled), "preview_file": gr.update(interactive=False),
             "file_status": "", "state": state}
 
 
@@ -247,25 +247,35 @@ def bind(refs: LabelReviewRefs, shared, chart_outputs, chart_keys, load_events, 
             candidate = read_label_review(run, state["labels"], _file_bytes(value))
             candidate = validate_label_review_import(run, state["labels"], candidate, previous=state["doc"])
             count = len(candidate.to_dict()["corrections"])
-            result = pack(state={**state, "pending": candidate}, apply_file=gr.update(interactive=True),
+            result = pack(state={**state, "pending": (value, candidate)}, apply_file=gr.update(interactive=True),
                           file_status=_status("Verified label review for {count} Workflow positions.", count=count))
         except (OSError, ValueError):
             result = pack(state={**state, "pending": None}, apply_file=gr.update(interactive=False),
                           file_status=_status("The label review could not be verified against the imported labels."))
         return result if bound(run, state, request) else pack()
 
-    def apply_label_review_file(run, state, locale, request: gr.Request):
+    def apply_label_review_file(run, state, value, locale, request: gr.Request):
         if not bound(run, state, request):
             return pack()
         try:
-            doc = validate_label_review_import(run, state["labels"], state.get("pending"), previous=state["doc"])
+            pending = state.get("pending")
+            if pending is None or value != pending[0]:
+                raise LabelReviewError()
+            doc = validate_label_review_import(run, state["labels"], pending[1], previous=state["doc"])
         except LabelReviewError:
-            return pack(apply_file=gr.update(interactive=False), file_status=_status("Preview a matching label review first."))
+            return pack(state={**state, "pending": None}, apply_file=gr.update(interactive=False),
+                        file_status=_status("Preview a matching label review first."))
         return display(run, {**state, "doc": doc}, locale, request, message="Label review applied.", edited=True)
 
-    def clear_label_review_file(run, state, request: gr.Request):
-        return (pack(state={**state, "pending": None}, file_status="", apply_file=gr.update(interactive=False))
-                if bound(run, state, request) else pack())
+    def label_review_file_changed(run, state, value, request: gr.Request):
+        if not bound(run, state, request):
+            return (*pack(), gr.skip())
+        pending = state.get("pending")
+        preview = gr.update(interactive=value is not None)
+        if pending is not None and value == pending[0]:
+            return (*pack(), preview)
+        return (*pack(state={**state, "pending": None}, file_status="", apply_file=gr.update(interactive=False)),
+                preview)
 
     def prepare_label_review_download(run, state, request: gr.Request):
         if not bound(run, state, request) or state["doc"] is None:
@@ -287,7 +297,9 @@ def bind(refs: LabelReviewRefs, shared, chart_outputs, chart_keys, load_events, 
     def localize_label_choices(run, state, value, locale, request: gr.Request):
         if not bound(run, state, request) or state["position"] is None:
             return gr.skip()
-        return gr.update(choices=_choices(state, locale), value=value)
+        choices = _choices(state, locale)
+        available = {identifier for _label, identifier in choices}
+        return gr.update(choices=choices, value=value if isinstance(value, str) and value in available else None)
 
     inputs = [shared.state_run, refs.state]
     refs.inspect.click(inspect_original_label, [*inputs, refs.position, language], outputs, **event)
@@ -295,11 +307,11 @@ def bind(refs: LabelReviewRefs, shared, chart_outputs, chart_keys, load_events, 
     withdrawn = refs.withdraw.click(withdraw_label_revision, [*inputs, refs.position, refs.reviewer, language], outputs, **event)
     refs.view.input(show_label_charts, [*inputs, refs.view, shared.state_dark], chart_outputs, **event)
     refs.preview_file.click(preview_label_review_file, [*inputs, refs.upload], outputs, **event)
-    applied = refs.apply_file.click(apply_label_review_file, [*inputs, language], outputs, **event)
+    applied = refs.apply_file.click(apply_label_review_file, [*inputs, refs.upload, language], outputs, **event)
     for changed in (saved, withdrawn, applied):
         changed.then(show_label_charts, [*inputs, refs.view, shared.state_dark], chart_outputs, **event)
-    refs.upload.change(clear_label_review_file, inputs, outputs, **event)
+    refs.upload.change(label_review_file_changed, [*inputs, refs.upload], [*outputs, refs.preview_file], **event)
     refs.prepare.click(prepare_label_review_download, inputs, outputs, **event)
-    language.change(localize_label_choices, [*inputs, refs.label, language], refs.label, **event)
+    language.change(localize_label_choices, [*inputs, refs.label, language], refs.label, preprocess=False, **event)
     for loaded in load_events:
         loaded.success(clear_download, **event)
