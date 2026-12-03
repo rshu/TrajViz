@@ -762,8 +762,9 @@ def bind(
     *,
     language: gr.Radio | None = None,
     reply_language: gr.Dropdown | None = None,
+    navigation: gr.State | None = None,
 ) -> tuple:
-    workflow_diagnostics_panel.bind(refs.workflow_observations, shared)
+    workflow_diagnostics_panel.bind(refs.workflow_observations, shared, navigation=navigation, language=language)
     recommendation_panel.bind(refs.recommendations, shared, language=language)
     overview_section_names = OVERVIEW_SECTION_NAMES
     overview_sections = _resolve_overview_sections(refs)

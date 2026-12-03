@@ -219,7 +219,7 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
         sidebar_events = sidebar.bind(sidebar_refs, shared, load_events, language=upload_refs.language,
                                       reply_language=settings_refs.language)
         judge_events = overview_tab.bind(overview, shared, upload_refs, load_events, language=upload_refs.language,
-                                        reply_language=settings_refs.language)
+                                        reply_language=settings_refs.language, navigation=workflow.navigation_state)
         settings.bind(settings_refs, shared, sidebar_refs, overview, app,
                       model_events=sidebar_events + judge_events, language=upload_refs.language)
         attribution_tab.bind(attribution, shared, upload_refs, load_events,
@@ -709,7 +709,7 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
                                 a.getAttribute('data-wait-accounting-epoch') ?? a.getAttribute('data-review-notes-epoch') ??
                                 a.getAttribute('data-artifact-epoch') ?? a.getAttribute('data-workflow-bookmark-epoch') ??
                                 a.getAttribute('data-task-intent-epoch') ?? a.getAttribute('data-repository-lineage-epoch') ??
-                                a.getAttribute('data-prompt-source-epoch');
+                                a.getAttribute('data-prompt-source-epoch') ?? a.getAttribute('data-workflow-observations-epoch');
                             const focus = e.detail === 0 ? window.tvWorkflowFocusIntent('detail') : undefined;
                             window.tvRequestWorkflowNavigation(
                                 match[1] === 'step' ? 'index' : 'position', Number(match[2]), {...focus, sourceEpoch}

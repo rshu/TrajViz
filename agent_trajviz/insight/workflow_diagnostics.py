@@ -1,6 +1,7 @@
 """Source-linked structural observations, without intent or causal verdicts."""
 from __future__ import annotations
 
+from collections.abc import Mapping
 import hashlib
 import json
 from typing import TYPE_CHECKING, Any
@@ -16,6 +17,7 @@ from .tasks import build_task_usage_ledger
 
 if TYPE_CHECKING:
     from ..api import Trajectory
+    from .workflow_finding_reviews import WorkflowFindingReviews
 
 MAX_STEPS = 100_000
 MAX_TOOLS = 200_000
@@ -63,7 +65,7 @@ def _context(step, position, format_id):
     sid = step.get("session_id") or "main"
     thread = step.get("thread_id")
     parent = step.get("parent_session_id")
-    if not thread and (step.get("is_sub_agent") or "parent_agent_id" in step or parent and parent != sid):
+    if not thread and (step.get("is_sub_agent") or step.get("parent_agent_id") or parent and parent != sid):
         thread = step.get("agent") or f"unknown-child:{position}"
     return "context:" + _digest([sid, thread or "main", trace if isinstance(trace, str) and trace else None])
 
@@ -324,13 +326,25 @@ def _build_workflow_diagnostics_index(run: Trajectory) -> dict[str, Any]:
             "This inspection executes no commands and validates no recommendation or official outcome."]}
 
 
-def build_workflow_diagnostics(run: Trajectory, *, offset: int = 0, limit: int = 100) -> dict[str, Any]:
+def build_workflow_diagnostics(
+    run: Trajectory, *, offset: int = 0, limit: int = 100,
+    reviews: WorkflowFindingReviews | Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
     """Describe recorded phases and repeated operations without causal claims."""
     if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 200:
         raise WorkflowDiagnosticsError("invalid_window")
     report = _build_workflow_diagnostics_index(run)
     findings = report["rows"]
     page = findings[offset:offset + limit]
+    if reviews is not None:
+        from .workflow_finding_reviews import _matched_reviews
+
+        decisions = _matched_reviews(report, reviews)
+        page = [
+            {**row, "review_status": decisions[row["id"]]["decision"], "review": decisions[row["id"]]}
+            if row["id"] in decisions else row
+            for row in page
+        ]
     next_offset = offset + len(page) if offset + len(page) < len(findings) else None
     return {**report, "rows": page, "window": {
         "offset": offset, "limit": limit, "returned": len(page), "total": len(findings),

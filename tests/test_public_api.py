@@ -58,6 +58,8 @@ class ApiSurfaceTests(unittest.TestCase):
             "EvaluatorReportError", "inspect_swebench_report", "link_swebench_report", "swebench_result_receipt_schema",
             "WorkflowBookmarks", "WorkflowBookmarksError", "create_workflow_bookmarks", "read_workflow_bookmarks",
             "remove_workflow_bookmark", "save_workflow_bookmark", "validate_workflow_bookmarks", "workflow_bookmarks_schema",
+            "WorkflowFindingReviews", "WorkflowFindingReviewsError", "read_workflow_finding_reviews_file",
+            "record_workflow_finding_review", "validate_workflow_finding_reviews", "workflow_finding_reviews_schema",
         ]))
         for name in tv.__all__:
             self.assertTrue(hasattr(tv, name), name)
