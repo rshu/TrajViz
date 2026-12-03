@@ -520,7 +520,8 @@ def build_execution_index(run: Trajectory) -> ExecutionIndex:
         else:
             parent_session = _text(step.get("parent_session_id"))
             parent_agent = _text(step.get("parent_agent_id"))
-            if parent_agent or (parent_session and (step.get("is_sub_agent") or parent_session != _text(step.get("session_id")))):
+            if (parent_agent or parent_session and parent_session != _text(step.get("session_id"))
+                    or step.get("is_sub_agent") and (parent_session or "parent_agent_id" in step)):
                 native_parents[cid].add((parent_session or _text(step.get("session_id")), parent_agent))
         runtime = not is_copied_context(step)
         node_id = f"step:{position}"
@@ -587,20 +588,21 @@ def build_execution_index(run: Trajectory) -> ExecutionIndex:
             if (left, right) in parent_candidates:
                 candidates.update(parent_candidates[left, right])
                 continue
-            before = set(candidates)
+            matches: set[str] = set()
             if left == "atif":
                 parent_entry = context_by_key.get(("atif", right))
                 if parent_entry:
-                    candidates.add(parent_entry["id"])
+                    matches.add(parent_entry["id"])
             elif right:
-                candidates.update(target for target in native_contexts.get(right, set())
-                                  if context_by_id[target]["native_scope"]["session_id"] in {left, None})
+                matches.update(target for target in native_contexts.get(right, set())
+                               if context_by_id[target]["native_scope"]["session_id"] in {left, None})
             else:
                 # A nested child's parent thread is itself a child. Agents that
                 # share the root's session ID are not that session's context.
                 session = context_by_key.get(("session", left))
-                candidates.update(native_roots.get(left) or ({session["id"]} if session else set()))
-            parent_candidates[left, right] = candidates - before
+                matches.update(native_roots.get(left) or ({session["id"]} if session else set()))
+            parent_candidates[left, right] = matches
+            candidates.update(matches)
         candidates.discard(cid)
         if len(candidates) == 1:
             context["parent_context_id"] = next(iter(candidates))

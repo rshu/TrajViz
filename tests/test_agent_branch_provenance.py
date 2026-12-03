@@ -100,7 +100,10 @@ def test_two_runtime_atif_launches_keep_the_captured_child_ambiguous(tmp_path):
     run = tv.load(_save(tmp_path / "ambiguous.json", _overlapping_launches(False)))
     graph = run.view("execution_evidence").data
     assert [(edge["from_node_id"], edge["resolution"], edge["to_node_id"]) for edge in _edges(graph)] == [
-        ("call:1:0", "ambiguous", None), ("call:3:0", "ambiguous", None),
+        ("call:1:0", "ambiguous", None), ("call:5:0", "ambiguous", None),
+    ]
+    assert [edge["source_refs"][0]["json_pointer"] for edge in _edges(graph)] == [
+        f"/steps/{position}/observation/results/0/subagent_trajectory_ref/0" for position in (1, 3)
     ]
     [branch] = graph["branches"]
     assert branch["launch_resolution"] == "ambiguous" and branch["child_capture_status"] == "captured"
@@ -139,6 +142,8 @@ def test_live_atif_launch_owns_child_without_recounting_copied_usage(tmp_path, i
     assert [tuple(edge[key] for key in keys) for edge in _edges(resumed.view("execution_evidence").data)] == [
         tuple(edge[key] for key in keys) for edge in _edges(graph)
     ]
+    assert _spawn_step_map(resumed.steps) == _spawn_step_map(run.steps)
+    assert "spawned by #3" in render_workflow_html(resumed.steps)
 
 
 def test_two_atif_calls_in_one_step_do_not_identify_the_launcher(tmp_path):
@@ -195,3 +200,23 @@ def test_same_trajectory_id_and_call_id_are_scoped_to_immediate_atif_parent(tmp_
     contexts = {context["id"]: context["native_scope"]["document_pointer"] for context in result["contexts"]}
     targets = [contexts[edge["target_context_id"]] for edge in _edges(result) if edge["target_native_identity"] == "repeat"]
     assert targets == [f"/subagent_trajectories/{index}/subagent_trajectories/0" for index in (0, 1)]
+
+
+def test_parent_alias_cache_preserves_both_native_references_for_later_children():
+    def child(session, parent_agent):
+        return {
+            "role": "assistant", "session_id": session, "agent": session,
+            "parent_session_id": "root-session", "parent_agent_id": parent_agent, "is_sub_agent": True,
+        }
+
+    run = tv.Trajectory.from_steps([
+        {"role": "user", "session_id": "root-session", "agent": "root-agent"},
+        child("multi-alias", ""),
+        child("multi-alias", "root-agent"),
+        child("session-alias", ""),
+        child("agent-alias", "root-agent"),
+    ])
+    contexts = {row["native_scope"]["session_id"]: row for row in run.view("execution_evidence").data["contexts"]}
+    parent = contexts.pop("root-session")["id"]
+    assert len(contexts) == 3
+    assert {row["parent_context_id"] for row in contexts.values()} == {parent}

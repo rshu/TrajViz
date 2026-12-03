@@ -18,13 +18,14 @@ from .timeline_agents import bind_timeline_agents
 from .issues import _indices_for_step_range
 from .chart_data import step_category
 from .formats.common import as_text
+from .formats.opencode_v2 import native_subagent_resume_requested
 from .context_usage import PRESSURE_MAIN_AGENT, pressure_agent_key
 from .metrics import is_spawn_tool_call, tool_call_duration_ms
 from .palette import AGENT_COLORS, AGENT_CSS_COLORS
 from .parser import _optional_token_count, cache_read_share, spawned_child_session_id
 from .styles import WORKFLOW_CSS
 from .telemetry_quality import field_observed
-from .native_evidence import is_copied_context
+from .native_evidence import atif_metadata, atif_named_child_references, is_copied_context
 from .tool_failure import tool_call_failed
 from .tool_output import tool_output_text
 from .workflow_role import workflow_role
@@ -498,90 +499,119 @@ def _spawn_child_key(step: dict) -> _SpawnKey:
     return session
 
 
-def _spawn_step_sources(steps: list[dict]) -> tuple[dict[_SpawnKey, int], set[_SpawnKey]]:
-    """Return scoped launch links and mark nearby steps offered for inspection."""
-    root_sid = ""
-    for s in steps:
-        sid = s.get("session_id")
-        if sid:
-            root_sid = str(sid)
-            break
-
-    mapping: dict[_SpawnKey, int] = {}
-    atif_owners: dict[tuple[str, str, str], set[int]] = defaultdict(set)
+def _atif_spawn_positions(steps: list[dict]) -> dict[_SpawnKey, int]:
+    atif_owners: dict[tuple[str, str, str], set[tuple[int, int]]] = defaultdict(set)
     atif_launches: dict[_SpawnKey, set[tuple[str, str, str]]] = defaultdict(set)
-    indices = Counter(step.get("index") for step in steps if type(step.get("index")) is int)
-    for step in steps:
-        metadata = step.get("_atif")
-        pointer = metadata.get("document_pointer") if isinstance(metadata, dict) else None
+    named_owners: dict[tuple[str, str], set[tuple[int, int]]] = defaultdict(set)
+    child_scopes: dict[_SpawnKey, set[tuple[str, str]]] = defaultdict(set)
+    for position, step in enumerate(steps):
+        metadata = atif_metadata(step)
+        pointer = metadata.get("document_pointer")
         if not isinstance(pointer, str):
             continue
-        index, identity = step.get("index"), step.get("id")
-        if (type(index) is int and index >= 0 and indices[index] == 1 and isinstance(identity, str)
-                and not is_copied_context(step)):
-            for call in step.get("tool_calls") or []:
+        identity = step.get("id")
+        if not is_copied_context(step):
+            for tool_index, call in enumerate(step.get("tool_calls") or []):
                 call_id = call.get("tool_id")
-                if isinstance(call_id, str) and call_id:
-                    atif_owners[pointer, identity, call_id].add(index)
+                if isinstance(identity, str) and isinstance(call_id, str) and call_id:
+                    atif_owners[pointer, identity, call_id].add((position, tool_index))
+                for target in atif_named_child_references(step, call):
+                    named_owners[pointer, target].add((position, tool_index))
         if step.get("is_sub_agent"):
-            parent = metadata.get("launch_parent_document_pointer", metadata.get("parent_document_pointer"))
+            child = _spawn_child_key(step)
+            parent = metadata.get("parent_document_pointer")
+            trajectory = metadata.get("trajectory_id")
+            if isinstance(parent, str) and isinstance(trajectory, str) and trajectory:
+                child_scopes[child].add((parent, trajectory))
+            parent = metadata.get("launch_parent_document_pointer", parent)
             parent_id = metadata.get("launch_parent_step_id") or step.get("parent_id")
             call_id = step.get("_spawn_call_id")
             if isinstance(parent, str) and isinstance(parent_id, str) and parent_id and isinstance(call_id, str) and call_id:
-                atif_launches[_spawn_child_key(step)].add((parent, parent_id, call_id))
-    for child, launches in atif_launches.items():
-        if len(launches) == 1:
-            candidates = atif_owners.get(next(iter(launches)), set())
-            if len(candidates) == 1:
-                mapping[child] = next(iter(candidates))
+                atif_launches[child].add((parent, parent_id, call_id))
+
+    mapping: dict[_SpawnKey, int] = {}
+    for child in child_scopes.keys() | atif_launches.keys():
+        scopes = child_scopes.get(child, set())
+        if len(scopes) > 1:
+            continue
+        candidates = {owner for scope in scopes for owner in named_owners[scope]}
+        candidates.update(owner for launch in atif_launches.get(child, set()) for owner in atif_owners[launch])
+        if len(candidates) == 1:
+            mapping[child] = next(iter(candidates))[0]
+    return mapping
+
+
+def _spawn_step_sources(steps: list[dict]) -> tuple[dict[_SpawnKey, int], set[_SpawnKey]]:
+    """Return exact workflow positions and mark nearby steps offered for inspection."""
+    roots = {str(step["session_id"]) for step in steps if step.get("session_id")
+             and not (step.get("is_sub_agent") or step.get("parent_agent_id"))}
+    root_sid = next(iter(roots)) if len(roots) == 1 else ""
+    mapping = _atif_spawn_positions(steps)
     spawn_steps: dict[tuple[str, str], set[int]] = defaultdict(set)
     explicit: dict[tuple[str, str, str], set[tuple[int, int]]] = defaultdict(set)
+    explicit_agents: dict[tuple[str, str, str], set[tuple[int, int]]] = defaultdict(set)
     native_calls: dict[tuple[str, str, str], set[tuple[int, int]]] = defaultdict(set)
-    for s in steps:
-        index = s.get("index")
-        if (isinstance(s.get("_atif"), dict) or is_copied_context(s)
-                or type(index) is not int or index < 0 or indices[index] != 1):
+    for position, s in enumerate(steps):
+        if isinstance(s.get("_atif"), dict) or is_copied_context(s):
             continue
         s_sid = str(s.get("session_id") or "")
         s_agent = str(s.get("agent") or "") if s.get("is_sub_agent") else ""
         for tool_index, tc in enumerate(s.get("tool_calls") or []):
-            if not is_spawn_tool_call(tc):
+            meta = tc.get("metadata") if isinstance(tc.get("metadata"), dict) else {}
+            if not is_spawn_tool_call(tc) or native_subagent_resume_requested(meta):
                 continue
-            launch = (index, tool_index)
-            spawn_steps[s_sid, s_agent].add(index)
+            launch = (position, tool_index)
             call_id = tc.get("tool_id")
             if isinstance(call_id, str) and call_id:
                 native_calls[s_sid, s_agent, call_id].add(launch)
-            meta = tc.get("metadata") if isinstance(tc.get("metadata"), dict) else {}
             child = spawned_child_session_id(
                 meta, caller_session_id=s_sid, root_session_id=root_sid
             )
+            child_agent = meta.get("agentId")
             if child:
                 explicit[s_sid, s_agent, child].add(launch)
+            elif isinstance(child_agent, str) and child_agent:
+                explicit_agents[s_sid, s_agent, child_agent].add(launch)
+            else:
+                spawn_steps[s_sid, s_agent].add(position)
 
     inferred: set[_SpawnKey] = set()
     candidates: dict[_SpawnKey, set[tuple[int, int]]] = defaultdict(set)
-    starts: dict[_SpawnKey, tuple[tuple[str, str], int]] = {}
+    agent_targets: dict[tuple[str, str, str], set[_SpawnKey]] = defaultdict(set)
+    starts: dict[_SpawnKey, int] = {}
+    parents: dict[_SpawnKey, set[tuple[str, str]]] = defaultdict(set)
+    recorded_owner: set[_SpawnKey] = set()
     prior_steps = {scope: sorted(positions) for scope, positions in spawn_steps.items()}
-    for step in steps:
+    for position, step in enumerate(steps):
         if isinstance(step.get("_atif"), dict) or not step.get("is_sub_agent") or is_copied_context(step):
             continue
         child_key = _spawn_child_key(step)
         if not child_key:
             continue
         parent_scope = (str(step.get("parent_session_id") or root_sid), str(step.get("parent_agent_id") or ""))
-        starts.setdefault(child_key, (parent_scope, _step_index(step.get("index"))))
+        starts.setdefault(child_key, position)
+        if parent_scope[0]:
+            parents[child_key].add(parent_scope)
         sid = str(step.get("session_id") or "")
         candidates[child_key].update(explicit.get((*parent_scope, sid), ()))
+        agent = step.get("agent")
+        if isinstance(agent, str) and agent:
+            agent_targets[*parent_scope, agent].add(child_key)
         call_id = step.get("_spawn_call_id")
         if isinstance(call_id, str) and call_id:
+            recorded_owner.add(child_key)
             candidates[child_key].update(native_calls.get((*parent_scope, call_id), ()))
-    for child_key, (parent_scope, start) in starts.items():
+    for agent_scope, targets in agent_targets.items():
+        if len(targets) == 1:
+            candidates[next(iter(targets))].update(explicit_agents.get(agent_scope, ()))
+    for child_key, start in starts.items():
+        if len(parents[child_key]) != 1:
+            continue
         launch_candidates = candidates[child_key]
         if len(launch_candidates) == 1:
             mapping[child_key] = next(iter(launch_candidates))[0]
-        elif not launch_candidates and parent_scope in prior_steps:
-            positions = prior_steps[parent_scope]
+        elif not launch_candidates and child_key not in recorded_owner:
+            positions = prior_steps.get(next(iter(parents[child_key])), ())
             prior = bisect_left(positions, start)
             if prior:
                 mapping[child_key] = positions[prior - 1]
@@ -590,7 +620,11 @@ def _spawn_step_sources(steps: list[dict]) -> tuple[dict[_SpawnKey, int], set[_S
 
 
 def _spawn_step_map(steps: list[dict]) -> dict[_SpawnKey, int]:
-    return _spawn_step_sources(steps)[0]
+    """Return launch display indices for consumers using the legacy index chart."""
+    mapping, _ = _spawn_step_sources(steps)
+    indices = Counter(step.get("index") for step in steps if type(step.get("index")) is int)
+    return {child: index for child, position in mapping.items()
+            if type(index := steps[position].get("index")) is int and index >= 0 and indices[index] == 1}
 
 
 def _model_error_text(step: dict) -> str:
@@ -751,15 +785,18 @@ def render_workflow_html(
             child = _spawn_child_key(identity_step)
             atif_child = isinstance(identity_step.get("_atif"), dict)
             if child and child in spawn_step_of and (atif_child or child not in shown_spawn):
-                spawn_idx = spawn_step_of[child]
+                launch_position = spawn_step_of[child]
+                spawn_idx = context.steps[launch_position].get("index")
                 inferred = child in inferred_spawns
-                spawn_badge = _step_link_chip(
-                    spawn_idx,
-                    label="Possible launch near #{n}" if inferred else "spawned by #{n}",
-                    title=("Open the nearby step. The launch was not established."
-                           if inferred else "Jump to the step that spawned this sub-agent"),
-                )
-                shown_spawn.add(child)
+                if positions is not None or (type(spawn_idx) is int and context.index_positions.get(spawn_idx) == launch_position):
+                    spawn_badge = _step_link_chip(
+                        spawn_idx if type(spawn_idx) is int and spawn_idx >= 0 else launch_position,
+                        label="Possible launch near #{n}" if inferred else "spawned by #{n}",
+                        title=("Open the nearby step. The launch was not established."
+                               if inferred else "Jump to the step that spawned this sub-agent"),
+                        position=launch_position if positions is not None else None,
+                    )
+                    shown_spawn.add(child)
 
         if expanded:
             shortened_note = (
@@ -1742,6 +1779,7 @@ def _step_link_chip(
     label: str = "#{n}",
     title: str = "",
     workflow_links: bool = True,
+    position: int | None = None,
 ) -> str:
     """Clickable chip (``#N`` by default) that jumps to Workflow step *idx*.
 
@@ -1756,6 +1794,11 @@ def _step_link_chip(
         return (
             f"<span class='insight-step-index' style='{style}'{title_attr}>"
             f"{label_html}</span>"
+        )
+    if position is not None:
+        return (
+            f"<a class='insight-step-link' href='#tv-position-{position}' style='{_STEP_CHIP_STYLE}'{title_attr}>"
+            f"{label_html}</a>"
         )
     return (
         f"<span class='insight-step-link' style='{_STEP_CHIP_STYLE}'{title_attr} "

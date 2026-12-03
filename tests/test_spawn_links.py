@@ -112,6 +112,19 @@ class SpawnBadgeTests(unittest.TestCase):
         self.assertNotIn("spawned by", html_out)
         self.assertNotIn("Possible launch", html_out)
 
+    def test_launch_naming_another_child_is_not_a_proximity_hint(self):
+        raw = _raw(with_metadata=False)
+        raw["messages"][1]["parts"][-1] = _task_part("m1", ROOT_SID, "ses_other_child")
+        self.assertEqual({}, _spawn_step_map(parse_steps(raw)))
+
+    def test_window_links_to_position_when_another_row_has_the_same_display_index(self):
+        steps = parse_steps(_raw())
+        steps[0]["index"] = steps[1]["index"]
+        html_out = render_workflow_html(steps[2:], context_steps=steps, positions=[2, 3])
+        self.assertIn("href='#tv-position-1'", html_out)
+        self.assertIn(">spawned by #1</a>", unmark_html(html_out))
+        self.assertNotIn("tvGotoWorkflowStep(1)", html_out)
+
 
 class CompactionDetailTests(unittest.TestCase):
     def test_summary_text_is_rendered(self):
