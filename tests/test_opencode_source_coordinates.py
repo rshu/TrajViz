@@ -8,6 +8,7 @@ import jsonschema
 import pytest
 
 import agent_trajviz as tv
+from agent_trajviz.insight import review_notes
 from test_tasks_workflow_http import _call, _load, tasks_dashboard as tasks_dashboard
 
 
@@ -96,6 +97,54 @@ def test_native_input_cannot_claim_an_adapter_owned_record_coordinate(tmp_path):
     run = tv.load(_write(tmp_path, doc))
     refs = run.view("field_evidence").data["fields"]["text"]["source_refs"]
     assert refs and "json_pointer" not in refs[0]
+
+
+def test_pre_coordinate_sidecars_reopen_on_same_native_and_portable_recordings(tmp_path):
+    path = _write(tmp_path)
+    run = tv.load(path)
+    assert [step["raw_index"] for step in run.steps] == [0, 3, 4, 5]
+
+    # Frozen bindings from the same JSON bytes on the previous collector and
+    # parser. In that release typed response 1 used raw_index 1 and the wrapped
+    # response 2 used its declared index 9000.
+    notes = review_notes.create_review_notes(run, review_id="before-coordinate-update")
+    for position in (1, 2):
+        notes = review_notes.revise_review_note(run, notes, note_id=f"n{position}", reviewer="local",
+            body=f"Note about step {position}.", timestamp="2026-12-01T12:00:00Z", step_position=position)
+    bookmarks = tv.save_workflow_bookmark(run, tv.create_workflow_bookmarks(run), step_position=2, title="Saved position")
+    intents = tv.save_task_intent_segment(run, tv.create_task_intents(run), prompt_position=0, step_positions=[1],
+                                          title="Saved intent")
+    assert notes.document["source"]["snapshot_sha256"] == "4b68c80376460475a70e3bea4bbfada9701c7334fa53cf688cc3fa4a76c940f6"
+    assert [row["anchor"]["step_sha256"] for row in notes.document["notes"]] == [
+        "e654b397bf007d15d1000a37f42192d28f98917852483194e818da39197575dd",
+        "76bda8997da23811ef32e1f50abb6d0beb9f6aff0179a7f0f043cb32288983b3",
+    ]
+    assert bookmarks.document["source"]["snapshot_sha256"] == "dc04ebd50d8af54f18db2921e89566a2e2901b62d6a52e5202c554cd38c48ad1"
+    assert intents.document["source"]["snapshot_sha256"] == "a2b70c63bc9f1f920b64ac784cbeea92977aa821ee4a28f8fef055fa77a369d8"
+
+    changed = _document()
+    changed["messages"][3]["content"][0]["text"] = "A different recorded response."
+    changed_source = tv.load(_write(tmp_path, changed, "changed.json"))
+    portable = [tv.Trajectory.from_dict(run.to_dict(include_raw=keep_raw)) for keep_raw in (False, True)]
+    bundle = tv.read_analysis_bundle(tv.prepare_analysis_bundle(run, notes=notes).to_zip_bytes())
+    assert bundle.notes.to_dict() == notes.to_dict()
+    path.unlink()
+    for replay in (run, *portable, bundle.run):
+        assert [step["raw_index"] for step in replay.steps] == [0, 3, 4, 5]
+        assert review_notes.validate_review_notes(replay, notes.to_dict()).sha256 == notes.sha256
+        assert tv.read_workflow_bookmarks(replay, bookmarks.to_json_bytes()).sha256 == bookmarks.sha256
+        assert tv.read_task_intents(replay, intents.to_json_bytes()).sha256 == intents.sha256
+        assert tv.build_task_intent_review(replay, intents)["units"][0]["prompt_position"] == 0
+
+    changed_portable = run.to_dict()
+    changed_portable["steps"][1]["text_preview"] = "Different normalized payload with the same origin digest."
+    for changed_run in (changed_source, tv.Trajectory.from_dict(changed_portable)):
+        with pytest.raises(review_notes.ReviewNotesError, match="Invalid source-bound"):
+            review_notes.validate_review_notes(changed_run, notes)
+        with pytest.raises(tv.WorkflowBookmarksError):
+            tv.validate_workflow_bookmarks(changed_run, bookmarks)
+        with pytest.raises(tv.TaskIntentsError):
+            tv.validate_task_intents(changed_run, intents)
 
 
 def test_served_field_evidence_preserves_native_pointer_and_works_with_portable_replay(tasks_dashboard, tmp_path):

@@ -775,6 +775,12 @@ def parse_steps(raw: dict) -> list[dict]:
             steps[-1]["_pricing_identity"] = validate_pricing_identity(identity, identity["basis"].split(".", 1)[0])
         if isinstance(source_index, int) and not isinstance(source_index, bool) and source_index >= 0:
             steps[-1]["raw_index"] = source_index
+        if opencode_index is not None:
+            previous = info.get("_opencode_legacy_raw_index", idx)
+            # Portable review files written before source recovery used this
+            # position. The public ref above always names the actual source.
+            if previous != opencode_index:
+                steps[-1]["_opencode_legacy_raw_index"] = previous
 
     for step in steps:
         _normalize_step(step)

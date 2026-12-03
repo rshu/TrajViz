@@ -190,6 +190,9 @@ def normalize_opencode_v2(raw: dict, *, capture_charges: bool = False) -> dict:
                 record["info"].pop("_charge_evidence", None)
                 if evidence["facts"] or evidence["truncated_facts"]:
                     record["info"]["_charge_evidence"] = evidence
+            previous_index = record["info"].get("rawIndex")
+            if type(previous_index) is int and previous_index >= 0:
+                record["info"]["_opencode_legacy_raw_index"] = previous_index
             record["info"].update(rawIndex=raw_index, _opencode_native_record="wrapped")
             messages.append(record)
             continue

@@ -388,6 +388,7 @@ def _discard_native_evidence_claims(payload: object) -> None:
             if isinstance(info, dict):
                 info.pop("field_evidence", None)
                 info.pop("_opencode_native_record", None)
+                info.pop("_opencode_legacy_raw_index", None)
                 info.pop("_execution_evidence", None)
                 info.pop("_charge_evidence", None)
                 info.pop("_pricing_identity", None)
