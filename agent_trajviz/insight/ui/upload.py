@@ -19,6 +19,7 @@ from ...i18n.ui import language_selector
 from ..presenters.overview import load_warnings_html
 from ..report import ReportError, write_report_file
 from ..session import LoadedSession
+from .local_artifact_upload import LocalArtifactUpload
 from .shared import SharedState, drop_latest_run, format_choices
 
 logger = logging.getLogger(__name__)
@@ -82,7 +83,7 @@ def _input_fields() -> dict[str, Any]:
                     interactive=False,
                 )
         with gr.Column(scale=2, min_width=200):
-            label_file_upload = gr.File(
+            label_file_upload = LocalArtifactUpload(
                 label="Labels (optional)",
                 file_types=[".json"],
                 height=96,
