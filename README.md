@@ -153,8 +153,8 @@ its recorded scope. In Python, use `run.with_wait_capture(capture)` and
 `tv.wait_capture_schema()`. Full and lightweight trajectory exports carry the
 attachment.
 
-**Prompt Evolution** shows captured model requests and response-based transcript
-candidates:
+**Prompt Evolution** follows request evidence and transcript candidates across
+the workflow.
 
 1. Load a trajectory, open **Prompt Evolution**, and select a boundary
    in the chart or request selector.
@@ -164,6 +164,18 @@ candidates:
    identity, content version, and source references. **Evidence JSON** contains
    the recovered selected snapshot and missing-reference details; visible text
    previews are bounded.
+
+To compare saved client requests, attach a redacted `trajviz_client_json_v1`
+file pinned to the loaded trajectory. The capture view shows the recorded
+instructions, tool definitions, messages, and settings when present. Use
+**Trajectory evidence** to switch back to the original view. Provider receipt
+and per-request token usage remain unverified.
+
+In Python, read the format with `tv.request_capture_schema()` and attach validated
+JSON with `run.with_request_capture(capture)`. Use
+`run.request_capture_snapshot_sha256` when preparing the file. Detach the capture
+with `run.with_request_capture(None)` before sharing an export without captured
+request content.
 
 Categories describe content independently of message roles: system prompt, tool
 definitions, rules, skills, MCP, subagent definitions, summarized conversation,

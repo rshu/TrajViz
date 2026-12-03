@@ -39,7 +39,7 @@ class ApiSurfaceTests(unittest.TestCase):
             "ImportRecordCounts", "ImportReport", "ImportSource", "ParseResult", "SourceRef",
             "PricingPeriod", "PricingReceipt", "PricingRule", "PricingTerms", "PricingTermsError",
             "load_pricing_input", "load_pricing_terms", "pricing_schemas", "pricing_terms_schema",
-            "wait_capture_schema",
+            "wait_capture_schema", "RequestCaptureError", "request_capture_schema",
         ]))
         for name in tv.__all__:
             self.assertTrue(hasattr(tv, name), name)
@@ -64,12 +64,14 @@ class ApiSurfaceTests(unittest.TestCase):
             "view_schema": "(view_id: 'str') -> 'dict[str, Any]'",
             "view_schemas": "() -> 'dict[str, dict[str, Any]]'",
             "load_plugins": "() -> 'list[str]'",
+            "request_capture_schema": "() -> 'dict[str, Any]'",
         }
         for name, signature in pinned.items():
             self.assertEqual(str(inspect.signature(getattr(tv, name))), signature, name)
         methods = {
             "to_dict": "(self, *, include_raw: 'bool' = False) -> 'dict[str, Any]'",
             "from_dict": "(data: 'Mapping[str, Any]') -> 'Trajectory'",
+            "with_request_capture": "(self, capture: 'Mapping[str, Any] | None') -> 'Trajectory'",
             "from_steps": "(steps: 'Iterable[Mapping[str, Any]]', *, format: 'str' = 'custom', "
                           "source: 'str | None' = None, sha256: 'str | None' = None, "
                           "warnings: 'Iterable[str]' = (), tokens_estimated: 'bool' = False) -> 'Trajectory'",
@@ -84,11 +86,12 @@ class ApiSurfaceTests(unittest.TestCase):
                          ["format", "steps", "source", "sha256", "warnings", "tokens_estimated", "raw"])
         for member in ("format_label", "metrics", "health", "agents", "context_pressure", "views", "view",
                        "to_dict", "from_dict", "from_steps", "import_report", "wait_capture",
-                       "wait_capture_snapshot_sha256", "with_wait_capture"):
+                       "wait_capture_snapshot_sha256", "with_wait_capture", "request_capture",
+                       "request_capture_snapshot_sha256", "with_request_capture"):
             self.assertTrue(hasattr(tv.Trajectory, member), member)
 
     def test_every_error_is_a_trajviz_error(self):
-        for error in (tv.LoadError, tv.ReportError, tv.MissingExtraError, tv.PluginError):
+        for error in (tv.LoadError, tv.ReportError, tv.MissingExtraError, tv.PluginError, tv.RequestCaptureError):
             self.assertTrue(issubclass(error, tv.TrajVizError), error)
         self.assertTrue(issubclass(tv.MissingExtraError, ImportError))
         self.assertTrue(issubclass(tv.ReportError, ValueError))

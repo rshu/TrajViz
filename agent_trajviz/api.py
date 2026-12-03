@@ -30,6 +30,7 @@ from .plugins import Format
 if TYPE_CHECKING:
     from .insight.charges import ChargesIndex
     from .insight.execution_evidence import ExecutionIndex
+    from .insight.request_capture import RequestCapture
     from .insight.usage_latency import UsageLatencyIndex
     from .insight.wait_capture import WaitCapture
     from .insight.wait_observations import WaitObservationIndex
@@ -186,6 +187,7 @@ class Trajectory:
     #: The converted export the steps came from (format-specific; for advanced use).
     raw: dict[str, Any] = field(default_factory=dict, repr=False)
     _wait_capture: WaitCapture | None = field(default=None, init=False, repr=False)
+    _request_capture: RequestCapture | None = field(default=None, init=False, repr=False)
 
     @property
     def format_label(self) -> str:
@@ -268,7 +270,47 @@ class Trajectory:
         )
         result = replace(self)
         object.__setattr__(result, "_wait_capture", validated)
+        object.__setattr__(result, "_request_capture", self._request_capture)
         return result
+
+    @property
+    def request_capture_snapshot_sha256(self) -> str:
+        """Identity a saved client request capture must use for these exact steps."""
+        from .insight.request_capture import request_capture_snapshot_sha256
+
+        return request_capture_snapshot_sha256(self)
+
+    @property
+    def request_capture(self) -> dict[str, Any] | None:
+        """An independent copy of the attached saved client requests, if any."""
+        return self._request_capture.to_dict() if self._request_capture is not None else None
+
+    def with_request_capture(self, capture: Mapping[str, Any] | None) -> Trajectory:
+        """Attach saved redacted client JSON to a copy of this run, or detach it.
+
+        Captures must match these exact normalized steps. Attachment reads no
+        files and contacts no services. It records what the capture contains
+        without verifying receipt or processing by a model provider.
+        """
+        if capture is None and self._request_capture is None:
+            return self
+        from .insight.request_capture import decode_request_capture
+
+        validated = None if capture is None else decode_request_capture(
+            capture, expected_snapshot_sha256=self.request_capture_snapshot_sha256, steps=_plain(self.steps),
+        )
+        result = replace(self)
+        object.__setattr__(result, "_request_capture", validated)
+        object.__setattr__(result, "_wait_capture", self._wait_capture)
+        return result
+
+    def _bound_request_capture(self) -> RequestCapture | None:
+        capture = self._request_capture
+        if capture is not None and capture.expected_snapshot_sha256 != self.request_capture_snapshot_sha256:
+            from .insight.request_capture import RequestCaptureError
+
+            raise RequestCaptureError("capture_snapshot_mismatch")
+        return capture
 
     @property
     def metrics(self) -> dict[str, Any]:
@@ -333,7 +375,9 @@ class Trajectory:
         to reload with :meth:`from_dict` or :func:`load` to identical views.
         Lightweight exports retain a recorded session duration when available.
         They also preserve recorded charge evidence and its original currency and scope.
-        Attached monotonic wait captures travel in both full and lightweight exports.
+        Explicitly attached timing and client request captures travel in both full
+        and lightweight exports. Detach a request capture before sharing a
+        trajectory if the recorded request content should stay private.
         """
         from .views import _jsonable
 
@@ -352,10 +396,12 @@ class Trajectory:
         if include_raw:
             data["raw"] = {key: value for key, value in self.raw.items() if key not in {
                 "_input_files", "_import_manifest", "_import_members", "_saved_import_report", "_adapter_declarations", "_format_label",
-                "_atif_parsed_steps", "_charge_evidence", "wait_capture",
+                "_atif_parsed_steps", "_charge_evidence", "wait_capture", "request_capture",
             }}
         if self._wait_capture is not None:
             data["wait_capture"] = self._wait_capture.to_dict()
+        if request_capture := self._bound_request_capture():
+            data["request_capture"] = request_capture.to_dict()
         if isinstance(charge_evidence := self.raw.get("_charge_evidence"), dict):
             data["charge_evidence"] = charge_evidence
         if isinstance(self.raw.get("_otel"), dict):
@@ -408,6 +454,7 @@ class Trajectory:
             raw.pop(key, None)
         raw.pop("_charge_evidence", None)
         raw.pop("wait_capture", None)
+        raw.pop("request_capture", None)
         if "charge_evidence" in data:
             raw["_charge_evidence"] = _restore_charge_evidence(
                 data["charge_evidence"], fmt, "invalid trajectory", aggregate=True,
@@ -467,11 +514,15 @@ class Trajectory:
             tokens_estimated=bool(data.get("tokens_estimated")),
             raw=raw,
         )
-        if "wait_capture" not in data:
-            return run
-        if not isinstance(data["wait_capture"], Mapping):
-            raise ValueError("invalid trajectory: expected an attached timing capture object")
-        return run.with_wait_capture(data["wait_capture"])
+        if "wait_capture" in data:
+            if not isinstance(data["wait_capture"], Mapping):
+                raise ValueError("invalid trajectory: expected an attached timing capture object")
+            run = run.with_wait_capture(data["wait_capture"])
+        if "request_capture" in data:
+            if not isinstance(data["request_capture"], Mapping):
+                raise ValueError("invalid trajectory: expected an attached request capture object")
+            run = run.with_request_capture(data["request_capture"])
+        return run
 
     @classmethod
     def from_steps(

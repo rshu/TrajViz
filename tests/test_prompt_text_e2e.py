@@ -289,7 +289,18 @@ def test_prompt_callbacks_keep_selection_and_language_input_arity():
             parameters = inspect.signature(callback.fn).parameters
             assert len([name for name in parameters if name != "request"]) == len(callback.inputs)
             assert callback.inputs[0] is state and callback.inputs[-1] is language
-            inputs = [run, "en"] if len(callback.inputs) == 2 else [run, selected_id, "en"]
+            inputs = []
+            for component in callback.inputs:
+                if component is state:
+                    inputs.append(run)
+                elif component is language:
+                    inputs.append("en")
+                elif component is refs.capture.state:
+                    inputs.append(prompt_tab.prompt_capture.initial_state(run))
+                elif component is refs.capture.source:
+                    inputs.append("auto")
+                else:
+                    inputs.append(selected_id)
             arguments = special_args(callback.fn, inputs=inputs, request=request)[0]
             assert arguments[-1] is request
             values = callback.fn(*arguments)
@@ -325,7 +336,7 @@ def test_slow_old_prompt_render_does_not_replace_a_new_loaded_session(monkeypatc
     record_latest_run(session_hash, old)
     try:
         values = on_load(old, "en", request=request)
-        assert len(values) == 6 and all(value == gr.skip() for value in values)
+        assert len(values) == 11 and all(value == gr.skip() for value in values)
     finally:
         record_latest_run(session_hash, None)
 

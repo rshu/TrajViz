@@ -11,7 +11,7 @@ from typing import Any
 import gradio as gr
 
 from ...i18n import text, translate
-from . import prompt_composition, prompt_text
+from . import prompt_capture, prompt_composition, prompt_text
 from .prompt_evolution import event_label, evolution_chart
 from .shared import SharedState, is_latest_run
 
@@ -46,7 +46,7 @@ body:has(#prompt-construction-tab-button[aria-selected="true"]) .overview-kpi-st
 .pc-bridge {display:none!important;}
 .pc-navigation {align-items:flex-end!important;}.pc-navigation>button {margin-bottom:10px;}
 @media(max-width:640px){.pc-stats,.pc-change-grid{grid-template-columns:repeat(2,minmax(0,1fr));}.pc-summary{padding:12px;}}
-""" + prompt_text.CSS + prompt_composition.CSS
+""" + prompt_text.CSS + prompt_composition.CSS + prompt_capture.CSS
 
 _EVIDENCE = {"captured": "Captured", "reconstructed": "Reconstructed", "estimated": "Estimated",
              "unavailable": "Unavailable"}
@@ -66,12 +66,14 @@ class PromptRefs:
     next: gr.Button
     bridge: gr.Textbox
     select: gr.Button
+    capture: prompt_capture.CaptureRefs
 
 
 def layout() -> PromptRefs:
     """Build a bounded, local-only prompt inspector."""
     with gr.Tab("Prompt Evolution", elem_id="prompt-construction-tab"):
         gr.Markdown(DESCRIPTION)
+        capture = prompt_capture.layout()
         chart = gr.Plot(show_label=False, visible=False, elem_id="prompt-evolution-chart")
         gr.Markdown("Click a timeline point or use Previous / Next. Recorded occupancy and estimated category sizes are shown separately; unknown sizes stay blank.")
         with gr.Row(elem_classes=["pc-navigation"]):
@@ -91,7 +93,7 @@ def layout() -> PromptRefs:
                 gr.Markdown("Original prompt content is shown as recorded and is never translated.")
                 detail = gr.JSON(value=None, show_label=False, elem_id="prompt-request-json")
     return PromptRefs(request, chart, summary, components, changes, detail,
-                      previous, next_button, bridge, select)
+                      previous, next_button, bridge, select, capture)
 
 
 def _empty() -> str:
@@ -107,7 +109,11 @@ def _summary(detail: dict, run: Any) -> str:
     quality = detail.get("evidence_quality") or {}
     missing = quality.get("missing_references", detail.get("missing_references", []))
     incomplete = quality.get("content_complete") is False or bool(missing)
+    client_capture = detail.get("capture_basis") == "recorded_client_json"
+    incomplete |= client_capture and bool(detail.get("omitted_fields"))
     badge = "Partial reconstruction" if incomplete and evidence == "reconstructed" else _EVIDENCE.get(evidence, "Unavailable")
+    if client_capture and incomplete:
+        badge = "Partial client capture"
     badge_class = "partial" if incomplete else str(evidence)
     scope = _SCOPES.get(detail.get("scope"), "Unavailable")
     estimate = detail.get("token_estimate", {})
@@ -122,6 +128,12 @@ def _summary(detail: dict, run: Any) -> str:
         token_label = "—"
     message_count = len(detail.get("messages", []))
     tool_count = len(detail.get("tools", []))
+    known_fields = detail.get("known_fields")
+    if client_capture and isinstance(known_fields, (list, tuple)):
+        if "messages" not in known_fields:
+            message_count = "—"
+        if "tools" not in known_fields:
+            tool_count = "—"
     if not message_count and any((ref.get("kind") in {"message", "base", "prefix", "catalog"} if isinstance(ref, dict)
                                   else str(ref).startswith(("blob:", "messages:", "base:", "prefix:", "catalog:"))) for ref in missing):
         message_count = "—"
@@ -149,7 +161,7 @@ def _summary(detail: dict, run: Any) -> str:
             + "</strong><span class='pc-badge pc-" + html.escape(badge_class, quote=True) + "'>"
             + text(badge) + "</span></div><div class='pc-stats'>"
             + stats + "</div><div class='pc-meta'>" + meta + link + "</div>"
-            + prompt_composition.quality_note(detail) + "</div>")
+            + prompt_capture.provenance_html(detail) + prompt_composition.quality_note(detail) + "</div>")
 
 
 def _components(detail: dict, history: dict | None = None) -> str:
@@ -230,17 +242,19 @@ def _changes(detail: dict) -> str:
     rewritten = changes.get("rewritten_components", [])
     if rewritten:
         pieces.append("<p>" + text("Rewrites also appear in the added and removed content counts.") + "</p>")
-    return "".join(pieces) + prompt_text.legend() + prompt_text.render_text_evolution(detail)
+    return ("".join(pieces) + prompt_capture.parameter_changes_html(detail)
+            + prompt_text.legend() + prompt_text.render_text_evolution(detail))
 
 
-def outputs(run: Any, request_id: str | None = None, language: str = "en") -> tuple:
+def outputs(run: Any, request_id: str | None = None, language: str = "en", *, evidence_source: str = "auto") -> tuple:
     """Render one selection, clearing every previous result on unload or failure."""
     empty = (gr.update(choices=[], value=None, interactive=False), gr.update(value=None, visible=False), _empty(), "", "", None)
     if run is None:
         return empty
     try:
+        options = {"evidence_source": evidence_source} if evidence_source != "auto" else {}
         try:
-            data = run.view("prompt_construction", **({"request_id": request_id} if request_id else {})).data
+            data = run.view("prompt_construction", **options, **({"request_id": request_id} if request_id else {})).data
         except ValueError as exc:
             # A queued selector/language event can still carry the old run's id.
             # Recover against the current run rather than emptying valid choices.
@@ -248,7 +262,7 @@ def outputs(run: Any, request_id: str | None = None, language: str = "en") -> tu
                        or str(exc) == "Unknown prompt construction request_id")
             if not request_id or not unknown:
                 raise
-            data = run.view("prompt_construction").data
+            data = run.view("prompt_construction", **options).data
         rows = data.get("requests", [])
         detail = data.get("selected_request")
         if not detail:
@@ -279,52 +293,114 @@ def outputs(run: Any, request_id: str | None = None, language: str = "en") -> tu
 
 
 def bind(refs: PromptRefs, shared: SharedState, load_events, *, language: Any) -> None:
-    """Refresh after loads, explicit request selections and language changes."""
-    targets = [refs.request, refs.chart, refs.summary, refs.components, refs.changes, refs.detail]
+    """Keep explicitly attached request evidence local to this Prompt panel."""
+    capture = refs.capture
+    targets = [capture.upload, capture.detach, capture.source, capture.status, capture.state,
+               refs.request, refs.chart, refs.summary, refs.components, refs.changes, refs.detail]
 
     def current(run, request):
         return is_latest_run(getattr(request, "session_hash", None), run)
 
-    def show(run, request_id, locale, request):
+    def show(run, state, request_id, locale, request):
         if not current(run, request):
             return tuple(gr.skip() for _ in targets)
-        result = outputs(run, request_id, locale)
-        return result if current(run, request) else tuple(gr.skip() for _ in targets)
+        state = prompt_capture.selected_state(run, state)
+        shown = prompt_capture.selected_run(run, state)
+        source = state.get("source", "auto")
+        if source == "auto":
+            result = outputs(shown, request_id, locale)
+        else:
+            result = outputs(shown, request_id, locale, evidence_source=source)
+        if not current(run, request):
+            return tuple(gr.skip() for _ in targets)
+        controls = (None, gr.update(interactive=state["has_capture"]),
+                    gr.update(choices=prompt_capture.source_choices(locale), value=source, interactive=state["has_capture"]),
+                    prompt_capture.status_html(state.get("message", "")), state)
+        return (*controls, *result)
+
+    def evidence_state(run, state, source):
+        state = prompt_capture.selected_state(run, state)
+        if not isinstance(source, str) or source not in prompt_capture.SOURCES:
+            state["message"] = "Choose a supported prompt evidence source."
+            return state
+        if source == "captured" and not state["has_capture"]:
+            state.update(source="auto", message="Attach a request capture to inspect captured client requests.")
+            return state
+        state["source"] = source
+        return state
 
     def on_prompt_load(run, locale="en", request: gr.Request | None = None):
-        return show(run, None, locale, request)
+        return show(run, prompt_capture.initial_state(run), None, locale, request)
 
-    def on_prompt_select(run, request_id, locale="en", request: gr.Request | None = None):
-        return show(run, request_id, locale, request)
+    def on_prompt_select(run, request_id, state, source, locale="en", request: gr.Request | None = None):
+        return show(run, evidence_state(run, state, source), request_id, locale, request)
 
-    def move(run, request_id, locale, offset, request):
+    def move(run, request_id, state, source, locale, offset, request):
         if not current(run, request):
             return tuple(gr.skip() for _ in targets)
         if run is None:
-            return show(None, None, locale, request)
-        data = run.view("prompt_construction").data
+            return show(None, prompt_capture.initial_state(), None, locale, request)
+        state = evidence_state(run, state, source)
+        shown = prompt_capture.selected_run(run, state)
+        options = {"evidence_source": state["source"]} if state["source"] != "auto" else {}
+        data = shown.view("prompt_construction", **options).data
         rows = data.get("requests", [])
         if not rows:
-            return show(run, None, locale, request)
+            return show(run, state, None, locale, request)
         index = next((i for i, row in enumerate(rows) if row["id"] == request_id), len(rows) - 1)
         wanted = rows[min(max(index + offset, 0), len(rows) - 1)]["id"]
-        return show(run, wanted, locale, request)
+        return show(run, state, wanted, locale, request)
 
-    def on_prompt_previous(run, request_id, locale="en", request: gr.Request | None = None):
-        return move(run, request_id, locale, -1, request)
+    def on_prompt_previous(run, request_id, state, source, locale="en", request: gr.Request | None = None):
+        return move(run, request_id, state, source, locale, -1, request)
 
-    def on_prompt_next(run, request_id, locale="en", request: gr.Request | None = None):
-        return move(run, request_id, locale, 1, request)
+    def on_prompt_next(run, request_id, state, source, locale="en", request: gr.Request | None = None):
+        return move(run, request_id, state, source, locale, 1, request)
+
+    def capture_source(run, state, source, locale="en", request: gr.Request | None = None):
+        return show(run, evidence_state(run, state, source), None, locale, request)
+
+    def capture_attach(run, value, state, locale="en", request: gr.Request | None = None):
+        if not current(run, request):
+            return tuple(gr.skip() for _ in targets)
+        state = prompt_capture.selected_state(run, state)
+        if run is None:
+            state["message"] = "Load a trajectory to inspect prompt evidence."
+            return show(run, state, None, locale, request)
+        try:
+            document = prompt_capture.read_upload(value, request)
+            attached = run.with_request_capture(document)
+            state.update(shown=attached, source="auto", has_capture=True, message="Request capture attached.")
+        except Exception as error:  # noqa: BLE001 -- failed local attachment restores original trajectory evidence
+            state = prompt_capture.initial_state(run)
+            state.update(shown=run.with_request_capture(None), source="auto", has_capture=False,
+                         message=prompt_capture.error_message(error))
+        return show(run, state, None, locale, request)
+
+    def capture_detach(run, state, locale="en", request: gr.Request | None = None):
+        if not current(run, request):
+            return tuple(gr.skip() for _ in targets)
+        state = prompt_capture.selected_state(run, state)
+        state.update(shown=run.with_request_capture(None) if run is not None else None,
+                     source="auto", has_capture=False, message="Request capture cleared.")
+        return show(run, state, None, locale, request)
 
     for event in load_events:
         event.then(fn=on_prompt_load, inputs=[shared.state_run, language], outputs=targets,
                    concurrency_id="prompt-construction", trigger_mode="always_last", api_name=False)
-    refs.request.input(fn=on_prompt_select, inputs=[shared.state_run, refs.request, language], outputs=targets,
+    select_inputs = [shared.state_run, refs.request, capture.state, capture.source, language]
+    refs.request.input(fn=on_prompt_select, inputs=select_inputs, outputs=targets,
                        concurrency_id="prompt-construction", trigger_mode="always_last", api_name=False)
-    language.change(fn=on_prompt_select, inputs=[shared.state_run, refs.request, language], outputs=targets,
+    language.change(fn=on_prompt_select, inputs=select_inputs, outputs=targets,
                     concurrency_id="prompt-construction", trigger_mode="always_last", api_name=False)
     for button, callback in ((refs.previous, on_prompt_previous), (refs.next, on_prompt_next)):
-        button.click(fn=callback, inputs=[shared.state_run, refs.request, language], outputs=targets,
+        button.click(fn=callback, inputs=select_inputs, outputs=targets,
                      concurrency_id="prompt-construction", trigger_mode="always_last", api_name=False)
-    refs.select.click(fn=on_prompt_select, inputs=[shared.state_run, refs.bridge, language], outputs=targets,
+    refs.select.click(fn=on_prompt_select, inputs=[shared.state_run, refs.bridge, capture.state, capture.source, language], outputs=targets,
                       concurrency_id="prompt-construction", trigger_mode="always_last", api_name=False)
+    capture.source.input(fn=capture_source, inputs=[shared.state_run, capture.state, capture.source, language], outputs=targets,
+                         concurrency_id="prompt-construction", trigger_mode="always_last", api_name=False)
+    capture.upload.upload(fn=capture_attach, inputs=[shared.state_run, capture.upload, capture.state, language], outputs=targets,
+                          concurrency_id="prompt-construction", trigger_mode="always_last", api_name=False)
+    capture.detach.click(fn=capture_detach, inputs=[shared.state_run, capture.state, language], outputs=targets,
+                         concurrency_id="prompt-construction", trigger_mode="always_last", api_name=False)

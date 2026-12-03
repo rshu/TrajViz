@@ -226,10 +226,13 @@ def _plan(run: Trajectory, a: Analysis) -> dict[str, Any]:
     return {"metrics": a.plan_metrics, "history": a.plan_history}
 
 
-def _prompt_construction(run: Trajectory, a: Analysis, *, request_id: str | None = None) -> dict[str, Any]:
+def _prompt_construction(run: Trajectory, a: Analysis, *, request_id: str | None = None,
+                         evidence_source: str = "auto") -> dict[str, Any]:
     from .insight.prompt_construction import inspect_prompt_construction
 
-    return inspect_prompt_construction(run.raw, _steps(run), request_id, format_name=run.format)
+    capture = run._bound_request_capture() if evidence_source in ("auto", "captured") else None
+    return inspect_prompt_construction(run.raw, _steps(run), request_id, format_name=run.format,
+                                       capture=capture, evidence_source=evidence_source)
 
 
 def _session_tasks(run: Trajectory, a: Analysis) -> dict[str, Any]:
@@ -472,7 +475,8 @@ _SPECS: dict[str, _Spec] = {
         "input sizes where mapped, and selected component evidence or explicitly estimated transcript candidates.",
         _prompt_construction,
         {"request_id": "request id from `requests` (default: the latest boundary in request order; "
-                       "recorded time when consistent, otherwise source order)"}),
+                       "recorded time when consistent, otherwise source order)",
+         "evidence_source": "auto uses an attached capture when available; captured and trajectory choose explicitly"}),
     "workflow": _Spec(
         "table", "Workflow",
         "One entry per step for a step browser: workflow role, what the step leads with, its agent, "
@@ -684,10 +688,12 @@ def build_view(run: Trajectory, analysis: Analysis, view_id: str, options: Mappi
     availability = view_availability(view_id, analysis.data_quality, _steps(run))
     if view_id == "prompt_construction":
         selected = data.get("selected_request") or {}
+        quality = selected.get("evidence_quality") or {}
         availability = {
             "status": ("unavailable" if not data.get("available") else "observed"
-                       if selected.get("evidence") == "captured" and not selected.get("missing_references") else "partial"),
-            "basis": selected.get("scope") or "prompt_evidence", "fields": {},
+                       if selected.get("evidence") == "captured" and not selected.get("missing_references")
+                       and quality.get("content_complete") is not False else "partial"),
+            "basis": selected.get("capture_basis") or selected.get("scope") or "prompt_evidence", "fields": {},
         }
     elif view_id == "import_report":
         availability = {"status": "partial", "basis": "loaded_import_provenance", "fields": {}}
