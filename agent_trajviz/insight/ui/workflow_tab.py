@@ -12,10 +12,10 @@ from ..presenters.workflow import (
     DETAIL_PLACEHOLDER,
     FILTER_CHIPS_DEFAULT,
     build_workflow_page,
+    prepare_workflow_page,
 )
 from ..rendering import AGENT_ALL_FILTER, render_filter_chips, workflow_agent_chip_options
 from ..session import LoadedSession
-from ..workflow_navigation import resolve_navigation
 from . import artifacts_panel, bookmarks_panel, execution_panel, playback_panel, review_extract_panel, review_notes_panel
 from .shared import SharedState, is_latest_run, safe_callback
 
@@ -616,11 +616,13 @@ def bind(refs: WorkflowRefs, shared: SharedState, *, language=None, load_events=
             if type(seq) is not int or seq <= request_id:
                 return tuple(gr.skip() for _ in outputs)
             request_id = seq
+        query = prepare_workflow_page(steps, filter_csv, keyword, state.get("_workflow_page_query"))
+        if action == "navigate":
             kind = intent.get("kind")
             if kind in ("playback_config", "playback_seek", "playback_chapters"):
                 playback_kind = kind
             else:
-                target = resolve_navigation(steps, kind=kind, value=intent.get("value"))
+                target = query.resolve(kind, intent.get("value"))
                 if target is None:
                     error = True
                 else:
@@ -635,7 +637,7 @@ def bind(refs: WorkflowRefs, shared: SharedState, *, language=None, load_events=
                 return tuple(gr.skip() for _ in outputs)
             center, action = True, "step"
         elif action == "go":
-            selected_target = resolve_navigation(steps, kind="position", value=intent)
+            selected_target = query.resolve("position", intent)
             if selected_target is None:
                 error = True
             else:
@@ -643,7 +645,7 @@ def bind(refs: WorkflowRefs, shared: SharedState, *, language=None, load_events=
         elif action == "reveal":
             center = True
         projection, playback_state, playback_action, target, playback_error = playback_panel.project(
-            run, steps, state, filter_csv, keyword, selected, playback_kind, intent,
+            run, steps, state, filter_csv, keyword, selected, playback_kind, intent, matching_positions=query.positions,
         )
         if playback_action:
             action = playback_action
@@ -658,6 +660,7 @@ def bind(refs: WorkflowRefs, shared: SharedState, *, language=None, load_events=
             keep_window=action in {"navigate", "step", "go"},
             expanded=str(view_mode) == "Expanded", current_toc=current_toc,
             request_id=request_id, action=action, error=error, render_revision=state.get("render_revision", 0) + 1,
+            query=query,
         )
         if not is_latest_run(getattr(request, "session_hash", None), run):
             return tuple(gr.skip() for _ in outputs)
@@ -668,6 +671,7 @@ def bind(refs: WorkflowRefs, shared: SharedState, *, language=None, load_events=
             page["navigation_response"] = render_navigation_response(meta)
             page["navigation_state"] = {**meta, **playback_state}
         packed = _page_outputs(page)
+        packed["navigation_state"]["_workflow_page_query"] = query
         return tuple(packed[name] for name in output_names)
 
     @safe_callback("Workflow navigation")

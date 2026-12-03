@@ -445,7 +445,7 @@ def layout() -> gr.HTML:
     return gr.HTML(html, elem_id="wf-recorded-playback", js_on_load=f"({PLAYBACK_JS})();")
 
 
-def project(run, steps, state, filter_csv, keyword, selected, kind, intent):
+def project(run, steps, state, filter_csv, keyword, selected, kind, intent, *, matching_positions=None):
     """Resolve an ordinal intent and expose one small browser projection."""
     from ..presenters.workflow import filter_workflow_steps
     from ..workflow_playback import (
@@ -472,8 +472,10 @@ def project(run, steps, state, filter_csv, keyword, selected, kind, intent):
             index = build_workflow_playback_index(run)
         sequence = state.get("_playback_sequence")
         if sequence is None or key != state.get("_playback_key"):
-            active = [value.strip() for value in (filter_csv or "").split(",") if value.strip()]
-            matches = filter_workflow_steps(steps, active, keyword)
+            matches = matching_positions
+            if matches is None:
+                active = [value.strip() for value in (filter_csv or "").split(",") if value.strip()]
+                matches = filter_workflow_steps(steps, active, keyword)
             sequence = build_workflow_playback_sequence(index, order=order,
                                                         filter_positions=None if len(matches) == len(steps) else matches)
             offset = 0

@@ -156,6 +156,11 @@ change the public API (the names exported from `agent_trajviz`).
 - Preserve native Codex session families inside bounded ZIP uploads without
   discovering sibling files outside the archive.
 
+### Changed
+
+- Reuse the current Workflow filter and step lookups while paging or playing
+  a loaded session.
+
 ## [0.7.2] - 2026-11-30
 
 ### Security
