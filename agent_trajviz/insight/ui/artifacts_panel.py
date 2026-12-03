@@ -36,6 +36,8 @@ class ArtifactRefs:
     preview: Any
     selected: Any
     state: Any
+    bundled: Any
+    preview_bundled: Any
 
 
 def layout() -> ArtifactRefs:
@@ -55,20 +57,25 @@ def layout() -> ArtifactRefs:
             upload = LocalArtifactUpload(label="Choose a local PNG, JPEG, or UTF-8 text file", type="filepath", height=85,
                              interactive=False, elem_id="artifact-upload")
         preview = gr.Button("Preview selected file", size="sm", interactive=False, elem_id="artifact-preview")
+        preview_bundled = gr.Button("Preview bundled artifact", size="sm", visible=False, interactive=False,
+                                    elem_id="artifact-preview-bundled")
         selected = gr.HTML("", elem_id="artifact-selected")
         state = gr.State({})
-    return ArtifactRefs(position, inspect, previous, following, results, status, reference, upload, preview, selected, state)
+        bundled = gr.State(None)
+    return ArtifactRefs(position, inspect, previous, following, results, status, reference, upload, preview, selected,
+                        state, bundled, preview_bundled)
 
 
 def load_slots(refs: ArtifactRefs) -> dict:
     return {"artifact_" + key: getattr(refs, key) for key in ArtifactRefs.__dataclass_fields__}
 
 
-def pack_load(run=None) -> dict:
+def pack_load(run=None, *, bundled=None) -> dict:
     values = {key: gr.update(interactive=False) for key in ("previous", "following", "preview")}
     values.update(position=gr.update(value=None, interactive=run is not None), inspect=gr.update(interactive=run is not None),
         reference=gr.update(choices=[], value=None, interactive=False), upload=gr.update(value=None, interactive=False),
-        results="", status="", selected="", state={})
+        results="", status="", selected="", state={}, bundled=bundled,
+        preview_bundled=gr.update(visible=bundled is not None, interactive=False))
     return {"artifact_" + key: value for key, value in values.items()}
 
 
@@ -114,7 +121,8 @@ def _choices(rows, locale):
 
 
 def bind(refs: ArtifactRefs, shared, navigation, language):
-    fields = ("previous", "following", "results", "status", "reference", "upload", "preview", "selected", "state")
+    fields = ("previous", "following", "results", "status", "reference", "upload", "preview", "selected", "state",
+              "preview_bundled")
     outputs = [getattr(refs, key) for key in fields]
     concurrency = {"concurrency_id": "artifact-inspection", "api_name": False}
 
@@ -173,7 +181,8 @@ def bind(refs: ArtifactRefs, shared, navigation, language):
                     if index is not None or failure is not None else {})
             return pack({"previous": gr.update(interactive=False), "following": gr.update(interactive=False),
                 "reference": gr.update(choices=[], value=None, interactive=False), "upload": gr.update(value=None, interactive=False),
-                "preview": gr.update(interactive=False), "results": "", "selected": "", "state": kept,
+                "preview": gr.update(interactive=False), "preview_bundled": gr.update(interactive=False),
+                "results": "", "selected": "", "state": kept,
                 "status": message})
         window, rows = report["window"], report["rows"]
         choices = _choices(rows, locale)
@@ -184,7 +193,7 @@ def bind(refs: ArtifactRefs, shared, navigation, language):
             "status": "" if report["scope"]["index_complete"] else present.status("The reference index reached its limit."),
             "reference": gr.update(choices=choices, value=choices[0][1] if choices else None, interactive=bool(choices)),
             "upload": gr.update(value=None, interactive=bool(choices)), "preview": gr.update(interactive=bool(choices)),
-            "selected": "", "state": state})
+            "selected": "", "state": state, "preview_bundled": gr.update(interactive=bool(choices))})
 
     def inspect_artifacts(run, nav, position, state, locale, request: gr.Request):
         return result_page(run, nav, position, locale, request, offset=0, state=state)
@@ -219,12 +228,23 @@ def bind(refs: ArtifactRefs, shared, navigation, language):
             mime = mime.strip() if isinstance(mime, str) else None
             preview = build_artifact_preview(_selected_bytes(value),
                                              expected_mime=mime if mime and valid_expected_mime(mime) else None)
-            return present.render_selected(preview) if bound(run, nav, state, request) else gr.skip()
+            rendered = present.render_selected(preview)
+            return rendered if bound(run, nav, state, request) else gr.skip()
         except PricingTermsError as exc:
             message = "The selected file exceeds the preview limits." if exc.code == "size_limit" else "The selected file is unavailable."
         except (OSError, ValueError):
             message = "The selected file is unavailable."
         return present.status(message) if bound(run, nav, state, request) else gr.skip()
+
+    def preview_bundled_artifact(run, nav, state, reference, bundled, request: gr.Request):
+        if not bound(run, nav, state, request) or reference not in state["references"] or not isinstance(bundled, dict):
+            return gr.skip()
+        if bundled.get("run_id") != id(run):
+            return gr.skip()
+        preview = bundled["artifacts"].previews.get(reference)
+        rendered = (present.status("No bundled preview is available for this reference.") if preview is None
+                    else present.render_selected(preview, bundled=True))
+        return rendered if bound(run, nav, state, request) else gr.skip()
 
     def localize_references(run, nav, state, reference, locale, request: gr.Request):
         if not bound(run, nav, state, request):
@@ -238,6 +258,8 @@ def bind(refs: ArtifactRefs, shared, navigation, language):
         button.click(callback, inputs=[*source, refs.state, language], outputs=outputs, **concurrency)
     refs.preview.click(preview_local_artifact, inputs=[*source, refs.state, refs.reference, refs.upload],
                        outputs=refs.selected, **concurrency)
+    refs.preview_bundled.click(preview_bundled_artifact, inputs=[*source, refs.state, refs.reference, refs.bundled],
+                               outputs=refs.selected, **concurrency)
     language.change(localize_references, inputs=[*source, refs.state, refs.reference, language],
                     outputs=refs.reference, **concurrency)
     refs.reference.input(lambda: (None, ""), outputs=[refs.upload, refs.selected], **concurrency)
