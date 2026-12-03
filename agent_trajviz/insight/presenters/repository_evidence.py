@@ -107,14 +107,28 @@ def _test_facts(row: Mapping[str, Any]) -> str:
     process = row["process"]
     code = process.get("exit_code")
     results = [text("Exit code {code}", code=code) if type(code) is int else text("Exit code not recorded")]
+    status = process.get("recorded_status")
+    if type(code) is not int and isinstance(status, str) and status:
+        # The call's own status, not a test result: Claude Code records a
+        # pytest usage error as a successful call.
+        results.append(text("Recorded tool status: {status}", status=status))
     summary = row["summary"]
     counts = summary.get("counts") or {}
     if summary.get("status") == "reported" and counts:
-        if counts.get("executed") == 0:
+        # A unittest runner total also counts skipped tests and failed imports
+        # and leaves passes unknown, so the execution count derived from it is
+        # shown separately; pytest outcome counts already imply theirs.
+        executed = counts.get("executed")
+        if executed == 0:
             results.append(text("No tests executed"))
-        for key, label in (("passed", "{count} passed"), ("failed", "{count} failed"),
+        elif "total" in counts and type(executed) is int and executed > 0:
+            results.append(text("{count} executed", count=executed))
+        for key, label in (("total", "Runner total: {count} (including skipped)"),
+                           ("passed", "{count} passed"), ("failed", "{count} failed"),
                            ("errors", "{count} errors"), ("skipped", "{count} skipped"),
-                           ("xfailed", "{count} expected failures"), ("xpassed", "{count} unexpected passes")):
+                           ("xfailed", "{count} expected failures"), ("xpassed", "{count} unexpected passes"),
+                           ("expected_failures", "{count} expected failures"),
+                           ("unexpected_successes", "{count} unexpected passes")):
             if type(counts.get(key)) is int and counts[key] > 0:
                 results.append(text(label, count=counts[key]))
     elif summary.get("reason") == "conflicting_summary_and_tests":
@@ -163,9 +177,12 @@ def render_repository_evidence(report: Mapping[str, Any]) -> str:
     window = report["window"]
     changes = report["changes"]["rows"]
     tests = report["verification"]["rows"]
+    # The window counts pageable rows; the headline counts every scanned
+    # attempt. Rows or steps beyond a limit add the limit note below.
     parts = ["<style>", _CSS, "</style><section class='repository-evidence-wrap'><p>",
              text("{changes} recorded changes · {tests} recorded tests",
-                  changes=window["total_changes"], tests=window["total_tests"]), "</p>"]
+                  changes=report["changes"]["coverage"]["change_attempts"],
+                  tests=report["verification"]["scope"]["total_rows"]), "</p>"]
     if changes:
         parts.append(_table("Recorded change evidence",
                             ("Target and change", "Recorded result", "Request", "Workflow evidence"),
