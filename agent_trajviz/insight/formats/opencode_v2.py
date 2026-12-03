@@ -43,7 +43,7 @@ def _tokens(value: dict) -> dict:
     return tokens
 
 
-def _content(part: dict, message_id: str, position: int) -> dict:
+def _content(part: dict, message_id: str, position: int, *, raw_index: int) -> dict:
     result = deepcopy(part)
     kind = part.get("type")
     if kind == "reasoning":
@@ -101,6 +101,10 @@ def _content(part: dict, message_id: str, position: int) -> dict:
         )
     if metadata.get("error") is True or metadata.get("timeout") is True:
         fields["tool_outcomes"] = field_evidence("derived", basis="recorded_tool_error_metadata")
+    ref = {"raw_index": raw_index, "part_index": position,
+           "json_pointer": f"/messages/{raw_index}/content/{position}"}
+    for evidence in fields.values():
+        evidence["source_refs"] = [dict(ref)]
     metadata["field_evidence"] = fields
     metadata["opencode_v2_tool"] = deepcopy(part)
     result["state"] = state
@@ -186,6 +190,10 @@ def normalize_opencode_v2(raw: dict, *, capture_charges: bool = False) -> dict:
                 record["info"].pop("_charge_evidence", None)
                 if evidence["facts"] or evidence["truncated_facts"]:
                     record["info"]["_charge_evidence"] = evidence
+            previous_index = record["info"].get("rawIndex")
+            if type(previous_index) is int and previous_index >= 0:
+                record["info"]["_opencode_legacy_raw_index"] = previous_index
+            record["info"].update(rawIndex=raw_index, _opencode_native_record="wrapped")
             messages.append(record)
             continue
         kind = _text(record.get("type"))
@@ -225,7 +233,7 @@ def normalize_opencode_v2(raw: dict, *, capture_charges: bool = False) -> dict:
             if identity is not None:
                 info["_pricing_identity"] = identity
         info.update({"role": role, "sessionID": _text(record.get("sessionID")) or root_id,
-                     "opencode_event_type": kind})
+                     "opencode_event_type": kind, "rawIndex": raw_index, "_opencode_native_record": "typed"})
         if kind == "compaction":
             status = _text(record.get("status"))
             info.update({"type": "compaction" if status == "completed" else f"compaction-{status or 'unknown'}",
@@ -255,7 +263,7 @@ def normalize_opencode_v2(raw: dict, *, capture_charges: bool = False) -> dict:
             info["tokens"] = _tokens(record["tokens"])
         parts = []
         if kind == "assistant":
-            parts = [_content(part, _text(record.get("id")), i)
+            parts = [_content(part, _text(record.get("id")), i, raw_index=raw_index)
                      for i, part in enumerate(record.get("content", []) if isinstance(record.get("content"), list) else [])
                      if isinstance(part, dict)]
         elif kind == "shell":
@@ -289,6 +297,9 @@ def normalize_opencode_v2(raw: dict, *, capture_charges: bool = False) -> dict:
                 "derived" if observed else "unavailable", basis="recorded_shell_exit",
                 reason=None if observed else "terminal_exit_not_recorded",
             )
+            ref = {"raw_index": raw_index, "part_index": None, "json_pointer": f"/messages/{raw_index}"}
+            for evidence in fields.values():
+                evidence["source_refs"] = [dict(ref)]
             parts[0]["state"]["metadata"]["field_evidence"] = fields
         else:
             text = record.get("summary") if kind == "compaction" else record.get("text")
