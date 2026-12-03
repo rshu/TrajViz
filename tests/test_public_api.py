@@ -47,7 +47,7 @@ class ApiSurfaceTests(unittest.TestCase):
             "AnalysisBundle", "BundleError", "BundlePlan", "analysis_bundle_manifest_schema",
             "prepare_analysis_bundle", "read_analysis_bundle",
             "ReviewExtract", "ReviewExtractError", "prepare_review_extract", "review_extract_fields",
-            "review_extract_schema",
+            "review_extract_schema", "MaskedReplay", "MaskedReplayError", "prepare_masked_replay",
             "TaskIntents", "TaskIntentsError", "build_task_intent_review", "create_task_intents", "read_task_intents",
             "remove_task_intent_segment", "save_task_intent_segment", "task_intents_schema", "validate_task_intents",
             "EvaluatorReportError", "inspect_swebench_report", "link_swebench_report", "swebench_result_receipt_schema",
@@ -105,6 +105,7 @@ class ApiSurfaceTests(unittest.TestCase):
                                            "-> 'WorkflowBookmarks'",
             "workflow_bookmarks_schema": "() -> 'dict[str, Any]'",
             "review_extract_schema": "() -> 'dict[str, Any]'",
+            "prepare_masked_replay": "(run: 'Trajectory') -> 'MaskedReplay'",
             "prepare_review_extract": "(run: 'Trajectory', *, fields: 'Iterable[tuple[int, int]]') -> 'ReviewExtract'",
             "review_extract_fields": "(run: 'Trajectory', step_position: 'int', *, offset: 'int' = 0, limit: 'int' = 20) -> 'dict[str, Any]'",
         }

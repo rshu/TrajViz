@@ -7,11 +7,13 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 from threading import Lock
-from typing import TYPE_CHECKING
 from weakref import WeakValueDictionary
 
 import gradio as gr
 from ..._fileio import write_json_atomic
+from ...api import Trajectory
+from ...i18n import text
+from ...masked_replay import MaskedReplayError, prepare_masked_replay
 
 from ..presenters.raw import raw_json_text
 from ..presenters.import_report import build_import_report_html, import_member_page_count, import_report_status
@@ -19,16 +21,14 @@ from ..presenters.evidence import evidence_status, quality_summary_html, step_ev
 from ..session import LoadedSession
 from .shared import is_latest_run
 from .upload import (
-    _TEMP_IMPORT_REPORT_PREFIX, _TEMP_TRAJECTORY_EXPORT_PREFIX, _export_off, clear_staged_download, stage_gradio_download,
+    _TEMP_IMPORT_REPORT_PREFIX, _TEMP_MASKED_REPLAY_PREFIX, _TEMP_TRAJECTORY_EXPORT_PREFIX,
+    _export_off, clear_staged_download, stage_gradio_download,
 )
-
-if TYPE_CHECKING:
-    from ...api import Trajectory
 
 logger = logging.getLogger(__name__)
 _download_locks: WeakValueDictionary[str | None, Lock] = WeakValueDictionary()
 _download_sources: WeakValueDictionary[tuple[str | None, str], Trajectory] = WeakValueDictionary()
-_DOWNLOAD_PREFIXES = (_TEMP_TRAJECTORY_EXPORT_PREFIX, _TEMP_IMPORT_REPORT_PREFIX)
+_DOWNLOAD_PREFIXES = (_TEMP_TRAJECTORY_EXPORT_PREFIX, _TEMP_IMPORT_REPORT_PREFIX, _TEMP_MASKED_REPLAY_PREFIX)
 _download_guard = Lock()
 
 
@@ -51,6 +51,9 @@ class RawRefs:
     report_next: gr.Button
     report_go: gr.Button
     report_window: gr.State
+    masked_prepare: gr.Button
+    masked_export: gr.DownloadButton
+    masked_status: gr.HTML
 
 
 def layout() -> RawRefs:
@@ -90,6 +93,15 @@ def layout() -> RawRefs:
                 elem_id="raw-trajectory-export",
             )
         gr.Markdown("Exports every normalized step and preserved source data. Keep the source file for its original bytes.")
+        with gr.Accordion("Masked replay", open=False, elem_id="masked-replay-panel"):
+            gr.Markdown("Keep steps, visible content, and available token counts in a portable replay. "
+                        "Timestamps are rebased and masking is heuristic. Review the result before sharing.")
+            with gr.Row():
+                masked_prepare = gr.Button("Prepare masked replay", interactive=False, size="sm",
+                                           elem_id="masked-replay-prepare")
+                masked_export = gr.DownloadButton("Download masked replay", interactive=False, size="sm",
+                                                  elem_id="masked-replay-export")
+            masked_status = gr.HTML("", elem_id="masked-replay-status")
         raw_json = gr.Code(
             label="Trajectory JSON preview",
             language="json",
@@ -98,7 +110,8 @@ def layout() -> RawRefs:
         )
     return RawRefs(raw_json, import_details, import_json, evidence_summary, evidence_position,
                    evidence_button, evidence_details, evidence_json, trajectory_export, trajectory_prepare,
-                   report_prepare, report_export, report_page, report_previous, report_next, report_go, report_window)
+                   report_prepare, report_export, report_page, report_previous, report_next, report_go, report_window,
+                   masked_prepare, masked_export, masked_status)
 
 
 def load_slots(refs: RawRefs) -> dict:
@@ -110,7 +123,9 @@ def load_slots(refs: RawRefs) -> dict:
             "raw_trajectory_prepare": refs.trajectory_prepare, "import_report_prepare": refs.report_prepare,
             "import_report_export": refs.report_export, "import_report_page": refs.report_page,
             "import_report_previous": refs.report_previous, "import_report_next": refs.report_next,
-            "import_report_go": refs.report_go, "import_report_window": refs.report_window}
+            "import_report_go": refs.report_go, "import_report_window": refs.report_window,
+            "raw_masked_prepare": refs.masked_prepare, "raw_masked_export": refs.masked_export,
+            "raw_masked_status": refs.masked_status}
 
 
 def pack_load(session: LoadedSession | None = None, *, dark: bool = False, banner: str = "") -> dict:
@@ -121,7 +136,9 @@ def pack_load(session: LoadedSession | None = None, *, dark: bool = False, banne
               "import_report_prepare": gr.update(interactive=False), "import_report_export": _export_off(),
               "import_report_page": gr.update(value=1, maximum=1, interactive=False),
               "import_report_previous": gr.update(interactive=False), "import_report_next": gr.update(interactive=False),
-              "import_report_go": gr.update(interactive=False), "import_report_window": {}}
+              "import_report_go": gr.update(interactive=False), "import_report_window": {},
+              "raw_masked_prepare": gr.update(interactive=False), "raw_masked_export": _export_off(),
+              "raw_masked_status": ""}
     result.update(field_evidence_summary=evidence_status(), field_evidence_position=gr.update(value=0, maximum=0),
                   field_evidence_details=evidence_status(), field_evidence_json="")
     if session is None:
@@ -130,6 +147,9 @@ def pack_load(session: LoadedSession | None = None, *, dark: bool = False, banne
     if session.run is None:
         return result
     result["raw_trajectory_prepare"] = gr.update(interactive=bool(session.run.steps))
+    result["raw_masked_prepare"] = gr.update(
+        interactive=isinstance(session.run, Trajectory) and bool(session.run.steps),
+    )
     try:
         result["field_evidence_summary"] = quality_summary_html(session.run.view("data_quality").data)
         result["field_evidence_position"] = gr.update(value=0, maximum=max(0, len(session.run.steps) - 1))
@@ -236,6 +256,50 @@ def prepare_import_report_download(run, request: gr.Request | None = None):
                           document=lambda: run.import_report)
 
 
+def _masked_status(message: str) -> str:
+    return "<p role='status'>" + text(message) + "</p>"
+
+
+def prepare_masked_replay_download(run, request: gr.Request | None = None):
+    """Serve an explicitly prepared masked derivative of the current run."""
+    session_hash = getattr(request, "session_hash", None)
+    prefix = _TEMP_MASKED_REPLAY_PREFIX
+    key = (session_hash, prefix)
+    with _download_lock(session_hash):
+        if not is_latest_run(session_hash, run):
+            return gr.skip(), gr.skip()
+        with _download_guard:
+            _download_sources.pop(key, None)
+        clear_staged_download(prefix=prefix, request=request)
+        if not isinstance(run, Trajectory) or not run.steps:
+            return _export_off(), ""
+        try:
+            plan = prepare_masked_replay(run)
+        except MaskedReplayError as exc:
+            if not is_latest_run(session_hash, run):
+                return gr.skip(), gr.skip()
+            reason = ("The recording exceeds the masked replay size limit." if exc.code == "masked_replay_limit"
+                      else "The masked replay could not be prepared.")
+            return _export_off(), _masked_status(reason)
+        if not is_latest_run(session_hash, run):
+            return gr.skip(), gr.skip()
+
+        def write(directory):
+            target = Path(directory) / "trajectory-masked-replay.json"
+            target.write_bytes(plan.to_json_bytes())
+            return str(target)
+
+        result = stage_gradio_download(write, prefix=prefix, request=request)
+        if not is_latest_run(session_hash, run):
+            clear_staged_download(prefix=prefix, request=request)
+            return gr.skip(), gr.skip()
+        if result.get("interactive"):
+            with _download_guard:
+                _download_sources[key] = run
+            return result, _masked_status("Masked replay is ready. Review it before sharing.")
+        return _export_off(), _masked_status("The masked replay could not be prepared.")
+
+
 def clear_raw_downloads_after_load(run, request: gr.Request):
     session_hash = getattr(request, "session_hash", None)
     with _download_lock(session_hash):
@@ -258,6 +322,8 @@ def bind(refs: RawRefs, shared, load_events=()):
                                   api_name="prepare_trajectory_download")
     refs.report_prepare.click(prepare_import_report_download, inputs=shared.state_run, outputs=refs.report_export,
                               api_name="prepare_import_report_download")
+    refs.masked_prepare.click(prepare_masked_replay_download, inputs=shared.state_run,
+                              outputs=[refs.masked_export, refs.masked_status], api_name="prepare_masked_replay_download")
     for event in load_events:
         event.success(clear_raw_downloads_after_load, inputs=shared.state_run, api_name=False, show_progress="hidden")
 

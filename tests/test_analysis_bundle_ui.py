@@ -108,6 +108,40 @@ def test_bundle_preview_cannot_open_changed_bytes_or_replace_current_run(tasks_d
     assert _session_review(app, client, "inspect_bundle_upload", values)["analysis-bundle-open"]["interactive"] is False
 
 
+def test_delayed_bundle_upload_change_preserves_only_the_same_verified_upload(tasks_dashboard, tmp_path):
+    app = tasks_dashboard
+    client = Client(app.local_url, verbose=False)
+    masked = tv.Trajectory.from_dict(json.loads(tv.prepare_masked_replay(source(12)).to_json_bytes()))
+    first, second = tmp_path / "selected.zip", tmp_path / "replacement.zip"
+    first.write_bytes(tv.prepare_analysis_bundle(masked).to_zip_bytes())
+    second.write_bytes(tv.prepare_analysis_bundle(source(20)).to_zip_bytes())
+    original = {"analysis-bundle-upload": _upload(client, first)}
+    replacement = {"analysis-bundle-upload": _upload(client, second)}
+
+    verified = _session_review(app, client, "inspect_bundle_upload", original)
+    assert verified["analysis-bundle-open"]["interactive"] is True
+    delayed = _session_review(app, client, "bundle_upload_changed", original)
+    status_update = delayed["analysis-bundle-import-status"]
+    assert status_update["__type__"] == "update" and "value" not in status_update.get("props", status_update)
+    assert delayed["analysis-bundle-open"] == gr.skip()
+    assert delayed["analysis-bundle-inspect"]["interactive"] is True
+    opened = _session_review(app, client, "open_verified_analysis_bundle", original)
+    assert "Opened the verified recording" in opened["analysis-bundle-import-status"]
+
+    _session_review(app, client, "inspect_bundle_upload", original)
+    changed = _session_review(app, client, "bundle_upload_changed", replacement)
+    assert changed["analysis-bundle-import-status"] == ""
+    assert changed["analysis-bundle-open"]["interactive"] is False
+    assert changed["analysis-bundle-inspect"]["interactive"] is True
+    with pytest.raises(gr.Error, match="could not be opened"):
+        _session_review(app, client, "open_verified_analysis_bundle", original)
+    assert _session_review(app, client, "inspect_bundle_upload", replacement)["analysis-bundle-open"]["interactive"] is True
+
+    cleared = _session_review(app, client, "bundle_upload_changed")
+    assert cleared["analysis-bundle-open"]["interactive"] is False
+    assert cleared["analysis-bundle-inspect"]["interactive"] is False
+
+
 def test_open_reuses_the_preview_and_decodes_the_recording_once(tasks_dashboard, tmp_path, monkeypatch):
     # Open runs in the analysis-bundle slot every session shares, so it must
     # not repeat the preview's privacy scan or decode the recording twice.

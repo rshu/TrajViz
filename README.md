@@ -133,7 +133,9 @@ metric and reports when too few distinct tasks contribute.
 
 **Raw Data** shows a bounded JSON preview. Select **Prepare complete
 trajectory JSON** to enable the download of every normalized step and retained
-source field.
+source field. **Masked replay** prepares a separate JSON file you can reopen
+in TrajViz. It keeps steps and recorded usage, rebases workflow time, and
+masks selected content. Review the replay before sharing it.
 
 Open `http://127.0.0.1:7860`, upload a `.json`, `.jsonl`, `.zstd` or `.zip` file,
 and select **Load Trajectory**. Compressed DeepSeek Harness logs need the

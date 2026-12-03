@@ -50,6 +50,7 @@ from .insight.workflow_bookmarks import (
     WorkflowBookmarks, WorkflowBookmarksError, create_workflow_bookmarks, read_workflow_bookmarks,
     remove_workflow_bookmark, save_workflow_bookmark, validate_workflow_bookmarks, workflow_bookmarks_schema,
 )
+from .masked_replay import MaskedReplay, MaskedReplayError, prepare_masked_replay
 from .model import (
     AdapterDeclarations, AdapterInfo, FieldEvidence, ImportMember, ImportRecordCounts,
     ImportReport, ImportSource, SourceRef, Step, TokenUsage, ToolCall,
@@ -147,6 +148,9 @@ __all__ = [
     "prepare_review_extract",
     "review_extract_fields",
     "review_extract_schema",
+    "MaskedReplay",
+    "MaskedReplayError",
+    "prepare_masked_replay",
     "run_group_views",
     "task_definitions_schema",
     "view_schema",
