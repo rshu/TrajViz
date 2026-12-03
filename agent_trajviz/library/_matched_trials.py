@@ -113,10 +113,8 @@ def _slots(manifest: CohortManifest, baseline: str, candidate: str) -> tuple[lis
     return pairs, sorted(excluded, key=lambda row: row["pin"]["entry_id"])
 
 
-def _measure(run: Trajectory) -> dict[str, Any]:
-    from ..insight.repository_evolution import build_repository_evolution
+def _measure_runtime(run: Trajectory) -> dict[str, Any]:
     from ..insight.usage_latency import build_usage_latency_index
-    from ..insight.verification_lineage import build_verification_lineage
 
     accounting = build_usage_latency_index(run)
     usage = accounting.usage
@@ -133,13 +131,19 @@ def _measure(run: Trajectory) -> dict[str, Any]:
                              "eligible": eligible, "known": known,
                              "complete": bool(usable_basis and metric["value"] is not None and eligible > 0
                                               and eligible == known and metric["status"] in {"observed", "derived"})}
-    changes = build_repository_evolution(run)["coverage"]
-    verification = build_verification_lineage(run)["coverage"]
     return {"format": run.format, "steps": len(run.steps),
             "copied_steps_excluded": accounting.scope["copied_steps_excluded"], "measurements": measurements,
-            "repository": {key: changes[key] for key in TRIAL_WORK_FIELDS["repository"]},
-            "verification": {key: verification[key] for key in TRIAL_WORK_FIELDS["verification"]},
             "official_outcome": "not_established"}
+
+
+def _measure(run: Trajectory) -> dict[str, Any]:
+    from ..insight.repository_evolution import build_repository_evolution
+    from ..insight.verification_lineage import build_verification_lineage
+
+    changes = build_repository_evolution(run)["coverage"]
+    verification = build_verification_lineage(run)["coverage"]
+    return {**_measure_runtime(run), "repository": {key: changes[key] for key in TRIAL_WORK_FIELDS["repository"]},
+            "verification": {key: verification[key] for key in TRIAL_WORK_FIELDS["verification"]}}
 
 
 def _open_pin(library: SessionLibrary, pin: Mapping[str, str]) -> tuple[str, Trajectory | None]:

@@ -93,6 +93,8 @@ TRIAL_WORK_FIELDS = {
 }
 TRIAL_COMPARISON_LIMIT = 20
 TRIAL_EVIDENCE_LIMIT = 10
+TRIAL_STRATEGY_ACTION_LIMIT = 512
+TRIAL_STRATEGY_PAGE_LIMIT = 40
 DEFAULT_LIMITS = {
     "max_files": 10_000, "max_directories": 20_000, "max_depth": 12,
     "max_total_bytes": 512 * 1024 * 1024, "max_text_bytes": 2 * 1024 * 1024,
@@ -386,6 +388,55 @@ _SCHEMAS["library_trial_group_measurement"]["properties"]["task_resampling"] = _
     "scope": {"const": "recorded_metric_population"},
     "metrics": _object({metric: _TASK_RESAMPLING_METRIC for metric in TRIAL_METRICS}),
 })
+
+_STRATEGY_RUN = _object({key: schema for key, schema in _TRIAL_RUN["properties"].items()
+                         if key not in TRIAL_WORK_FIELDS})
+_STRATEGY_SIDE = _object({"pin": _TRIAL_PIN, "status": _S,
+                         "recorded": {**_STRATEGY_RUN, "type": ["object", "null"]}})
+_STRATEGY_ACTION = _object({
+    "ordinal": _COUNT, "source_ref": {**_EVIDENCE_REF, "type": "object"},
+    "kind": {"enum": ["FILE_READ", "FILE_WRITE", "SEARCH", "COMMAND", "AGENT_SPAWN"]},
+    "tool": {"type": "string", "maxLength": 256}, "target": {"type": ["string", "null"], "maxLength": 256},
+    "target_truncated": {"type": "boolean"}, "matching_status": {"enum": ["eligible", "target_unavailable"]},
+})
+_STRATEGY_ACTION_ROW = _object({
+    "baseline": {**_STRATEGY_ACTION, "type": ["object", "null"]},
+    "candidate": {**_STRATEGY_ACTION, "type": ["object", "null"]},
+    "relation": {"enum": ["matched", "baseline_only", "candidate_only"]},
+})
+_STRATEGY_ACTION_ROW["oneOf"] = [
+    {"properties": {"relation": {"const": relation}, "baseline": {"type": baseline},
+                    "candidate": {"type": candidate}}}
+    for relation, baseline, candidate in (("matched", "object", "object"), ("baseline_only", "object", "null"),
+                                         ("candidate_only", "null", "object"))
+]
+_STRATEGY_ACTIONS = _object({
+    "status": {"enum": ["available", "no_comparable_actions", "action_limit", "operation_records_only"]},
+    "basis": {"const": "converge_count_weighted_canonical_order"},
+    "counts": {**_object({key: {"type": "integer", "minimum": 0, "maximum": TRIAL_STRATEGY_ACTION_LIMIT}
+                         for key in ("baseline_observations", "candidate_observations", "baseline_eligible",
+                                     "candidate_eligible", "matched")}), "type": ["object", "null"]},
+    "window": _object({"offset": _COUNT, "limit": {"type": "integer", "minimum": 1, "maximum": TRIAL_STRATEGY_PAGE_LIMIT},
+                       "total": {"type": ["integer", "null"], "minimum": 0},
+                       "next_offset": {"type": ["integer", "null"], "minimum": 0}}),
+    "rows": _array(_STRATEGY_ACTION_ROW, TRIAL_STRATEGY_PAGE_LIMIT),
+})
+_STRATEGY_EVIDENCE_PAGE = _object({
+    "baseline": _EVIDENCE_SIDE, "candidate": _EVIDENCE_SIDE, "window": _EVIDENCE_PROPERTIES["window"],
+})
+_STRATEGY_PROPERTIES = {
+    "cohort_id": _UUID, "pair_index": _COUNT, "keys": _EVIDENCE_PROPERTIES["keys"],
+    "baseline": _STRATEGY_SIDE, "candidate": _STRATEGY_SIDE,
+    "status": {"enum": ["available", "source_unavailable"]},
+    "deltas": {**_object({metric: _TRIAL_DELTA for metric in TRIAL_METRICS}), "type": ["object", "null"]},
+    "request_comparison": {**_TRIAL_REQUEST_COMPARISON, "type": ["object", "null"]},
+    "actions": {**_STRATEGY_ACTIONS, "type": ["object", "null"]},
+    "edits": {**_STRATEGY_EVIDENCE_PAGE, "type": ["object", "null"]},
+    "tests": {**_STRATEGY_EVIDENCE_PAGE, "type": ["object", "null"]},
+    "limits": _object({key: _OUTCOME_UNKNOWN for key in ("causal_effect", "official_outcome")}),
+}
+_SCHEMAS["library_trial_strategy"] = _schema(
+    "Library matched trial strategy", ["schema_version", *_STRATEGY_PROPERTIES], _STRATEGY_PROPERTIES)
 for _value in _SCHEMAS.values():
     _value["required"] = sorted(_value["required"])
 
