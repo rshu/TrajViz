@@ -123,6 +123,9 @@ def _review_row(step: Mapping[str, Any], *, portable: bool, opencode_coordinates
             row.pop(key, None)
         _portable_evidence(row)
         if opencode_coordinates:
+            # Foreground join qualification is derived from the same native
+            # records and does not change the reviewed recording.
+            row.pop("_opencode_v2_native_parent", None)
             previous_index = row.pop("_opencode_legacy_raw_index", None)
             if type(previous_index) is int and previous_index >= 0:
                 row["raw_index"] = previous_index
@@ -133,6 +136,8 @@ def _review_row(step: Mapping[str, Any], *, portable: bool, opencode_coordinates
                     if isinstance(item, Mapping) and isinstance(metadata := item.get("metadata"), Mapping):
                         metadata = dict(metadata)
                         _portable_evidence(metadata)
+                        if opencode_coordinates:
+                            metadata.pop("opencode_v2_foreground_subagent", None)
                         item = dict(item)
                         if metadata:
                             item["metadata"] = metadata

@@ -772,6 +772,8 @@ def parse_steps(raw: dict) -> list[dict]:
             "_metrics_unavailable_fields": metrics_unavailable_fields,
             "field_evidence": field_states,
         })
+        if raw.get("_opencode_v2") is True and native_record == "typed" and info.get("_opencode_v2_native_parent"):
+            steps[-1]["_opencode_v2_native_parent"] = info["_opencode_v2_native_parent"]
         if isinstance(info.get("sourcePath"), str):
             steps[-1]["source_path"] = info["sourcePath"]
         from .pricing_capture import is_converter_charge_evidence, validate_charge_evidence
