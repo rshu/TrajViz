@@ -8,7 +8,7 @@ from gradio_client import Client
 
 from test_task_review_ui import _session_review
 from test_tasks_workflow_http import _download, _load, tasks_dashboard as tasks_dashboard
-from test_workflow_playback import long_recording, native_recording
+from test_workflow_playback import long_recording, native_recording, small_snapshot_digest
 
 
 def _intent(app, client, kind, value=0, *, epoch=None, **options):
@@ -57,6 +57,32 @@ def test_served_playback_seeks_exact_late_record_and_retains_accounting(tasks_da
     assert stale is None
     fresh, _ = _intent(app, viewer, "position", 7)
     assert "playback" not in fresh and fresh["selected_position"] == 7
+
+
+def test_served_playback_opens_past_the_review_snapshot_budget(tasks_dashboard, tmp_path, monkeypatch):
+    app = tasks_dashboard
+    client = Client(app.local_url, verbose=False)
+    path = tmp_path / "budgeted-recording.json"
+    path.write_text(json.dumps(long_recording(50).to_dict()), encoding="utf-8")
+    _load(app, client, path)
+    # Shrink the digest only after loading, so other panels keep their budget.
+    built = small_snapshot_digest(monkeypatch)
+    configured, result = _intent(app, client, "playback_config", playback_order="recorded")
+    assert configured["error"] is False and built == []
+    assert configured["playback"]["scope"]["matching_steps"] == 50
+    assert "role='alert'" not in result["wf-window-count"]
+
+
+def test_navigation_failure_settles_playback_transport(tasks_dashboard):
+    # Gradio 6's frontend runs .then dependents only after a run succeeds. After
+    # a run raises it runs only .failure dependents, so one must settle playback.
+    dependencies = tasks_dashboard.get_config_file()["dependencies"]
+    navigate = next(item for item in dependencies if item.get("api_name") == "workflow_navigate")
+    failure = [item for item in dependencies
+               if item.get("trigger_after") == navigate["id"] and item["trigger_only_on_failure"]]
+    assert len(failure) == 1
+    assert failure[0]["inputs"] == [navigate["targets"][0][0]] and failure[0]["backend_fn"] is False
+    assert "window.tvPlaybackTransportSettled?.(intent, {failed: true})" in failure[0]["js"]
 
 
 def test_native_timestamp_playback_uses_stable_ties_and_source_order_cards(tasks_dashboard, tmp_path):

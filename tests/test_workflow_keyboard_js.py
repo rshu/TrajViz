@@ -540,6 +540,60 @@ for(const select of selections){
   assert.deepEqual(recorded[0].options,{behavior:'smooth',block:'center'});
 }
 """,
+    "playback_receipts_scroll_only_the_card_list": r"""
+// The card list is a 300px scroll box at y=100 of a 1000px viewport; its cards
+// stack 200px apart. Any scrollIntoView call would also scroll the page past the transport.
+window.innerHeight=1000;mounted.classList.add('wf-scroll');mounted.clientTop=0;mounted.clientHeight=300;
+mounted.getBoundingClientRect=()=>({top:100,bottom:400});
+Element.prototype.getBoundingClientRect=function(){
+  const top=108+mounted.children.indexOf(this)*200-mounted.scrollTop;return {top,bottom:top+150};};
+const transport={playbackControl:true},tick={...transport,playbackTick:true,replace:true};
+const before=scrolls.length;
+window.tvNavigateWorkflow('playback_seek',2104,tick);receipt(2104,{action:'playback_tick'});
+assert.equal(scrolls.length,before,'a playback tick must not scroll the page');
+assert.equal(mounted.scrollTop,400,'the card list brings the playing card to its top');
+window.tvNavigateWorkflow('playback_seek',2104,tick);receipt(2104,{action:'playback_tick'});
+assert.equal(mounted.scrollTop,400,'a visible card leaves the card list where it is');
+window.tvNavigateWorkflow('playback_seek',0,transport);receipt(0,{action:'playback_seek'});
+assert.equal(mounted.scrollTop,0,'a scrub scrolls only the card list');
+window.tvNavigateWorkflow('position',2104,transport);receipt(2104);
+assert.equal(mounted.scrollTop,400,'a turn jump scrolls only the card list');
+assert.equal(scrolls.length,before);
+window.tvNavigateWorkflow('position',1);receipt(1);
+assert.equal(scrolls.length,before+1,'manual selection still centers its card');
+assert.equal(scrolls.at(-1).options.block,'center');
+""",
+    "card_list_reveal_counts_only_the_on_screen_part_of_the_list": r"""
+const page=()=>{throw new Error('the page must not scroll');};
+// A 300px card list with a 2px border; its box starts at y=98 unless a scene moves it.
+function scene(top,height=40,listTop=98){
+  const list={scrollTop:500,clientTop:2,clientHeight:300,getBoundingClientRect:()=>({top:listTop,bottom:listTop+304})};
+  return [list,{closest:selector=>selector==='.wf-scroll'?list:null,scrollIntoView:page,
+    getBoundingClientRect:()=>({top,bottom:top+height})}];
+}
+const reveal=card=>window.tvRevealWorkflowCardInScroller(card);
+window.innerHeight=1000;
+let [list,card]=scene(100);
+assert.equal(reveal(card),false);assert.equal(list.scrollTop,500,'a shown card leaves the list alone');
+[list,card]=scene(380);
+assert.equal(reveal(card),true);assert.equal(list.scrollTop,500+380-100-8,'partly below: align its top');
+[list,card]=scene(-60);
+assert.equal(reveal(card),true);assert.equal(list.scrollTop,500-60-100-8,'above: align its top');
+[list,card]=scene(120,900);
+assert.equal(reveal(card),true);assert.equal(list.scrollTop,500+120-100-8,'taller than the list: show its start');
+window.innerHeight=250;
+[list,card]=scene(200);
+assert.equal(reveal(card),false);assert.equal(list.scrollTop,500);
+[list,card]=scene(220);
+assert.equal(reveal(card),true);assert.equal(list.scrollTop,500+220-100-8,'below the fold: align to the shown top');
+window.innerHeight=768;
+[list,card]=scene(-50,40,-202);
+assert.equal(reveal(card),true);assert.equal(list.scrollTop,500-50-0-8,'list top above the screen: align to the screen top');
+[list,card]=scene(1000,40,898);
+assert.equal(reveal(card),true);assert.equal(list.scrollTop,500+1000-900-8,'list off screen: align to its own top');
+assert.equal(reveal({closest:()=>null,scrollIntoView:page,getBoundingClientRect:page}),false);
+assert.equal(reveal(null),false);
+""",
 }
 
 

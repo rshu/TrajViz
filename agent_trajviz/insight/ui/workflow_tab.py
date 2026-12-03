@@ -238,6 +238,20 @@ WORKFLOW_JS = r"""
                                 return window.tvNavigateWorkflow('position', position, opts || {});
                             }
                             window.tvSelectWorkflowCard = selectCard;
+                            /* Playback scrolls only the card list. scrollIntoView would also scroll
+                               the page and carry the playback controls, Pause included, out of view.
+                               A card shows only in the part of the list that is on screen. */
+                            window.tvRevealWorkflowCardInScroller = function(card) {
+                                var list = card && card.closest('.wf-scroll');
+                                if (!list) return false;
+                                var box = list.getBoundingClientRect(), rect = card.getBoundingClientRect();
+                                var top = box.top + (list.clientTop || 0);
+                                var shownTop = Math.max(top, 0);
+                                var shownBottom = Math.min(top + list.clientHeight, window.innerHeight);
+                                if (rect.top >= shownTop && rect.bottom <= shownBottom) return false;
+                                list.scrollTop += rect.top - (shownTop < shownBottom ? shownTop : top) - 8;
+                                return true;
+                            };
                             var stepControl = '.wf-select-step, .toc-entry[data-step-position]';
                             function stepControlGroup(control) {
                                 return control.matches('.wf-select-step')
@@ -382,7 +396,7 @@ WORKFLOW_JS = r"""
                                     window.tvRecordWorkflowLocation?.(meta.location_kind, meta.location_value, options);
                                     var card = document.querySelector('.wf-card[data-step-position="' + meta.selected_position + '"]');
                                     if (card && !meta.selected_hidden) {
-                                        if (options.playbackTick) card.scrollIntoView({block:'nearest', behavior:'auto'});
+                                        if (options.playbackControl) window.tvRevealWorkflowCardInScroller(card);
                                         else if (window.tvFocusWorkflowCard) window.tvFocusWorkflowCard(card, {select:false, focusTarget:options.focusTarget});
                                         else card.scrollIntoView({block:'nearest', behavior:'auto'});
                                     }
@@ -677,8 +691,14 @@ def bind(refs: WorkflowRefs, shared: SharedState, *, language=None, load_events=
         fn=navigate, inputs=[*inputs, refs.navigation_request], outputs=outputs,
         api_name="workflow_navigate", **event_options,
     )
+    # Gradio 6's frontend runs .then dependents only after a run succeeds. After
+    # a run raises it runs only .failure dependents, and it drops any run that
+    # always_last deferred behind the failed one. Each outcome settles playback.
     navigation_event.then(inputs=refs.navigation_request, outputs=None, api_name=False, queue=False, js=(
         "(intent) => { setTimeout(() => window.tvPlaybackTransportSettled?.(intent), 0); return []; }"
+    ))
+    navigation_event.failure(inputs=refs.navigation_request, outputs=None, api_name=False, queue=False, js=(
+        "(intent) => { setTimeout(() => window.tvPlaybackTransportSettled?.(intent, {failed: true}), 0); return []; }"
     ))
     for component in (refs.wf_view_mode, refs.wf_filter_hidden, refs.wf_search):
         component.change(fn=do_filter_workflow, inputs=inputs, outputs=outputs, **event_options)
