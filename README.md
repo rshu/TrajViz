@@ -303,6 +303,10 @@ JSON progress imports use completed `message_end` records to avoid counting stre
 Session files with a UTF-16 byte order mark are supported. For OpenTelemetry
 files, see [Saved OTLP captures](https://github.com/rshu/TrajViz#saved-otlp-captures).
 
+Selected session files and ZIP containers have a 256 MiB default limit. Set
+`TRAJVIZ_MAX_SOURCE_BYTES` to a byte count before starting TrajViz to load a
+larger file. Dashboard uploads also observe `--max-file-size`.
+
 **Raw Data → Import details** shows the loaded source members, adapter revision,
 known omissions, and retained fingerprints. The same report is available as
 `run.import_report` or `run.view("import_report").data` and survives portable

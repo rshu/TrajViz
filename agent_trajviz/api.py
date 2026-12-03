@@ -874,11 +874,11 @@ def _read_exported(path: str, *, bounded: bool = False) -> dict[str, Any] | None
                 if TRAJECTORY_TYPE.encode() not in head:
                     return None
                 if len(head) > limit:
-                    raise LoadError("Selected source exceeds the 256 MiB byte limit", code="size_limit", path=path)
+                    raise LoadError(loaders._selected_source_size_error(limit), code="size_limit", path=path)
                 fh.seek(0)
                 data_bytes = loaders.read_selected_bytes(fh, limit=limit)
                 if len(data_bytes) > limit:
-                    raise LoadError("Selected source exceeds the 256 MiB byte limit", code="size_limit", path=path)
+                    raise LoadError(loaders._selected_source_size_error(limit), code="size_limit", path=path)
                 data = json.loads(data_bytes)
     except (OSError, ValueError, RecursionError):
         return None
