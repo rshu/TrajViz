@@ -83,9 +83,15 @@ def test_native_foreground_wait_has_exact_original_coords_and_untimed_blocking(t
         assert restored.view("wait_accounting").data == view.data
     basic = run.to_dict(include_raw=False)
     for row in basic["steps"]:
-        for tool in row["tool_calls"]:
-            tool["metadata"].pop(FOREGROUND_SUBAGENT_JOIN, None)
+        row.pop("_opencode_v2_native_parent", None)
+        for item in row["parts"] + row["tool_calls"]:
+            item.get("metadata", {}).pop(FOREGROUND_SUBAGENT_JOIN, None)
     before = tv.Trajectory.from_dict(basic)
+    notes = tv.revise_review_note(
+        before, tv.create_review_notes(before, review_id="before-join"), step_position=1,
+        note_id="recorded-work", reviewer="local", body="Reviewed the request.", timestamp="2026-12-01T12:00:00Z",
+    )
+    assert tv.validate_review_notes(run, notes).to_dict() == notes.to_dict()
     assert not _joins(before)
     assert before.view("session_tasks").data["usage"] == run.view("session_tasks").data["usage"]
     assert before.view("execution_evidence").data["critical_path"] == run.view("execution_evidence").data["critical_path"]
