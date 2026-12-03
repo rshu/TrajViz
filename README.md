@@ -174,6 +174,10 @@ In **Overview → Diagnostics → Workflow observations**, inspect structural
 phases, repeated empty searches and repeated failed calls. Rows link back to
 Workflow and describe recorded evidence and possible explanations. The paged
 Python view is `run.view("workflow_diagnostics")`.
+Open **Compare imported labels** after inspection to display an optional
+label sidecar beside recorded tool activity. The view distinguishes matching
+session or message IDs from position-only matches. Ambiguous or contradictory
+coordinates stay unresolved, and structural phases leave intent unknown.
 
 Open **Suggested checks** in Diagnostics for proposed observations and
 acceptance criteria. A reviewer can link a finding to a verification attempt

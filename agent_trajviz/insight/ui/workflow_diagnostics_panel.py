@@ -14,6 +14,7 @@ from ..workflow_finding_reviews import (WorkflowFindingReviewsError, read_workfl
                                         record_workflow_finding_review)
 from .local_artifact_upload import LocalArtifactUpload, is_client_upload
 from .shared import SharedState, is_latest_run
+from . import workflow_labels_panel
 
 logger = logging.getLogger(__name__)
 _PAGE = 20
@@ -54,6 +55,7 @@ class WorkflowDiagnosticsRefs:
     download: gr.Button
     payload: gr.Textbox
     epoch: gr.Textbox
+    labels: workflow_labels_panel.WorkflowLabelsRefs
 
 
 def _decision_choices(locale):
@@ -81,6 +83,7 @@ def layout() -> WorkflowDiagnosticsRefs:
                                      elem_id="workflow-finding-review-download")
             gr.HTML("<p>" + text("Opening a review file replaces current decisions for this recording in this browser.") + "</p>")
             status = gr.HTML("", elem_id="workflow-finding-review-status")
+        labels = workflow_labels_panel.layout()
         result = gr.HTML("", elem_id="workflow-observations-result")
         with gr.Row():
             previous = gr.Button("Previous observations", interactive=False, size="sm",
@@ -91,11 +94,12 @@ def layout() -> WorkflowDiagnosticsRefs:
         payload = gr.Textbox(value="", visible=False, interactive=False, elem_id="workflow-finding-review-payload")
         epoch = gr.Textbox(value="", visible=False, interactive=False, elem_id="workflow-finding-review-epoch")
     return WorkflowDiagnosticsRefs(inspect, result, previous, following, state, finding, decision, reviewer,
-                                   reason, save, upload, status, download, payload, epoch)
+                                   reason, save, upload, status, download, payload, epoch, labels)
 
 
 def load_slots(refs: WorkflowDiagnosticsRefs) -> dict:
-    return {"workflow_diagnostics_" + key: getattr(refs, key) for key in ("inspect", *_VIEW_FIELDS)}
+    return {**{"workflow_diagnostics_" + key: getattr(refs, key) for key in ("inspect", *_VIEW_FIELDS)},
+            **workflow_labels_panel.load_slots(refs.labels)}
 
 
 def _reset() -> dict:
@@ -112,7 +116,8 @@ def _reset() -> dict:
 
 def pack_load(enabled: bool = False) -> dict:
     values = {"inspect": gr.update(interactive=enabled), **_reset()}
-    return {"workflow_diagnostics_" + key: value for key, value in values.items()}
+    return {**{"workflow_diagnostics_" + key: value for key, value in values.items()},
+            **workflow_labels_panel.pack_load()}
 
 
 def _status(message):
@@ -239,7 +244,11 @@ def bind(refs: WorkflowDiagnosticsRefs, shared: SharedState, navigation: gr.Stat
 
     for button, callback in ((refs.inspect, inspect_workflow_diagnostics), (refs.previous, previous_workflow_diagnostics),
                              (refs.following, next_workflow_diagnostics)):
-        button.click(callback, inputs=inputs, trigger_mode="always_last", **common)
+        event = button.click(callback, inputs=inputs, trigger_mode="always_last", **common)
+        if button is refs.inspect:
+            event.success(lambda epoch: gr.update(interactive=bool(epoch)), inputs=refs.epoch,
+                          outputs=refs.labels.upload, api_name=False)
+    workflow_labels_panel.bind(refs.labels, shared, navigation, refs.epoch)
     # Check page membership after the epoch guard so stale dropdown values fail quietly.
     refs.finding.input(select_workflow_finding, inputs=[*inputs, refs.epoch, refs.finding], preprocess=False, **common)
     refs.save.click(save_workflow_finding_review, inputs=[*inputs, refs.epoch, refs.finding, refs.decision, refs.reviewer, refs.reason],

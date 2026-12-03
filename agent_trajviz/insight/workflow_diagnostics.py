@@ -176,7 +176,7 @@ def _append_refs(target, refs, *, omitted=0):
     target["source_refs_truncated"] = target["source_ref_count"] - len(target["source_refs"])
 
 
-def _build_workflow_diagnostics_index(run: Trajectory) -> dict[str, Any]:
+def _build_workflow_diagnostics_index(run: Trajectory, *, label_positions: range = range(0)) -> dict[str, Any]:
     """Build one bounded index for paged diagnostics and exact finding lookups."""
     snapshot = _snapshot(run)
     context = evidence_context(run)
@@ -193,6 +193,7 @@ def _build_workflow_diagnostics_index(run: Trajectory) -> dict[str, Any]:
         "classified_steps": 0, "unknown_steps": 0, "repeat_candidates": 0, "signature_limited_calls": 0,
         "unindexed_steps": max(0, len(run.steps) - MAX_STEPS), "unindexed_tool_calls": 0}
     segments, current_segments, segment_count = [], {}, 0
+    label_phases = {}
     buckets, findings, indexed_tools = {}, [], 0
 
     def finish(key):
@@ -208,6 +209,10 @@ def _build_workflow_diagnostics_index(run: Trajectory) -> dict[str, Any]:
         scope = cid, task_id
         if not eligible(step):
             current_segments.pop(cid, None)
+            if position in label_positions:
+                reason = "copied_context" if copied(step) else "deterministic_step" if deterministic(step) else "non_assistant_step"
+                label_phases[position] = {"phase": None, "status": "not_applicable", "reason": reason,
+                                          "operation_count": 0, "source_refs": [_reference(context, position)]}
             continue
         calls = step.get("tool_calls") or []
         categories, phase_refs, phase_ref_count, processed = set(), [], 0, 0
@@ -286,6 +291,12 @@ def _build_workflow_diagnostics_index(run: Trajectory) -> dict[str, Any]:
                 _append_refs(bucket, list(unique.values()))
         name = "unknown" if not categories or "unknown" in categories or processed < len(calls) else next(iter(categories)) if len(categories) == 1 else "mixed"
         coverage["unknown_steps" if name == "unknown" else "classified_steps"] += 1
+        if position in label_positions:
+            reason = ("tool_index_incomplete" if processed < len(calls) else "no_recorded_tools" if not calls
+                      else "unknown_tool_structure") if name == "unknown" else None
+            label_phases[position] = {"phase": None if reason else name, "status": "unknown" if reason else "derived",
+                                      "reason": reason, "operation_count": processed,
+                                      "source_refs": phase_refs or [_reference(context, position)]}
         segment = current_segments.get(cid)
         if segment is None or segment["name"] != name or segment["task_id"] != task_id:
             segment_count += 1
@@ -315,6 +326,7 @@ def _build_workflow_diagnostics_index(run: Trajectory) -> dict[str, Any]:
             "deterministic_steps_excluded": sum(deterministic(step) and not copied(step) for step in run.steps),
             "indexed_tool_calls": indexed_tools, "index_complete": not coverage["unindexed_steps"] and not coverage["unindexed_tool_calls"] and not omitted,
             "capture_complete": None, "findings_truncated": omitted},
+        **({"_label_phases": label_phases} if label_positions else {}),
         "coverage": coverage, "phases": {"basis": "recorded_tool_structure_v1", "total_segments": segment_count,
             "returned_segments": len(segments), "truncated_segments": segment_count - len(segments), "segments": segments},
         "rows": findings,
@@ -329,11 +341,22 @@ def _build_workflow_diagnostics_index(run: Trajectory) -> dict[str, Any]:
 def build_workflow_diagnostics(
     run: Trajectory, *, offset: int = 0, limit: int = 100,
     reviews: WorkflowFindingReviews | Mapping[str, Any] | None = None,
+    labels: Mapping[str, Any] | None = None, label_offset: int = 0, label_limit: int = 20,
 ) -> dict[str, Any]:
     """Describe recorded phases and repeated operations without causal claims."""
     if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 200:
         raise WorkflowDiagnosticsError("invalid_window")
-    report = _build_workflow_diagnostics_index(run)
+    if type(label_offset) is not int or label_offset < 0 or type(label_limit) is not int or not 1 <= label_limit <= 200:
+        raise WorkflowDiagnosticsError("invalid_label_window")
+    total = min(len(run.steps), MAX_STEPS)
+    positions = range(label_offset, min(total, label_offset + label_limit)) if labels is not None else range(0)
+    report = _build_workflow_diagnostics_index(run, label_positions=positions)
+    if labels is not None:
+        from .workflow_label_reconciliation import build_workflow_label_comparison
+
+        report["label_comparison"] = build_workflow_label_comparison(
+            run, labels, report.pop("_label_phases", {}), offset=label_offset, limit=label_limit, total=total,
+        )
     findings = report["rows"]
     page = findings[offset:offset + limit]
     if reviews is not None:
