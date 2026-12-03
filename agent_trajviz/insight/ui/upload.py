@@ -230,12 +230,14 @@ def stage_gradio_download(
     *,
     prefix: str = _TEMP_EXPORT_PREFIX,
     request: gr.Request | None = None,
+    publish_guard=None,
 ):
     """Write a DownloadButton file under Gradio's upload cache; return ``gr.update``.
 
     *writer* receives the temporary directory path and must return the absolute
     file path to serve. On failure the temp dir is removed and the button is
-    disarmed.
+    disarmed. An optional publish context can revoke the replacement after the
+    write but before the new path is registered.
     """
     kind = _EXPORT_KIND_BY_PREFIX.get(prefix)
     if kind is None:
@@ -252,10 +254,12 @@ def stage_gradio_download(
     finally:
         if path is None:
             _remove_temp_export_dir(directory)
-    _replace_temp_export_dir(
-        path, getattr(request, "session_hash", None), kind=kind,
-    )
-    return gr.update(value=path, interactive=True)
+    with publish_guard() if publish_guard is not None else nullcontext(True) as allowed:
+        if allowed:
+            _replace_temp_export_dir(path, getattr(request, "session_hash", None), kind=kind)
+            return gr.update(value=path, interactive=True)
+    _remove_temp_export_dir(directory)
+    return gr.skip()
 
 
 def clear_staged_download(*, prefix: str, request: gr.Request | None = None) -> None:

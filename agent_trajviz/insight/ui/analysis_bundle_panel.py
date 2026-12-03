@@ -1,11 +1,13 @@
 """Preview and exchange offline bundles with explicit user selections."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
 import json
 import logging
 from pathlib import Path
+from threading import Lock
 from typing import Any
 
 import gradio as gr
@@ -31,6 +33,19 @@ CSS = """
 """
 _SAVED_CAPTURES = ("Uses only captures saved in the loaded trajectory. Captures attached or cleared in "
                    "Workflow or Prompt Evolution do not change the bundle.")
+
+
+class _BundleExportState:
+    def __init__(self) -> None:
+        self.revision = 0
+        self.choices: tuple[bool, bool, bool, bool] | None = None
+        self.notes_sha256: str | None = None
+        self.lock = Lock()
+
+    def __deepcopy__(self, memo):
+        # Gradio copies the default once per browser. Each browser owns its
+        # export revision and lock, including these callbacks' overlapping work.
+        return type(self)()
 
 
 @dataclass
@@ -79,7 +94,7 @@ def layout() -> BundleRefs:
                 download = gr.DownloadButton("Download bundle ZIP", size="sm", interactive=False, elem_id="analysis-bundle-download")
             export_status = gr.HTML("", elem_id="analysis-bundle-export-status")
             export_preview = gr.HTML("", elem_id="analysis-bundle-export-preview")
-            export_state = gr.State({})
+            export_state = gr.State(_BundleExportState())
     return BundleRefs(upload, inspect, opened, import_preview, import_status, import_state, raw, request_capture,
                       wait_capture, review_notes, prepare, export_preview, export_status, download, export_state)
 
@@ -103,14 +118,19 @@ def _notes_sha(document: dict | None) -> str | None:
 
 
 def bind(refs: BundleRefs, shared, workflow, *, slots, language, prior_load_events):
-    export_fields = (refs.export_preview, refs.export_status, refs.download, refs.export_state)
+    export_fields = (refs.export_preview, refs.export_status, refs.download)
     import_fields = (refs.import_preview, refs.import_status, refs.opened, refs.import_state)
     options = (refs.raw, refs.request_capture, refs.wait_capture, refs.review_notes)
     concurrency = {"concurrency_id": "analysis-bundle", "api_name": False}
+    immediate = {"queue": False, "show_progress": "hidden", "api_name": False}
+    unchanged = (gr.skip(),) * len(export_fields)
 
-    def clear_export(request: gr.Request, message=""):
+    def clear_export(selection, request: gr.Request, message=""):
+        # The caller holds this browser's lock, including during publication.
+        selection.revision += 1
+        selection.notes_sha256 = None
         clear_staged_download(prefix=_TEMP_ANALYSIS_BUNDLE_PREFIX, request=request)
-        return "", status(message) if message else "", _export_off(), {}
+        return "", status(message) if message else "", _export_off()
 
     def clear_import():
         return "", "", gr.update(interactive=False), {}
@@ -128,51 +148,78 @@ def bind(refs: BundleRefs, shared, workflow, *, slots, language, prior_load_even
         except (BundleError, ValueError, OSError):
             return "", status("The bundle could not be verified."), gr.update(interactive=False), {}
 
-    def preview_bundle_export(run, review_state, raw, requests, waits, notes, request: gr.Request):
+    def preview_bundle_export(run, review_state, selection, raw, requests, waits, notes, request: gr.Request):
         session = getattr(request, "session_hash", None)
-        if run is None or not is_latest_run(session, run):
-            return (gr.skip(),) * len(export_fields)
+        choices = bool(raw), bool(requests), bool(waits), bool(notes)
         document = (review_state or {}).get("document") if notes and (review_state or {}).get("base") == id(run) else None
-        if notes and document is None:
-            return clear_export(request, "Apply review notes before including them.")
+        with selection.lock:
+            if run is None or not is_latest_run(session, run) or (selection.choices is not None and selection.choices != choices):
+                return unchanged
+            clear_export(selection, request)
+            if notes and document is None:
+                return "", status("Apply review notes before including them."), _export_off()
+            selection.notes_sha256 = _notes_sha(document)
+            revision = selection.revision
+
+        def current():
+            return selection.revision == revision and is_latest_run(session, run)
+
+        @contextmanager
+        def publish_guard():
+            with selection.lock:
+                yield current()
+
         try:
             plan = prepare_analysis_bundle(run, profile="recorded" if raw else "canonical", notes=document,
                                            include_request_capture=bool(requests), include_wait_capture=bool(waits))
             content = plan.to_zip_bytes()
+            preview = render_preview(plan.preview(), exporting=True)
+            with selection.lock:
+                if not current():
+                    return unchanged
 
             def write_bundle(directory):
                 path = Path(directory) / "trajectory-analysis.zip"
                 path.write_bytes(content)
                 return str(path)
 
-            prepared = stage_gradio_download(write_bundle, prefix=_TEMP_ANALYSIS_BUNDLE_PREFIX, request=request)
-            if not is_latest_run(session, run):
-                return clear_export(request)
-            if not prepared.get("interactive"):
-                return clear_export(request, "The bundle could not be prepared.")
-            return (render_preview(plan.preview(), exporting=True), status("Review these contents before downloading."), prepared,
-                    {"notes_sha256": _notes_sha(document)})
+            prepared = stage_gradio_download(write_bundle, prefix=_TEMP_ANALYSIS_BUNDLE_PREFIX, request=request,
+                                             publish_guard=publish_guard)
+            with selection.lock:
+                if not current():
+                    return unchanged
+                if not prepared.get("interactive"):
+                    return clear_export(selection, request, "The bundle could not be prepared.")
+                return preview, status("Review these contents before downloading."), prepared
         except (BundleError, ValueError, OSError):
-            return clear_export(request, "The bundle could not be prepared.")
+            with selection.lock:
+                if not current():
+                    return unchanged
+                return clear_export(selection, request, "The bundle could not be prepared.")
 
-    def bundle_options_changed(request: gr.Request):
-        return clear_export(request)
+    def bundle_options_changed(selection, raw, requests, waits, notes, request: gr.Request):
+        with selection.lock:
+            selection.choices = bool(raw), bool(requests), bool(waits), bool(notes)
+            return clear_export(selection, request)
 
-    def applied_notes_changed(notes, export_state, request: gr.Request):
-        previous = (export_state or {}).get("notes_sha256")
-        if previous is not None and _notes_sha((notes or {}).get("document")) != previous:
-            return clear_export(request, "The applied notes changed. Preview the bundle again.")
-        return (gr.skip(),) * len(export_fields)
+    def applied_notes_changed(notes, selection, request: gr.Request):
+        with selection.lock:
+            previous = selection.notes_sha256
+            if previous is not None and _notes_sha((notes or {}).get("document")) != previous:
+                return clear_export(selection, request, "The applied notes changed. Preview the bundle again.")
+            return unchanged
 
-    def loaded_source_changed(run, request: gr.Request):
-        if not is_latest_run(getattr(request, "session_hash", None), run):
-            return (gr.skip(),) * (len(export_fields) + len(import_fields) + len(options) + 1)
-        return (*clear_export(request), *clear_import(), *(False for _ in options), gr.update(interactive=run is not None))
+    def loaded_source_changed(run, selection, request: gr.Request):
+        with selection.lock:
+            if not is_latest_run(getattr(request, "session_hash", None), run):
+                return (gr.skip(),) * (len(export_fields) + len(import_fields) + len(options) + 1)
+            selection.choices = None
+            return (*clear_export(selection, request), *clear_import(), *(False for _ in options), gr.update(interactive=run is not None))
 
     bundle_load_outputs = (*slots.values(), refs.import_status, refs.opened, refs.import_state,
                            *export_fields, *options, refs.prepare)
 
-    def open_verified_analysis_bundle(value, state, old_run, dark, locale, request: gr.Request):
+    def open_verified_analysis_bundle(value, state, old_run, dark, locale, selection, request: gr.Request):
         session = getattr(request, "session_hash", None)
         try:
             path = _uploaded_path(value)
@@ -188,7 +235,9 @@ def bind(refs: BundleRefs, shared, workflow, *, slots, language, prior_load_even
             if not is_latest_run(session, old_run):
                 raise ValueError("bundle_preview_stale")
             record_latest_run(session, run)
-            reset_export = dict(zip(export_fields, clear_export(request), strict=True))
+            with selection.lock:
+                selection.choices = None
+                reset_export = dict(zip(export_fields, clear_export(selection, request), strict=True))
             return {**{slots[key]: packed[key] for key in slots}, **reset_export, **dict.fromkeys(options, False),
                     refs.import_status: status("Opened the verified recording and any included review notes."),
                     refs.opened: gr.update(interactive=False), refs.import_state: {}, refs.prepare: gr.update(interactive=True)}
@@ -199,15 +248,15 @@ def bind(refs: BundleRefs, shared, workflow, *, slots, language, prior_load_even
 
     refs.upload.change(clear_import, outputs=import_fields, **concurrency)
     refs.inspect.click(inspect_bundle_upload, inputs=[refs.upload, shared.state_run], outputs=import_fields, **concurrency)
-    refs.prepare.click(preview_bundle_export, inputs=[shared.state_run, workflow.review_notes.state, *options],
+    refs.prepare.click(preview_bundle_export, inputs=[shared.state_run, workflow.review_notes.state, refs.export_state, *options],
                        outputs=export_fields, **concurrency)
     for option in options:
-        option.input(bundle_options_changed, outputs=export_fields, **concurrency)
+        option.input(bundle_options_changed, inputs=[refs.export_state, *options], outputs=export_fields, **immediate)
     workflow.review_notes.state.change(applied_notes_changed, inputs=[workflow.review_notes.state, refs.export_state],
-                                       outputs=export_fields, **concurrency)
+                                       outputs=export_fields, **immediate)
     for event in prior_load_events:
-        event.success(loaded_source_changed, inputs=shared.state_run,
-                      outputs=[*export_fields, *import_fields, *options, refs.prepare], **concurrency)
+        event.success(loaded_source_changed, inputs=[shared.state_run, refs.export_state],
+                      outputs=[*export_fields, *import_fields, *options, refs.prepare], **immediate)
     return refs.opened.click(open_verified_analysis_bundle,
-        inputs=[refs.upload, refs.import_state, shared.state_run, shared.state_dark, language],
+        inputs=[refs.upload, refs.import_state, shared.state_run, shared.state_dark, language, refs.export_state],
         outputs=bundle_load_outputs, **concurrency)

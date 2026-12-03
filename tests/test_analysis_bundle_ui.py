@@ -1,8 +1,10 @@
 """The served dashboard previews, downloads and opens exact offline bundles."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
+from threading import Event
 from urllib.parse import urljoin
 
 import gradio as gr
@@ -13,7 +15,7 @@ import pytest
 import agent_trajviz as tv
 from agent_trajviz import _analysis_bundle_archive as bundle_archive, analysis_bundle
 from agent_trajviz.i18n import translate, validate_catalog
-from agent_trajviz.insight.ui import analysis_bundle_panel
+from agent_trajviz.insight.ui import analysis_bundle_panel, upload
 from agent_trajviz.insight.ui.load import resolve_upload_path
 from test_analysis_bundle import rewrite
 from test_review_notes_ui import source
@@ -218,6 +220,90 @@ def test_real_download_matches_preview_and_option_changes_disarm_it(tasks_dashbo
     assert changed["analysis-bundle-download"]["interactive"] is False
     assert changed["analysis-bundle-export-preview"] == ""
     assert _download(app, client)[2] == before
+
+
+@pytest.mark.parametrize("phase", ["other-browser", "prepare", "write"])
+def test_changing_options_revokes_the_old_bundle_and_a_pending_export(tasks_dashboard, tmp_path, monkeypatch, phase):
+    app = tasks_dashboard
+    a, b = Client(app.local_url, verbose=False), Client(app.local_url, verbose=False)
+    path = tmp_path / "browser-trajectory.json"
+    path.write_text(json.dumps(source(12).to_dict()), encoding="utf-8")
+    _load(app, a, path)
+    _load(app, b, path)
+    edit = {"review-notes-reviewer": "reviewer", "review-notes-body": "Keep this note in the selected bundle."}
+    _session_review(app, a, "review_note_preview", edit)
+    _session_review(app, a, "review_note_save", edit)
+    with_notes = {"analysis-bundle-notes": True}
+    old = _session_review(app, a, "preview_bundle_export", with_notes)["analysis-bundle-download"]["value"]
+    other = _session_review(app, b, "preview_bundle_export")["analysis-bundle-download"]["value"]
+    callbacks = {fn.name: fn for fn in app.fns.values()}
+    assert callbacks["preview_bundle_export"].queue
+    for name in ("bundle_options_changed", "applied_notes_changed", "loaded_source_changed"):
+        assert callbacks[name].queue is False
+
+    started, resume = Event(), Event()
+    if phase == "other-browser":
+        bundle_input = tmp_path / "other-session.zip"
+        bundle_input.write_bytes(tv.prepare_analysis_bundle(source(13)).to_zip_bytes())
+        values = {"analysis-bundle-upload": _upload(b, bundle_input)}
+        original = analysis_bundle_panel.read_analysis_bundle
+
+        def paused(*args, **kwargs):
+            started.set()
+            assert resume.wait(10)
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(analysis_bundle_panel, "read_analysis_bundle", paused)
+    elif phase == "prepare":
+        original = analysis_bundle_panel.prepare_analysis_bundle
+
+        def paused(*args, **kwargs):
+            started.set()
+            assert resume.wait(10)
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(analysis_bundle_panel, "prepare_analysis_bundle", paused)
+    else:
+        original = Path.write_bytes
+
+        def paused(target, data):
+            result = original(target, data)
+            if target.name == "trajectory-analysis.zip":
+                started.set()
+                assert resume.wait(10)
+            return result
+
+        monkeypatch.setattr(Path, "write_bytes", paused)
+
+    with ThreadPoolExecutor() as pool:
+        if phase == "other-browser":
+            pending = pool.submit(_session_review, app, b, "inspect_bundle_upload", values)
+        else:
+            pending = pool.submit(_session_review, app, a, "preview_bundle_export", with_notes)
+        try:
+            assert started.wait(10)
+            if phase == "other-browser":
+                assert httpx.get(urljoin(app.local_url, old["url"]), timeout=5).is_success
+            disarmed = _session_review(app, a, "bundle_options_changed")
+            assert disarmed["analysis-bundle-download"]["interactive"] is False
+            assert not httpx.get(urljoin(app.local_url, old["url"]), timeout=5).is_success
+            assert httpx.get(urljoin(app.local_url, other["url"]), timeout=5).is_success
+        finally:
+            resume.set()
+        finished = pending.result(timeout=10)
+        if phase == "other-browser":
+            assert finished["analysis-bundle-open"]["interactive"] is True
+        else:
+            assert finished["analysis-bundle-download"] == gr.skip()
+    assert (a.session_hash, "analysis_bundle") not in upload._last_temp_export_dirs
+
+    # An earlier click still queued when its checkbox changed cannot publish either.
+    queued = _session_review(app, a, "preview_bundle_export", with_notes)
+    assert queued["analysis-bundle-download"] == gr.skip()
+    fresh = _session_review(app, a, "preview_bundle_export")["analysis-bundle-download"]["value"]
+    content = httpx.get(urljoin(app.local_url, fresh["url"]), timeout=10).content
+    assert tv.read_analysis_bundle(content).notes is None
+    assert httpx.get(urljoin(app.local_url, other["url"]), timeout=5).is_success
 
 
 def test_capture_options_say_panel_attachments_are_not_bundled(tasks_dashboard, tmp_path):

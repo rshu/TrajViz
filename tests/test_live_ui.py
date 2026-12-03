@@ -173,7 +173,8 @@ def test_opening_a_bundle_marks_the_live_panel_as_another_trajectory(configured,
     bundle.write_bytes(tv.prepare_analysis_bundle(tv.Trajectory.from_steps(
         [{"role": "user", "text_preview": "Bundled recording"}])).to_zip_bytes())
     staged = function(app, "inspect_bundle_upload").fn(str(bundle), live_run, req)
-    shown = opened.fn(str(bundle), staged[3], live_run, False, "en", req)[opened.inputs[2]]
+    bundle_state = app.state_holder[req.session_hash][opened.inputs[5]._id]
+    shown = opened.fn(str(bundle), staged[3], live_run, False, "en", bundle_state, req)[opened.inputs[2]]
     assert shown is not live_run and is_latest_run(req.session_hash, shown)
     status, accept = hooks[after_open[0]["id"]].fn(shown, first[2], req)
     assert status == live.status_html(live._OTHER) and accept["visible"] is False
