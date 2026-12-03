@@ -14,6 +14,7 @@ from ..._fileio import write_json_atomic
 from ...i18n import paired_text
 from ..session import LoadedSession
 from .shared import SharedState, is_latest_run
+from . import task_review
 from .upload import (
     _TEMP_TASKS_EXPORT_PREFIX,
     _export_off,
@@ -52,31 +53,36 @@ def _session_lock(session_hash: str | None):
 class TasksRefs:
     result_html: gr.HTML
     export_btn: gr.DownloadButton
+    review: task_review.ReviewRefs | None = None
 
 
 def layout() -> TasksRefs:
     with gr.Tab("Tasks", elem_id="session-tasks"):
+        review = task_review.layout()
         export = gr.DownloadButton(
             label="Download task evidence JSON", interactive=False, size="sm", scale=0,
             elem_id="session-tasks-export",
         )
         result = gr.HTML(_EMPTY, elem_id="session-tasks-report")
-    return TasksRefs(result, export)
+    return TasksRefs(result, export, review)
 
 
 def load_slots(refs: TasksRefs) -> dict:
-    return {"session_tasks_html": refs.result_html, "session_tasks_export": refs.export_btn}
+    return {"session_tasks_html": refs.result_html, "session_tasks_export": refs.export_btn,
+            **(task_review.load_slots(refs.review) if refs.review is not None else {})}
 
 
 def pack_load(session: LoadedSession | None = None, *, dark: bool = False, banner: str = "") -> dict:
     del dark, banner
-    result = {"session_tasks_html": _EMPTY, "session_tasks_export": _export_off()}
+    result = {"session_tasks_html": _EMPTY, "session_tasks_export": _export_off(), **task_review.pack_load()}
     if session is None or session.run is None:
         return result
     from ..presenters.tasks import build_tasks_html
 
     try:
-        result["session_tasks_html"] = build_tasks_html(session.run, session.run.view("session_tasks").data)
+        report = session.run.view("session_tasks").data
+        result["session_tasks_html"] = build_tasks_html(session.run, report)
+        result.update(task_review.pack_load(session.run, report))
     except Exception:  # noqa: BLE001 -- a malformed plugin must not retain old task evidence
         logger.exception("Session task inspection failed")
         result["session_tasks_html"] = _status(
@@ -85,7 +91,7 @@ def pack_load(session: LoadedSession | None = None, *, dark: bool = False, banne
     return result
 
 
-def prepare_tasks_download(run, request: gr.Request | None = None):
+def prepare_tasks_download(run, request: gr.Request | None = None, *, definitions=None):
     """Stage the canonical task view only while the browser still displays it."""
     session_hash = getattr(request, "session_hash", None)
     with _session_lock(session_hash):
@@ -97,7 +103,8 @@ def prepare_tasks_download(run, request: gr.Request | None = None):
 
         def write(directory):
             target = Path(directory) / "tasks.json"
-            write_json_atomic(target, run.view("session_tasks").to_dict())
+            view = run.view("session_tasks", definitions=definitions) if definitions is not None else run.view("session_tasks")
+            write_json_atomic(target, view.to_dict())
             return str(target)
 
         clear_staged_download(prefix=_TEMP_TASKS_EXPORT_PREFIX, request=request)
@@ -108,9 +115,22 @@ def prepare_tasks_download(run, request: gr.Request | None = None):
         return result
 
 
-def bind(refs: TasksRefs, shared: SharedState, load_events) -> None:
+_stage_tasks_download = prepare_tasks_download
+
+
+def bind(refs: TasksRefs, shared: SharedState, load_events, *, language=None) -> None:
+    download = _stage_tasks_download
+    if refs.review is not None:
+        task_review.bind(refs.review, shared, refs, export=download, load_events=load_events, language=language)
+
+    def prepare_tasks_download(run, review_state=None, request: gr.Request | None = None):
+        definitions = (review_state.get("applied") if isinstance(review_state, dict)
+                       and review_state.get("base") is run else None)
+        return download(run, request, definitions=definitions)
+
     for index, event in enumerate(load_events):
         event.success(
-            fn=prepare_tasks_download, inputs=[shared.state_run], outputs=[refs.export_btn],
+            fn=prepare_tasks_download, inputs=[shared.state_run, refs.review.state] if refs.review is not None else [shared.state_run],
+            outputs=[refs.export_btn], concurrency_id="task-review",
             api_name="prepare_tasks_download" if index == 0 else False, show_progress="hidden",
         )

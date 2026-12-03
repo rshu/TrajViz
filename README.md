@@ -128,6 +128,16 @@ not prompt the model, such as `/model`, stay with the surrounding task. Commands
 that prompt the model, such as `/review` or a `!` command whose output the model
 answers, start one.
 
+Open **Review task definitions** in Tasks to group related recorded requests.
+Each request keeps its own evidence and usage. Reviewed groups total their
+members' usage, and individual requests remain available for inspection.
+Download the applied definitions as JSON and upload them to the same session
+to restore the grouping. Python accepts a pinned definition document through
+`run.view("session_tasks", definitions=definitions)`. Use
+`tv.task_definitions_schema()` and `run.task_definitions_snapshot_sha256` to
+prepare a definition file for the same recorded ownership. Export with
+`include_raw=True` when native launch links are needed to recover ownership.
+
 In **Overview → Summary → Usage and latency**, inspect captured token subtotals
 and coverage by task, context or operation. The view keeps estimates and
 overlapping timing categories separate and links each measurement to its

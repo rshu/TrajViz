@@ -31,6 +31,7 @@ from .insight.pricing_terms import (
     PricingPeriod, PricingRule, PricingTerms, PricingTermsError, load_pricing_terms, pricing_schemas, pricing_terms_schema,
 )
 from .insight.request_capture import RequestCaptureError, request_capture_schema
+from .insight.task_definitions import TaskDefinitionsError, task_definitions_schema
 from .insight.wait_capture import wait_capture_schema
 from .model import (
     AdapterDeclarations, AdapterInfo, FieldEvidence, ImportMember, ImportRecordCounts,
@@ -86,6 +87,7 @@ __all__ = [
     "SourceRef",
     "TokenUsage",
     "ToolCall",
+    "TaskDefinitionsError",
     "Trajectory",
     "TrajVizError",
     "View",
@@ -106,6 +108,7 @@ __all__ = [
     "register_view",
     "request_capture_schema",
     "run_group_views",
+    "task_definitions_schema",
     "view_schema",
     "view_schemas",
     "wait_capture_schema",

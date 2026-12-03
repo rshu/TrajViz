@@ -241,10 +241,10 @@ def _context_lifetime(run: Trajectory, a: Analysis, *, request_id: str | None = 
     return build_context_lifetime(run, request_id=request_id)
 
 
-def _session_tasks(run: Trajectory, a: Analysis) -> dict[str, Any]:
+def _session_tasks(run: Trajectory, a: Analysis, *, definitions: Mapping[str, Any] | None = None) -> dict[str, Any]:
     from .insight.tasks import analyze_session_tasks
 
-    return analyze_session_tasks(run)
+    return analyze_session_tasks(run, definitions=definitions)
 
 
 def _field_evidence(run: Trajectory, a: Analysis, step_position: int = 0) -> dict[str, Any]:
@@ -385,7 +385,7 @@ _SPECS: dict[str, _Spec] = {
     "session_tasks": _Spec(
         "summary", "Session tasks",
         "Recorded user-turn tasks with reconciled token usage, file and test evidence, outcomes and visible follow-up.",
-        _session_tasks),
+        _session_tasks, {"definitions": "optional snapshot-pinned reviewed task group definitions"}),
     "metrics": _Spec(
         "summary", "Session metrics",
         "Every session metric: tokens by field, timing and latency, throughput, tool use and failures, "
