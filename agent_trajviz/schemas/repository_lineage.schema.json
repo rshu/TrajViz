@@ -1,0 +1,1079 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Repository lineage",
+  "description": "Recorded file versions, patch hunks, renames, and revision observations with task and Workflow references.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "id",
+    "title",
+    "kind",
+    "description",
+    "data"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 2
+    },
+    "id": {
+      "const": "repository_lineage"
+    },
+    "title": {
+      "type": "string"
+    },
+    "kind": {
+      "const": "summary"
+    },
+    "description": {
+      "type": "string"
+    },
+    "availability": {
+      "type": "object"
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "source",
+        "rows",
+        "coverage",
+        "window",
+        "limitations"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "source": {
+          "$ref": "#/$defs/source"
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/row"
+          },
+          "maxItems": 200
+        },
+        "coverage": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "source_steps",
+            "scanned_steps",
+            "file_version",
+            "hunk",
+            "rename",
+            "revert",
+            "commit",
+            "rows_truncated",
+            "unavailable"
+          ],
+          "properties": {
+            "source_steps": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "scanned_steps": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000
+            },
+            "file_version": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "hunk": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "rename": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "revert": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "commit": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "rows_truncated": {
+              "type": "boolean"
+            },
+            "unavailable": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 128
+              }
+            }
+          }
+        },
+        "window": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "offset",
+            "limit",
+            "total",
+            "next_offset"
+          ],
+          "properties": {
+            "offset": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            },
+            "total": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2000
+            },
+            "next_offset": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        },
+        "limitations": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 128
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "source": {
+      "type": "object",
+      "required": [
+        "format",
+        "name",
+        "sha256",
+        "identity_basis"
+      ],
+      "properties": {
+        "format": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "identity_basis": {
+          "const": "loaded_snapshot"
+        }
+      }
+    },
+    "source_ref": {
+      "type": "object",
+      "required": [
+        "step_position",
+        "workflow_index",
+        "session_id",
+        "thread_id",
+        "message_id",
+        "raw_index",
+        "part_index",
+        "tool_call_index",
+        "call_id"
+      ],
+      "properties": {
+        "step_position": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "workflow_index": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "session_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "thread_id": {
+          "type": "string"
+        },
+        "message_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "raw_index": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "part_index": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "tool_call_index": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "call_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "trajectory_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "json_pointer": {
+          "type": "string"
+        },
+        "member_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "task": {
+      "type": "object",
+      "required": [
+        "id",
+        "stable_id",
+        "prompt_ref"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "stable_id": {
+          "type": "string"
+        },
+        "prompt_ref": {
+          "$ref": "#/$defs/source_ref"
+        }
+      }
+    },
+    "row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "basis",
+        "path",
+        "source_ref",
+        "result_source_ref",
+        "task",
+        "workspace_scope",
+        "status"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "kind": {
+          "enum": [
+            "file_version",
+            "hunk",
+            "rename",
+            "revert",
+            "commit"
+          ]
+        },
+        "basis": {
+          "enum": [
+            "claude_code_complete_read",
+            "claude_code_original_file",
+            "opencode_completed_write_payload",
+            "claude_code_structured_patch",
+            "recorded_patch_input",
+            "recorded_edit_pair",
+            "recorded_patch_move",
+            "recorded_git_rename_header",
+            "recorded_inverse_fragment",
+            "recorded_git_revert_request",
+            "recorded_git_head_result",
+            "recorded_git_commit_receipt",
+            "recorded_git_revert_receipt"
+          ]
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 4096
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source_ref": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/source_ref"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "result_source_ref": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/source_ref"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "task": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/task"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "workspace_scope": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 40
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "enum": [
+            "succeeded",
+            "failed",
+            "unknown"
+          ]
+        },
+        "version": {
+          "$ref": "#/$defs/version"
+        },
+        "hunk": {
+          "$ref": "#/$defs/hunk"
+        },
+        "rename": {
+          "$ref": "#/$defs/rename"
+        },
+        "revert": {
+          "$ref": "#/$defs/revert"
+        },
+        "commit": {
+          "$ref": "#/$defs/commit"
+        }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "kind": {
+              "const": "file_version"
+            },
+            "basis": {
+              "enum": [
+                "claude_code_complete_read",
+                "claude_code_original_file",
+                "opencode_completed_write_payload"
+              ]
+            }
+          },
+          "required": [
+            "version"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "hunk"
+                ]
+              },
+              {
+                "required": [
+                  "rename"
+                ]
+              },
+              {
+                "required": [
+                  "revert"
+                ]
+              },
+              {
+                "required": [
+                  "commit"
+                ]
+              }
+            ]
+          },
+          "additionalProperties": true
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "hunk"
+            },
+            "basis": {
+              "enum": [
+                "claude_code_structured_patch",
+                "recorded_patch_input",
+                "recorded_edit_pair"
+              ]
+            }
+          },
+          "required": [
+            "hunk"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "version"
+                ]
+              },
+              {
+                "required": [
+                  "rename"
+                ]
+              },
+              {
+                "required": [
+                  "revert"
+                ]
+              },
+              {
+                "required": [
+                  "commit"
+                ]
+              }
+            ]
+          },
+          "additionalProperties": true
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "rename"
+            },
+            "basis": {
+              "enum": [
+                "recorded_patch_move",
+                "recorded_git_rename_header"
+              ]
+            }
+          },
+          "required": [
+            "rename"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "version"
+                ]
+              },
+              {
+                "required": [
+                  "hunk"
+                ]
+              },
+              {
+                "required": [
+                  "revert"
+                ]
+              },
+              {
+                "required": [
+                  "commit"
+                ]
+              }
+            ]
+          },
+          "additionalProperties": true
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "revert"
+            },
+            "basis": {
+              "enum": [
+                "recorded_inverse_fragment",
+                "recorded_git_revert_request"
+              ]
+            }
+          },
+          "required": [
+            "revert"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "version"
+                ]
+              },
+              {
+                "required": [
+                  "hunk"
+                ]
+              },
+              {
+                "required": [
+                  "rename"
+                ]
+              },
+              {
+                "required": [
+                  "commit"
+                ]
+              }
+            ]
+          },
+          "additionalProperties": true
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "commit"
+            },
+            "basis": {
+              "enum": [
+                "recorded_git_head_result",
+                "recorded_git_commit_receipt",
+                "recorded_git_revert_receipt"
+              ]
+            }
+          },
+          "required": [
+            "commit"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "version"
+                ]
+              },
+              {
+                "required": [
+                  "hunk"
+                ]
+              },
+              {
+                "required": [
+                  "rename"
+                ]
+              },
+              {
+                "required": [
+                  "revert"
+                ]
+              }
+            ]
+          },
+          "additionalProperties": true
+        }
+      ]
+    },
+    "version": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sha256",
+        "byte_size",
+        "text_preview",
+        "preview_truncated",
+        "role",
+        "previous_version_id"
+      ],
+      "properties": {
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "byte_size": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 262144
+        },
+        "text_preview": {
+          "type": "string",
+          "maxLength": 2048
+        },
+        "preview_truncated": {
+          "type": "boolean"
+        },
+        "role": {
+          "enum": [
+            "read",
+            "before_edit",
+            "write_payload"
+          ]
+        },
+        "previous_version_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 160
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "hunk": {
+      "type": "object",
+      "required": [
+        "path",
+        "kind",
+        "old_text",
+        "new_text",
+        "old_sha256",
+        "new_sha256",
+        "complete",
+        "preview_truncated",
+        "old_start",
+        "old_count",
+        "new_start",
+        "new_count",
+        "inverse_of_row_id",
+        "before_version_id"
+      ],
+      "properties": {
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "enum": [
+            "replace",
+            "write",
+            "patch_hunk"
+          ]
+        },
+        "old_text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "new_text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "old_sha256": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "new_sha256": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "preview_truncated": {
+          "type": "boolean"
+        },
+        "old_start": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "old_count": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "new_start": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "new_count": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "inverse_of_row_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "before_version_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 160
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "rename": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from_path",
+        "to_path"
+      ],
+      "properties": {
+        "from_path": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "to_path": {
+          "type": "string",
+          "maxLength": 4096
+        }
+      }
+    },
+    "revert": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "relationship",
+        "requested_commit_oid",
+        "inverse_hunk_id",
+        "inverse_source_ref"
+      ],
+      "properties": {
+        "relationship": {
+          "enum": [
+            "inverse_fragment",
+            "git_revert_request"
+          ]
+        },
+        "requested_commit_oid": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/oid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "inverse_hunk_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 160
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "inverse_source_ref": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/source_ref"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "commit": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "oid",
+            "relationship"
+          ],
+          "properties": {
+            "oid": {
+              "$ref": "#/$defs/oid"
+            },
+            "relationship": {
+              "const": "head_at_recorded_query"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "oid",
+            "relationship",
+            "identity_basis",
+            "abbreviated_oid",
+            "reverted_oid",
+            "head_source_ref",
+            "head_result_source_ref"
+          ],
+          "properties": {
+            "oid": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/oid"
+                },
+                {
+                  "$ref": "#/$defs/abbreviated_oid"
+                }
+              ]
+            },
+            "relationship": {
+              "enum": [
+                "created_by_recorded_commit",
+                "created_by_recorded_revert"
+              ]
+            },
+            "identity_basis": {
+              "enum": [
+                "full_receipt",
+                "abbreviated_receipt",
+                "adjacent_recorded_head"
+              ]
+            },
+            "abbreviated_oid": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/abbreviated_oid"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "reverted_oid": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/oid"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "head_source_ref": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/source_ref"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "head_result_source_ref": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/source_ref"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "oneOf": [
+            {
+              "properties": {
+                "identity_basis": {
+                  "const": "full_receipt"
+                },
+                "oid": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "abbreviated_oid": {
+                  "type": "null"
+                },
+                "head_source_ref": {
+                  "type": "null"
+                },
+                "head_result_source_ref": {
+                  "type": "null"
+                }
+              },
+              "additionalProperties": true
+            },
+            {
+              "properties": {
+                "identity_basis": {
+                  "const": "abbreviated_receipt"
+                },
+                "oid": {
+                  "$ref": "#/$defs/abbreviated_oid"
+                },
+                "abbreviated_oid": {
+                  "$ref": "#/$defs/abbreviated_oid"
+                },
+                "head_source_ref": {
+                  "type": "null"
+                },
+                "head_result_source_ref": {
+                  "type": "null"
+                }
+              },
+              "additionalProperties": true
+            },
+            {
+              "properties": {
+                "identity_basis": {
+                  "const": "adjacent_recorded_head"
+                },
+                "oid": {
+                  "$ref": "#/$defs/oid"
+                },
+                "abbreviated_oid": {
+                  "$ref": "#/$defs/abbreviated_oid"
+                },
+                "head_source_ref": {
+                  "$ref": "#/$defs/source_ref"
+                },
+                "head_result_source_ref": {
+                  "$ref": "#/$defs/source_ref"
+                }
+              },
+              "additionalProperties": true
+            }
+          ],
+          "if": {
+            "properties": {
+              "relationship": {
+                "const": "created_by_recorded_revert"
+              }
+            },
+            "additionalProperties": true
+          },
+          "then": {
+            "properties": {
+              "reverted_oid": {
+                "$ref": "#/$defs/oid"
+              }
+            },
+            "additionalProperties": true
+          },
+          "else": {
+            "properties": {
+              "reverted_oid": {
+                "type": "null"
+              }
+            },
+            "additionalProperties": true
+          }
+        }
+      ]
+    },
+    "oid": {
+      "type": "string",
+      "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "abbreviated_oid": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{7,63}$"
+    }
+  }
+}

@@ -9,6 +9,9 @@ change the public API (the names exported from `agent_trajviz`).
 
 ### Added
 
+- Inspect recorded file versions, hunk ranges, moves, and Git observations
+  with links to Workflow steps and task requests.
+
 - Page through recorded source members and prepare complete Raw Data downloads
   on demand. Large JSON previews stay bounded.
 

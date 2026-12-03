@@ -317,6 +317,18 @@ link.setAttribute('data-review-notes-epoch','retired');
 const sent=requests.length;emit('click',link,{detail:0});
 assert.equal(requests.length,sent);assert.equal(activeTab,'Overview');assert.equal(focuses.length,before);
 """,
+    "repository_lineage_links_use_their_recording_epoch": r"""
+const link=new Element('a');link.setAttribute('href','#tv-position-2104');
+link.setAttribute('data-repository-lineage-epoch','alpha');body.append(link);
+link.focus();const before=requests.length;emit('click',link,{detail:0});
+assert.equal(requests.length,before+1);assert.equal(requests.at(-1).value,2104);receipt(2104);
+assert.equal(document.activeElement,heading);
+
+current={...current,epoch:'beta',request_id:0,render_revision:0,action:'load'};mount();observer();
+activeTab='Overview';link.focus();const sent=requests.length;
+emit('click',link,{detail:0});
+assert.equal(requests.length,sent);assert.equal(activeTab,'Overview');assert.equal(document.activeElement,link);
+""",
     "legacy_body_shortcuts_remain_available_without_keyboard_focus_transfer": r"""
 document.activeElement=body;const before=requests.length;
 const event=key(body,'j');assert.equal(event.defaultPrevented,true);

@@ -611,22 +611,25 @@ def _convert_codex_to_internal(events: list[dict], *, source_path: str = "",
                         cmd = body if isinstance(body, str) and body else args_str
                 tool_name = _classify_codex_command(name, cmd)
                 normalized_input = _build_codex_tool_input(tool_name, cmd, args, name)
-                # The normalized input keeps only the command; the recorded
-                # working directory is retained beside it as tool-call state.
-                workdir = args.get("workdir")
+                # Keep the recorded working directory beside the normalized arguments.
+                native_input = _codex_structured_output(args_str)
+                workdir = native_input.get("workdir") if native_input is not None else None
+                if not (isinstance(workdir, str) and 0 < len(workdir) <= 4096
+                        and not re.search(r"[\x00-\x1f\x7f\ud800-\udfff]", workdir)):
+                    workdir = None
 
                 pending_tool_calls[call_id] = {
                     "name": name,
                     "tool_name": tool_name,
                     "call_id": call_id,
                     "input": normalized_input,
-                    "native_input": _codex_structured_output(args_str),
+                    "native_input": native_input,
                     "namespace": payload.get("namespace"),
                     "ambiguous_call": call_id in pending_tool_calls,
                     "cmd": cmd,
                     "input_present": "arguments" in payload or "input" in payload,
                     "source_ref": _codex_ref(event_index, owner_id, call_id),
-                    "workdir": workdir if isinstance(workdir, str) and workdir else None,
+                    "workdir": workdir,
                 }
 
             elif item_type in ("function_call_output", "custom_tool_call_output"):

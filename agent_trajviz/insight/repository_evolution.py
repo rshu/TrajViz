@@ -118,17 +118,26 @@ def _custom_patch(body: str, exact: bool = True) -> tuple[list[dict[str, Any]], 
     return fragments, renames
 
 
-def _patch(body: str, exact: bool = True) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
+def _patch(
+    body: str, exact: bool = True, *, include_new_ranges: bool = False,
+) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
     if body.lstrip().startswith("*** Begin Patch"):
         return _custom_patch(body, exact)
     fragments = []
     for file in parse_unified_diff(body):
         for hunk in file.hunk_contents:
+            complete = hunk["complete"]
+            old_start, new_start = hunk["old_start"], None
+            if include_new_ranges:
+                if (old_start == 0 and hunk["old"]) or (hunk["new_start"] == 0 and hunk["new"]):
+                    complete, old_start = False, None
+                if complete and exact:
+                    new_start = hunk["new_start"]
             fragments.append(_fragment(_text(file.path), "patch_hunk", "\n".join(hunk["old"]),
-                                       "\n".join(hunk["new"]), complete=exact and bool(hunk["complete"]),
-                                       old_start=hunk["old_start"],
-                                       old_count=len(hunk["old"]) if hunk["complete"] else None,
-                                       new_count=len(hunk["new"]) if hunk["complete"] else None))
+                                       "\n".join(hunk["new"]), complete=exact and bool(complete),
+                                       old_start=old_start, new_start=new_start,
+                                       old_count=len(hunk["old"]) if complete else None,
+                                       new_count=len(hunk["new"]) if complete else None))
     return fragments, []
 
 
@@ -199,8 +208,8 @@ def _recorded_patch(arguments: Mapping[str, Any]) -> tuple[str, bool] | None:
 def _scope(step: Mapping[str, Any], arguments: Mapping[str, Any], metadata: Mapping[str, Any], thread: str) -> str | None:
     if not _text(thread, 4096):
         return None
-    directories = [record[key] for record, key in ((arguments, "workdir"), (arguments, "cwd"), (step, "cwd"))
-                   if record.get(key)]
+    directory_fields = ((arguments, "workdir"), (arguments, "cwd"), (metadata, "cwd"), (step, "cwd"))
+    directories = [record[key] for record, key in directory_fields if record.get(key)]
     if not directories or any(not _text(value, 4096) for value in directories):
         return None
     windows = bool(re.match(r"^[A-Za-z]:[/\\]", directories[0]))

@@ -129,7 +129,7 @@ _stage_tasks_download = prepare_tasks_download
 def bind(refs: TasksRefs, shared: SharedState, load_events, *, language=None, navigation=None) -> None:
     download = _stage_tasks_download
     if refs.repository is not None:
-        repository_evidence_panel.bind(refs.repository, shared)
+        repository_evidence_panel.bind(refs.repository, shared, navigation)
     if refs.intents is not None and navigation is not None and language is not None:
         task_intents_panel.bind(refs.intents, shared, navigation, language, load_events)
     if refs.review is not None:

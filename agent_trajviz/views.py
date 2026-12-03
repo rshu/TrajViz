@@ -261,6 +261,12 @@ def _repository_evidence(run: Trajectory, a: Analysis, *, offset: int = 0, limit
     return build_repository_evidence(run, offset=offset, limit=limit)
 
 
+def _repository_lineage(run: Trajectory, a: Analysis, *, offset: int = 0, limit: int = 100) -> dict[str, Any]:
+    from .insight.repository_lineage import build_repository_lineage
+
+    return build_repository_lineage(run, offset=offset, limit=limit)
+
+
 def _workflow_diagnostics(run: Trajectory, a: Analysis, *, offset: int = 0, limit: int = 100) -> dict[str, Any]:
     from .insight.workflow_diagnostics import build_workflow_diagnostics
 
@@ -443,6 +449,13 @@ _SPECS: dict[str, _Spec] = {
         _repository_evidence, {
             "offset": "Zero-based row offset within each evidence table (default 0).",
             "limit": "Maximum rows per evidence table, from 1 to 200 (default 100).",
+        }),
+    "repository_lineage": _Spec(
+        "summary", "Repository lineage",
+        "Recorded file versions, patch hunks, renames, and revision observations with task and Workflow references.",
+        _repository_lineage, {
+            "offset": "Zero-based observation offset (default 0).",
+            "limit": "Maximum observations to return, from 1 to 200 (default 100).",
         }),
     "workflow_diagnostics": _Spec(
         "table", "Workflow observations",
@@ -844,6 +857,9 @@ def build_view(run: Trajectory, analysis: Analysis, view_id: str, options: Mappi
         available = data["window"]["total_changes"] or data["window"]["total_tests"]
         availability = {"status": "partial" if available else "unavailable",
                         "basis": "recorded_change_and_verification_evidence", "fields": {}}
+    elif view_id == "repository_lineage":
+        availability = {"status": "partial" if data["window"]["total"] else "unavailable",
+                        "basis": "recorded_repository_lineage", "fields": {}}
     elif view_id == "execution_evidence":
         availability = {
             "status": "partial" if data["scope"]["total_nodes"] else "unavailable",
