@@ -11,7 +11,9 @@ import pytest
 from agent_trajviz.insight import task_review_history as history
 from agent_trajviz.insight.task_definitions import project_task_groups, read_task_definitions_file
 from agent_trajviz.insight.task_intents import (
+    _legacy_intents_binding,
     build_task_intent_review,
+    create_task_intents,
     read_task_intents,
     save_task_intent_segment,
 )
@@ -104,6 +106,23 @@ def test_replay_preserves_nonempty_legacy_document_and_readers(kind, tmp_path):
     changed = history.append_task_review_revision(run, baseline, result=empty.to_dict()["baseline"], **PROVENANCE)
     assert history.replay_task_review_revision(run, changed, revision=0) == legacy
     assert history.replay_task_review_revision(run, changed) == empty.to_dict()["baseline"]
+
+
+def test_intent_revision_history_retains_a_supported_legacy_source_pin():
+    run = mixed_recording()
+    portable = create_task_intents(run).to_dict()
+    legacy_pin = _legacy_intents_binding(run, build_task_usage_ledger(run))
+    legacy = {**portable, "source": {**portable["source"], "snapshot_sha256": legacy_pin}}
+    assert portable["source"]["snapshot_sha256"] != legacy_pin
+    initial = history.create_task_review_history(run, kind="intents", baseline=read_task_intents(run, json.dumps(legacy).encode()))
+    changed = history.append_task_review_revision(run, initial, result=_edit(run, initial), **PROVENANCE)
+    assert changed.document["source"]["snapshot_sha256"] == legacy_pin
+    assert history.replay_task_review_revision(run, changed, revision=0) == legacy
+    read = history.read_task_review_history(run, changed.to_json_bytes())
+    assert history.validate_task_review_history_import(run, read, initial).sha256 == changed.sha256
+    with pytest.raises(history.TaskReviewHistoryError, match="Invalid source-bound task review history.") as err:
+        history.append_task_review_revision(run, changed, result=portable, **PROVENANCE)
+    assert err.value.code == "invalid_task_review_history_result"
 
 
 @pytest.mark.parametrize("kind", ["definitions", "intents"])

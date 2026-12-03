@@ -19,6 +19,7 @@ from .task_intents import (
     TaskIntents,
     _context as _intent_context,
     _document as _intent_document,
+    _legacy_intents_binding,
     _validate as _validate_intents,
 )
 from .tasks import build_task_usage_ledger
@@ -146,7 +147,9 @@ class TaskReviewHistory:
         return self
 
 
-def _context(run: Trajectory, kind: TaskReviewKind) -> tuple[dict[str, Any], _ResultValidator]:
+def _context(
+    run: Trajectory, kind: TaskReviewKind, *, source_pin: str | None = None,
+) -> tuple[dict[str, Any], _ResultValidator]:
     _check(isinstance(kind, str) and kind in _TYPES, "task_review_history_kind_mismatch")
     _check(len(run.steps) <= MAX_STEPS, "task_review_history_limit")
     try:
@@ -160,11 +163,15 @@ def _context(run: Trajectory, kind: TaskReviewKind) -> tuple[dict[str, Any], _Re
                 return validate_task_definitions(cast("Mapping[str, Any]", value), snapshot_sha256=digest,
                                                  step_count=len(run.steps), prompt_positions=positions)
         else:
-            _, units, owners, digest = _intent_context(run)
+            ledger, units, owners, digest = _intent_context(run)
+            if source_pin is not None and source_pin != digest:
+                _check(source_pin == _legacy_intents_binding(run, ledger), "task_review_history_snapshot_mismatch")
+                digest = source_pin
 
             def validate(value: _Result) -> dict[str, Any]:
                 selected = value if isinstance(value, TaskIntents) else TaskIntents(value)
-                return _validate_intents(run, selected, units, owners, digest).to_dict()
+                _check(selected.document["source"]["snapshot_sha256"] == digest, "task_review_history_snapshot_mismatch")
+                return _validate_intents(run, selected, units, owners, digest, ledger).to_dict()
     except (TypeError, ValueError, KeyError, OverflowError, RecursionError):
         raise TaskReviewHistoryError("task_review_history_snapshot_mismatch") from None
     return {"snapshot_sha256": digest, "step_count": len(run.steps)}, validate
@@ -195,7 +202,7 @@ def _validated(
     run: Trajectory, doc: TaskReviewHistory | Mapping[str, Any],
 ) -> tuple[TaskReviewHistory, _ResultValidator]:
     review = _coerce(doc)
-    source, validator = _context(run, review.kind)
+    source, validator = _context(run, review.kind, source_pin=review.document["source"]["snapshot_sha256"])
     return _validate(review, source, validator), validator
 
 
@@ -203,7 +210,10 @@ def create_task_review_history(
     run: Trajectory, *, kind: TaskReviewKind, baseline: Mapping[str, Any] | TaskIntents | None = None,
 ) -> TaskReviewHistory:
     """Start a review from an empty or explicitly provided v1 baseline."""
-    source, validator = _context(run, kind)
+    document = baseline.document if isinstance(baseline, TaskIntents) else baseline
+    declared = document.get("source") if isinstance(document, Mapping) else None
+    pin = declared.get("snapshot_sha256") if isinstance(declared, Mapping) else None
+    source, validator = _context(run, kind, source_pin=pin if _sha(pin) else None)
     initial = ({"type": _TYPES[kind], "schema_version": 1, "source": source, _FIELDS[kind]: []}
                if baseline is None else _checked_result(baseline, validator))
     return TaskReviewHistory({"type": TYPE, "schema_version": 1, "kind": kind, "source": source,
@@ -286,7 +296,7 @@ def validate_task_review_history_import(
     """Accept same-editor import and require a preserved baseline and revision prefix."""
     selected = _coerce(doc)
     _check(expected_kind is None or expected_kind == selected.kind, "task_review_history_kind_mismatch")
-    source, validator = _context(run, selected.kind)
+    source, validator = _context(run, selected.kind, source_pin=selected.document["source"]["snapshot_sha256"])
     _validate(selected, source, validator)
     if previous is None:
         return selected
