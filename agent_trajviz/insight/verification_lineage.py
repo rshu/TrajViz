@@ -165,11 +165,13 @@ def _typed_preview(value: dict, call, result) -> dict:
             "reason": value.get("reason"), "conflicts": conflicts}
 
 
-def build_verification_lineage(run: Trajectory, *, include_evaluator_receipts: bool = False) -> dict[str, Any]:
+def build_verification_lineage(
+    run: Trajectory, *, include_evaluator_receipts: bool = False, include_tool_locations: bool = False,
+) -> dict[str, Any]:
     """Inspect exact recorded test attempts without deriving official success.
 
-    The internal opt-in receipt projection adds result-side report identities.
-    Default output remains the recorded verification lineage contract.
+    Internal opt-ins add result-side report identities or canonical tool
+    locations. Default output remains the recorded verification lineage contract.
     """
     from ..awe.inspection import _projection
     from ..awe._engine.adapters import _recorded_verification_state
@@ -183,6 +185,12 @@ def build_verification_lineage(run: Trajectory, *, include_evaluator_receipts: b
     def tool_for(event):
         source = event.source_ref
         return tools.get((source.get("step_position"), source.get("part")), {})
+
+    def tool_location(event):
+        if event is None:
+            return None
+        source = event.source_ref
+        return source.get("step_position"), source.get("tool_call_index"), source.get("part_index")
 
     def source_ref(event, field):
         source = event.source_ref
@@ -329,6 +337,8 @@ def build_verification_lineage(run: Trajectory, *, include_evaluator_receipts: b
         })
         if include_evaluator_receipts:
             rows[-1]["evaluator_receipt"] = evaluator_receipt(call, result, state, typed, summary)
+        if include_tool_locations:
+            rows[-1]["_tool_locations"] = (tool_location(call), tool_location(result))
     return {"schema_version": 1,
         "scope": {"total_source_steps": len(steps), "copied_steps_excluded": sum(is_copied_context(step) for step in steps),
                   "total_rows": len(observations), "returned_rows": len(rows), "rows_truncated": len(observations) - len(rows)},

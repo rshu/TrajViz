@@ -97,3 +97,49 @@ def test_distinct_checks_in_the_same_repository_keep_their_recorded_outcomes():
     assert row["experiment"]["baseline"]["summary"]["counts"]["failed"] == 1
     assert row["experiment"]["candidate"]["summary"]["counts"]["passed"] == 1
     assert row["effect"]["status"] == "not_established"
+
+
+def _part_only_check(run, native_id):
+    step = run.steps[71]
+    part = next(item for item in step["parts"] if item.get("type") == "tool_call")
+    part.update(tool_id=native_id, output=step["tool_calls"][0]["output"])
+    step["tool_calls"] = []
+    return part
+
+
+def test_distinct_part_only_checks_keep_native_result_provenance_after_json_replay():
+    baseline, candidate = _pair()
+    _part_only_check(baseline, "before-part")
+    candidate_part = _part_only_check(candidate, "after-part")
+    candidate_part["metadata"]["field_evidence"]["tool_outputs"]["source_refs"] = [
+        {"call_id": "after-part", "part_index": 30},
+    ]
+    replay = tv.Trajectory.from_dict(candidate.to_dict())
+    row = next(item for item in _compare(baseline, replay).data["rows"] if "experiment" in item)
+    before, after = row["experiment"]["baseline"], row["experiment"]["candidate"]
+    assert before["summary"]["counts"]["failed"] == 1 and after["summary"]["counts"]["passed"] == 1
+    assert after["result_source_ref"]["part_index"] == 30 and after["result_source_ref"]["tool_call_index"] is None
+    assert "_tool_locations" not in before and "_tool_locations" not in after
+
+
+@pytest.mark.parametrize(("case", "reason"), [
+    ("same-native-call", "snapshot_mismatch"),
+    ("hidden-part", "check_outcome_unavailable"),
+    ("foreign-proof", "check_source_mismatch"),
+])
+def test_part_only_checks_apply_the_same_provenance_and_visibility_guards(case, reason):
+    baseline, candidate = _pair()
+    _part_only_check(baseline, "before-part")
+    part = _part_only_check(candidate, "before-part" if case == "same-native-call" else "after-part")
+    if case == "hidden-part":
+        part["hidden"] = True
+    elif case == "foreign-proof":
+        part["metadata"]["field_evidence"]["tool_outputs"]["source_refs"] = [{"call_id": "different-call"}]
+    _reject(baseline, tv.Trajectory.from_dict(candidate.to_dict()), reason)
+
+
+def test_position_cannot_guess_between_two_legacy_tool_parts():
+    baseline, candidate = _pair()
+    part = _part_only_check(candidate, "one-check")
+    candidate.steps[71]["parts"].append({**part, "tool_id": "another-check"})
+    _reject(baseline, candidate, "ambiguous_check_position")

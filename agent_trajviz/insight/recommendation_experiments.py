@@ -111,25 +111,27 @@ def _unavailable(record: Mapping[str, Any]) -> bool:
 
 
 def _check_source_reference(
-    run: Trajectory, reference: Mapping[str, Any], fields: tuple[str, ...] = (),
+    run: Trajectory, reference: Mapping[str, Any], location: tuple[Any, Any, Any], fields: tuple[str, ...],
 ) -> tuple[str, str, str] | None:
-    position = reference.get("step_position")
-    _check(type(position) is int and 0 <= position < len(run.steps), "check_source_mismatch")
+    position, slot, part_index = location
+    _check(type(position) is int and 0 <= position < len(run.steps)
+           and position == reference.get("step_position") and slot == reference.get("tool_call_index"),
+           "check_source_mismatch")
     step = run.steps[position]
     _check(not (_unavailable(step) or is_copied_context(step) or is_deterministic_step(step)), "check_outcome_unavailable")
     session_id = step.get("session_id")
-    references = [reference]
-    call_id = None
-    slot = reference.get("tool_call_index")
-    if slot is not None:
-        calls = step.get("tool_calls") or []
-        _check(type(slot) is int and 0 <= slot < len(calls), "check_source_mismatch")
-        tool = calls[slot]
-        _check(isinstance(tool, dict) and not _unavailable(tool), "check_outcome_unavailable")
-        call_id = tool.get("tool_id") or tool.get("id")
-        references.extend(
-            ref for field in fields for ref in get_field_evidence(tool, field, tool=True)["source_refs"]
-        )
+    # A portable legacy step can record the tool only in parts. Use AWE's
+    # original normalized part coordinate, not the native raw part index that
+    # the public source reference may carry.
+    records, ordinal = (step.get("parts"), part_index) if slot is None else (step.get("tool_calls"), slot)
+    if not isinstance(records, list) or type(ordinal) is not int or not 0 <= ordinal < len(records):
+        raise RecommendationExperimentError("check_source_mismatch")
+    tool = records[ordinal]
+    _check(isinstance(tool, dict) and (tool.get("type") in {"tool", "tool_call"} or bool(tool.get("tool_name"))),
+           "check_source_mismatch")
+    _check(not _unavailable(tool), "check_outcome_unavailable")
+    call_id = tool.get("tool_id") or tool.get("id")
+    references = [reference, *(ref for field in fields for ref in get_field_evidence(tool, field, tool=True)["source_refs"])]
     for ref in references:
         _check(not (session_id and ref.get("session_id") and session_id != ref["session_id"])
                and not (call_id and ref.get("call_id") and call_id != ref["call_id"]), "check_source_mismatch")
@@ -140,7 +142,8 @@ def _check_source_reference(
 
 
 def _observed_check(run: Trajectory, identifier: str) -> tuple[dict[str, Any], set[tuple[str, str, str]]]:
-    matches: list[dict[str, Any]] = [row for row in build_verification_lineage(run)["rows"] if row["id"] == identifier]
+    lineage = build_verification_lineage(run, include_tool_locations=True)
+    matches: list[dict[str, Any]] = [row for row in lineage["rows"] if row["id"] == identifier]
     _check(len(matches) == 1, "check_missing_or_ambiguous")
     check = matches[0]
     _check(check["source_ref"] is not None and check["result_source_ref"] is not None
@@ -152,10 +155,10 @@ def _observed_check(run: Trajectory, identifier: str) -> tuple[dict[str, Any], s
     result = check["result_source_ref"]["step_position"]
     _check(type(call) is int and type(result) is int and 0 <= call <= result < len(run.steps),
            "check_outcome_unavailable")
-    call_identity = _check_source_reference(run, check["source_ref"], ("tool_inputs",))
-    result_identity = _check_source_reference(run, check["result_source_ref"], ("tool_outcomes", "tool_outputs"))
-    for ref in check["source_refs"]:
-        _check_source_reference(run, ref)
+    call_location, result_location = check.pop("_tool_locations")
+    _check(call_location is not None and result_location is not None, "check_source_mismatch")
+    call_identity = _check_source_reference(run, check["source_ref"], call_location, ("tool_inputs",))
+    result_identity = _check_source_reference(run, check["result_source_ref"], result_location, ("tool_outcomes", "tool_outputs"))
     return check, {identity for identity in (call_identity, result_identity) if identity is not None}
 
 
