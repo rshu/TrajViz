@@ -41,6 +41,31 @@ def source_name_allowed(path: Path, *, directory: bool = False) -> bool:
     return path.suffix.lower() in {".json", ".jsonl", ".zip"} or (name.startswith("session") and name.endswith(".jsonl.zstd"))
 
 
+def broad_source_scope(path: str | Path) -> bool:
+    """Whether ``path`` is a filesystem root or the account's home, in any spelling.
+
+    The same directory can be typed in another letter case or, on Windows, with
+    8.3 short names, so a directory is also compared with both by identity.
+    """
+    target = lexical_path(path)
+    broad = (Path(target.anchor), Path.home())
+    if target in broad:
+        return True
+    try:
+        info = os.stat(target)
+    except OSError:
+        return False
+    if not stat.S_ISDIR(info.st_mode):
+        return False
+    for directory in broad:
+        try:
+            if os.path.samestat(info, os.stat(directory)):
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def _new_scope(path: str | Path, *, approved_roots: Iterable[str | Path], include_family: bool,
                remaining_bytes: int | None, excluded_paths: Iterable[str | Path]) -> SourceReadScope:
     from ..insight.loaders import MAX_SELECTED_SOURCE_BYTES

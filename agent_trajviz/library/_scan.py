@@ -8,7 +8,7 @@ from typing import Any
 from collections.abc import Iterable, Mapping
 
 from .._fileio import SourceReadError, _source_descriptor, _stat_identity, lexical_path, source_directory_entries
-from ._sources import source_name_allowed
+from ._sources import broad_source_scope, source_name_allowed
 
 _DEFAULTS = {"scan_depth": 12, "candidate_files_per_refresh": 10000,
              "visited_directories_per_refresh": 20000,
@@ -48,7 +48,7 @@ def scan_sources(path: str | Path, *, recursive: bool = True, excluded_paths: It
         return result
     # Never traverse broad implicit stores. The caller must choose a narrower
     # directory than the filesystem or account root.
-    if selected == Path(selected.anchor) or selected == Path.home():
+    if broad_source_scope(selected):
         raise SourceReadError("scope_unavailable")
     try:
         before = selected.lstat()

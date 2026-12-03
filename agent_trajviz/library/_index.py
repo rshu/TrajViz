@@ -1,8 +1,8 @@
 """SQLite storage and explicit, bounded source refreshes."""
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from collections.abc import Collection, Iterator, Mapping, Sequence
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from functools import lru_cache
 import hashlib
@@ -15,6 +15,7 @@ from typing import Any, cast
 import unicodedata
 import uuid
 
+from .._fileio import SourceReadError, final_source_path
 from ..api import Trajectory
 from ..model import SourceRef
 from ._models import CohortManifest, IndexReport, LibraryEntry, LibraryError, MATCH_FIELDS, SearchPage, checked_limits
@@ -62,6 +63,22 @@ def _path(value: str | os.PathLike[str]) -> Path:
         if component.is_symlink() or getattr(info, "st_file_attributes", 0) & 0x400:
             raise LibraryError("Select real paths without symbolic links or reparse points.", code="scope_unavailable")
     return Path(os.path.normpath(path))
+
+
+def _source_path(value: str | os.PathLike[str]) -> Path:
+    """A selected source as the filesystem spells it, so that it has one spelling.
+
+    Roots and entries are compared as text by the name rules, family receipts
+    and ownership. A missing source keeps its lexical path, which registration
+    then reports as missing.
+    """
+    path = _path(value)
+    try:
+        return final_source_path(path)
+    except SourceReadError as exc:
+        if exc.code == "source_missing":
+            return path
+        raise LibraryError(str(exc), code=exc.code) from exc
 
 
 @lru_cache(maxsize=1)
@@ -200,6 +217,25 @@ def _chunks(run: Trajectory, enabled: bool, limits: dict[str, int]) -> tuple[lis
         "preview_only": preview_only if enabled else False, "chunks": len(chunks)}
 
 
+def _fts_residue(connection: sqlite3.Connection) -> str:
+    """What the full-text index may still hold of removed text.
+
+    'none': nothing. 'stale': postings that re-indexing replaced with the same
+    text, which the catalog still stores; the next purge drops them. 'purge':
+    any other removed text, purged before its operation returns or raises; if
+    that purge fails, the next write runs it. A catalog created before this
+    record existed reads as 'stale', so its next deletion purges what older
+    builds left.
+    """
+    row = connection.execute("SELECT value FROM meta WHERE key='fts_residue'").fetchone()
+    return str(row[0]) if row else "stale"
+
+
+def _set_fts_residue(connection: sqlite3.Connection, value: str) -> None:
+    connection.execute("INSERT INTO meta VALUES('fts_residue',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                       (value,))
+
+
 class SessionLibrary:
     """A local SQLite catalog; construction never discovers agent stores."""
 
@@ -262,10 +298,12 @@ class SessionLibrary:
             except sqlite3.OperationalError:
                 pass
             connection.executemany("INSERT INTO meta VALUES(?,?)", [
-                ("id", str(uuid.uuid4())), ("generation", "0"), ("search_mode", mode)])
+                ("id", str(uuid.uuid4())), ("generation", "0"), ("search_mode", mode), ("fts_residue", "none")])
 
     @contextmanager
-    def _connection(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
+    def _connection(self, *, write: bool = False, purge: bool = True) -> Iterator[sqlite3.Connection]:
+        # A write runs any text purge that is due before it commits. With
+        # ``purge=False`` the caller runs it once, through ``_deferred_purge``.
         if self._closed:
             raise LibraryError("The library has been closed.", code="closed")
         connection = sqlite3.connect(self.path.as_uri() + "?mode=rw", uri=True, timeout=5)
@@ -275,6 +313,12 @@ class SessionLibrary:
             connection.execute("PRAGMA secure_delete=ON")
             connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
             yield connection
+            if write and purge and _fts_residue(connection) == "purge":
+                # An FTS5 'delete' only appends markers: the removed trigrams stay
+                # in older index segments until they merge. Merge them away once,
+                # before commit, so secure_delete zeroes the pages that held them.
+                connection.execute("INSERT INTO text_fts(text_fts) VALUES('optimize')")
+                _set_fts_residue(connection, "none")
             connection.commit()
         except sqlite3.Error as exc:
             connection.rollback()
@@ -295,6 +339,27 @@ class SessionLibrary:
     def close(self) -> None:
         """Release this handle; operations use independent short-lived connections."""
         self._closed = True
+
+    def _purge_pending(self) -> None:
+        """Run the text purge that earlier ``purge=False`` writes left due."""
+        with self._connection(write=True):
+            pass
+
+    @contextmanager
+    def _deferred_purge(self) -> Iterator[None]:
+        """Run the purge that ``purge=False`` writes in the block leave due, once.
+
+        It also runs when the block raises, so text that an earlier
+        transaction already removed does not stay in the file. If that purge
+        fails, the original error propagates and the next write purges.
+        """
+        try:
+            yield
+        except BaseException:
+            with suppress(LibraryError, sqlite3.Error):
+                self._purge_pending()
+            raise
+        self._purge_pending()
 
     @staticmethod
     def _generation(connection: sqlite3.Connection, *, advance: bool = False) -> int:
@@ -325,16 +390,18 @@ class SessionLibrary:
                                for name in ("roots", "entries", "chunks", "cohorts")}}
 
     def _register(self, path: Path, kind: str, *, recursive: bool, label: str | None,
-                  index_text: bool, include_family: bool) -> dict[str, Any]:
+                  index_text: bool, include_family: bool, purge: bool = True) -> dict[str, Any]:
         if any(type(value) is not bool for value in (recursive, index_text, include_family)):
             raise LibraryError("Source options must be booleans.")
         if label is not None and (not isinstance(label, str) or not label.strip() or len(label) > 512):
             raise LibraryError("A source label must contain 1 to 512 characters.")
-        if path == self.path or path in (Path(path.anchor), Path.home().resolve()):
+        from ._sources import broad_source_scope
+
+        if path == self.path or broad_source_scope(path):
             raise LibraryError("Select a specific session file or narrow source directory.", code="scope_unavailable")
         if not (path.is_dir() if kind == "directory" else path.is_file()):
             raise LibraryError("The selected source does not exist.", code="source_missing")
-        with self._connection(write=True) as connection:
+        with self._connection(write=True, purge=purge) as connection:
             existing = connection.execute("SELECT * FROM roots WHERE path=? AND kind=?", (str(path), kind)).fetchone()
             identity = existing["id"] if existing else str(uuid.uuid4())
             if kind == "directory" and not existing and connection.execute("SELECT COUNT(*) FROM roots WHERE kind='directory'").fetchone()[0] >= 16:
@@ -376,7 +443,10 @@ class SessionLibrary:
             effective = self._effective_root(connection, owner, receipt) if receipt else owner
             if owner["id"] == row["root_id"] and (not receipt or indexing.get("text_policy") == effective.get("_text_policy")):
                 continue
-            self._delete_text(connection, row["id"])
+            # The new owner indexes text again only at the next refresh, from
+            # the source as it is then, so removed text is purged now; stale
+            # postings too where its policy no longer permits the text.
+            self._delete_text(connection, row["id"], purge_stale=not effective.get("_effective_text", owner["index_text"]))
             self._purge_message_metadata(connection, row)
             metadata = json.loads(connection.execute("SELECT metadata FROM entries WHERE id=?", (row["id"],)).fetchone()[0])
             metadata["project"] = owner["label"]
@@ -404,17 +474,27 @@ class SessionLibrary:
 
     def add_root(self, path: str | os.PathLike[str], *, recursive: bool = True, label: str | None = None,
                  index_text: bool = False, include_family: bool = True) -> dict[str, Any]:
-        """Register a narrow directory; no source content is read yet."""
-        return self._register(_path(path), "directory", recursive=recursive, label=label,
+        """Register a narrow directory; no source content is read yet.
+
+        The directory is stored as the filesystem spells it, which on Windows
+        can differ from ``path`` in letter case or 8.3 short names.
+        """
+        return self._register(_source_path(path), "directory", recursive=recursive, label=label,
                               index_text=index_text, include_family=include_family)
 
     def add_files(self, paths: Sequence[str | os.PathLike[str]], *, label: str | None = None,
                   index_text: bool = False, include_family: bool = False) -> list[dict[str, Any]]:
-        """Register exact files. Native family reads require explicit approval."""
+        """Register exact files. Native family reads require explicit approval.
+
+        Like a directory, each file is stored as the filesystem spells it.
+        """
         if isinstance(paths, (str, bytes)) or len(paths) > 10_000:
             raise LibraryError("Pass a bounded list of selected source files.")
-        return [self._register(_path(path), "file", recursive=False, label=label,
-                              index_text=index_text, include_family=include_family) for path in paths]
+        # Text these registrations stop indexing is purged once, after the last
+        # or when one fails.
+        with self._deferred_purge():
+            return [self._register(_source_path(path), "file", recursive=False, label=label, index_text=index_text,
+                                   include_family=include_family, purge=False) for path in paths]
 
     @staticmethod
     def _entry(row: sqlite3.Row) -> LibraryEntry:
@@ -444,11 +524,26 @@ class SessionLibrary:
             return self._entry(row)
 
     @staticmethod
-    def _delete_text(connection: sqlite3.Connection, entry_id: str) -> None:
+    def _delete_text(connection: sqlite3.Connection, entry_id: str, *, kept: Collection[str] = (),
+                     purge_stale: bool = True) -> None:
+        """Remove an entry's text and purge it from the full-text index.
+
+        The purge rewrites the whole index once per operation. It covers all
+        removed text except ``kept``, the texts a re-index stores again in the
+        same transaction, whose replaced postings stay 'stale'. ``purge_stale``
+        also purges stale postings; a re-index turns it off, as do passes that
+        repeat on every refresh without removing text.
+        """
         mode = connection.execute("SELECT value FROM meta WHERE key='search_mode'").fetchone()[0]
         if mode == "fts5_trigram":
-            for row in connection.execute("SELECT id,text FROM documents WHERE entry_id=?", (entry_id,)).fetchall():
+            rows = connection.execute("SELECT id,text FROM documents WHERE entry_id=?", (entry_id,)).fetchall()
+            for row in rows:
                 connection.execute("INSERT INTO text_fts(text_fts,rowid,text) VALUES('delete',?,?)", (row["id"], row["text"]))
+            residue = _fts_residue(connection)
+            if any(row["text"] not in kept for row in rows) or purge_stale and residue == "stale":
+                _set_fts_residue(connection, "purge")
+            elif rows and residue == "none":
+                _set_fts_residue(connection, "stale")
         connection.execute("DELETE FROM chunks WHERE entry_id=?", (entry_id,))
         connection.execute("DELETE FROM documents WHERE entry_id=?", (entry_id,))
 
@@ -480,7 +575,19 @@ class SessionLibrary:
         indexing["capture_policy"] = "pinned" if root.get("_pinned_capture") else "root"
         indexing["text_policy"] = root["_text_policy"]
         indexing["policy_restriction"] = bool(root["index_text"] and not root["_effective_text"])
-        self._delete_text(connection, identity)
+        grouped: dict[tuple[int, int | None], list[dict[str, Any]]] = {}
+        for chunk in chunks:
+            grouped.setdefault((chunk["step_position"], chunk["part_index"]), []).append(chunk)
+        documents: list[tuple[dict[str, Any], str, str]] = []
+        for pieces in grouped.values():
+            # Normalize a complete retained part, not each storage chunk: this
+            # preserves substring and NFC/casefold matches across boundaries.
+            body = "".join(piece["body"] for piece in pieces)
+            documents.append((pieces[0], body, normalized_text(body)))
+        # Text the new documents drop (an edit, a hidden or redacted part, a
+        # narrower policy or budget) is purged like a privacy deletion. Text
+        # stored again keeps fast delete markers.
+        self._delete_text(connection, identity, kept={text for _first, _body, text in documents}, purge_stale=False)
         connection.execute("INSERT INTO entries(id,root_id,source,selector,relative_source,status,revision,receipt,metadata,indexing,indexed_at,seen) VALUES(?,?,?,?,?,'ready',?,?,?,?,?,?) ON CONFLICT(source,selector) DO UPDATE SET root_id=excluded.root_id,relative_source=excluded.relative_source,status='ready',revision=excluded.revision,receipt=excluded.receipt,metadata=excluded.metadata,indexing=excluded.indexing,indexed_at=excluded.indexed_at,seen=excluded.seen",
             (identity, root["id"], source, selector or "", relative, revision, _json(receipt), _json(metadata), _json(indexing), _now(), generation))
         connection.execute("DELETE FROM facets WHERE entry_id=?", (identity,))
@@ -495,15 +602,7 @@ class SessionLibrary:
             connection.execute("INSERT INTO chunks(entry_id,body,text,step_position,part_index,source_ref,inherited) VALUES(?,?,?,?,?,?,?)",
                 (identity, chunk["body"], chunk["text"], chunk["step_position"], chunk["part_index"],
                  _json(chunk["source_ref"]), chunk["inherited"]))
-        grouped: dict[tuple[int, int | None], list[dict[str, Any]]] = {}
-        for chunk in chunks:
-            grouped.setdefault((chunk["step_position"], chunk["part_index"]), []).append(chunk)
-        for pieces in grouped.values():
-            # Normalize a complete retained part, not each storage chunk: this
-            # preserves substring and NFC/casefold matches across boundaries.
-            first = pieces[0]
-            body = "".join(piece["body"] for piece in pieces)
-            text = normalized_text(body)
+        for first, body, text in documents:
             cursor = connection.execute("INSERT INTO documents(entry_id,body,text,step_position,part_index,source_ref,inherited) VALUES(?,?,?,?,?,?,?)",
                 (identity, body, text, first["step_position"], first["part_index"], _json(first["source_ref"]), first["inherited"]))
             if mode == "fts5_trigram":
@@ -518,7 +617,9 @@ class SessionLibrary:
         if row:
             connection.execute("UPDATE entries SET status=?,seen=? WHERE id=?", (status, generation, identity))
             if status == "source_missing":
-                self._delete_text(connection, identity)
+                # An entry already recorded as missing has no text left to
+                # remove; only a newly missing one also purges stale postings.
+                self._delete_text(connection, identity, purge_stale=row["status"] != "source_missing")
                 self._purge_message_metadata(connection, row)
         else:
             connection.execute("INSERT INTO entries(id,root_id,source,selector,relative_source,status,metadata,indexing,seen) VALUES(?,?,?,?,?,?,?,?,?)",
@@ -534,9 +635,6 @@ class SessionLibrary:
     def refresh(self, *, root_ids: Sequence[str] | None = None, verify_content: bool = True,
                 limits: Mapping[str, Any] | None = None) -> IndexReport:
         """Refresh selected roots explicitly, with bounded current-byte receipts."""
-        from ._scan import scan_sources
-        from ._sources import SourceError, list_source_sessions, load_source
-
         if verify_content is not True:
             raise LibraryError("Refresh verifies source content; stat-only freshness is unsupported.")
         budget = checked_limits(dict(limits) if limits is not None else None)
@@ -547,8 +645,21 @@ class SessionLibrary:
             if selected - {root["id"] for root in roots}:
                 raise LibraryError("A selected source root was not found.", code="not_found")
             roots = [root for root in roots if root["id"] in selected]
+        # Text removed for missing sources or a narrower policy is purged once,
+        # when the refresh ends or stops early.
+        with self._deferred_purge():
+            report = self._refresh_roots(roots, all_roots, budget)
+        with self._connection() as connection:
+            report["generation"] = self._generation(connection)
+        return report
+
+    def _refresh_roots(self, roots: list[dict[str, Any]], all_roots: list[dict[str, Any]],
+                       budget: dict[str, int]) -> IndexReport:
+        from ._scan import scan_sources
+        from ._sources import SourceError, list_source_sessions, load_source
+
         counts = dict.fromkeys(("enumerated", "ready", "unchanged", "updated", "missing", "skipped", "not_checked"), 0)
-        with self._connection(write=True) as connection:
+        with self._connection(write=True, purge=False) as connection:
             generation = self._generation(connection, advance=True)
         report: IndexReport = {"schema_version": 1, "generation": generation, "complete": True,
                               "counts": counts, "roots": [], "entries": [], "warnings": [], "limits": budget}
@@ -601,7 +712,7 @@ class SessionLibrary:
                                 all_unchanged = False
                                 break
                         if all_unchanged:
-                            with self._connection(write=True) as connection:
+                            with self._connection(write=True, purge=False) as connection:
                                 for row in old_rows:
                                     connection.execute("UPDATE entries SET seen=? WHERE id=?", (generation, row["id"]))
                                     old_receipt = json.loads(row["receipt"])
@@ -620,7 +731,7 @@ class SessionLibrary:
                         raise SourceError("parse_failed")
                 except SourceError as exc:
                     remaining -= exc.read_bytes
-                    with self._connection(write=True) as connection:
+                    with self._connection(write=True, purge=False) as connection:
                         rows = connection.execute("SELECT * FROM entries WHERE source=?", (source,)).fetchall()
                         for item in rows or [None]:
                             identity = self._failure(connection, root, source, relative, item["selector"] or None if item else None, exc.code, generation)
@@ -637,7 +748,7 @@ class SessionLibrary:
                             include_family=capture_root["include_family"], selector=selector, remaining_bytes=remaining,
                             excluded_paths=self._exclusions())
                         remaining -= int(receipt.get("read_bytes", 0))
-                        with self._connection(write=True) as connection:
+                        with self._connection(write=True, purge=False) as connection:
                             identity, changed = self._store(connection, capture_root, source, relative, selector, run, receipt, budget, generation)
                             self._generation(connection, advance=True)
                         counts["ready"] += 1
@@ -648,17 +759,20 @@ class SessionLibrary:
                                 owned.add(member["path"])
                     except SourceError as exc:
                         remaining -= exc.read_bytes
-                        with self._connection(write=True) as connection:
+                        with self._connection(write=True, purge=False) as connection:
                             identity = self._failure(connection, root, source, relative, selector, exc.code, generation)
                         counts["skipped"] += 1
                         report["entries"].append({"entry_id": identity, "status": exc.code})
                         complete = False
                         report["complete"] = False
             unavailable = scan.get("unavailable_paths", [])
-            with self._connection(write=True) as connection:
+            with self._connection(write=True, purge=False) as connection:
                 for row in connection.execute("SELECT * FROM entries WHERE root_id=? AND seen!=?", (root["id"], generation)).fetchall():
                     if row["source"] in owned:
-                        self._delete_text(connection, row["id"])
+                        # The owning session indexes this member's text instead,
+                        # as it is now and within its own budget, so text left
+                        # from the member's own entry is purged.
+                        self._delete_text(connection, row["id"], purge_stale=False)
                         connection.execute("UPDATE entries SET status='family_member',seen=? WHERE id=?", (generation, row["id"]))
                     elif any(row["source"] == item["path"] or
                              item.get("directory", item.get("is_directory", False)) and Path(row["source"]).is_relative_to(Path(item["path"]))
@@ -673,8 +787,6 @@ class SessionLibrary:
                         counts["not_checked"] += 1
                 self._generation(connection, advance=True)
             report["roots"].append({"root_id": root["id"], "complete": complete, "counts": scan.get("counts", {})})
-        with self._connection() as connection:
-            report["generation"] = self._generation(connection)
         return report
 
     def open(self, entry_id: str, *, expected_revision: str | None = None) -> Trajectory:
@@ -716,7 +828,12 @@ class SessionLibrary:
 
     def search(self, query: str = "", *, filters: Mapping[str, Any] | None = None, limit: int = 50,
                cursor: str | None = None, include_stale: bool = False) -> SearchPage:
-        """Search indexed text and facets, with generation-bound pagination."""
+        """Search indexed text and facets, with generation-bound pagination.
+
+        Only ready entries match unless ``include_stale`` is true or the
+        filters name ``status`` (or ``state``) values, which select exactly
+        those source states.
+        """
         from ._search import search
         return search(self, query, filters=filters, limit=limit, cursor=cursor, include_stale=include_stale)
 
@@ -739,7 +856,12 @@ class SessionLibrary:
         return self.get(entry_id)
 
     def forget(self, entry_ids: Sequence[str] | None = None, *, root_id: str | None = None) -> dict[str, int]:
-        """Remove indexed entries/text only, preserving original source files."""
+        """Remove indexed entries/text only, preserving original source files.
+
+        Removed text, and any older text that re-indexing replaced, is also
+        merged out of the full-text index, so none of it remains in the
+        catalog file.
+        """
         if entry_ids is None and root_id is None:
             raise LibraryError("Choose entries or a registered root to forget.")
         with self._connection(write=True) as connection:
@@ -769,12 +891,18 @@ class SessionLibrary:
 
     def clear(self) -> dict[str, int]:
         """Forget all indexed content and saved cohorts; never delete sources."""
-        with self._connection() as connection:
-            ids = [row[0] for row in connection.execute("SELECT id FROM entries")]
-        removed = self.forget(ids)["removed"]
         with self._connection(write=True) as connection:
+            if connection.execute("SELECT value FROM meta WHERE key='search_mode'").fetchone()[0] == "fts5_trigram":
+                # Drop every index segment, with any postings that re-indexing
+                # replaced; secure_delete zeroes the pages that held them.
+                connection.execute("INSERT INTO text_fts(text_fts) VALUES('delete-all')")
+                _set_fts_residue(connection, "none")
+            connection.execute("DELETE FROM chunks")
+            connection.execute("DELETE FROM documents")
+            removed = connection.execute("DELETE FROM entries").rowcount
             connection.execute("DELETE FROM roots")
             connection.execute("DELETE FROM cohorts")
+            self._generation(connection, advance=True)
         return {"removed": removed}
 
     def save_cohort(self, name: str, *, entry_revisions: Any = None, query: str | None = None,

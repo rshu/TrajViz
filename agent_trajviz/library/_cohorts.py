@@ -106,6 +106,13 @@ def save_cohort(library: SessionLibrary, name: str, *, entry_revisions: Any,
     saved_query: dict[str, Any] = {}
     expected_generation = None
     if query is not None:
+        from ._search import _filters
+
+        if set(_filters(filters).get("status", ["ready"])) != {"ready"}:
+            # Only ready revisions can be pinned, and an explicit state filter
+            # now selects those states rather than an empty ready-only subset.
+            raise LibraryError("A cohort query selects ready entries only; "
+                               "remove other source states from its filters.")
         members = []
         cursor = None
         while True:
@@ -225,8 +232,8 @@ def validate_cohort(library: SessionLibrary, cohort_id: str, *, verify_sources: 
 
 
 def import_cohort(library: SessionLibrary, manifest_or_path: Any, *, roots: Sequence[str | os.PathLike[str]] | Mapping[str, str | os.PathLike[str]]) -> CohortManifest:
-    from ._index import _json, _path
-    from ._sources import SourceError, load_source
+    from ._index import _json, _source_path
+    from ._sources import SourceError, broad_source_scope, load_source
 
     value = manifest_or_path
     if isinstance(value, (str, os.PathLike)):
@@ -244,13 +251,13 @@ def import_cohort(library: SessionLibrary, manifest_or_path: Any, *, roots: Sequ
     manifest = _bounded_manifest(value)
     if isinstance(roots, (str, bytes)) or not 1 <= len(roots) <= 16:
         raise LibraryError("Select between 1 and 16 roots for the cohort sources.")
-    mapping = {key: _path(value) for key, value in roots.items()} if isinstance(roots, Mapping) else None
+    mapping = {key: _source_path(value) for key, value in roots.items()} if isinstance(roots, Mapping) else None
     if mapping is not None and any(not isinstance(key, str) or not key or len(key) > 512 for key in mapping):
         raise LibraryError("Root mappings require origin root IDs or labels.")
-    approved = list(mapping.values()) if mapping is not None else [_path(path) for path in roots]
+    approved = list(mapping.values()) if mapping is not None else [_source_path(path) for path in roots]
     if any(not path.is_dir() for path in approved):
         raise LibraryError("Cohort source roots must be existing directories.", code="scope_unavailable")
-    if any(path in (Path(path.anchor), Path.home().resolve()) for path in approved):
+    if any(broad_source_scope(path) for path in approved):
         raise LibraryError("Select narrow cohort source directories, not filesystem or account roots.", code="scope_unavailable")
     # Resolve and validate every path before any member is opened or registered.
     resolved = []
@@ -328,10 +335,10 @@ def import_cohort(library: SessionLibrary, manifest_or_path: Any, *, roots: Sequ
 
 
 def relocate(library: SessionLibrary, entry_id: str, new_source: str | os.PathLike[str], *, expected_revision: str | None) -> LibraryEntry:
-    from ._index import _path
+    from ._index import _source_path
     from ._sources import SourceError, load_source
 
-    source = _path(new_source)
+    source = _source_path(new_source)
     entry = library.get(entry_id)
     if expected_revision is not None and entry["revision"] != expected_revision:
         raise LibraryError("The selected library revision changed.", code="stale_revision")

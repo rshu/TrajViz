@@ -121,7 +121,9 @@ def build_parser() -> argparse.ArgumentParser:
     search.add_argument("query", nargs="?", default="")
     search.add_argument("--limit", type=int, default=50)
     search.add_argument("--cursor")
-    search.add_argument("--include-stale", action="store_true")
+    search.add_argument("--include-stale", action="store_true",
+                        help="Also return entries that are not ready; a --status or state filter "
+                             "selects its states without this option")
     _filters(search)
     show = command("show", "Show one indexed entry without reopening its source")
     show.add_argument("entry_id")

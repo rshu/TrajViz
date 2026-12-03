@@ -15,7 +15,7 @@ import hashlib
 import io
 import re
 import stat
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Any
 from collections.abc import Iterable, Mapping
 
@@ -27,7 +27,7 @@ _PRIVATE_SOURCE_VARIANTS = frozenset({"local", "backup", "bak", "old", "new", "p
                                      "development", "test", "staging", "private", "profiles", "storage", "store"})
 
 
-def private_source_path(path: Path, *, directory: bool = False) -> bool:
+def private_source_path(path: PurePath, *, directory: bool = False) -> bool:
     """Block actual private names without treating task keywords as secrets."""
     if any(part.lower() in _PRIVATE_SOURCE_DIRECTORIES or part.lower().startswith(".env") for part in path.parts):
         return True
@@ -70,6 +70,23 @@ class SourceReadError(ValueError):
 def lexical_path(path: str | Path) -> Path:
     """Absolute lexical path; source metadata never resolves or approves paths."""
     return Path(os.path.abspath(os.fspath(path)))
+
+
+def final_source_path(path: str | Path) -> Path:
+    """An existing local source as the filesystem spells it; elsewhere its lexical path.
+
+    Windows also opens a path typed in another letter case or with 8.3 short
+    names, which lexical comparisons and name rules would take for another
+    source. There the kernel's spelling (long names, on-disk case) is returned
+    after the component checks of a read. Raises SourceReadError, with
+    ``source_missing`` for a path that does not exist.
+    """
+    target = lexical_path(path)
+    if os.name != "nt":
+        return target
+    from ._fileio_windows import final_path
+
+    return Path(final_path(target, directory=target.is_dir()))
 
 
 def _source_descriptor(path: Path, *, directory: bool = False) -> int:
