@@ -11,7 +11,7 @@ from jsonschema import Draft202012Validator
 
 import agent_trajviz as tv
 from agent_trajviz._redact import PLACEHOLDER
-from agent_trajviz.insight.native_evidence import get_field_evidence
+from agent_trajviz.insight.native_evidence import field_evidence, get_field_evidence
 from agent_trajviz.masked_replay import FORMAT, MAX_DEPTH, MAX_NODES, MAX_TEXT
 
 _SECRET = "sk-" + "x" * 26
@@ -119,6 +119,47 @@ def test_recorded_and_copied_atif_rows_keep_usage_populations_without_native_ide
     assert "private-position" not in json.dumps(payload)
     reopened = tv.Trajectory.from_dict(payload)
     assert reopened.view("session_tasks").data["usage"]["tokens"] == run.view("session_tasks").data["usage"]["tokens"]
+
+
+def test_masks_nested_private_content_and_source_values_across_steps():
+    locator = "/fixture home/known workspace"
+    identity = "source.sample:owner"
+    run = tv.Trajectory.from_steps([
+        {"role": "user", "cwd": locator, "session_id": identity,
+         "parts": [{"type": "text", "text": "Visible legacy prompt"}]},
+        {"role": "assistant", "parts": [
+            {"type": "text", "text": f"Visible summary from {locator}/src for ref:{identity}."},
+        ], "tool_calls": [
+            {"tool_name": "probe", "status": "completed",
+             "input": {"x-api-key": "CREDENTIAL_ALIAS_CANARY", "mail.password": "PASSWORD_CANARY",
+                       "timestamp_ms": _EPOCH, "max_tokens": 42,
+                       "results": [{"visibility": "hidden", "text": "WITHHELD_NESTED_CANARY"},
+                                   {"type": "input_image", "data": "INLINE_IMAGE_CANARY"},
+                                   {"mimeType": "audio/wav", "data": "INLINE_AUDIO_CANARY"},
+                                   {"text": "Visible result"}]},
+             "output": "https://fixture.invalid/?view=plain&sig=SIGNED_URL_CANARY"},
+            {"tool_name": "fetch", "status": "completed",
+             "output": {"metadata": {"visibility": "hidden"}, "text": "WITHHELD_TOOL_CANARY"}},
+        ]},
+        {"role": "assistant",
+         "field_evidence": {"text": field_evidence("unavailable", basis="recording_visibility", reason="redacted")},
+         "parts": [{"type": "text", "text": "REDACTED_EVIDENCE_CANARY"}]},
+    ])
+    del run.steps[0]["field_evidence"]  # Older portable snapshots can lack source-presence annotations.
+    content = tv.prepare_masked_replay(run).to_json_bytes().decode()
+    for sentinel in (locator, identity, str(_EPOCH), "CREDENTIAL_ALIAS_CANARY", "PASSWORD_CANARY",
+                     "WITHHELD_NESTED_CANARY", "INLINE_IMAGE_CANARY", "INLINE_AUDIO_CANARY",
+                     "WITHHELD_TOOL_CANARY", "SIGNED_URL_CANARY", "REDACTED_EVIDENCE_CANARY"):
+        assert sentinel not in content
+    legacy, assistant, withheld = tv.Trajectory.from_dict(json.loads(content)).steps
+    assert legacy["parts"][0]["text"] == "Visible legacy prompt"
+    assert assistant["parts"][0]["text"] == "Visible summary from [REDACTED PATH]/src for ref:[REDACTED ID]."
+    probe, fetch = assistant["tool_calls"]
+    assert probe["input"] == {"x-api-key": PLACEHOLDER, "mail.password": PLACEHOLDER, "max_tokens": 42,
+                              "results": [None, None, None, {"text": "Visible result"}]}
+    assert probe["output"] == f"https://fixture.invalid/?view=plain&sig={PLACEHOLDER}"
+    assert get_field_evidence(fetch, "tool_outputs", tool=True)["status"] == "unavailable"
+    assert withheld["parts"] == [] and get_field_evidence(withheld, "text")["status"] == "unavailable"
 
 
 @pytest.mark.parametrize(("bad", "code"), [

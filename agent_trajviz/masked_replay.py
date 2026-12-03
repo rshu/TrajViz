@@ -12,6 +12,7 @@ from ._redact import PLACEHOLDER, redact
 from .errors import TrajVizError
 from .insight.native_evidence import field_evidence, get_field_evidence, is_copied_context, is_deterministic_step
 from .insight.parser import _STEP_DEFAULTS, _TOOL_DEFAULTS
+from .insight.request_capture import _URL_CREDENTIAL_KEYS, _URL_CREDENTIAL_SUFFIXES, _transport_name
 from .review_extract import _owners, _restricted
 
 if TYPE_CHECKING:
@@ -27,13 +28,14 @@ MAX_DEPTH = 24
 _BASIS = "masked_canonical_replay"
 _WARNINGS = (
     "This masked replay contains transformed text and local coordinates. Review the content before sharing.",
-    "Absolute timestamps were rebased. Source identifiers, native captures, notes, and artifacts were omitted.",
+    "Recorded workflow clocks were rebased. Native captures, notes, artifacts, and source coordinates were omitted.",
 )
 _TOKEN_REQUIRED = ("total", "input", "output", "cache_read", "cache_write")
 _TOKEN_OPTIONAL = ("reasoning", "context_window")
 _TOKEN_LABELS = ("Total Tokens", "Input Tokens", "Output Tokens", "Cache Read", "Cache Write")
 _TOOL_TIMES = ("time_start", "time_end", "time_created", "time_updated", "time_compacted")
 _STEP_TIMES = ("time_created_ms", "time_completed_ms", "request_started_ms")
+_LOCATOR_FIELDS = ("source_path", "cwd", "root")
 _STEP_IDENTIFIERS = ("session_id", "parent_session_id", "thread_id", "agent", "parent_agent_id",
                      "message_id", "id", "parent_id", "model_id", "provider_id", "source_path", "cwd", "root")
 _TOOL_IDENTIFIERS = ("tool_id", "part_id", "message_id", "session_id")
@@ -49,20 +51,29 @@ _OMIT_KEYS = {
     "path", "filepath", "absolutepath", "relativepath", "url", "uri", "file", "files", "media", "artifact", "artifacts",
     "attachment", "attachments", "artifactref", "artifacturi", "artifactpath", "audio", "video", "image", "images",
     "blob", "datauri", "dataurl",
-    "raw", "capture", "requestcapture", "waitcapture", "reviewnotes", "importreport",
+    "raw", "capture", "requestcapture", "waitcapture", "reviewnotes", "importreport", "fieldevidence",
+    "timestamp", "timestampticks", "timestampms", "timestampns", "timeunixnano", "starttimeunixnano", "endtimeunixnano",
+    "createdat", "completedat", "updatedat", "timestart", "timeend", "timecreated", "timeupdated", "timecompacted",
+    "timecreatedms", "timecompletedms", "requeststartedms",
 }
-_SECRET_KEYS = {
+_SECRET_KEYS = frozenset({
     "authorization", "proxyauthorization", "apikey", "token", "accesstoken", "refreshtoken", "authtoken",
     "bearertoken", "password", "passwd", "secret", "clientsecret", "privatekey", "accesskey", "credential",
     "credentials", "cookie", "setcookie",
-}
+})
 _CONTROL = re.compile(r"[\ud800-\udfff]")
 _NORMAL_KEY = re.compile(r"[._\-\s]+")
 _ID_TOKEN = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:@\-]*")
+_ID_SEGMENT = re.compile(r"[^.:@]+")
 _ABSOLUTE_PATH = re.compile(
     r"""(?i)(?:\bfile://|\b[A-Z]:[\\/]|(?<![\w/])/(?:Users|home|tmp|private|var|Volumes|mnt|workspace|workspaces|root|opt|srv)/)[^\s<>"'\x60,;|()]+"""
 )
 _DATA_URI = re.compile(r"""(?i)\bdata:(?:image|audio|video|application)/[^\s<>"'\x60]+""")
+_URL_PARAMETER = re.compile(r"([?&#;]([A-Za-z0-9_.~-]{1,64})=)[A-Za-z0-9_.~%+/=-]+")
+_MEDIA_TYPES = {
+    "attachment", "audio", "document", "file", "image", "inputaudio", "inputfile", "inputimage",
+    "outputaudio", "outputfile", "outputimage", "video",
+}
 
 
 class MaskedReplayError(TrajVizError, ValueError):
@@ -107,6 +118,14 @@ def _disallowed(owner: Mapping) -> bool:
     return any(_restricted(source) for source in _owners(owner))
 
 
+def _inline_media(owner: Mapping) -> bool:
+    kind = owner.get("type")
+    if isinstance(kind, str) and _NORMAL_KEY.sub("", kind).casefold() in _MEDIA_TYPES:
+        return True
+    return any(isinstance(mime := owner.get(key), str) and mime.casefold().startswith(("image/", "audio/", "video/"))
+               for key in ("mime_type", "mimeType", "media_type", "content_type"))
+
+
 class _Mask:
     def __init__(self, run: Trajectory) -> None:
         self.replacements = 0
@@ -115,14 +134,26 @@ class _Mask:
         self.nodes = 0
         self.epoch: int | float | None = None
         self.identifiers: set[str] = set()
-        self.source = run.source if isinstance(run.source, str) and 3 <= len(run.source) <= 4096 else ""
-        self.locators: tuple[str, ...] = ()
         self.lanes: dict[tuple[str, ...], int] = {}
+        locators: set[str] = set()
+        locator_size = 0
+        if isinstance(run.source, str) and 3 <= len(run.source) <= 4096:
+            locators.add(run.source)
+            locator_size = len(run.source)
         self._identifiers({"source_sha": run.sha256}, ("source_sha",))
         for step in run.steps:
             if not isinstance(step, dict):
                 raise MaskedReplayError("invalid_masked_snapshot")
             self._identifiers(step, _STEP_IDENTIFIERS)
+            for key in _LOCATOR_FIELDS:
+                value = step.get(key)
+                if (not isinstance(value, str) or not 3 <= len(value) <= 4096 or value in locators
+                        or "/" not in value and "\\" not in value):
+                    continue
+                locator_size += len(value)
+                if locator_size > MAX_TEXT:
+                    raise MaskedReplayError("masked_replay_limit")
+                locators.add(value)
             self._times(step, _STEP_TIMES)
             calls = _collection(step.get("tool_calls"))
             self._take(len(calls))
@@ -131,6 +162,8 @@ class _Mask:
                     raise MaskedReplayError("invalid_masked_snapshot")
                 self._identifiers(call, _TOOL_IDENTIFIERS)
                 self._times(call, _TOOL_TIMES)
+        self.locators = (re.compile("|".join(re.escape(locator) for locator in sorted(locators, key=lambda item: (-len(item), item))))
+                         if locators else None)
 
     def _take(self, count: int = 1) -> None:
         self.nodes += count
@@ -155,28 +188,46 @@ class _Mask:
         if _CONTROL.search(value):
             raise MaskedReplayError("invalid_masked_snapshot")
         self.characters += len(value)
-        for locator in self.locators:
-            self.replacements += value.count(locator)
-            value = value.replace(locator, "[REDACTED PATH]")
-        for pattern, replacement in ((_ABSOLUTE_PATH, "[REDACTED PATH]"), (_DATA_URI, "[REDACTED DATA URI]")):
-            value, count = pattern.subn(replacement, value)
-            self.replacements += count
-
-        def identifier(match: re.Match[str]) -> str:
-            literal = match.group(0)
-            candidate = literal.rstrip(".:@")
-            if candidate in self.identifiers:
-                self.replacements += 1
-                return "[REDACTED ID]" + literal[len(candidate):]
-            return literal
+        for pattern, replacement in ((self.locators, "[REDACTED PATH]"), (_ABSOLUTE_PATH, "[REDACTED PATH]"),
+                                     (_DATA_URI, "[REDACTED DATA URI]")):
+            if pattern is not None:
+                value, count = pattern.subn(replacement, value)
+                self.replacements += count
 
         if self.identifiers:
-            value = _ID_TOKEN.sub(identifier, value)
+            value = _ID_TOKEN.sub(self._identifier_text, value)
+        value = _URL_PARAMETER.sub(self._url_parameter, value)
         value, count = redact(value)
         self.replacements += count
         if len(value) > MAX_TEXT:
             raise MaskedReplayError("masked_replay_limit")
         return value
+
+    def _identifier_text(self, match: re.Match[str]) -> str:
+        literal = match.group(0)
+        candidate = literal.rstrip(".:@")
+        if candidate in self.identifiers:
+            self.replacements += 1
+            return "[REDACTED ID]" + literal[len(candidate):]
+        prefix, separator, suffix = candidate.partition(":")
+        if separator and suffix in self.identifiers:
+            self.replacements += 1
+            return prefix + separator + "[REDACTED ID]" + literal[len(candidate):]
+
+        def redact_segment(segment: re.Match[str]) -> str:
+            token = segment.group(0)
+            if token in self.identifiers:
+                self.replacements += 1
+                return "[REDACTED ID]"
+            return token
+
+        return _ID_SEGMENT.sub(redact_segment, literal) if any(char in literal for char in ".:@") else literal
+
+    def _url_parameter(self, match: re.Match[str]) -> str:
+        if _transport_name(match.group(2), _URL_CREDENTIAL_KEYS, _URL_CREDENTIAL_SUFFIXES):
+            self.replacements += 1
+            return match.group(1) + PLACEHOLDER
+        return match.group(0)
 
     def _tree(self, value: Any, depth: int = 0) -> Any:
         self._take()
@@ -193,6 +244,9 @@ class _Mask:
                 raise MaskedReplayError("masked_replay_limit")
             return [self._tree(item, depth + 1) for item in value]
         if isinstance(value, dict):
+            if _disallowed(value) or _inline_media(value):
+                self.omitted += 1
+                return None
             if len(value) > MAX_NODES - self.nodes:
                 raise MaskedReplayError("masked_replay_limit")
             output = {}
@@ -209,7 +263,7 @@ class _Mask:
                 masked = self._text(key)
                 if masked in output:
                     raise MaskedReplayError("masked_key_collision")
-                if keyword in _SECRET_KEYS:
+                if _transport_name(keyword, _SECRET_KEYS):
                     self.replacements += 1
                     output[masked] = PLACEHOLDER
                 else:
@@ -228,8 +282,11 @@ class _Mask:
         for fact, key in (("tool_inputs", "input"), ("tool_outputs", "output")):
             status = get_field_evidence(owner, fact, tool=True)["status"]
             value = owner.get(key)
-            if not hidden and status in _VALUE_STATES and isinstance(value, (dict, list, str)):
-                values[key] = self._tree(value)
+            safe_value = (self._tree(value)
+                          if not hidden and status in _VALUE_STATES and isinstance(value, (dict, list, str))
+                          else None)
+            if safe_value is not None:
+                values[key] = safe_value
                 evidence[fact] = field_evidence("partial", basis=_BASIS, reason="heuristically_masked_content")
             else:
                 values[key] = {} if key == "input" else ""
@@ -275,14 +332,12 @@ class _Mask:
 
     def step(self, step: dict, position: int) -> dict:
         self._take()
-        locators = {value for key in ("source_path", "cwd", "root")
-                    if isinstance(value := step.get(key), str) and 3 <= len(value) <= 4096
-                    and ("/" in value or "\\" in value)}
-        if self.source:
-            locators.add(self.source)
-        self.locators = tuple(sorted(locators, key=lambda value: (-len(value), value)))
         hidden = _disallowed(step)
-        parts = self._text_parts(step, withheld=hidden)
+        text = get_field_evidence(step, "text")
+        # Legacy normalized snapshots have no field evidence; materialized
+        # visibility flags still apply to each recorded part in that case.
+        withheld = text["status"] not in _VALUE_STATES and text["basis"] != "unstamped_normalized_snapshot"
+        parts = self._text_parts(step, withheld=hidden or withheld)
         calls = [self._tool(call, position, slot, withheld=hidden) for slot, call in enumerate(_collection(step.get("tool_calls")))]
         tokens = {}
         facts = {}
