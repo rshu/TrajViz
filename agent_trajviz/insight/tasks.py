@@ -60,8 +60,8 @@ def _prompt(step: dict) -> str | None:
     return None
 
 
-def _spawn_anchors(run: Trajectory, threads: list[tuple[str, str]]) -> dict[tuple[str, str], int]:
-    """Match a child lane to the parent operation that launched it."""
+def _spawn_anchors(run: Trajectory, threads: list[tuple[str, str]]) -> dict[tuple[str, str], tuple[int, ...]]:
+    """Match a child lane to every parent operation that launched or resumed it."""
     sessions, agents, tool_ids = defaultdict(set), defaultdict(set), defaultdict(set)
     call_links = defaultdict(set)
     parent_threads = defaultdict(set)
@@ -122,7 +122,8 @@ def _spawn_anchors(run: Trajectory, threads: list[tuple[str, str]]) -> dict[tupl
                       if threads[pos] != target and (not parent_threads[target]
                                                     or threads[pos] in parent_threads[target])}
         anchors[target].update(candidates)
-    return {thread: next(iter(positions)) for thread, positions in anchors.items() if len(positions) == 1}
+    # Keep every launch. Ownership is decided once each launch has an owner.
+    return {thread: tuple(sorted(positions)) for thread, positions in anchors.items() if positions}
 
 
 def _parent_positions(steps: list[dict], threads: list[tuple[str, str]]) -> list[int | None]:
@@ -321,7 +322,12 @@ def build_task_usage_ledger(run: Trajectory, *, context: dict | None = None) -> 
     spawns = _spawn_anchors(run, threads)
     parents = _parent_positions(steps, threads)
 
-    tasks, prompt_positions, latest_prompt, owner, fallback = [], [], {}, {}, {}
+    tasks, prompt_positions, latest_prompt, fallback = [], [], {}, {}
+    owner: dict[int, int | None] = {}
+    # A child row without an exact parent links to one node for its thread,
+    # numbered after the steps, and that node links to every recorded launch.
+    launch_nodes = {thread: len(steps) + index for index, thread in enumerate(spawns)}
+    launch_sets = list(spawns.values())
     for position, (step, thread) in enumerate(zip(steps, threads, strict=True)):
         if is_copied_context(step):
             # Preserve inherited rows in Workflow and the unassigned coverage
@@ -341,24 +347,40 @@ def build_task_usage_ledger(run: Trajectory, *, context: dict | None = None) -> 
         elif _is_child(step):
             fallback[position] = None
             if parents[position] is None:
-                parents[position] = spawns.get(thread)
+                parents[position] = launch_nodes.get(thread)
         else:
             fallback[position] = latest_prompt.get(thread)
 
-    # Resolve chains without recursion. A corrupted cycle contributes usage to
-    # the unassigned bucket, even if it has a chronological neighbor.
-    for position in range(len(steps)):
-        current = position
-        visited = set()
-        while current not in owner and current not in visited:
-            visited.add(current)
-            parent = parents[current]
-            if parent is None:
+    def links(node: int) -> tuple[int, ...]:
+        if node >= len(steps):
+            return launch_sets[node - len(steps)]
+        parent = parents[node]
+        return () if parent is None else (parent,)
+
+    # Resolve chains without recursion. A child launched or resumed more than
+    # once keeps an owner only when all of its launches resolve to that same
+    # owner. A corrupted cycle, and anything linked into it, contributes usage
+    # to the unassigned bucket, even if it has a chronological neighbor.
+    for start in range(len(steps)):
+        if start in owner:
+            continue
+        stack, on_path = [(start, iter(links(start)))], {start}
+        while stack:
+            current, unvisited = stack[-1]
+            pending = next((link for link in unvisited if link not in owner), None)
+            if pending is not None and pending not in on_path:
+                stack.append((pending, iter(links(pending))))
+                on_path.add(pending)
+                continue
+            if pending is not None:
+                owner[current] = None  # The link returns into this chain.
+            elif not links(current):
                 owner[current] = fallback[current]
-                break
-            current = parent
-        for item in visited:
-            owner[item] = owner.get(current)
+            else:
+                owners = {owner[link] for link in links(current)}
+                owner[current] = owners.pop() if len(owners) == 1 else None
+            stack.pop()
+            on_path.discard(current)
 
     unassigned_positions, unassigned_usage = [], _empty_usage()
     for position, step in enumerate(steps):

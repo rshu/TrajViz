@@ -18,7 +18,7 @@ from collections import Counter, defaultdict
 
 from agent_trajviz.tool_vocab import parse_skill_name
 
-from .native_evidence import is_copied_context
+from .native_evidence import get_field_evidence, is_copied_context
 from .metrics import (
     TOKEN_FIELDS,
     spawn_wait_seconds,
@@ -134,8 +134,10 @@ def token_usage(steps: list[dict], fmt: str | None = None) -> dict:
             }.items():
                 if not field_observed(s, f"tokens.{field}"):
                     row[key] = None
+            sidecar = s.get("field_evidence")
             row["availability"] = (dict(s["_otel"].get("fields", {})) if is_otel_step(s) else {
-                field: entry.get("status", "unknown") for field, entry in s.get("field_evidence", {}).items()
+                field: get_field_evidence(s, field)["status"]
+                for field in (sidecar if isinstance(sidecar, dict) else ()) if isinstance(field, str)
             })
         rows.append(row)
     has_breakdown = any(

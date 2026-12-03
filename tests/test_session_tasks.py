@@ -109,6 +109,67 @@ def test_two_recorded_launch_owners_leave_usage_unassigned():
     assert ledger["usage"] == _usage(60, 3)
 
 
+def test_same_task_relaunch_keeps_child_usage_with_the_task():
+    spawn = {"tool_name": "task", "metadata": {"sessionId": "child"}}
+    run = Trajectory.from_steps([
+        _prompt("Inspect the queue", session_id="root"),
+        _assistant(10, session_id="root", tool_calls=[spawn]),
+        _assistant(20, session_id="child", parent_session_id="root", is_sub_agent=True),
+        _assistant(30, session_id="root", tool_calls=[spawn]),
+        _assistant(40, session_id="child", parent_session_id="root", is_sub_agent=True),
+    ])
+    ledger = build_task_usage_ledger(run)
+    task, = ledger["tasks"]
+    assert task["step_positions"] == [0, 1, 2, 3, 4]
+    assert task["usage"] == _usage(100, 4)
+    assert ledger["unassigned_step_positions"] == []
+    assert ledger["unassigned_usage"] == _usage(0, 0)
+    assert ledger["usage"] == _usage(100, 4)
+
+
+def test_nested_relaunch_within_one_task_keeps_grandchild_usage():
+    def resume(agent):
+        return [{"tool_name": "Task", "metadata": {"agentId": agent}}]
+
+    child = {"session_id": "root", "is_sub_agent": True, "agent": "reviewer"}
+    grandchild = {"session_id": "root", "is_sub_agent": True, "agent": "checker", "parent_agent_id": "reviewer"}
+    run = Trajectory.from_steps([
+        _prompt("Inspect the queue", session_id="root"),
+        _assistant(10, session_id="root", tool_calls=resume("reviewer")),
+        _assistant(20, **child, tool_calls=resume("checker")),
+        _assistant(30, **grandchild),
+        _assistant(40, **child, tool_calls=resume("checker")),
+        _assistant(50, **grandchild),
+        _assistant(60, session_id="root", tool_calls=resume("reviewer")),
+        _assistant(70, **child),
+    ])
+    ledger = build_task_usage_ledger(run)
+    task, = ledger["tasks"]
+    assert task["step_positions"] == list(range(8))
+    assert task["usage"] == _usage(280, 7)
+    assert ledger["unassigned_step_positions"] == []
+    assert ledger["usage"] == _usage(280, 7)
+
+
+def test_parent_cycle_and_a_child_it_relaunches_stay_unassigned():
+    spawn = {"tool_name": "task", "metadata": {"sessionId": "child"}}
+    run = Trajectory.from_steps([
+        _prompt("Inspect the queue", session_id="root", id="prompt"),
+        _assistant(10, session_id="root", id="a", parent_id="b", tool_calls=[spawn]),
+        _assistant(20, session_id="root", id="b", parent_id="a"),
+        _assistant(30, session_id="root", id="c", parent_id="b"),
+        _assistant(40, session_id="root", tool_calls=[spawn]),
+        _assistant(50, session_id="child", parent_session_id="root", is_sub_agent=True),
+    ])
+    ledger = build_task_usage_ledger(run)
+    task, = ledger["tasks"]
+    assert task["step_positions"] == [0, 4]
+    assert task["usage"] == _usage(40, 1)
+    assert ledger["unassigned_step_positions"] == [1, 2, 3, 5]
+    assert ledger["unassigned_usage"] == _usage(110, 4)
+    assert ledger["usage"] == _usage(150, 5)
+
+
 def test_incomplete_native_usage_keeps_a_lower_bound_and_excludes_estimates():
     run = Trajectory.from_steps([
         _prompt("Repair the queue"),

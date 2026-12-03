@@ -61,6 +61,24 @@ def test_programmatic_and_old_exports_do_not_invent_source_member_facts():
     assert tv.Trajectory.from_dict(old).import_report == report
 
 
+@pytest.mark.parametrize("direct", [False, True])
+def test_unnamed_programmatic_format_still_exports(direct):
+    run = tv.Trajectory.from_steps([{"role": "user", "text": "hi"}], format="")
+    if direct:
+        run = tv.Trajectory(format="", steps=run.steps)
+    document = run.to_dict()
+    report = document["import_report"]
+    # The report names the documented from_steps default instead of an empty id.
+    assert report["adapter"]["id"] == report["source"]["format"] == "custom"
+    assert run.import_report == report
+    assert len(run.views()) == len(tv.VIEW_CATALOG)
+    view = run.view("import_report")
+    assert view.data == report
+    jsonschema.validate(view.to_dict(), tv.view_schema("import_report"))
+    with pytest.raises(ValueError, match="no format"):
+        tv.Trajectory.from_dict(document)  # still not restorable, as before import reports
+
+
 def test_legacy_canonical_alias_also_migrates_the_new_report():
     run = tv.Trajectory.from_steps([{"role": "user", "text_preview": "Inspect"}], format="ccsession")
     restored = tv.Trajectory.from_dict(run.to_dict())
@@ -114,6 +132,8 @@ def test_restored_report_and_all_views_do_not_reopen_source_paths(tmp_path, monk
     (("source", "format"), "other-format"), (("capture_complete",), True),
     (("record_counts", "normalized"), -1), (("record_counts", "skipped"), False),
     (("adapter", "api_version"), True), (("declarations", "metadata"), []),
+    (("members_omitted",), {"included": -1, "skipped": 0}), (("members_omitted",), []),
+    (("members_omitted",), {"included": True, "skipped": 0}), (("members_omitted",), {"skipped": 0}),
 ])
 def test_invalid_portable_reports_fail_explicitly(path, value):
     document = tv.Trajectory.from_steps([{"role": "user", "text_preview": "Inspect"}]).to_dict()

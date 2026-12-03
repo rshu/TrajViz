@@ -6,6 +6,7 @@ ZH_CN = {
     "No compaction checkpoint was recorded between these requests.": "这两个请求之间未记录压缩检查点。",
     "The recording does not identify which request lineage owns these checkpoints.": "记录无法确定这些检查点所属的请求链。",
     "Recorded compaction checkpoints between these requests": "这两个请求之间记录的压缩检查点",
+    "This recording format can contain compaction records that are not mapped to checkpoints, so whether a compaction occurred between these requests is unknown.": "此记录格式可能包含未映射为检查点的压缩记录，因此无法确定这两个请求之间是否发生过压缩。",
     "Open Workflow position {position}": "在工作流中打开位置 {position}",
     "Showing {shown} of {total} recorded checkpoints.": "显示 {shown} 个检查点，共记录 {total} 个。",
     "Saved predecessor": "已保存的前序请求",

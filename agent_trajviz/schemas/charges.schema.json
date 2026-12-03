@@ -495,6 +495,7 @@
         "timestamp_basis": {
           "enum": [
             "recorded_utc",
+            "recorded_step_time",
             "unknown"
           ]
         }
@@ -1103,7 +1104,8 @@
             "unpriced_rows",
             "invalid_rows",
             "explicit_binding_rows",
-            "automatic_match_rows"
+            "automatic_match_rows",
+            "identity_mismatch_rows"
           ],
           "properties": {
             "eligible_rows": {
@@ -1135,6 +1137,10 @@
               "minimum": 0
             },
             "automatic_match_rows": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "identity_mismatch_rows": {
               "type": "integer",
               "minimum": 0
             }
@@ -1482,6 +1488,7 @@
         "explicit_binding_rows",
         "automatic_match_rows",
         "needs_binding_rows",
+        "identity_mismatch_rows",
         "returned_rows",
         "truncated",
         "rows"
@@ -1500,6 +1507,10 @@
           "minimum": 0
         },
         "needs_binding_rows": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "identity_mismatch_rows": {
           "type": "integer",
           "minimum": 0
         },
@@ -1579,6 +1590,7 @@
               "timestamp_basis": {
                 "enum": [
                   "recorded_utc",
+                  "recorded_step_time",
                   "unknown"
                 ]
               },

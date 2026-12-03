@@ -377,10 +377,10 @@ def bind(refs: PromptRefs, shared: SharedState, load_events, *, language: Any) -
             document = prompt_capture.read_upload(value, request)
             attached = run.with_request_capture(document)
             state.update(shown=attached, source="auto", has_capture=True, message="Request capture attached.")
-        except Exception as error:  # noqa: BLE001 -- failed local attachment restores original trajectory evidence
+        except Exception as error:  # noqa: BLE001 -- failed local attachment restores the loaded run's evidence
+            # The loaded run may carry a capture saved with the recording; keep it.
             state = prompt_capture.initial_state(run)
-            state.update(shown=run.with_request_capture(None), source="auto", has_capture=False,
-                         message=prompt_capture.error_message(error))
+            state["message"] = prompt_capture.error_message(error)
         return show(run, state, None, locale, request)
 
     def capture_detach(run, state, locale="en", request: gr.Request | None = None):

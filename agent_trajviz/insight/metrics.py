@@ -628,8 +628,10 @@ def build_message_metrics(steps: list[dict]) -> list[dict]:
         # An explicit request/tool join establishes provenance, not nested
         # timing. A tool's execution may start after this model span ends.
         row["tool_time_share"] = None
+        sidecar = step.get("field_evidence")
         row["availability"] = (dict(step["_otel"].get("fields", {})) if is_otel_step(step) else {
-            field: entry.get("status", "unknown") for field, entry in step.get("field_evidence", {}).items()
+            field: get_field_evidence(step, field)["status"]
+            for field in (sidecar if isinstance(sidecar, dict) else ()) if isinstance(field, str)
         })
     return rows
 
@@ -1151,6 +1153,19 @@ def session_wall_clock_seconds(steps: list[dict], timing: dict | None = None) ->
     return _session_wall_clock_evidence(steps, timing, duration_fallback=False)["seconds"]
 
 
+def recorded_wall_clock(steps: list[dict], raw: dict | None) -> tuple[float | None, str]:
+    """Return ``(seconds, formatted)`` of the recorded session clock for display.
+
+    Every wall-clock display reads this, so they agree: the loader total or the
+    step timestamp span (:func:`session_wall_clock_seconds`), else ``None``
+    shown as ``n/a``. Unlike the legacy ``compute_metrics()["wall_clock"]``, it
+    never substitutes the summed step durations or a 0 placeholder.
+    """
+    timing = raw.get("timing") if isinstance(raw, dict) else None
+    seconds = session_wall_clock_seconds(steps, timing if isinstance(timing, dict) else None)
+    return seconds, wall_clock_fmt({"wall_clock": seconds})[1]
+
+
 TOKEN_FIELDS = ("total", "input", "output", "reasoning", "cache_read", "cache_write")
 
 
@@ -1210,6 +1225,12 @@ def compute_metrics(steps: list[dict], raw: dict, message_rows: list[dict] | Non
     - *Per session wall clock*, divided by ``wall_clock``: ``tool_wait_share``,
       ``tool_calls_per_min``, ``tool_time_fraction``.
 
+    ``wall_clock`` keeps its 0.7.2 value as a legacy compatibility fallback:
+    the recorded session range (the loader total or the step timestamp span)
+    when one exists, otherwise the summed step durations (0 without timing),
+    and ``None`` for native or evidence-tracked sources without a clock. The
+    fallback is not elapsed time; displays read :func:`recorded_wall_clock`.
+
     The two bases are not interchangeable: summed step durations double-count a
     parent blocked on an overlapping sub-agent, so they differ from wall-clock
     whenever work overlaps, at times by more than 10x. Wall-clock is the only
@@ -1242,11 +1263,11 @@ def compute_metrics(steps: list[dict], raw: dict, message_rows: list[dict] | Non
 
     timing = raw.get("timing", {}) if isinstance(raw.get("timing"), dict) else {}
     wall_clock = session_wall_clock_seconds(steps, timing)
-    if wall_clock is None:
-        # Keep the historical custom/native duration-sum compatibility value,
-        # including its empty0 placeholder. New evidence-aware UI/ledgers use
-        # session_wall_clock_evidence instead of treating it as a measurement.
-        wall_clock = _finite_nonnegative(total_duration)
+    if wall_clock is None and _finite_nonnegative(total_duration) is not None:
+        # Keep the released duration-sum compatibility value and its type,
+        # including the int 0 placeholder without timing. Displays read
+        # recorded_wall_clock instead of treating it as a measurement.
+        wall_clock = total_duration
 
     result = {
         "total_steps": len(steps),

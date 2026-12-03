@@ -13,8 +13,13 @@ _CHECKPOINTS = {
     "none_observed": "No compaction checkpoint was recorded between these requests.",
     "ambiguous_owner": "The recording does not identify which request lineage owns these checkpoints.",
     "recorded": "Recorded compaction checkpoints between these requests",
+    "unmapped": "This recording format can contain compaction records that are not mapped to checkpoints, "
+                "so whether a compaction occurred between these requests is unknown.",
 }
 _PREVIEW = 40
+# Preview messages first so many tool definitions cannot crowd out the
+# content that compaction changes. The view data keeps its own order.
+_PREVIEW_ORDER = {"messages": 0, "system": 1, "tools": 2}
 
 
 def _step_link(position: int) -> str:
@@ -53,7 +58,8 @@ def render_context_lifetime(data: dict, detail: dict[str, Any]) -> str:
         parts.append(f"<p>{text('Earlier saved requests are outside this inspection window.')}</p>")
     rows = []
     by_location = {(row["location"]["field"], row["location"]["index"]): row["label"] for row in detail["components"]}
-    for component in data["components"][:_PREVIEW]:
+    preview = sorted(data["components"], key=lambda component: _PREVIEW_ORDER[component["field"]])[:_PREVIEW]
+    for component in preview:
         location = component["field"], component["field_index"]
         label = html.escape(str(by_location.get(location, ""))[:120])
         rows.append((text(_FIELDS[location[0]]) + " · " + label,

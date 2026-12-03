@@ -14,7 +14,13 @@ from typing import TYPE_CHECKING, Any, TypedDict, cast
 from weakref import ref as weakref_ref
 
 from .execution_evidence import ExecutionIndex, _freeze, _plain, _safe_reference
-from .metrics import generation_seconds, output_throughput, session_wall_clock_evidence, tool_call_duration_ms
+from .metrics import (
+    _request_lead_seconds,
+    generation_seconds,
+    output_throughput,
+    session_wall_clock_evidence,
+    tool_call_duration_ms,
+)
 from .native_evidence import get_field_evidence, is_copied_context, is_deterministic_step
 from .parser import usable_token_count
 from .task_evidence import source_reference
@@ -234,6 +240,7 @@ def _latency(atoms: Sequence[Mapping[str, Any]], nodes: Sequence[Mapping[str, An
     # Prefer the captured nanosecond coordinates to rounded canonical ms.
     native = [node for node in nodes if node["participates_in_runtime"] and node.get("native_span") is not None]
     points: list[tuple[int, Sequence[Mapping[str, Any]]]] = []
+    stamp_value: int | None
     stamp_refs: list[Mapping[str, Any]] = []
     envelope_refs: list[Mapping[str, Any]] = []
     native_known = 0
@@ -249,16 +256,18 @@ def _latency(atoms: Sequence[Mapping[str, Any]], nodes: Sequence[Mapping[str, An
         stamp_value, stamp_basis, stamp_eligible, stamp_known = hi[0] - lo[0], "recorded_native_nanosecond_range", len(native), native_known
         stamp_refs = [*lo[1], *hi[1]]
     else:
-        points = []
         stamp_known = 0
+        ms_points: list[tuple[int | float, Sequence[Mapping[str, Any]]]] = []
         for atom in active:
-            row_points = [(_number(atom["snapshot"].get(key)), [atom["source_ref"]]) for key in ("time_created_ms", "time_completed_ms")]
-            row_points = [(round(value * 1_000_000), refs) for value, refs in row_points if value is not None and _ns(value / 1000) is not None]
-            stamp_known += bool(row_points)
-            points.extend(row_points)
-        if len(points) >= 2:
-            lo, hi = min(points, key=lambda item: item[0]), max(points, key=lambda item: item[0])
-            stamp_value, stamp_refs = hi[0] - lo[0], [*lo[1], *hi[1]]
+            row_ms = [(_number(atom["snapshot"].get(key)), [atom["source_ref"]]) for key in ("time_created_ms", "time_completed_ms")]
+            usable_ms = [(value, refs) for value, refs in row_ms if value is not None and _ns(value / 1000) is not None]
+            stamp_known += bool(usable_ms)
+            ms_points.extend(usable_ms)
+        if len(ms_points) >= 2:
+            lo_ms, hi_ms = min(ms_points, key=lambda item: item[0]), max(ms_points, key=lambda item: item[0])
+            # Float epoch ms times 10**6 exceeds double precision. Subtract in ms
+            # and convert once, exactly as the session envelope measures the range.
+            stamp_value, stamp_refs = _ns((hi_ms[0] - lo_ms[0]) / 1000), [*lo_ms[1], *hi_ms[1]]
         else:
             stamp_value, stamp_refs = None, []
         stamp_basis, stamp_eligible = "recorded_timestamp_range", len(active)
@@ -291,6 +300,10 @@ def _latency(atoms: Sequence[Mapping[str, Any]], nodes: Sequence[Mapping[str, An
         "permission_wait_duration": [], "delegation_envelope_duration": [],
     }
     model_ids = {atom["step_node_id"] for atom in active if atom["model_row"]}
+    # A transcript row's generation residual starts at its recorded request.
+    # Measure its model operation over that window, not only its saved blocks.
+    request_leads = {atom["step_node_id"]: atom["request_lead_ns"] for atom in active
+                     if atom["model_row"] and atom["request_lead_ns"]}
     for node in nodes:
         if not node["participates_in_runtime"]:
             continue
@@ -307,9 +320,12 @@ def _latency(atoms: Sequence[Mapping[str, Any]], nodes: Sequence[Mapping[str, An
     for key, candidates in metric_nodes.items():
         known = [node for node in candidates if node["timing"]["evidence"] in {"observed", "derived"}
                  and _number(node["timing"]["duration_ns"]) is not None]
-        values = [node["timing"]["duration_ns"] for node in known]
+        leads = request_leads if key == "model_operation_duration" else {}
+        values = [node["timing"]["duration_ns"] + leads.get(node["id"], 0) for node in known]
+        basis = ("captured_model_operation_including_recorded_request_lead"
+                 if any(node["id"] in leads for node in known) else "captured_" + key)
         eligible_count = len(model_ids) if key == "model_operation_duration" else sum(atom["tool_count"] for atom in active) if key == "tool_operation_duration" and active else len(candidates)
-        result[key] = _quantity(_sum(values), unit="ns", basis="captured_" + key,
+        result[key] = _quantity(_sum(values), unit="ns", basis=basis,
                                 eligible=eligible_count, known=len(known),
                                 estimated=sum(node["timing"]["evidence"] == "estimated" for node in candidates),
                                 additive_scope="cumulative_operations", refs=[node["source_ref"] for node in known])
@@ -388,8 +404,10 @@ def build_usage_latency_index(run: Trajectory, *, execution_index: ExecutionInde
             if (measured["timed_steps"] and fields["output"] not in {"unavailable", "partial"}
                     and not invalid["output"]):
                 rate = {"tokens": measured["tokens"], "seconds": measured["seconds"]}
+        # The same request lead that generation_seconds adds to a transcript row.
+        lead = _request_lead_seconds(step) if model and step.get("timing_source") == "transcript" else 0.0
         atoms.append({"position": position, "snapshot": snapshot, "ledger": usage, "fields": fields,
-                      "invalid": invalid, "tool_count": len(step.get("tool_calls") or []), "source_ref": reference, "copied": copied, "deterministic": deterministic,
+                      "request_lead_ns": _ns(lead) or 0, "invalid": invalid, "tool_count": len(step.get("tool_calls") or []), "source_ref": reference, "copied": copied, "deterministic": deterministic,
                       "duration_fallback": session_wall_clock_evidence([snapshot], None)["basis"] == "reported_step_duration_sum",
                       "model_row": model, "step_node_id": f"step:{position}", "generation_ns": gen_value,
                       "generation_status": gen_status, "rate": rate,

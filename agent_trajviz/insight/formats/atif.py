@@ -30,6 +30,9 @@ _STEP_KEYS = {"step_id", "timestamp", "source", "message", "model_name", "reason
               "tool_calls", "observation", "metrics", "is_copied_context", "llm_call_count", "extra"}
 _METRIC_KEYS = {"prompt_tokens", "completion_tokens", "cached_tokens", "cost_usd", "prompt_token_ids",
                 "completion_token_ids", "logprobs", "extra"}
+# Per-step rollout arrays can hold millions of items. Rows keep their lengths;
+# the arrays themselves stay in the retained source document.
+_TOKEN_ARRAYS = ("prompt_token_ids", "completion_token_ids", "logprobs")
 _IMAGE_TYPES = {"image/jpeg", "image/png", "image/gif", "image/webp"}
 _AUDIO_TYPES = {"audio/wav", "audio/mpeg", "audio/mp4", "audio/aac", "audio/ogg", "audio/flac", "audio/webm", "audio/aiff"}
 _AUDIO_ALIASES = {"audio/mp3", "audio/mpga", "audio/x-mpeg", "audio/x-wav", "audio/wave", "audio/vnd.wave",
@@ -162,18 +165,61 @@ def _metrics(value: Any, pointer: str, unsupported: set[str]) -> dict:
     if metrics.get("prompt_tokens") is not None and metrics.get("cached_tokens") is not None:
         if metrics["cached_tokens"] > metrics["prompt_tokens"]:
             _fail(_pointer(pointer, "cached_tokens"), "cached tokens exceed the inclusive prompt count")
-    for key in ("prompt_token_ids", "completion_token_ids", "logprobs"):
-        if metrics.get(key) is None:
-            continue
-        if not isinstance(metrics[key], list):
-            _fail(_pointer(pointer, key), "expected an array")
-        for index, number in enumerate(metrics[key]):
-            if key == "logprobs":
-                _finite(number, _pointer(_pointer(pointer, key), index), nonnegative=False)
-            else:
-                _count(number, _pointer(_pointer(pointer, key), index))
+    for key in _TOKEN_ARRAYS:
+        if metrics.get(key) is not None:
+            _token_array(metrics[key], _pointer(pointer, key), logprobs=key == "logprobs")
     _optional(metrics, "extra", dict, pointer)
     return metrics
+
+
+def _token_array(values: Any, pointer: str, *, logprobs: bool) -> None:
+    if not isinstance(values, list):
+        _fail(pointer, "expected an array")
+    # Check large arrays at C speed; walk one only to name its first invalid item.
+    try:
+        kinds = set(map(type, values))
+        if logprobs:
+            valid = kinds <= {int, float} and all(map(math.isfinite, values))
+        else:
+            valid = kinds <= {int} and (not values or (min(values) >= 0 and math.isfinite(max(values))))
+    except OverflowError:
+        valid = False
+    if not valid:
+        for index, number in enumerate(values):
+            if logprobs:
+                _finite(number, _pointer(pointer, index), nonnegative=False)
+            else:
+                _count(number, _pointer(pointer, index))
+
+
+def _token_array_items(raw: Any) -> int:
+    """Count the step token-array items that rows summarize by length.
+
+    Only the top-level items of ``steps[*].metrics`` token arrays, in the
+    documents ``_convert`` imports, are counted. They remain within the exact
+    byte budget; any container nested in them still uses the node budget and
+    then fails validation. The walk stops at the import limits, beyond which
+    ``_convert`` rejects the document anyway.
+    """
+    total = documents = steps_seen = 0
+    pending = [(raw, 0)]
+    while pending and documents < MAX_DOCUMENTS:
+        native, depth = pending.pop()
+        if not isinstance(native, dict) or depth > MAX_EMBEDDED_DEPTH:
+            continue
+        documents += 1
+        steps = native.get("steps")
+        for step in steps if isinstance(steps, list) else ():
+            steps_seen += 1
+            if steps_seen > MAX_STEPS:
+                return total
+            metrics = step.get("metrics") if isinstance(step, dict) else None
+            if isinstance(metrics, dict):
+                total += sum(len(metrics[key]) for key in _TOKEN_ARRAYS if isinstance(metrics.get(key), list))
+        children = native.get("subagent_trajectories")
+        if isinstance(children, list):
+            pending.extend((child, depth + 1) for child in children[:MAX_DOCUMENTS])
+    return total
 
 
 def _ref(document: dict, pointer: str, *, call_id: str | None = None) -> dict:
@@ -267,7 +313,12 @@ def _step(document: dict, native: dict, index: int, source_path: str, unsupporte
                      "trajectory_id": document["trajectory_id"], "session_id": document["session_id"],
                      "native_step_id": native["step_id"], "timestamp": native.get("timestamp"),
                      "llm_call_count": count, "is_copied_context": native.get("is_copied_context"),
-                     "extra": native.get("extra"), "metrics": metrics, "reasoning_effort": effort}}
+                     "extra": native.get("extra"), "reasoning_effort": effort,
+                     "metrics": {key: value for key, value in metrics.items() if key not in _TOKEN_ARRAYS}}}
+    # Token arrays stay addressable at step_pointer + "/metrics/<key>".
+    lengths = {key: len(metrics[key]) for key in _TOKEN_ARRAYS if isinstance(metrics.get(key), list)}
+    if lengths:
+        row["_atif"]["token_array_lengths"] = lengths
     if document["depth"]:
         row.update(parent_agent_id=document["parent_label"], parent_session_id=document["parent_session_id"] or "")
     if metrics.get("cost_usd") is not None:
@@ -385,6 +436,47 @@ def _step(document: dict, native: dict, index: int, source_path: str, unsupporte
     return row
 
 
+def _launch_order(documents: list[dict], launches: dict[str, set], referenced: dict[str, str],
+                  rows: list[dict]) -> list[dict]:
+    """Splice each referenced child's rows in after the row that places it.
+
+    A child with a unique recorded launch follows its launching row. Any
+    other referenced child (no call ID, several calls or several rows)
+    follows its parent's first referencing row, as its trajectory existed by
+    then; placement claims no launch. Siblings placed at one row keep their
+    embedded order. A child its parent never references has no recorded
+    position, so it still follows all rows of its parent document. Each
+    subtree stays contiguous, so a step window that truncates the list drops
+    the latest recorded work rather than every delegated document.
+    Timestamps are optional in ATIF and cannot place untimed rows.
+    """
+    placed, trailing = defaultdict(list), defaultdict(list)
+    for document in documents[1:]:
+        launch = launches.get(document["pointer"], set())
+        anchor = next(iter(launch))[1] if len(launch) == 1 else referenced.get(document["pointer"])
+        if anchor is not None:
+            placed[anchor].append(document)
+        else:
+            trailing[document["parent_pointer"]].append(document)
+    ordered = []
+
+    def emit(document: dict) -> None:  # Recursion is bounded by MAX_EMBEDDED_DEPTH.
+        for row in document["rows"]:
+            ordered.append(row)
+            for child in placed.get(row["id"], ()):
+                emit(child)
+        for child in trailing.get(document["pointer"], ()):
+            emit(child)
+
+    emit(documents[0])
+    # A launch or reference always names a row of the child's parent
+    # document; keep the document order if that ever fails to place every
+    # row exactly once.
+    if len(ordered) != len(rows) or {id(row) for row in ordered} != {id(row) for row in rows}:
+        return rows
+    return ordered
+
+
 def _convert(raw: Any, source_path: str) -> dict:
     unsupported: set[str] = set()
     warnings: set[str] = set()
@@ -470,12 +562,14 @@ def _convert(raw: Any, source_path: str) -> dict:
             document["rows"].append(row)
             rows.append(row)
     launches = defaultdict(set)
+    referenced: dict[str, str] = {}
     for document in documents:
         for reference, row, call_id, _reference_pointer in document["references"]:
             child = document["children"].get(reference.get("trajectory_id"))
             if child is None:
                 warnings.add("Some ATIF child references are unresolved or external; no referenced path was opened.")
                 continue
+            referenced.setdefault(child["pointer"], row["id"])  # References are recorded in row order.
             if call_id is not None:
                 launches[child["pointer"]].add((document["pointer"], row["id"], row["message_id"], call_id))
     for document in documents:
@@ -488,6 +582,7 @@ def _convert(raw: Any, source_path: str) -> dict:
                                     launch_parent_message_id=parent_message_id, launch_parent_step_id=parent_id)
         elif len(launch) > 1:
             warnings.add("An ATIF child has multiple possible launch calls; its task ownership is left unresolved.")
+    rows = _launch_order(documents, launches, referenced, rows)
     if unsupported:
         warnings.add("Unrecognized ATIF fields are retained in the source document and are not treated as runtime evidence.")
     if any(document["native"].get("continued_trajectory_ref") is not None for document in documents):
@@ -552,8 +647,10 @@ def convert_atif(raw: Any, *, source_path: str = "") -> dict:
     and extension metadata remain finite JSON data and never drive I/O.
     """
     try:
+        # Token-array items are bounded by the byte budget; the node budget
+        # still bounds every structure that becomes normalized row data.
         snapshot = copy_json(raw, name="ATIF document", max_depth=MAX_JSON_DEPTH,
-                             max_nodes=MAX_JSON_NODES, max_bytes=MAX_JSON_BYTES)
+                             max_nodes=MAX_JSON_NODES + _token_array_items(raw), max_bytes=MAX_JSON_BYTES)
         return _convert(snapshot, source_path)
     except _InvalidAtif as error:
         return {"_error": str(error), "_error_code": error.code}

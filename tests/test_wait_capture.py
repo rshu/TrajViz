@@ -91,6 +91,25 @@ def test_source_pin_is_mandatory_exact_and_path_independent():
     assert decode().sha256 == decode(json.loads(json.dumps(capture_document()))).sha256
 
 
+def test_only_a_pin_mismatch_says_the_capture_was_recorded_for_other_steps():
+    with pytest.raises(WaitCaptureError) as caught:
+        decode(expected_snapshot_sha256="b" * 64)
+    assert caught.value.code == "capture_snapshot_mismatch"
+    # Every caller shares this text, so it names no values and gives no load-specific advice.
+    assert str(caught.value) == (
+        "The timing capture does not match these trajectory steps; it may belong to another recording, "
+        "or the steps may have been edited or read differently by this TrajViz version.")
+    # The pin covers the step count: a count that disagrees with a matching pin is the capture's own flaw.
+    inconsistent = capture_document()
+    inconsistent["source"]["step_count"] = 7
+    for document, kwargs, code in ((inconsistent, {}, "capture_step_count_mismatch"),
+                                    (None, {"expected_snapshot_sha256": "file:///tmp/source"}, "invalid_snapshot_pin")):
+        with pytest.raises(WaitCaptureError) as caught:
+            decode(document, **kwargs)
+        assert caught.value.code == code
+        assert str(caught.value) == "Invalid explicit monotonic timing capture."
+
+
 def test_copy_source_is_immutable_and_projection_mutation_does_not_change_capture():
     source = capture_document()
     captured = decode(source)
@@ -293,6 +312,44 @@ def test_strict_profile_rejects_inference_extra_fields_and_conflicting_structure
         decode(source)
 
 
+@pytest.mark.parametrize("identity", [" x", "x ", "a\x01b", "a\nb", "a\x7fb"])
+def test_operation_ids_follow_the_published_identity_rule(identity):
+    source = capture_document()
+    source["intervals"][0]["operation_id"] = identity
+    assert not jsonschema.Draft202012Validator(wait_capture_schema()).is_valid(source)
+    with pytest.raises(WaitCaptureError):
+        decode(source)
+    # Inner spaces are part of the same rule, so both sides still accept them.
+    source["intervals"][0]["operation_id"] = "tool call 1"
+    jsonschema.Draft202012Validator(wait_capture_schema()).validate(source)
+    assert next(row for row in decode(source).rows if row["id"] == "a")["operation_id"] == "tool call 1"
+
+
+def test_unpaired_surrogates_are_rejected_but_paired_text_is_kept():
+    validator = jsonschema.Draft202012Validator(wait_capture_schema())
+    # JSON text joins an escaped surrogate pair into one character, as a recorder writes an emoji.
+    paired = capture_document()
+    paired["capture_id"] = json.loads('"run-\\ud83d\\ude00"')
+    assert paired["capture_id"] == "run-\U0001F600"
+    validator.validate(paired)
+    assert decode(paired).capture_id == "run-\U0001F600"
+    # A recorder that cuts a string through that emoji leaves half of the pair.
+    cut = capture_document()
+    cut["capture_id"] = json.loads('"cut-\\ud83d"')
+    assert not validator.is_valid(cut)
+    referenced = capture_document()
+    referenced["intervals"][0]["source_refs"][0]["session_id"] = "cut-\udc00"
+    for document in (cut, referenced):
+        with pytest.raises(WaitCaptureError) as caught:
+            decode(document)
+        assert caught.value.code == "invalid_capture_text"
+        assert "cut" not in str(caught.value)
+    # The decoder's identity rule is the published one.
+    identity = jsonschema.Draft202012Validator(wait_capture_schema()["$defs"]["identity"])
+    for value in ("run-\U0001F600", "cut-\ud83d", "\udc00", "a\ud800b", "😀"):
+        assert module._id(value) == identity.is_valid(value), ascii(value)
+
+
 def test_complete_source_cannot_omit_segments_but_partial_source_stays_honest():
     source = capture_document()
     source["segments"].pop()
@@ -302,6 +359,32 @@ def test_complete_source_cannot_omit_segments_but_partial_source_stays_honest():
     source["source"].update(complete=False, omitted_dependencies=1)
     result = project_wait_capture(decode(source))
     assert result["accounting"]["totals"] is None and result["path"]["complete_elapsed_ns"] is None
+
+
+def test_segment_and_prerequisite_ids_are_scoped_per_array():
+    def with_prerequisite(identity, to_event_id="c-end"):
+        source = capture_document()
+        source["prerequisites"].append({"id": identity, "from_event_id": "fork", "to_event_id": to_event_id,
+                                        "semantics": "specific", "source_refs": [{"step_position": 3}]})
+        return source
+    # A recorder may number each array on its own: this prerequisite reuses a segment's ID.
+    shared, renamed = with_prerequisite("s-a"), with_prerequisite("p-a")
+    assert shared["segments"][0]["id"] == "s-a"
+    jsonschema.Draft202012Validator(wait_capture_schema()).validate(shared)
+    result, expected = project_wait_capture(decode(shared)), project_wait_capture(decode(renamed))
+    for key in ("accounting", "blocked_waits", "path", "rows", "joins"):
+        assert result[key] == expected[key], key
+    # The prerequisite stays a separate dependency instead of merging with the segment.
+    assert result["path"]["coverage"]["edges"] == project_wait_capture(decode())["path"]["coverage"]["edges"] + 1
+    # IDs remain unique within each array.
+    same_segment = capture_document()
+    same_segment["segments"][1]["id"] = same_segment["segments"][0]["id"]
+    same_prerequisite = with_prerequisite("p-a")
+    same_prerequisite["prerequisites"].append(with_prerequisite("p-a", "b-end")["prerequisites"][0])
+    for document in (same_segment, same_prerequisite):
+        with pytest.raises(WaitCaptureError) as caught:
+            decode(document)
+        assert caught.value.code == "conflicting_capture_identity"
 
 
 def test_decode_and_projection_do_not_read_paths_start_processes_or_make_network_requests(monkeypatch):

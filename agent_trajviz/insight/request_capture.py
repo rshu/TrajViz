@@ -12,10 +12,12 @@ import hashlib
 from importlib.resources import files
 import json
 from os import PathLike
+import re
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, cast
 
 from .._json_contracts import SnapshotDigest, copy_json
+from .._redact import redact
 from ..errors import TrajVizError
 from .native_evidence import is_copied_context, is_deterministic_step
 
@@ -32,12 +34,28 @@ MAX_STEPS = 100_000
 BODY_FIELDS = ("system", "tools", "messages", "parameters")
 _OPTIONAL = {"previous_request_id", "session_id", "agent_id", "branch_id", "model", "provider",
              "timestamp_ms", "response", "redacted_fields"}
-_TRANSPORT_KEYS = {
-    "headers", "httpheaders", "requestheaders", "authorization", "apikey", "xapikey",
-    "accesstoken", "authtoken", "clientsecret", "cookie", "cookies", "authentication",
-    "credentials", "auth", "password", "secret", "baseurl", "endpoint", "transport",
-    "token", "secretkey", "accesskey", "authorizationheader",
-}
+#: Endings of transport and authentication field names, compared without case,
+#: surrounding whitespace, "_" or "-": openai_api_key, x-goog-api-key,
+#: aws_secret_access_key, Proxy-Authorization and extra_headers all end in one.
+#: A bare "token" ending is not enough, as max_tokens and eos_token show.
+_TRANSPORT_SUFFIXES = (
+    "apikey", "accesskey", "accesskeyid", "secretkey", "privatekey", "subscriptionkey",
+    "apitoken", "accesstoken", "authtoken", "authorizationtoken", "bearertoken", "idtoken",
+    "refreshtoken", "securitytoken", "sessiontoken", "secret", "password", "passwd", "passphrase",
+    "credential", "credentials", "auth", "authentication", "authorization", "authorizationheader",
+    "cookie", "cookies", "headers", "apibase", "baseurl", "endpoint",
+)
+#: Names that are transport fields only on their own.
+_TRANSPORT_KEYS = frozenset({"token", "transport"})
+#: JSON Schema keywords whose keys name a schema's fields or definitions, such
+#: as a structured-output format's properties.password: data, not transport.
+_SCHEMA_NAME_KEYWORDS = frozenset({"properties", "patternProperties", "$defs", "definitions", "dependentSchemas"})
+#: A URL query or fragment parameter whose value is long enough to be a key.
+_URL_PARAMETER = re.compile(r"[?&#;]([A-Za-z0-9_.~-]{1,64})=[A-Za-z0-9_.~%+/=-]{8}")
+#: A URL parameter can also hold a credential as Google's key, an Azure shared
+#: access sig, or a signed URL's X-Amz-Signature.
+_URL_CREDENTIAL_KEYS = _TRANSPORT_KEYS | {"key", "sig"}
+_URL_CREDENTIAL_SUFFIXES = (*_TRANSPORT_SUFFIXES, "signature")
 
 
 class RequestCaptureError(TrajVizError, ValueError):
@@ -45,7 +63,8 @@ class RequestCaptureError(TrajVizError, ValueError):
 
     def __init__(self, code: str = "invalid_request_capture"):
         self.code = code
-        super().__init__("Invalid saved client request capture.")
+        super().__init__("Saved client request capture exceeds the size limits." if code == "size_limit"
+                         else "Invalid saved client request capture.")
 
 
 def _check(condition: bool, code: str = "invalid_request_capture") -> None:
@@ -81,6 +100,42 @@ def _validate_unicode(value: Any) -> None:
             _validate_unicode(item)
 
 
+def _transport_name(name: str, keys: frozenset[str] = _TRANSPORT_KEYS,
+                    suffixes: tuple[str, ...] = _TRANSPORT_SUFFIXES) -> bool:
+    normalized = name.strip().lower().replace("_", "").replace("-", "")
+    return normalized in keys or normalized.endswith(suffixes)
+
+
+def _credential_text(text: str) -> bool:
+    """Whether text holds a credential-shaped value, by itself or in a URL."""
+    return redact(text)[1] > 0 or any(_transport_name(name, _URL_CREDENTIAL_KEYS, _URL_CREDENTIAL_SUFFIXES)
+                                      for name in _URL_PARAMETER.findall(text))
+
+
+def _carries_transport(value: Any, field_names: bool = False) -> bool:
+    """Whether saved parameters hold transport metadata or a credential.
+
+    A transport name is refused at any depth, whatever it holds, except as a
+    field or definition name in a JSON Schema. Every string value is scanned
+    for a credential. ``field_names`` marks an object of such names, which map
+    to schemas. The copied capture is depth-limited, so recursion is too.
+    """
+    if isinstance(value, str):
+        return _credential_text(value)
+    if isinstance(value, list):
+        return any(_carries_transport(item) for item in value)
+    if not isinstance(value, dict):
+        return False
+    for key, item in value.items():
+        if not field_names and _transport_name(key):
+            return True
+        names = (not field_names and key in _SCHEMA_NAME_KEYWORDS and isinstance(item, dict)
+                 and all(isinstance(schema, (dict, bool)) for schema in item.values()))
+        if _carries_transport(item, names):
+            return True
+    return False
+
+
 def _freeze(value: Any) -> Any:
     if isinstance(value, dict):
         return MappingProxyType({key: _freeze(item) for key, item in value.items()})
@@ -99,6 +154,12 @@ def _plain(value: Any) -> Any:
 
 def _text(value: Any) -> str:
     return value if _identifier(value, 4096) else ""
+
+
+def _json_digest(value: Any) -> str:
+    """Identify recorded JSON as JSON: true, 1 and 1.0 differ; key order does not."""
+    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=True,
+                                     separators=(",", ":")).encode()).hexdigest()
 
 
 def _context(step: Mapping[str, Any], position: int) -> tuple[Any, ...]:
@@ -156,6 +217,8 @@ class RequestCapture:
     requests: tuple[Mapping[str, Any], ...] = field(init=False, repr=False)
     by_id: Mapping[str, Mapping[str, Any]] = field(init=False, repr=False)
     availability: Mapping[str, Mapping[str, str]] = field(init=False, repr=False)
+    #: Per request, a canonical JSON digest of each recorded body field.
+    field_digests: Mapping[str, Mapping[str, str]] = field(init=False, repr=False)
     lineage_ids: Mapping[str, str] = field(init=False, repr=False)
 
     def __post_init__(self, steps: Sequence[Mapping[str, Any]]) -> None:
@@ -182,8 +245,16 @@ def _initialize(capture: RequestCapture, steps: Sequence[Mapping[str, Any]]) -> 
     _check(_sha(capture.expected_snapshot_sha256), "invalid_snapshot_pin")
     _check(isinstance(steps, Sequence) and not isinstance(steps, (str, bytes)) and 1 <= len(steps) <= MAX_STEPS)
     _check(isinstance(capture.document, Mapping))
-    document = copy_json(capture.document, name="request capture", max_depth=MAX_DEPTH,
-                         max_nodes=MAX_NODES, max_bytes=MAX_BYTES)
+    try:
+        document = copy_json(capture.document, name="request capture", max_depth=MAX_DEPTH,
+                             max_nodes=MAX_NODES, max_bytes=MAX_BYTES)
+    except ValueError as exc:
+        # copy_json reports an exhausted byte, item or depth budget as "<name>
+        # exceeds ..."; cycles, nonfinite numbers and non-JSON values stay
+        # invalid captures.
+        if str(exc).startswith("request capture exceeds "):
+            raise RequestCaptureError("size_limit") from None
+        raise
     _validate_unicode(document)
     _check(isinstance(document, dict) and set(document) == {
         "type", "schema_version", "profile", "capture_id", "source", "requests",
@@ -198,7 +269,8 @@ def _initialize(capture: RequestCapture, steps: Sequence[Mapping[str, Any]]) -> 
     _check(source["snapshot_sha256"] == capture.expected_snapshot_sha256, "capture_snapshot_mismatch")
     _check(type(source["step_count"]) is int and source["step_count"] == len(steps), "capture_step_count_mismatch")
     rows = document["requests"]
-    _check(isinstance(rows, list) and 1 <= len(rows) <= MAX_REQUESTS)
+    _check(isinstance(rows, list) and len(rows) >= 1)
+    _check(len(rows) <= MAX_REQUESTS, "size_limit")
     first_context: dict[tuple[Any, ...], int] = {}
     contexts: dict[int, tuple[Any, ...]] = {}
     for position, step in enumerate(steps):
@@ -209,6 +281,7 @@ def _initialize(capture: RequestCapture, steps: Sequence[Mapping[str, Any]]) -> 
     seen: dict[str, dict[str, Any]] = {}
     identities: dict[str, tuple[Any, ...]] = {}
     availability: dict[str, dict[str, str]] = {}
+    field_digests: dict[str, dict[str, str]] = {}
     lineage_ids: dict[str, str] = {}
     for row in rows:
         _check(isinstance(row, dict) and {"request_id", "canonical_position", "body"} <= set(row)
@@ -242,8 +315,7 @@ def _initialize(capture: RequestCapture, steps: Sequence[Mapping[str, Any]]) -> 
         if "parameters" in body:
             params = body["parameters"]
             _check(isinstance(params, dict))
-            _check(not any(key.strip().lower().replace("_", "").replace("-", "") in _TRANSPORT_KEYS for key in params),
-                   "transport_metadata_not_allowed")
+            _check(not _carries_transport(params), "transport_metadata_not_allowed")
             if "model" in params and "model" in row:
                 _check(params["model"] == row["model"], "conflicting_request_model")
         if "response" in row:
@@ -263,6 +335,7 @@ def _initialize(capture: RequestCapture, steps: Sequence[Mapping[str, Any]]) -> 
         seen[request_id], identities[request_id] = row, identity
         availability[request_id] = {name: "recorded" if name in body else "redacted" if name in redacted else "unavailable"
                                     for name in BODY_FIELDS}
+        field_digests[request_id] = {name: _json_digest(body[name]) for name in BODY_FIELDS if name in body}
         context_identity = [capture.expected_snapshot_sha256, first_context[contexts[position]], identity[1]]
         lineage_ids[request_id] = "capture-context:" + hashlib.sha256(
             json.dumps(context_identity, ensure_ascii=True, separators=(",", ":")).encode()).hexdigest()
@@ -274,6 +347,7 @@ def _initialize(capture: RequestCapture, steps: Sequence[Mapping[str, Any]]) -> 
     object.__setattr__(capture, "requests", frozen["requests"])
     object.__setattr__(capture, "by_id", MappingProxyType({row["request_id"]: row for row in frozen["requests"]}))
     object.__setattr__(capture, "availability", _freeze(availability))
+    object.__setattr__(capture, "field_digests", _freeze(field_digests))
     object.__setattr__(capture, "lineage_ids", MappingProxyType(lineage_ids))
 
 

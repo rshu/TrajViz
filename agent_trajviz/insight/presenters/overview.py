@@ -11,7 +11,7 @@ import plotly.graph_objects as go
 
 from ...i18n import paired_text, text as ui_text
 from ..formats.common import as_text
-from ..context_usage import PRESSURE_ALL_AGENTS, _explicit_compaction_events, step_context_occupancy
+from ..context_usage import PRESSURE_ALL_AGENTS, _explicit_compaction_events, step_occupancy_tokens
 from ..formatting import (
     format_banner_html,
     format_behavioral_md,
@@ -497,7 +497,7 @@ def build_token_summary_html(session: LoadedSession) -> str:
                 else:
                     cache_read += segments["cache_read"]
                     fresh += segments["fresh"] + segments["cache_write"]
-                    peak = max(peak, step_context_occupancy(s)["occupancy"])
+                    peak = max(peak, step_occupancy_tokens(s))
         else:
             prompt_covered = False
         total = usable_token_count(tokens.get("total", 0)) if field_observed(s, "tokens.total") else None
@@ -710,8 +710,9 @@ def load_warnings_html(session: LoadedSession) -> str:
             + "</p>"
         )
         lines.append(f"<p style='{style}'>" + paired_text(
-            "Session totals, task usage, and Workflow navigation cover the complete recording. This limit applies to overview charts.",
-            "会话总量、任务用量和工作流导航涵盖完整记录。此限制仅适用于概览图表。",
+            "Session totals, task usage, and Workflow navigation cover the complete recording. "
+            "This limit applies to Overview charts, issues, and diagnostics, to Patterns, and to AI Trajectory Analysis.",
+            "会话总量、任务用量和工作流导航涵盖完整记录。此限制适用于概览图表、问题和诊断，以及模式和 AI 轨迹分析。",
         ) + "</p>")
     raw = session.raw if isinstance(session.raw, dict) else {}
     if raw.get("_otel"):

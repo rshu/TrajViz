@@ -181,6 +181,15 @@ def inspect_trajectory(run) -> dict[str, Any]:
     only when unique; local AWE event IDs are kept separate.
     No step or source artifact is modified.
     """
+    return _inspect(run)
+
+
+def _inspect(run, projected=None) -> dict[str, Any]:
+    """:func:`inspect_trajectory`, reusing ``projected`` when a caller has it.
+
+    A caller that already projected this same snapshot passes that projection
+    instead of projecting the steps again; it is only read below.
+    """
     from ._engine.eventledger import event_ledger
     from ._engine.symptoms import analyze
     from ._engine.trajectory import EDIT, HIDDEN, READ, RUN_COMMAND, SEARCH, WRITE
@@ -212,7 +221,7 @@ def inspect_trajectory(run) -> dict[str, Any]:
             "Inherited context remains in Workflow; its recorded prior actions are excluded from this runtime inspection."
         )
 
-    trajectory, tools = _projection(run, steps, allowed)
+    trajectory, tools = projected if projected is not None else _projection(run, steps, allowed)
     # Outcome coverage is authoritative. Missing outcomes cannot be promoted to
     # a failure or a successful recovery merely because a numeric placeholder
     # or quoted output happens to resemble a result.

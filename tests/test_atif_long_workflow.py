@@ -122,12 +122,18 @@ def test_long_mixed_atif_preserves_source_and_reconciles_causal_task_usage(tmp_p
     assert run.view("session").data["started_at"].startswith("2026-11-30")
     assert run.metrics["tool_call_count"] == 134
     assert "User repeated a message" not in json.dumps(run.view("issues").data)
+    # Each reviewer re-reads its file six times in its own context. Every root
+    # read follows a root edit, although the reviewers share its session id.
+    rereads = [issue for issue in run.view("issues").data if "redundant_reread" in issue["source_id"]]
+    assert [issue["title"] for issue in rereads] == ["Re-read an unchanged file (6×)"] * 2
+    assert all(run.steps[index]["is_sub_agent"] for issue in rereads for index in issue["steps"])
     for view in run.views().values():
         jsonschema.validate(view.to_dict(), tv.view_schema(view.id))
     prompt = run.view("prompt_construction").data
     selected_text = json.dumps(prompt["selected_request"]["messages"])
     assert "TASK_ONE_CANARY" not in selected_text and "POST_REPLACEMENT_SUMMARY" in selected_text
-    aggregated = next(row for row in prompt["evolution"] if row["step_index"] == 77)
+    [multi_call] = [step["index"] for step in run.steps if step["_atif"]["llm_call_count"] == 2]
+    aggregated = next(row for row in prompt["evolution"] if row["step_index"] == multi_call)
     assert aggregated["observed_prompt_tokens"] is None and aggregated["observed_prompt_basis"] is None
     remaining = tasks["tasks"][-1]["evidence"]
     assert remaining["followup"][0]["text"] == "Add the LRU eviction regression test and rerun the focused tests."

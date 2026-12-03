@@ -40,6 +40,18 @@ def _instant(value: object) -> str | None:
     return None
 
 
+def step_time_instant(value: object) -> str | None:
+    """A normalized step's recorded epoch milliseconds as canonical UTC text.
+
+    This is when the recording saved the row, not a provider billing time, so
+    callers keep it under its own basis. Non-positive, non-finite and
+    out-of-range values are not a clock reading and give ``None``.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value <= 253_402_300_799_999:
+        return None
+    return _time_text(datetime(1970, 1, 1, tzinfo=UTC) + timedelta(milliseconds=value))
+
+
 def capture_pricing_identity(
     provider: object, model: object, *, basis: str, raw_index: int, pointer: str,
     message_id: object, session_id: object, timestamp: object,

@@ -165,6 +165,20 @@ def _exported_steps(value: list[Any], fmt: str) -> list[Step]:
     return cast("list[Step]", restored)
 
 
+def _restore_wait_capture(run: Trajectory, capture: Mapping[str, Any]) -> Trajectory:
+    """Reattach a saved timing capture, saying how to load steps it no longer matches."""
+    from .insight.wait_capture import WaitCaptureError
+
+    try:
+        return run.with_wait_capture(capture)
+    except WaitCaptureError as exc:
+        # Only a saved file can drop its capture, so only loading adds that
+        # advice, after the shared mismatch sentence so the two cannot drift.
+        if exc.code != "capture_snapshot_mismatch":
+            raise
+        raise ValueError(f"{exc} Remove wait_capture to load the steps without it.") from exc
+
+
 @dataclass(frozen=True, eq=False)
 class Trajectory:
     """One loaded agent run: its detected format and its normalized steps.
@@ -517,7 +531,7 @@ class Trajectory:
         if "wait_capture" in data:
             if not isinstance(data["wait_capture"], Mapping):
                 raise ValueError("invalid trajectory: expected an attached timing capture object")
-            run = run.with_wait_capture(data["wait_capture"])
+            run = _restore_wait_capture(run, data["wait_capture"])
         if "request_capture" in data:
             if not isinstance(data["request_capture"], Mapping):
                 raise ValueError("invalid trajectory: expected an attached request capture object")
@@ -548,11 +562,13 @@ class Trajectory:
         ``time_completed_ms`` (epoch milliseconds). A sub-agent's steps name it
         in ``agent``: leave ``agent`` empty on the main agent's steps, or set
         ``is_sub_agent`` on every step. The steps are copied, never modified.
+        Pass ``tokens_estimated=True`` when the token counts are estimates:
+        field evidence then records them as estimated, not observed.
 
         Raises :class:`ValueError` when there are no steps and
         :class:`TypeError` for a step that is not a mapping.
         """
-        completed = complete_steps(steps)
+        completed = complete_steps(steps, tokens_estimated=tokens_estimated)
         if not completed:
             raise ValueError("no steps")
         return cls(
@@ -858,11 +874,11 @@ def _read_exported(path: str, *, bounded: bool = False) -> dict[str, Any] | None
                 if TRAJECTORY_TYPE.encode() not in head:
                     return None
                 if len(head) > limit:
-                    raise LoadError("Selected source exceeds the 256 MiB byte limit", code="size_limit", path=path)
+                    raise LoadError(loaders._selected_source_size_error(limit), code="size_limit", path=path)
                 fh.seek(0)
                 data_bytes = loaders.read_selected_bytes(fh, limit=limit)
                 if len(data_bytes) > limit:
-                    raise LoadError("Selected source exceeds the 256 MiB byte limit", code="size_limit", path=path)
+                    raise LoadError(loaders._selected_source_size_error(limit), code="size_limit", path=path)
                 data = json.loads(data_bytes)
     except (OSError, ValueError, RecursionError):
         return None

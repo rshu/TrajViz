@@ -6,6 +6,7 @@ import copy
 from dataclasses import FrozenInstanceError
 import json
 from pathlib import Path
+import re
 import socket
 import subprocess
 import traceback
@@ -15,12 +16,15 @@ import urllib.request
 import jsonschema
 import pytest
 
+import agent_trajviz as tv
 from agent_trajviz.insight import request_capture as module
 from agent_trajviz.insight.request_capture import (
     RequestCapture, RequestCaptureError, decode_request_capture, request_capture_schema,
     read_request_capture_file, request_capture_snapshot_sha256,
 )
 from agent_trajviz.errors import TrajVizError
+
+README = Path(__file__).resolve().parents[1] / "README.md"
 
 
 def run_steps():
@@ -53,6 +57,18 @@ def decode(value=None, *, steps=None, pin=None):
     steps = run_steps() if steps is None else steps
     return decode_request_capture(document(steps) if value is None else value,
         expected_snapshot_sha256=request_capture_snapshot_sha256(recording(steps)) if pin is None else pin, steps=steps)
+
+
+def json_values(value):
+    """Count values as the item cap does: the root and every nested value, but no keys."""
+    children = value.values() if isinstance(value, dict) else value if isinstance(value, list) else ()
+    return 1 + sum(json_values(child) for child in children)
+
+
+def json_depth(value):
+    """The nesting level of the deepest value, where the root is level 0."""
+    children = value.values() if isinstance(value, dict) else value if isinstance(value, list) else ()
+    return max((1 + json_depth(child) for child in children), default=0)
 
 
 def test_saved_fields_are_exact_immutable_and_do_not_change_canonical_steps():
@@ -232,6 +248,119 @@ def test_transport_authentication_fields_cannot_be_stored_as_generation_paramete
     assert not jsonschema.Draft202012Validator(request_capture_schema()).is_valid(source)
 
 
+MARKER = "synthetic-transport-marker"
+
+
+@pytest.mark.parametrize("parameters,top_level", [
+    ({"extra_headers": {"Authorization": f"Bearer {MARKER}"}}, True),
+    ({"Extra-Headers": {"AUTHORIZATION": MARKER}}, True),
+    ({"default_headers": {"x-api-key": MARKER}}, True),
+    ({"openai_api_key": MARKER}, True),
+    ({"anthropic_api_key": MARKER}, True),
+    ({"x-goog-api-key": MARKER}, True),
+    ({"aws_secret_access_key": MARKER}, True),
+    ({"Proxy-Authorization": MARKER}, True),
+    ({"extra_body": {"api_key": MARKER}}, False),
+    ({"api_base": f"https://synthetic.invalid/v1?key={MARKER}"}, True),
+    ({"mcp_servers": [{"type": "url", "url": "https://synthetic.invalid/mcp", "name": "synthetic",
+                       "authorization_token": MARKER}]}, False),
+    # A credential name holds its value in a list or an object.
+    ({"extra_body": {"api_key": [MARKER]}}, False),
+    ({"extra_body": {"auth": {"type": "bearer", "value": MARKER}}}, False),
+    # Only a JSON Schema's property map names data fields.
+    ({"metadata": {"properties": {"api_key": MARKER}}}, False),
+    # Credentials inside values, under names that do not say so.
+    ({"mcp_servers": [{"url": f"https://synthetic.invalid/sse?key={MARKER}"}]}, False),
+    ({"metadata": {"source": f"https://synthetic.invalid/blob?sv=1&sig={MARKER}"}}, False),
+    ({"metadata": {"source": f"https://synthetic.invalid/object?X-Amz-Signature={MARKER}"}}, False),
+    ({"metadata": {"callback": f"https://synthetic.invalid/done#access_token={MARKER}"}}, False),
+    ({"mcp_servers": [{"url": f"https://user:{MARKER}@synthetic.invalid/sse"}]}, False),
+    ({"user": f"sk-ant-{MARKER}"}, False),
+], ids=["extra_headers.Authorization", "Extra-Headers.AUTHORIZATION", "default_headers.x-api-key",
+        "openai_api_key", "anthropic_api_key", "x-goog-api-key", "aws_secret_access_key", "Proxy-Authorization",
+        "extra_body.api_key", "api_base-query-key", "mcp_servers.authorization_token", "credential-list",
+        "credential-object", "non-schema-properties", "url-query-key", "url-query-sig", "url-query-signature",
+        "url-fragment-token", "url-userinfo", "provider-key-value"])
+def test_nested_and_variant_transport_credentials_are_rejected(parameters, top_level):
+    source = document()
+    source["requests"][0]["body"]["parameters"].update(parameters)
+    with pytest.raises(RequestCaptureError) as caught:
+        decode(source)
+    assert caught.value.code == "transport_metadata_not_allowed" and caught.value.__cause__ is None
+    assert MARKER not in "".join(traceback.format_exception(caught.value))
+    # The packaged schema checks top-level names; the decoder checks the rest.
+    assert jsonschema.Draft202012Validator(request_capture_schema()).is_valid(source) is not top_level
+
+
+def test_nested_credentials_neither_attach_nor_load_from_an_export():
+    base = tv.Trajectory.from_steps(run_steps(), format="opencode", sha256="b" * 64)
+    source = document()
+    source["source"]["snapshot_sha256"] = base.request_capture_snapshot_sha256
+    exported = base.with_request_capture(source).to_dict()
+    source["requests"][0]["body"]["parameters"]["extra_headers"] = {"Authorization": MARKER}
+    exported["request_capture"]["requests"][0]["body"]["parameters"]["extra_body"] = {"api_key": MARKER}
+    for attach in (lambda: base.with_request_capture(source), lambda: tv.Trajectory.from_dict(exported)):
+        with pytest.raises(RequestCaptureError) as caught:
+            attach()
+        assert caught.value.code == "transport_metadata_not_allowed"
+
+
+def test_token_like_generation_settings_remain_valid():
+    source = document()
+    source["requests"][0]["body"]["parameters"] = {
+        "max_tokens": 1024, "max_output_tokens": 512, "max_completion_tokens": 256,
+        "thinking": {"type": "enabled", "budget_tokens": 1024},
+        "metadata": {"author": "synthetic-author", "user_id": "synthetic-user"},
+        "prompt_cache_key": "synthetic-cache-key", "stop_sequences": ["token", "api_key"],
+        "tokenizer": "synthetic/tokenizer", "eos_token_id": 2, "pad_token": "<pad>", "skip_special_tokens": True,
+        "cache_control": {"type": "ephemeral"}, "logit_bias": {"50256": -100}, "service_tier": "auto",
+        "tool_choice": {"type": "auto"}, "api_version": "2024-10-21",
+        "prediction": {"type": "content", "content": "def sign(token):\n    return url + '?key=' + token"},
+        # Field and definition names in a structured-output schema are data.
+        "response_format": {"type": "json_schema", "json_schema": {"name": "login_form", "schema": {
+            "type": "object", "required": ["password", "api_key"],
+            "properties": {"password": {"type": "string"}, "api_key": {"type": "string"},
+                           "headers": {"type": "object", "additionalProperties": {"type": "string"}},
+                           "token": True},
+            "$defs": {"Credentials": {"type": "object"}}}}},
+    }
+    assert decode(source).to_dict() == source
+    jsonschema.Draft202012Validator(request_capture_schema()).validate(source)
+
+
+def transport_name_pattern():
+    """The schema's top-level rule, spelled from the decoder's name lists."""
+    def spelled(name):
+        return "[_-]*".join(f"[{char}{char.upper()}]" for char in name)
+    exact = sorted(name for name in module._TRANSPORT_KEYS if not name.endswith(module._TRANSPORT_SUFFIXES))
+    return (r"^\s*[_-]*(?:" + "|".join(map(spelled, exact)) + r"|[\s\S]*(?:"
+            + "|".join(map(spelled, sorted(module._TRANSPORT_SUFFIXES))) + r"))[_-]*\s*(?![\s\S])")
+
+
+def test_packaged_schema_rejects_the_same_top_level_names_as_the_decoder():
+    schema = request_capture_schema()
+    parameters = schema["properties"]["requests"]["items"]["properties"]["body"]["properties"]["parameters"]
+    pattern = parameters["propertyNames"]["not"]["pattern"]
+    assert pattern == transport_name_pattern()
+    names = sorted(module._TRANSPORT_KEYS | set(module._TRANSPORT_SUFFIXES)) + [
+        "max_tokens", "budget_tokens", "author", "prompt_cache_key", "eos_token_id", "tokenizer", "tokens",
+        "authority", "api_version", "temperature", "user"]
+    for name in names:
+        for spelling in (name, name.upper(), "_".join(name), "-".join(name.upper()), f"X-{name}", f" {name}_ ",
+                         f"{name}_id", f"{name} x"):
+            source = document()
+            source["requests"][0]["body"]["parameters"] = {spelling: 1}
+            try:
+                decode(source)
+            except RequestCaptureError as error:
+                assert error.code == "transport_metadata_not_allowed"
+                decoder_rejects = True
+            else:
+                decoder_rejects = False
+            assert (re.search(pattern, spelling) is not None) is decoder_rejects, spelling
+            assert jsonschema.Draft202012Validator(schema).is_valid(source) is not decoder_rejects, spelling
+
+
 def test_literal_tool_schemas_and_prompt_data_are_not_rewritten_as_transport_fields():
     source = document()
     source["requests"][0]["body"]["tools"] = [{"name": "example", "input_schema": {"properties": {"api_key": {"type": "string"}}}}]
@@ -288,6 +417,123 @@ def test_payload_limits_fail_closed_before_returning_a_prefix(monkeypatch):
     monkeypatch.setattr(module, "MAX_REQUESTS", 1)
     with pytest.raises(RequestCaptureError):
         decode()
+
+
+@pytest.mark.parametrize("limit,value", [("MAX_BYTES", 100), ("MAX_NODES", 10), ("MAX_DEPTH", 2), ("MAX_REQUESTS", 1)])
+def test_oversized_documents_report_size_limit(monkeypatch, limit, value):
+    monkeypatch.setattr(module, limit, value)
+    with pytest.raises(RequestCaptureError) as caught:
+        decode()
+    assert caught.value.code == "size_limit"
+    assert str(caught.value) == "Saved client request capture exceeds the size limits."
+    assert caught.value.__cause__ is None
+    trace = "".join(traceback.format_exception(caught.value))
+    assert not any(raw in trace for raw in ("encoded JSON bytes", "JSON items", "nesting levels"))
+
+
+def test_repeated_request_history_over_the_byte_cap_reports_size_limit():
+    # Each saved request repeats its whole message history, so 60 requests of
+    # modest turns need about 10 MiB, over the 8 MiB document cap.
+    steps = [{"role": role, "session_id": "recorded-session", "text_preview": f"turn-{index}"}
+             for index, role in enumerate(["user", "assistant"] * 60)]
+    history = [{"role": step["role"], "content": "x" * 3000} for step in steps]
+    source = document(steps)
+    source["requests"] = [{"request_id": f"request-{turn}", "canonical_position": 2 * turn + 1,
+                           "body": {"messages": history[:2 * turn + 1]},
+                           **({"previous_request_id": f"request-{turn - 1}"} if turn else {})} for turn in range(60)]
+    with pytest.raises(RequestCaptureError) as caught:
+        decode(source, steps=steps)
+    assert caught.value.code == "size_limit"
+
+
+@pytest.mark.parametrize("kind", ["cycle", "nonfinite", "non_json"])
+def test_invalid_json_values_are_not_reported_as_size_limits(kind):
+    source = document()
+    parameters = source["requests"][0]["body"]["parameters"]
+    parameters["value"] = {"cycle": parameters, "nonfinite": float("inf"), "non_json": object()}[kind]
+    with pytest.raises(RequestCaptureError) as caught:
+        decode(source)
+    assert caught.value.code == "invalid_request_capture"
+    assert str(caught.value) == "Invalid saved client request capture."
+
+
+def test_readme_states_the_capture_limits_and_how_the_byte_cap_counts():
+    # The byte cap counts json.dumps(capture) text rather than UTF-8 file bytes,
+    # and the request, item and depth caps report size_limit too. The tests
+    # below check each stated limit against the decoder.
+    paragraphs = [" ".join(part.split()) for part in README.read_text(encoding="utf-8").split("\n\n")]
+    stated = [part for part in paragraphs if "MiB" in part and "capture" in part]
+    assert len(stated) == 1
+    assert module.MAX_BYTES == 8 * 1024 * 1024
+    for claim in ("8 MiB", "`json.dumps(capture)`", "`\\uXXXX`", f"{module.MAX_REQUESTS:,} requests",
+                  f"{module.MAX_NODES:,} JSON values", f"{module.MAX_DEPTH} nesting levels", "`size_limit`"):
+        assert claim in stated[0], claim
+
+
+@pytest.mark.parametrize("text,messages,cap", [
+    ("中", 1, None), ("😀", 1, None),
+    # Compact ASCII with many separators. Validating 8 MiB of ASCII is slow, and
+    # a smaller cap counts the same way.
+    ("x", 20_000, 1024 * 1024),
+], ids=["chinese", "emoji", "compact-ascii"])
+def test_byte_cap_counts_default_json_dumps_text_not_file_bytes(tmp_path, monkeypatch, text, messages, cap):
+    # json.dumps(capture) spaces each separator and escapes each non-ASCII
+    # character, so Chinese text counts twice its UTF-8 size and an emoji three
+    # times. A smaller file can therefore still be too large.
+    if cap is not None:
+        monkeypatch.setattr(module, "MAX_BYTES", cap)
+    width = len(json.dumps(text)) - 2
+    assert width == {"x": 1, "中": 2 * 3, "😀": 3 * 4}[text]
+    source = document()
+    rows = source["requests"][0]["body"]["messages"]
+    rows[:] = [{"role": "user", "content": ""} for _ in range(messages)]
+    room = module.MAX_BYTES - len(json.dumps(source))
+    rows[0]["content"] = text * (room // width) + "x" * (room % width)
+    path = tmp_path / "capture.json"
+    for extra in ("", "x"):
+        rows[0]["content"] += extra
+        assert len(json.dumps(source)) == module.MAX_BYTES + len(extra)
+        path.write_text(json.dumps(source, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        assert path.stat().st_size < module.MAX_BYTES
+        loaded = read_request_capture_file(path)
+        if not extra:
+            assert decode(loaded).to_dict() == source
+    with pytest.raises(RequestCaptureError) as caught:
+        decode(loaded)
+    assert caught.value.code == "size_limit"
+
+
+@pytest.mark.parametrize("limit", ["MAX_REQUESTS", "MAX_NODES", "MAX_DEPTH"])
+def test_request_item_and_depth_caps_include_their_limit(monkeypatch, limit):
+    # A capture that reaches a cap exactly still decodes. Values include the
+    # root but not object keys, and the root is nesting level 0.
+    source = document()
+    used = {"MAX_REQUESTS": len(source["requests"]), "MAX_NODES": json_values(source),
+            "MAX_DEPTH": json_depth(source)}[limit]
+    monkeypatch.setattr(module, limit, used)
+    assert decode(source).to_dict() == source
+    monkeypatch.setattr(module, limit, used - 1)
+    with pytest.raises(RequestCaptureError) as caught:
+        decode(source)
+    assert caught.value.code == "size_limit"
+
+
+def test_capture_files_nest_as_deep_as_the_decoder_allows(tmp_path):
+    # The file reader checks brackets with its own depth limit; it must agree.
+    source = document()
+    parameters = source["requests"][0]["body"]["parameters"]
+    parameters["nested"] = []
+    while json_depth(source) < module.MAX_DEPTH:
+        parameters["nested"] = [parameters["nested"]]
+    path = tmp_path / "capture.json"
+    path.write_text(json.dumps(source), encoding="utf-8")
+    assert decode(read_request_capture_file(path)).to_dict() == source
+    parameters["nested"] = [parameters["nested"]]
+    path.write_text(json.dumps(source), encoding="utf-8")
+    for attach in (lambda: read_request_capture_file(path), lambda: decode(source)):
+        with pytest.raises(RequestCaptureError) as caught:
+            attach()
+        assert caught.value.code == "size_limit"
 
 
 def test_pins_and_mapping_validation_do_not_read_files_make_requests_or_start_processes(monkeypatch):

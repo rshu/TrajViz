@@ -99,8 +99,13 @@ def build_import_report_html(report: Mapping) -> str:
     source = report.get("source") or {}
     counts = report.get("record_counts") or {}
     members = report.get("members") or []
-    included = sum(member.get("status") == "included" for member in members)
-    skipped = sum(member.get("status") == "skipped" for member in members)
+    # A very large import lists some member rows and counts the rest.
+    omitted = report.get("members_omitted")
+    omitted = omitted if isinstance(omitted, Mapping) else {}
+    hidden_included, hidden_skipped = (value if type(value) is int and value > 0 else 0
+                                       for value in (omitted.get("included"), omitted.get("skipped")))
+    included = sum(member.get("status") == "included" for member in members) + hidden_included
+    skipped = sum(member.get("status") == "skipped" for member in members) + hidden_skipped
     facts = "".join((
         _fact("Adapter", "适配器", _known_text(adapter.get("id"))),
         _fact("Adapter version", "适配器版本", _known_text(adapter.get("version"))),
@@ -138,7 +143,15 @@ def build_import_report_html(report: Mapping) -> str:
              f"<tbody>{''.join(rows)}</tbody></table></div>") if members else (
         "<p class='import-note'>" + paired_text("No source-member details were retained.", "未保留源成员详情。") + "</p>"
     )
-    if len(members) > _ROW_LIMIT:
+    if hidden_included or hidden_skipped:
+        shown, listed = min(len(members), _ROW_LIMIT), len(members)
+        total = listed + hidden_included + hidden_skipped
+        table += "<p class='import-note'>" + paired_text(
+            f"Showing {shown:,} of {total:,} members. Counts include every member; "
+            f"the report lists {listed:,} row{'' if listed == 1 else 's'} to stay within its size limit.",
+            f"显示 {total:,} 个成员中的 {shown:,} 个。统计包含全部成员；为不超出大小限制，报告仅列出 {listed:,} 行。",
+        ) + "</p>"
+    elif len(members) > _ROW_LIMIT:
         table += "<p class='import-note'>" + paired_text(
             f"Showing {_ROW_LIMIT:,} of {len(members):,} members. Counts include every member; the full report JSON retains all rows.",
             f"显示 {len(members):,} 个成员中的 {_ROW_LIMIT:,} 个。统计包含全部成员，完整报告 JSON 保留所有行。",

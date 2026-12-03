@@ -23,7 +23,7 @@ MAX_RATE_INTEGRAL_DIGITS = 24
 MAX_RATE_FRACTIONAL_DIGITS = 18
 DECIMAL_PRECISION = 200
 _RATE = re.compile(r"(?:0|[1-9][0-9]{0,23})(?:\.[0-9]{1,18})?\Z")
-_INPUT_MODES = frozenset(("uniform", "includes_cache", "excludes_cache"))
+_INPUT_MODES = frozenset(("uniform", "includes_cache", "excludes_cache", "includes_cache_read"))
 _OUTPUT_MODES = frozenset(("uniform", "includes_reasoning", "excludes_reasoning"))
 _STATES = frozenset(("observed", "derived", "estimated", "partial", "unavailable", "unknown"))
 _USABLE_STATES = frozenset(("observed", "derived"))
@@ -146,14 +146,19 @@ def _layout(metering: Mapping[str, Any], counts: Mapping[str, Any], statuses: Ma
     if input_mode == "uniform":
         inputs = [("input", inp)]
     else:
-        read = _source_quantity("cache_read", counts, statuses)
-        write = _source_quantity("cache_write", counts, statuses)
-        fresh = _subtract(inp, read, write) if input_mode == "includes_cache" else inp
-        inputs = [("fresh_input", fresh), ("cache_read", read), ("cache_write", write)]
+        # includes_cache_read declares an input that includes cache reads, from
+        # a source without a cache-write meter: writes are neither subtracted
+        # nor priced, so any the input contains are priced as fresh input.
+        cache = [("cache_read", _source_quantity("cache_read", counts, statuses))]
+        if input_mode != "includes_cache_read":
+            cache.append(("cache_write", _source_quantity("cache_write", counts, statuses)))
+        parts = [quantity for _, quantity in cache]
+        inclusive = input_mode != "excludes_cache"
+        inputs = [("fresh_input", _subtract(inp, *parts) if inclusive else inp), *cache]
         # Known nonnegative children can already exceed their parent even if
         # another child is absent. Padding and estimates are never compared.
-        if input_mode == "includes_cache" and inp.value is not None and sum(
-            value.value for value in (read, write) if value.value is not None
+        if inclusive and inp.value is not None and sum(
+            part.value for part in parts if part.value is not None
         ) > inp.value:
             inputs = _invalidate(inputs, "cache_components_exceed_input")
     if output_mode == "uniform":
@@ -177,6 +182,8 @@ def meter_tokens(
     Counts use flat canonical names. Uniform modes price their aggregate
     input/output counter. Split modes price fresh_input/cache_read/cache_write
     or output/reasoning; inclusive source meters are subtracted exactly.
+    includes_cache_read is for sources without a cache-write meter: it prices
+    fresh_input (input minus cache_read) and cache_read only.
     Unused counters (including total) do not establish billing constraints.
 
     Amounts are exact plain decimal strings per one million tokens. Missing

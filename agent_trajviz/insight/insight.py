@@ -102,6 +102,8 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
             visible=False,
             elem_classes=["overview-kpi-strip"],
         )
+        # Always mounted: the Workflow tab renders lazily and would miss earlier loads.
+        workflow_load_record = workflow_tab.new_load_record()
         with gr.Tabs(visible=True, elem_id="main-tabs") as main_tabs:
             overview = overview_tab.layout(overview_kpi_html)
             tasks = tasks_tab.layout()
@@ -122,7 +124,7 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
                                 elem_id="awe-saved-workspace") as saved_workspace:
                         awe = awe_tab.layout(allow_server_paths=allow_server_paths, embedded=True)
             comparison = comparison_tab.layout()
-            workflow = workflow_tab.layout()
+            workflow = workflow_tab.layout(workflow_load_record)
             prompt = prompt_tab.layout()
             raw = raw_tab.layout()
             # Only when views were registered (by the application or a plugin).
@@ -460,16 +462,41 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
                     window.tvRestoreWorkflowLocation = function () {
                         const target = window.tvWorkflowLocation();
                         if (!target) return false;
-                        const epoch = history.state?.tvWorkflowEpoch;
-                        if (epoch && window.__wfNavigation?.epoch !== epoch) {
+                        const state = history.state || {};
+                        const current = window.__wfNavigation;
+                        /* A page's opening link belongs to the first recording loaded in that
+                           page, even if that recording never restored it; the Workflow load
+                           record keeps its epoch. A link another page marked is stale. */
+                        const ownLink = state.tvDeepLink === window.__tvPageId;
+                        const epoch = state.tvWorkflowEpoch
+                            || (ownLink ? window.__wfFirstEpoch : null);
+                        if ((epoch && current?.epoch !== epoch) || (state.tvDeepLink && !ownLink)) {
                             history.replaceState(null, '', window.location.pathname + window.location.search);
                             return false;
+                        }
+                        if (!epoch && !state.tvDeepLink && current?.epoch && current.total_steps > 0) {
+                            /* A typed hash belongs to the recording it opens in,
+                               so Back after another load cannot move that recording. */
+                            history.replaceState(
+                                { ...state, tvTab: 'Workflow', tvWorkflowEpoch: current.epoch }, '',
+                                window.location.pathname + window.location.search + window.location.hash
+                            );
                         }
                         window.tvRequestWorkflowNavigation(target.kind, target.value, { restore: true });
                         return true;
                     };
                     if (!window.__tvHistoryBound) {
                         window.__tvHistoryBound = true;
+                        /* Names this page, so a link marked before a reload elsewhere is stale here. */
+                        window.__tvPageId = Date.now().toString(36) + Math.random().toString(36).slice(2);
+                        if (window.tvWorkflowLocation() && !history.state?.tvWorkflowEpoch) {
+                            /* Opened (or reloaded) at a #position/#step link, so mark it as this page's now:
+                               opening Workflow by hand drops the hash before a recording restores it. */
+                            history.replaceState(
+                                { ...history.state, tvDeepLink: window.__tvPageId }, '',
+                                window.location.pathname + window.location.search + window.location.hash
+                            );
+                        }
                         window.addEventListener('popstate', function () {
                             const state = history.state || {};
                             if (state.tvTab && state.tvTab !== 'Workflow') {

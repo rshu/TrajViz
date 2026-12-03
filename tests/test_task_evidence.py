@@ -162,6 +162,40 @@ def test_recorded_pytest_targets_exclude_redirection_and_heredoc_content(suffix)
     assert evidence["tests"][0]["test_targets"] == ["tests/test_cache.py"]
 
 
+@pytest.mark.parametrize("command,targets", [
+    ("cd repo 2>/dev/null && pytest tests/test_a.py", ["tests/test_a.py"]),
+    ("python -m pytest -p no:cacheprovider tests/test_a.py", ["tests/test_a.py"]),
+    ("pytest -ra -n 4 -W error tests/test_a.py", ["tests/test_a.py"]),
+    ("pytest -rA -n4 -pno:cacheprovider -Werror -l tests/test_a.py", ["tests/test_a.py"]),
+    ("pytest -x --ignore tests/legacy --deselect tests/test_a.py::test_slow tests/test_a.py", ["tests/test_a.py"]),
+    ("pytest --timeout=60 tests/test_a.py", ["tests/test_a.py"]),
+    ("pytest tests/a.py > log && pytest tests/b.py", ["tests/a.py", "tests/b.py"]),
+    # Heredoc bodies lex as later commands, so any heredoc or here-string ends parsing.
+    ("pytest tests/a.py <<< y", ["tests/a.py"]),
+    ("cat <<EOF > run.sh\npytest tests/fake.py\nEOF", []),
+    ("pytest tests/a.py && cat <<EOF\npytest tests/fake.py\nEOF", ["tests/a.py"]),
+    # An unknown option may take the next word, and quoted brackets stay conservative.
+    ("pytest --timeout 60 tests/test_a.py", []),
+    ("pytest -k 'a>b' tests/test_a.py", []),
+])
+def test_recorded_pytest_targets_survive_other_redirects_and_value_options(command, targets):
+    from agent_trajviz.insight.task_evidence import _test_targets
+
+    assert _test_targets(command) == targets
+
+
+def test_redirect_before_pytest_keeps_the_named_test_target_link():
+    run = _run(
+        _prompt("Fix the cache tests"),
+        _assistant(_call("Write", {"file_path": "tests/test_a.py"}, output="written")),
+        _assistant(_call("Bash", {"command": "cd repo 2>/dev/null && pytest tests/test_a.py"},
+                         output="1 passed in 0.1s")),
+    )
+    evidence = analyze_session_tasks(run)["tasks"][0]["evidence"]
+    assert evidence["tests"][0]["target_basis"] == "recorded_pytest_operands"
+    assert evidence["files"][0]["related_tests"][0]["relation"] == "named_test_target"
+
+
 @pytest.mark.parametrize("context_kind", ["environments.environment_context", "additional_content.codex_apps_open_page"])
 @pytest.mark.parametrize("attachment_kind", ["input_image", "input_file"])
 def test_codex_generated_attachment_context_keeps_its_provenance(tmp_path, context_kind, attachment_kind):
@@ -277,6 +311,50 @@ def test_overnight_advisory_remains_unexecuted_and_scoped_to_main_handoff():
     assert second["evidence"]["advisory"]["status"] == "blocked"
 
 
+def _handoff_evidence(*steps, reply):
+    run = _run(_prompt("Fix"), _assistant(_call("Write", {"file_path": "src/a.py"}, output="ok")),
+               *steps, _assistant(text=reply))
+    return analyze_session_tasks(run)["tasks"][0]["evidence"]
+
+
+@pytest.mark.parametrize("reply", [
+    "Done.\nBlocked: none",
+    "Done.\n**Blocked:** None.",
+    "完成。\n受阻：无",
+    "完成。\n受阻：无。\n下一步：\n- 无。",
+    "Done.\nNext steps:\n- None",
+    "Done.\n**Next steps:**\n1. n/a",
+    "Done.\nBlocked: none\nNext steps:\n- None",
+    "Done.\nNext steps:\n- None\nRemaining work: nothing",
+])
+def test_explicit_no_blocker_or_no_next_step_records_no_followup(reply):
+    evidence = _handoff_evidence(reply=reply)
+    assert evidence["followup"] == []
+    assert evidence["advisory"]["status"] == "none"
+
+
+@pytest.mark.parametrize("reply,status", [
+    ("Blocked: none\nNext: run `pytest tests/test_x.py -q`", "candidate"),
+    ("Next steps:\n- None\n- Run `pytest tests/test_x.py -q`", "review"),
+    ("Blocked: waiting for release approval.", "blocked"),
+    ("Blocked: None of the fixtures load.", "blocked"),
+])
+def test_explicit_none_statements_keep_real_followup_and_blockers(reply, status):
+    evidence = _handoff_evidence(reply=reply)
+    assert evidence["advisory"]["status"] == status
+    if status == "candidate":
+        assert [row["command"] for row in evidence["followup"]] == ["pytest tests/test_x.py -q"]
+
+
+@pytest.mark.parametrize("todo,status", [
+    ({"content": "Blocked: none", "status": "pending"}, "review"),
+    ({"content": "Publish the package", "status": "blocked"}, "blocked"),
+])
+def test_open_plan_items_use_the_same_explicit_blocker_rule(todo, status):
+    evidence = _handoff_evidence(_assistant(_call("TodoWrite", {"todos": [todo]}, output="ok")), reply="Done.")
+    assert evidence["advisory"]["status"] == status
+
+
 def test_breakdown_reports_raw_overlaps_and_never_turns_total_only_into_fresh_input():
     run = _run(
         _prompt("Fix tests"),
@@ -348,3 +426,33 @@ def test_missing_child_ownership_keeps_its_evidence_outside_all_tasks():
     assert report["unassigned_step_positions"] == [1]
     assert report["tasks"][0]["evidence"]["files"] == []
     assert report["unassigned_usage"]["tokens"] == 10
+
+
+def test_each_task_projects_its_steps_once(monkeypatch):
+    from agent_trajviz.awe import inspection
+    from agent_trajviz.insight import task_evidence
+
+    sizes = []
+    original = inspection._projection
+
+    def counting(run, steps, allowed):
+        sizes.append(len(steps))
+        return original(run, steps, allowed)
+
+    # Both module bindings are spied, so a second projection on either path counts.
+    monkeypatch.setattr(inspection, "_projection", counting)
+    monkeypatch.setattr(task_evidence, "_projection", counting)
+    run = _run(
+        _prompt("Fix the module"),
+        _assistant(_call("Write", {"file_path": "src/a.py"}, output="written")),
+        _assistant(_call("Bash", {"command": "pytest tests/test_a.py -q"}, output="1 passed in 0.1s")),
+        _prompt("Update docs"),
+        _assistant(_call("Write", {"file_path": "docs.md"}, output="written")),
+    )
+    first, second = analyze_session_tasks(run)["tasks"]
+    assert sizes == [3, 2]
+    files = {row["path"]: row for row in first["evidence"]["files"]}
+    assert files["src/a.py"]["succeeded"] == 1
+    assert first["evidence"]["tests"][0]["test_targets"] == ["tests/test_a.py"]
+    assert first["evidence"]["outcome"]["tests"]["status"] == "reported_passes"
+    assert [row["path"] for row in second["evidence"]["files"]] == ["docs.md"]

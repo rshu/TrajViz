@@ -240,7 +240,8 @@ WORKFLOW_JS = r"""
                                 window.__wfSelectionEventsAttached = true;
                                 document.addEventListener('click', function(e) {
                                     var card = e.target.closest('.wf-card[data-step-position]');
-                                    if (!card || e.target.closest('a,button,input,textarea,summary')) return;
+                                    /* In-card controls act alone: a later card request would override the "spawned by #N" chip. */
+                                    if (!card || e.target.closest('a,button,input,textarea,summary,.wf-card [onclick]')) return;
                                     selectCard(card);
                                 });
                                 document.addEventListener('keydown', function(e) {
@@ -296,7 +297,8 @@ WORKFLOW_JS = r"""
                                         delete clearedState.tvWorkflowEpoch;
                                         history.replaceState(clearedState, '', window.location.pathname + window.location.search);
                                     } else if (!priorCapture && meta.total_steps > 0 && stepHash) {
-                                        /* Deep link: initial empty state preserves a standalone URL for the first loaded run. */
+                                        /* Deep link: initial empty state preserves a standalone URL for the first loaded run.
+                                           This tab may first render on a later run; the restore checks which run owns it. */
                                         window.tvRestoreWorkflowLocation?.();
                                     }
                                     if (meta.total_steps > 0) window.__wfHasLoadedTrajectory = true;
@@ -336,6 +338,26 @@ WORKFLOW_JS = r"""
                             })(0);
                             """
 
+# The Workflow tab renders lazily, so WORKFLOW_JS misses loads made before the tab first
+# opens. This record stays mounted, sees every load, and keeps the page's first loaded
+# recording, which owns the page's opening #position/#step link (tvRestoreWorkflowLocation).
+LOAD_RECORD_JS = r"""
+var observer = new MutationObserver(record);
+function record() {
+    var node = element.querySelector('[data-wf-loaded-epoch]');
+    if (node && !window.__wfFirstEpoch) window.__wfFirstEpoch = node.dataset.wfLoadedEpoch;
+    if (window.__wfFirstEpoch) observer.disconnect();
+}
+observer.observe(element, {childList: true, subtree: true, attributes: true});
+record();
+"""
+
+
+def new_load_record() -> gr.HTML:
+    """Hidden record of each load's Workflow epoch. Mount it outside the lazily rendered tab."""
+    return gr.HTML("", elem_id="wf-load-record", js_on_load=LOAD_RECORD_JS)
+
+
 @dataclass
 class WorkflowRefs:
     wf_toc_toggle: gr.Button
@@ -358,9 +380,11 @@ class WorkflowRefs:
     position: gr.Number
     go: gr.Button
     execution: execution_panel.ExecutionRefs
+    wf_load_record: gr.HTML
 
 
-def layout() -> WorkflowRefs:
+def layout(wf_load_record: gr.HTML) -> WorkflowRefs:
+    """Workflow tab components; *wf_load_record* comes from `new_load_record`, mounted outside the tab."""
     with gr.TabItem("Workflow"):
         execution = execution_panel.layout()
         with gr.Row(equal_height=True, elem_classes=["wf-toolbar"]):
@@ -404,7 +428,7 @@ def layout() -> WorkflowRefs:
         wf_count_html, toc_html, workflow_html, detail_html, detail_store,
         navigation_state, navigation_request, previous_window, next_window,
         previous_step, next_step, reveal_step, position, go,
-        execution,
+        execution, wf_load_record,
     )
 
 
@@ -416,7 +440,7 @@ def load_slots(refs: WorkflowRefs) -> dict:
             "wf_view_mode", "wf_filter_chips_html", "wf_filter_hidden", "wf_search",
             "wf_count_html", "toc_html", "workflow_html", "detail_store", "detail_html",
             "navigation_state", "navigation_request", "previous_window", "next_window",
-            "previous_step", "next_step", "reveal_step", "position",
+            "previous_step", "next_step", "reveal_step", "position", "wf_load_record",
         )},
     }
 
@@ -443,14 +467,17 @@ def pack_load(session: LoadedSession | None = None, *, dark: bool = False, banne
     options = workflow_agent_chip_options(steps)
     active = list(FILTER_CHIPS_DEFAULT) + ([AGENT_ALL_FILTER] if options else [])
     selected = next((i for i, step in enumerate(steps) if step.get("role") == "assistant"), 0 if steps else None)
+    epoch = uuid4().hex
     page = build_workflow_page(
-        steps, epoch=uuid4().hex, filter_csv=",".join(active), selected_position=selected,
+        steps, epoch=epoch, filter_csv=",".join(active), selected_position=selected,
         center_selection=True,
     )
     return {
         **execution_panel.pack_load(session),
         **_page_outputs(page), "wf_view_mode": "Cards", "wf_filter_chips_html": render_filter_chips(active, agent_options=options),
         "wf_filter_hidden": ",".join(active), "wf_search": "", "navigation_request": "",
+        # A cleared or empty load shows no recording, so it never becomes the page's first.
+        "wf_load_record": f'<div data-wf-loaded-epoch="{epoch}" hidden></div>' if steps else "",
     }
 
 
@@ -503,6 +530,9 @@ def bind(refs: WorkflowRefs, shared: SharedState) -> None:
         page = build_workflow_page(
             steps, epoch=state["epoch"], filter_csv=filter_csv, keyword=keyword,
             selected_position=selected, offset=offset, center_selection=center,
+            # Selecting a row the window already shows keeps the window, so unchanged card and TOC
+            # markup leaves the mounted list, its scroll position and opened Expanded details alone.
+            keep_window=action in {"navigate", "step", "go"},
             expanded=str(view_mode) == "Expanded", current_toc=current_toc,
             request_id=request_id, action=action, error=error, render_revision=state.get("render_revision", 0) + 1,
         )

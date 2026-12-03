@@ -105,6 +105,8 @@ class LoadedSession:
     run: Trajectory | None = None
     #: What the dashboard draws, at most MAX_STEPS steps of ``run``: views and figures come from it.
     shown: Trajectory | None = None
+    #: The recorded session clock behind ``wall_clock`` (``None`` without one).
+    wall_clock_seconds: float | None = None
 
 
 def _path_exists(file_path: str) -> bool:
@@ -219,4 +221,5 @@ def session_from_run(run: Trajectory, path: str | None = None) -> LoadedSession:
         truncated=truncated,
         run=run,
         shown=shown,
+        wall_clock_seconds=complete.wall_clock_seconds,
     )

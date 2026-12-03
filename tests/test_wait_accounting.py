@@ -9,6 +9,7 @@ from jsonschema import Draft202012Validator
 import pytest
 
 import agent_trajviz as tv
+from agent_trajviz.insight.presenters.wait_accounting import build_wait_accounting_outputs
 from test_tasks_workflow_http import _call, _load
 from test_tasks_workflow_http import tasks_dashboard as tasks_dashboard
 from test_wait_observations import _native
@@ -30,6 +31,31 @@ def test_recorded_permission_wait_and_unavailable_qualification_agree_after_port
     for include_raw in (False, True):
         replay = tv.Trajectory.from_dict(json.loads(json.dumps(run.to_dict(include_raw=include_raw))))
         assert replay.view("wait_accounting").to_dict() == view
+
+
+@pytest.mark.parametrize("name", ["otlp", "otlp_claude_2_1_310", "otlp_claude_2_1_310_content"])
+def test_otlp_permission_wait_rows_link_and_focus_on_their_owning_call(name):
+    run = tv.load(Path(__file__).parent / "fixtures" / name / "manifest.json")
+    # OTLP stores every span record on the first step; the recorded span parent names the call that waited.
+    nodes = {node["id"]: node for node in run._execution_index.nodes}
+    owners = {relation["to_node_id"]: nodes[relation["from_node_id"]]["source_ref"]
+              for relation in run._execution_index.relations if relation["kind"] == "contains_permission_wait"}
+    waits = [row for row in run.view("wait_accounting").data["waits"] if row["kind"] == "permission_wait"]
+    assert waits and {row["source_node_id"] for row in waits} == set(owners)
+    for row in waits:
+        owner = owners[row["source_node_id"]]
+        position = owner["step_position"]
+        assert position != 0 and type(owner["tool_call_index"]) is int
+        for ref in (row["source_ref"], row["request_refs"][0]):
+            assert (ref["step_position"], ref["tool_call_index"], ref["call_id"]) == (
+                position, owner["tool_call_index"], owner["call_id"])
+        assert row["timing"]["source_refs"][0]["member_id"]  # The interval still cites its stored record.
+        focused = run.view("wait_accounting", focus_position=position).data["waits"]
+        assert row["id"] in {item["id"] for item in focused}
+        html = build_wait_accounting_outputs(run, focus_position=position)["wait_accounting_html"]
+        assert "Permission interval recorded" in html and f'href="#tv-position-{position}"' in html
+    assert not any(row["kind"] == "permission_wait" for row in run.view("wait_accounting", focus_position=0).data["waits"])
+    assert "Permission interval recorded" not in build_wait_accounting_outputs(run, focus_position=0)["wait_accounting_html"]
 
 
 def test_focusing_request_preserves_recording_coverage_and_return_status():

@@ -161,7 +161,7 @@ def _valid_wait_edge(edge: Mapping[str, Any]) -> bool:
 
 def _row(node: Mapping[str, Any], facts: Sequence[Mapping[str, Any]], results: Sequence[Mapping[str, Any]],
          contexts: Mapping[str, Mapping[str, Any]], nodes: Mapping[str, Mapping[str, Any]], *,
-         duplicate_call: bool, incomplete: bool) -> tuple[WaitRow, Counter[str]]:
+         anchor: Mapping[str, Any], duplicate_call: bool, incomplete: bool) -> tuple[WaitRow, Counter[str]]:
     reasons = {"no_supported_blocking_wait_profile", "unknown_or_incomparable_clock"}
     permission = node["timing"]["kind"] == "permission_wait"
     accepted = [fact for fact in facts if _valid_wait_edge(fact)]
@@ -217,7 +217,7 @@ def _row(node: Mapping[str, Any], facts: Sequence[Mapping[str, Any]], results: S
     if duplicate_call:
         reasons.add("ambiguous_call_identity")
         result_status, outcome = "ambiguous", "unknown"
-    request_values: list[Any] = [node["source_ref"]]
+    request_values: list[Any] = [anchor["source_ref"]]
     for fact in accepted:
         if fact["kind"] == "waits_for":
             request_values.extend(fact["source_refs"])
@@ -271,7 +271,7 @@ def _row(node: Mapping[str, Any], facts: Sequence[Mapping[str, Any]], results: S
         if truncated[truncation_key]:
             reasons.add(code)
     row: WaitRow = {"id": "wait:" + node["id"], "source_node_id": node["id"], "owner_context_id": node.get("context_id"),
-        "source_ref": _reference(node["source_ref"]), "request_refs": request_refs, "result_refs": result_refs,
+        "source_ref": _reference(anchor["source_ref"]), "request_refs": request_refs, "result_refs": result_refs,
         "attempt_id": None, "kind": kind, "join_semantics": join,
         "requested_targets": list(requested.values())[:MAX_TARGETS], "requested_target_count": len(requested),
         "observed_terminals": list(terminals.values())[:MAX_TARGETS], "observed_terminal_count": len(terminals),
@@ -318,6 +318,7 @@ def build_wait_observations(index: ExecutionIndex) -> WaitObservationIndex:
     contexts = {context["id"]: context for context in index.contexts}
     facts: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
     results: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
+    permission_owners: dict[str, set[str]] = defaultdict(set)
     for relation in index.relations:
         owner = relation.get("from_node_id")
         if not isinstance(owner, str) or owner not in nodes:
@@ -326,6 +327,9 @@ def build_wait_observations(index: ExecutionIndex) -> WaitObservationIndex:
             facts[owner].append(relation)
         elif relation["kind"] == "call_result" and relation.get("resolution") == "resolved":
             results[owner].append(relation)
+        elif (relation["kind"] == "contains_permission_wait" and relation.get("resolution") == "resolved"
+              and relation.get("to_node_id") in nodes):
+            permission_owners[relation["to_node_id"]].add(owner)
     call_identities = Counter((node.get("context_id"), node["source_ref"].get("call_id"))
                              for node in index.nodes if node["kind"] == "tool_call" and node["source_ref"].get("call_id"))
     ambiguous_calls = frozenset(node["id"] for node in index.nodes if node["kind"] == "tool_call"
@@ -340,7 +344,12 @@ def build_wait_observations(index: ExecutionIndex) -> WaitObservationIndex:
                   or node["id"] in facts or node["kind"] == "tool_call" and node.get("label") in _WAIT_NAMES]
     for node in candidates[:MAX_OBSERVATIONS]:
         key = node.get("context_id"), node["source_ref"].get("call_id")
-        row, counts = _row(node, facts[node["id"]], results[node["id"]], contexts, nodes,
+        # A span's own reference only says where its record is stored (the
+        # first step for OTLP). Cite the one recorded operation that waited.
+        owners = permission_owners.get(node["id"], set())
+        anchor = (nodes[next(iter(owners))] if len(owners) == 1 and node["timing"]["kind"] == "permission_wait"
+                  and node.get("source_ref_basis") == "portable_storage_anchor" else node)
+        row, counts = _row(node, facts[node["id"]], results[node["id"]], contexts, nodes, anchor=anchor,
                            duplicate_call=bool(key[1]) and call_identities[key] > 1, incomplete=incomplete)
         rows.append(row)
         coverage.update(counts)

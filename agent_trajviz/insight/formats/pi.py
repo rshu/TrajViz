@@ -63,6 +63,19 @@ def _pi_usage_evidence(usage: Any, *, source_refs: list[dict]) -> dict:
     return facts
 
 
+def _pi_ref_all(facts: dict, source_refs: Sequence[dict]) -> dict:
+    """Point every fact without coordinates, recorded or not, at its JSONL event.
+
+    A step's ``raw_index`` stays its converted message position, as released,
+    so the loaded-step fallback in ``attach_source_refs`` would name another
+    record. JSONL offsets live only in these evidence ``source_refs``.
+    """
+    for fact in facts.values():
+        if not fact["source_refs"]:
+            fact["source_refs"] = [dict(ref) for ref in source_refs]
+    return facts
+
+
 def _pi_tool_input_evidence(arguments: Any, *, source_refs: Sequence[dict]) -> dict:
     fact = capture_tool_fields({"input": arguments}, format_id="pi")["tool_inputs"]
     if fact["status"] != "unavailable":
@@ -218,10 +231,7 @@ def _pi_nested_tool_parts(nested: Any, parent_id: str, *, source_refs: Sequence[
             given["duration_ms"] = metadata["totalDurationMs"]
         facts = capture_tool_fields(given, format_id="pi")
         facts["tool_inputs"] = _pi_tool_input_evidence(call.get("arguments"), source_refs=source_refs)
-        for fact in facts.values():
-            if fact["status"] != "unavailable" and not fact["source_refs"]:
-                fact["source_refs"] = list(source_refs)
-        metadata["field_evidence"] = facts
+        metadata["field_evidence"] = _pi_ref_all(facts, source_refs)
         parts.append({"type": "tool_call", "tool_name": name, "tool_id": call.get("id") or "",
                       "state": {"status": status, "input": arguments, "output": "",
                                 "error": call.get("error"), "metadata": metadata}})
@@ -262,7 +272,8 @@ def _convert_pi_to_internal(events: list[dict]) -> dict:
             info["tokens"] = tokens
         if extra:
             info.update(extra)
-        info["rawIndex"] = raw_index
+        # No rawIndex: step raw_index stays the message position that label
+        # sidecars and pattern lookups use. JSONL offsets live in source_refs.
         source_message = event.get("message") if isinstance(event.get("message"), dict) else event
         source_ref = _pi_source_ref(event, raw_index, session)
         facts = capture_step_fields({"parts": parts}, format_id="pi")
@@ -281,6 +292,7 @@ def _convert_pi_to_internal(events: list[dict]) -> dict:
                 basis="pi.rendered_context", source_refs=[source_ref],
                 reason="This display text is rendered from context, attachment, or control metadata rather than recorded response text.",
             )
+        _pi_ref_all(facts, [source_ref])
         info["field_evidence"] = facts
         charges = event.get("_charge_evidence")
         if not is_converter_charge_evidence(charges):
@@ -401,7 +413,7 @@ def _convert_pi_to_internal(events: list[dict]) -> dict:
                 facts["tool_outcomes"] = field_evidence(
                     "derived", basis="pi.recorded_exit_or_cancellation", source_refs=[source_ref],
                 )
-            metadata["field_evidence"] = facts
+            metadata["field_evidence"] = _pi_ref_all(facts, [source_ref])
             _append("system", created if created is not None else ts,
                     [{"type": "tool", "tool_name": "Bash", "tool_id": event.get("id") or "",
                       "state": {"status": "error" if failed else "success" if has_exit else "unknown",
@@ -432,6 +444,7 @@ def _convert_pi_to_internal(events: list[dict]) -> dict:
                     call_ref = _pi_source_ref(event, raw_index, session, call_id)
                     facts = capture_tool_fields({}, format_id="pi")
                     facts["tool_inputs"] = _pi_tool_input_evidence(item.get("arguments"), source_refs=[call_ref])
+                    _pi_ref_all(facts, [call_ref])
                     part = {
                         "type": "tool_call",
                         "tool_name": tool_name,
@@ -495,10 +508,7 @@ def _convert_pi_to_internal(events: list[dict]) -> dict:
             given = {"output": output} if "content" in msg and msg["content"] is not None else {}
             if isinstance(msg.get("isError"), bool):
                 given["status"] = status
-            facts = capture_tool_fields(given, format_id="pi")
-            for fact in facts.values():
-                if fact["status"] != "unavailable":
-                    fact["source_refs"] = [result_ref]
+            facts = _pi_ref_all(capture_tool_fields(given, format_id="pi"), [result_ref])
             result_metadata["field_evidence"] = facts
             result_state = {"status": status, "output": output, "metadata": result_metadata}
             duration = msg.get("durationMs")

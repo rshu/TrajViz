@@ -7,12 +7,26 @@ by the loader. Inspection and restored manifests never resolve or open paths.
 from __future__ import annotations
 
 import hashlib
+import json
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from .._json_contracts import copy_json
 
+# Provenance of a very large import must still fit one portable report.
+# Included members, which other evidence refers to by id or name, get their own
+# budget; any other row (a skipped candidate) gets a smaller one. At most 6,000
+# rows x 11 nodes plus at most 1,003 warnings is about 67,000 nodes, and
+# 4 + 2 + 1 MiB plus the fixed fields is about 7 MiB, so a built report always
+# fits 100,000 nodes and 8 MiB. Plugin loads stamp a single member, so their up
+# to 2 MiB of declarations never meet a large member list.
+_INCLUDED_ROW_LIMIT = 5_000
+_INCLUDED_BYTE_LIMIT = 4 * 1024 * 1024
+_SKIPPED_ROW_LIMIT = 1_000
+_SKIPPED_BYTE_LIMIT = 2 * 1024 * 1024
+_WARNING_LIMIT = 1_000
+_WARNING_BYTE_LIMIT = 1024 * 1024
 _SHA256 = re.compile(r"[0-9a-fA-F]{64}\Z")
 _ROLES = {"parent", "child", "manifest", "data", "container"}
 _LIMITATIONS = [
@@ -74,6 +88,72 @@ def _read_count(members: list[dict[str, Any]]) -> int | None:
     return sum(records) if records and all(type(n) is int and n >= 0 for n in records) else None
 
 
+def _bounded_members(members: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, int] | None]:
+    """Rows within the member row and byte limits, and counts of the rows left out.
+
+    Included rows (any role) and all other rows have separate row and byte
+    budgets, so skipped candidates never displace an included member. The first
+    row of a class that does not fit exhausts that class, so each class keeps a
+    deterministic prefix; kept rows retain their source order across both
+    classes. Sizes match the JSON byte accounting of portable reports. When
+    every row fits, *members* itself is returned with no omitted counts.
+    """
+    # Per class: rows left, bytes left; None once a row of the class did not fit.
+    budgets: dict[str, list[int] | None] = {
+        "included": [_INCLUDED_ROW_LIMIT, _INCLUDED_BYTE_LIMIT],
+        "skipped": [_SKIPPED_ROW_LIMIT, _SKIPPED_BYTE_LIMIT],
+    }
+    kept: list[dict[str, Any]] = []
+    omitted = {"included": 0, "skipped": 0}
+    for member in members:
+        kind = "included" if member.get("status") == "included" else "skipped"
+        budget = budgets[kind]
+        if budget is not None:
+            size = len(json.dumps(member, ensure_ascii=True, allow_nan=False))
+            if budget[0] > 0 and size <= budget[1]:
+                budget[0] -= 1
+                budget[1] -= size
+                kept.append(member)
+                continue
+            budgets[kind] = None
+        omitted[kind] += 1
+    if not omitted["included"] and not omitted["skipped"]:
+        return members, None
+    return kept, omitted
+
+
+def _omitted_members(manifest: Mapping[str, Any]) -> dict[str, int] | None:
+    """A stamped manifest's counts of member rows left out of its list, if any."""
+    value = manifest.get("members_omitted")
+    if not isinstance(value, Mapping):
+        return None
+    included, skipped = _count(value.get("included")), _count(value.get("skipped"))
+    if included is None or skipped is None or not included + skipped:
+        return None
+    return {"included": included, "skipped": skipped}
+
+
+def _bounded_warnings(warnings: Iterable[str]) -> list[str]:
+    """The report's copy of import warnings, with one line counting any left out."""
+    entries = list(warnings)
+    kept: list[str] = []
+    budget = _WARNING_BYTE_LIMIT
+    for warning in entries:
+        # An encoded string is at least two bytes longer than its text.
+        if len(kept) >= _WARNING_LIMIT or len(warning) + 2 > budget:
+            break
+        size = len(json.dumps(warning, ensure_ascii=True))
+        if size > budget:
+            break
+        budget -= size
+        kept.append(warning)
+    omitted = len(entries) - len(kept)
+    if omitted:
+        kept.append(f"{omitted:,} further import warning{'s are' if omitted != 1 else ' is'} omitted "
+                    "from this report; the trajectory keeps every warning.")
+    return kept
+
+
 def stamp_file_import(
     raw: dict[str, Any], *, format_id: str, source_path: str, source_sha: str | None,
     payload: object = None, byte_size: int | None = None,
@@ -83,17 +163,23 @@ def stamp_file_import(
     """Stamp provenance from a loader's exact selected-file read, without rereading.
 
     Explicit *members* are the complete inspected-member list when supplied;
-    otherwise the selected file is represented as one parent member.
+    otherwise the selected file is represented as one parent member. The read
+    count covers every member. Every included member is kept, up to 5,000 rows
+    and 4 MiB, plus at most 1,000 skipped rows and 2 MiB; ``members_omitted``
+    then counts the rows left out.
     """
     if members is None:
         members = [manifest_member(portable_name(source_path), "parent", sha256=source_sha,
                                    byte_size=byte_size, payload=payload)]
+    read_count = _read_count(members)
+    members, omitted = _bounded_members(members)
     raw["_import_manifest"] = {
         "adapter": dict(adapter) if adapter is not None else {
             "id": format_id, "version": None, "api_version": 1, "dialect": None,
         },
-        "container": container, "members": members, "read_count": _read_count(members),
+        "container": container, "members": members, "read_count": read_count,
         "skipped_count": None,
+        **({"members_omitted": omitted} if omitted is not None else {}),
     }
 
 
@@ -166,6 +252,11 @@ def validate_import_report(value: object) -> dict[str, Any]:
             _nullable_count(member[key], f"member.{key}")
         for key in ("session_id", "parent_id", "reason"):
             _text(member[key], f"member.{key}", nullable=True)
+    if "members_omitted" in report:
+        omitted = _object(report["members_omitted"], {"included", "skipped"}, "members_omitted")
+        for key in ("included", "skipped"):
+            if _count(omitted[key]) is None:
+                raise ValueError(f"invalid import report members_omitted.{key}: expected a nonnegative integer")
     counts = _object(report["record_counts"], {"read", "normalized", "skipped"}, "record_counts")
     for key in ("read", "skipped"):
         _nullable_count(counts[key], f"record_counts.{key}")
@@ -217,12 +308,22 @@ def build_import_report(run: Any, *, adapter: Mapping[str, Any] | None = None) -
     manifest = manifest if isinstance(manifest, Mapping) else {}
     declarations = raw.get("_adapter_declarations")
     declarations = declarations if isinstance(declarations, Mapping) else {}
+    # An unnamed programmatic run still gets a valid id: from_steps' documented default.
+    format_id = str(run.format) or "custom"
     adapter_data = adapter or declarations.get("adapter") or manifest.get("adapter")
     adapter_data = dict(adapter_data) if isinstance(adapter_data, Mapping) else {
-        "id": str(run.format), "version": None, "api_version": 1, "dialect": None,
+        "id": format_id, "version": None, "api_version": 1, "dialect": None,
     }
     members = manifest.get("members", [])
     members = members if isinstance(members, list) else []
+    omitted = _omitted_members(manifest)
+    warnings = _bounded_warnings(dict.fromkeys(str(warning) for warning in getattr(run, "warnings", ())))
+    if omitted is not None:
+        total = len(members) + omitted["included"] + omitted["skipped"]
+        note = (f"The import report lists {len(members):,} of {total:,} inspected source members "
+                "to stay within the portable report limit; members_omitted counts the rest.")
+        if note not in warnings:
+            warnings.append(note)
     capabilities = declarations.get("capabilities", [])
     provenance = declarations.get("provenance", {})
     unsupported = provenance.get("unsupported_fields", []) if isinstance(provenance, Mapping) else []
@@ -230,12 +331,13 @@ def build_import_report(run: Any, *, adapter: Mapping[str, Any] | None = None) -
         unsupported = raw.get("_atif_unsupported_fields", [])
     report = {
         "schema_version": 1, "adapter": adapter_data,
-        "source": {"format": str(run.format), "sha256": _digest(getattr(run, "sha256", None)),
+        "source": {"format": format_id, "sha256": _digest(getattr(run, "sha256", None)),
                    "identity_basis": "loaded_snapshot", "container": manifest.get("container", "memory")},
         "members": members,
+        **({"members_omitted": omitted} if omitted is not None else {}),
         "record_counts": {"read": _count(manifest.get("read_count")), "normalized": len(run.steps),
                           "skipped": _count(manifest.get("skipped_count"))},
-        "warnings": list(dict.fromkeys(str(warning) for warning in getattr(run, "warnings", ()))),
+        "warnings": warnings,
         "unsupported_fields": unsupported if isinstance(unsupported, list) and all(isinstance(item, str) for item in unsupported) else [],
         "capture_complete": None, "mapping_complete": None, "limitations": list(_LIMITATIONS),
         "declarations": {

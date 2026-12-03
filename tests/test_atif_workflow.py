@@ -155,6 +155,70 @@ def test_non_system_extra_metadata_does_not_replace_visible_prompt_context(tmp_p
                    for point in view["evolution"] for event in point["prompt_events"])
 
 
+@pytest.mark.parametrize("link", ["one_call", "no_call_id", "two_calls"])
+def test_dashboard_window_keeps_early_delegated_child(tmp_path, monkeypatch, link):
+    from agent_trajviz.insight import session as dashboard
+
+    monkeypatch.setattr(dashboard, "MAX_STEPS", 10)
+    steps = [{"step_id": 1, "source": "user", "message": "Delegate early, then keep working"}]
+    calls = ["launch", "retry"] if link == "two_calls" else ["launch"]
+    for number in range(2, 13):
+        step = {"step_id": number, "source": "agent", "message": f"Root work {number}", "llm_call_count": 1,
+                "metrics": {"prompt_tokens": 10, "completion_tokens": 1}}
+        if number == 2:
+            # Only one call-linked launch establishes ownership; any recorded
+            # reference still places the child after this row.
+            step.update(tool_calls=[{"tool_call_id": call, "function_name": "Task", "arguments": {}} for call in calls],
+                        observation={"results": [
+                            {"content": "Delegated", "subagent_trajectory_ref": [{"trajectory_id": "worker"}],
+                             **({} if link == "no_call_id" else {"source_call_id": call})} for call in calls]})
+        steps.append(step)
+    child = {"schema_version": "ATIF-v1.8", "trajectory_id": "worker", "session_id": "shared",
+             "agent": {"name": "Worker", "version": "1"}, "steps": [
+                 {"step_id": 1, "source": "user", "message": "Early delegated request"},
+                 {"step_id": 2, "source": "agent", "message": "Early delegated work", "llm_call_count": 1,
+                  "metrics": {"prompt_tokens": 5000, "completion_tokens": 500}}]}
+    document = {"schema_version": "ATIF-v1.8", "trajectory_id": "root", "session_id": "shared",
+                "agent": {"name": "Recorded agent", "version": "1"}, "steps": steps, "subagent_trajectories": [child]}
+    path = tmp_path / "early-child.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    loaded = dashboard.load_session(str(path))
+    assert loaded.steps_total == 14 and loaded.truncated and len(loaded.steps) == 10
+    assert [step["_atif"]["trajectory_id"] for step in loaded.steps[2:4]] == ["worker", "worker"]
+    assert sum(step["tokens"]["total"] for step in loaded.steps if step["is_sub_agent"]) == 5500
+    assert len(loaded.shown._analysis.agent_summaries) == 2
+
+
+def test_redundant_re_reads_are_judged_within_each_atif_document(tmp_path):
+    def call(number, call_id, name, arguments, **result):
+        return {"step_id": number, "source": "agent", "message": f"Recorded row {number}",
+                "tool_calls": [{"tool_call_id": call_id, "function_name": name, "arguments": arguments}],
+                "observation": {"results": [{"source_call_id": call_id, "content": "Recorded result", **result}]}}
+
+    read = {"file_path": "src/a.py"}
+    reviewer = {"schema_version": "ATIF-v1.8", "trajectory_id": "reviewer", "session_id": "shared",
+                "agent": {"name": "Reviewer", "version": "1"}, "steps": [
+                    {"step_id": 1, "source": "user", "message": "Review src/a.py"},
+                    call(2, "first", "Read", read), call(3, "again", "Read", read)]}
+    document = {"schema_version": "ATIF-v1.8", "trajectory_id": "root", "session_id": "shared",
+                "agent": {"name": "Recorded agent", "version": "1"}, "subagent_trajectories": [reviewer], "steps": [
+                    {"step_id": 1, "source": "user", "message": "Change src/a.py and have it reviewed"},
+                    call(2, "read", "Read", read),
+                    call(3, "edit", "Edit", {**read, "old_string": "old", "new_string": "new"}),
+                    call(4, "review", "Task", {"prompt": "Review src/a.py"},
+                         subagent_trajectory_ref=[{"trajectory_id": "reviewer"}]),
+                    call(5, "reread", "Read", read)]}
+    path = tmp_path / "review.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    run = tv.load(path)
+    # The reviewer's rows follow its launch and share the session id, but the
+    # root's last read follows the root's own edit, so only the reviewer's
+    # second read repeats a read in its own context.
+    [issue] = [issue for issue in run.view("issues").data if "redundant_reread" in issue["source_id"]]
+    assert [(run.steps[index]["_atif"]["trajectory_id"], run.steps[index]["_atif"]["native_step_id"])
+            for index in issue["steps"]] == [("reviewer", 3)]
+
+
 def test_repeated_delegated_text_is_scoped_to_its_atif_document():
     from agent_trajviz.insight.patterns import detect_user_repeats
 

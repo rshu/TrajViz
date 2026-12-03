@@ -92,6 +92,8 @@ def read_upload(value: Any, request: Any) -> Mapping[str, Any]:
 
 def error_message(error: Exception) -> str:
     code = getattr(error, "code", "")
+    if code == "size_limit":
+        return "Request capture is too large to attach."
     return ("Request capture does not match this trajectory." if isinstance(code, str) and code in {"capture_snapshot_mismatch", "capture_step_count_mismatch", "request_context_mismatch"}
             else "Request capture could not be attached.")
 
@@ -129,11 +131,13 @@ def _json_preview(value: Any, *, chars: int = 1200) -> tuple[str, bool]:
     return html.escape(rendered[:chars], quote=True), shortened or len(rendered) > chars
 
 
-def _fields(values: Any) -> str:
+def _fields(values: Any, *, empty: str = "Not recorded") -> str:
+    """Name the listed fields; ``empty`` describes a recorded empty list."""
     labels = {"system": "Instructions", "tools": "Tool definitions", "messages": "Messages", "parameters": "Request parameters"}
-    values = values[:16] if isinstance(values, (list, tuple)) else []
+    if not isinstance(values, (list, tuple)):
+        return text("Not recorded")
     return " · ".join(text(labels[value]) if isinstance(value, str) and value in labels else
-                      "<code>" + html.escape(str(value)[:96]) + "</code>" for value in values) or text("Not recorded")
+                      "<code>" + html.escape(str(value)[:96]) + "</code>" for value in values[:16]) or text(empty)
 
 
 def provenance_html(detail: Mapping[str, Any]) -> str:
@@ -144,11 +148,12 @@ def provenance_html(detail: Mapping[str, Any]) -> str:
     sources = detail.get("sources")
     source = sources[0] if isinstance(sources, (list, tuple)) and sources and isinstance(sources[0], Mapping) else {}
     for value, label in ((source.get("capture_id"), "Capture ID"), (detail.get("id"), "Request ID"),
-                         (source.get("capture_sha256"), "Capture SHA-256"), (detail.get("provider"), "Recorded provider")):
+                         (source.get("capture_sha256"), "Request capture SHA-256"), (detail.get("provider"), "Recorded provider")):
         if isinstance(value, str):
             parts.append("<dt>" + text(label) + "</dt><dd><code>" + html.escape(value[:512]) + "</code></dd>")
-    for key, label in (("known_fields", "Known request fields"), ("omitted_fields", "Omitted request fields")):
-        parts.append("<dt>" + text(label) + "</dt><dd>" + _fields(detail.get(key)) + "</dd>")
+    for key, label, empty in (("known_fields", "Known request fields", "Not recorded"),
+                              ("omitted_fields", "Omitted request fields", "No fields omitted")):
+        parts.append("<dt>" + text(label) + "</dt><dd>" + _fields(detail.get(key), empty=empty) + "</dd>")
     parts.append("</dl>")
     if "parameters" in detail and "parameters" in detail.get("known_fields", ()):
         preview, shortened = _json_preview(detail["parameters"], chars=6000)
@@ -179,6 +184,6 @@ def parameter_changes_html(detail: Mapping[str, Any]) -> str:
         name = html.escape(str(entry.get("name") or "")[:160])
         rows.append("<tr><th scope='row'><code>" + name + "</code></th><td>" + values[0] + "</td><td>" + values[1] + "</td></tr>")
     return ("<div class='pc-client-meta pc-parameter-scroll' tabindex='0'><table><caption>" + text("Request parameter changes")
-            + "</caption><thead><tr>" + "".join("<th scope='col'>" + text(label) + "</th>" for label in ("Parameter", "Before", "After"))
+            + "</caption><thead><tr>" + "".join("<th scope='col'>" + text(label) + "</th>" for label in ("Parameter", "Previous request", "This request"))
             + "</tr></thead><tbody>" + "".join(rows) + "</tbody></table>"
             + ("<p>" + text("Parameter preview shortened.") + "</p>" if shortened else "") + "</div>")

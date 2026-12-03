@@ -19,8 +19,10 @@ def _paths(node, target, ancestors=()):
 
 
 def test_toolbar_has_scoped_layout_hooks_and_no_fixed_search_minimum():
-    with gr.Blocks() as app, gr.Tabs():
-        refs = workflow_tab.layout()
+    with gr.Blocks() as app:
+        load_record = workflow_tab.new_load_record()
+        with gr.Tabs():
+            refs = workflow_tab.layout(load_record)
     try:
         rows = [
             block

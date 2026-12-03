@@ -2,7 +2,9 @@
 
 ZH_CN = {
     "Live source": "动态源记录",
-    "Manual refresh of the local JSONL source selected at launch.": "手动刷新启动时指定的本地 JSONL 源记录。",
+    "Manual refresh of the local JSONL file selected at launch. Only that file is read; "
+    "sub-agent transcripts stored in other files are not included.":
+        "手动刷新启动时指定的本地 JSONL 文件。仅读取该文件，不包含存储在其他文件中的子智能体对话记录。",
     "Refresh live source": "刷新动态源记录",
     "Accept replacement": "接受替换记录",
     "Open or refresh the configured local JSONL source.": "打开或刷新已配置的本地 JSONL 源记录。",
@@ -28,4 +30,18 @@ ZH_CN = {
     "The displayed trajectory changed. Refresh the configured source again.": "当前显示的轨迹已变化，请重新刷新已配置的源记录。",
     "Snapshot ready to display.": "快照已准备好显示。",
     "Last accepted live revision {revision} · {steps} steps.": "最近接受的动态记录版本 {revision}，共 {steps} 个步骤。",
+    "Tool calls still waiting for a result at the end of this snapshot: {count}. Until their results "
+    "arrive, the Tool Success and Issues cards count them as calls with no recorded outcome.":
+        "此快照末尾仍在等待结果的工具调用：{count} 个。在结果返回之前，“工具成功率”和“问题”卡片会将它们计为未记录结果的调用。",
+    "Tool calls still waiting for a result at the end of this snapshot: {count}. Until their results "
+    "arrive, the Tool Success and Issues cards count them as failed.":
+        "此快照末尾仍在等待结果的工具调用：{count} 个。在结果返回之前，“工具成功率”和“问题”卡片会将它们计为失败。",
+    "Tool calls still waiting for a result at the end of this snapshot: {count}. Until their results "
+    "arrive, the Tool Success and Issues cards count {failed} of them as failed and the others as calls "
+    "with no recorded outcome.":
+        "此快照末尾仍在等待结果的工具调用：{count} 个。在结果返回之前，“工具成功率”和“问题”卡片会将其中 {failed} 个计为失败，"
+        "其余计为未记录结果的调用。",
+    "The last failed tool call has no successful tool call in a later step of this snapshot, "
+    "so no recovery is recorded yet and Issues may report that the agent did not recover.":
+        "此快照中，最近一次失败的工具调用之后的步骤里还没有成功的工具调用，因此尚未记录到恢复，“问题”中可能会显示智能体未能恢复。",
 }

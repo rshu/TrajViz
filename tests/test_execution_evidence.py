@@ -106,6 +106,37 @@ def test_duplicate_parent_ids_are_ambiguous_and_never_first_match():
     assert parent["resolution"] == "ambiguous" and parent["from_node_id"] is None
 
 
+@pytest.mark.parametrize("name,resolved", [("astropy__astropy-13033", 29), ("django__django-11477", 23)])
+def test_claude_code_message_ancestry_resolves_through_non_step_records(tmp_path, name, resolved):
+    # Claude Code parents usually name tool-result or attachment records.
+    source = Path(__file__).parent / "fixtures" / "native_claude_code" / f"{name}.jsonl"
+    run = tv.load(source)
+    result = build_execution_evidence(run)
+    assert not result["window"]["has_more"] and not result["window"]["omitted_relation_count"]
+    ancestry = [edge for edge in result["relations"] if edge["kind"] == "message_parent"]
+    assert len(ancestry) == resolved  # The prompt's chain reaches a root without a step.
+    for edge in ancestry:
+        child = run.steps[int(edge["to_node_id"].removeprefix("step:"))]
+        assert (edge["resolution"], edge["basis"], edge["target_native_identity"]) == (
+            "resolved", "nearest_recorded_step_ancestor", child["parent_id"])
+        assert run.steps[int(edge["from_node_id"].removeprefix("step:"))]["id"] == child["_parent_step_id"]
+    assert not any(row["code"] == "missing_message_parent" for row in result["findings"])
+    restored = tv.Trajectory.from_dict(json.loads(json.dumps(run.to_dict())))
+    assert build_execution_evidence(restored)["relations"] == result["relations"]
+    # A parent that names no recorded record stays missing.
+    rows = [json.loads(line) for line in source.read_text(encoding="utf-8").splitlines() if line.strip()]
+    template = next(row for row in rows if row["type"] == "assistant")
+    orphan = {**template, "uuid": "recorded-orphan", "parentUuid": "absent-record", "timestamp": "2027-01-01T00:00:00.000Z",
+              "message": {**template["message"], "id": "msg-recorded-orphan"}}
+    extended = tmp_path / source.name
+    extended.write_text(source.read_text(encoding="utf-8") + json.dumps(orphan) + "\n", encoding="utf-8")
+    edges = [edge for edge in build_execution_evidence(tv.load(extended))["relations"] if edge["kind"] == "message_parent"]
+    assert len(edges) == resolved + 1
+    missing, = [edge for edge in edges if edge["resolution"] != "resolved"]
+    assert (missing["resolution"], missing["basis"], missing["target_native_identity"], missing["from_node_id"]) == (
+        "missing", "scoped_native_message_parent", "absent-record", None)
+
+
 def test_named_spawn_without_target_never_invents_child_or_join():
     run = _run()
     _set_call(run, 1, _call("spawn_agent"))
@@ -140,6 +171,136 @@ def test_multiple_launch_owners_are_all_ambiguous():
     assert all(edge["to_node_id"] is None for edge in launches)
     branch, = result["branches"]
     assert branch["launch_resolution"] == "ambiguous" and branch["launch_ref"] is None
+
+
+def _threads(format_id, rows):
+    return tv.Trajectory.from_steps([{"role": "assistant", "parts": [{"type": "text", "text": "recorded"}], **row}
+                                     for row in rows], format=format_id)
+
+
+def _codex_rollout(path, header, *calls):
+    rows = [{"type": "session_meta", "payload": header},
+            {"type": "response_item", "payload": {"type": "message", "role": "user",
+                                                  "content": [{"type": "input_text", "text": "Recorded task"}]}}]
+    for name, call_id, arguments, output in calls:
+        rows.append({"type": "response_item", "payload": {"type": "function_call", "name": name, "call_id": call_id,
+                                                          "arguments": json.dumps(arguments)}})
+        rows.append({"type": "response_item", "payload": {"type": "function_call_output", "call_id": call_id,
+                                                          "output": json.dumps(output)}})
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps({"ordinal": ordinal, "timestamp": f"2026-12-01T00:00:{ordinal:02d}Z", **row}) + "\n"
+                            for ordinal, row in enumerate(rows)), encoding="utf-8")
+
+
+def _codex_family(tmp_path, root_calls=(), child_calls=()):
+    """Synthetic native rollouts: root -> /root/review -> /root/review/deep."""
+    def header(identity, parent, path, depth):
+        return {"id": identity, "parent_thread_id": parent, "agent_path": path, "source": {"subagent": {
+            "thread_spawn": {"parent_thread_id": parent, "depth": depth, "agent_path": path}}}}
+    tree = tmp_path / "root" / "subagents"
+    _codex_rollout(tmp_path / "root.jsonl", {"id": "root"}, ("spawn_agent", "spawn-review",
+                   {"task_name": "review", "message": "Review"}, {"task_name": "/root/review"}), *root_calls)
+    _codex_rollout(tree / "agent-child.jsonl", header("child", "root", "/root/review", 1), ("spawn_agent", "spawn-deep",
+                   {"task_name": "deep", "message": "Look closer"}, {"task_name": "/root/review/deep"}), *child_calls)
+    _codex_rollout(tree / "agent-grand.jsonl", header("grand", "child", "/root/review/deep", 2))
+    run = tv.load(tmp_path / "root.jsonl")
+    assert not run.warnings
+    return run
+
+
+def _by_session(result):
+    return {context["native_scope"]["session_id"]: context["id"] for context in result["contexts"]}
+
+
+@pytest.mark.parametrize("format_id", ["opencode", "codex"])
+def test_nested_child_resolves_parent_that_is_itself_a_sub_agent(format_id):
+    run = _threads(format_id, [{"session_id": "root"},
+                               {"session_id": "child", "parent_session_id": "root", "is_sub_agent": True},
+                               {"session_id": "grand", "parent_session_id": "child", "is_sub_agent": True}])
+    result = build_execution_evidence(run)
+    assert [context["native_scope"]["session_id"] for context in result["contexts"]] == ["root", "child", "grand"]
+    assert [context["parent_context_id"] for context in result["contexts"]] == [None, "c0", "c1"]
+    assert not any(row["code"] == "ambiguous_context_parent" for row in result["coverage"]["incomplete_reasons"])
+
+
+def test_nested_codex_family_keeps_parent_and_depth_two_spawn(tmp_path):
+    result = build_execution_evidence(_codex_family(tmp_path))
+    contexts = _by_session(result)
+    parents = {context["id"]: context["parent_context_id"] for context in result["contexts"]}
+    assert parents[contexts["grand"]] == contexts["child"] and parents[contexts["child"]] == contexts["root"]
+    spawns = {edge["target_native_identity"]: edge for edge in result["relations"] if edge["kind"] == "spawns"}
+    assert spawns["/root/review/deep"]["target_context_id"] == contexts["grand"]
+    assert spawns["/root/review"]["target_context_id"] == contexts["child"]
+    assert all(edge["resolution"] == "resolved" for edge in spawns.values())
+
+
+def test_codex_v2_root_and_relative_agent_paths_resolve(tmp_path):
+    run = _codex_family(tmp_path, root_calls=[
+        ("followup_task", "followup-review", {"target": "review", "message": "Check the docs"}, {}),
+        ("send_message", "message-deep", {"target": "review/deep", "message": "Note"}, {}),
+    ], child_calls=[
+        ("send_message", "message-root", {"target": "/root", "message": "Done"}, {}),
+        ("followup_task", "followup-deep", {"target": "deep", "message": "Next"}, {}),
+        ("interrupt_agent", "interrupt-deep", {"target": "/root/review/deep"}, {"previous_status": "running"}),
+        ("send_message", "message-missing", {"target": "missing", "message": "Note"}, {}),
+    ])
+    result = build_execution_evidence(run)
+    contexts = _by_session(result)
+    targets = {(edge["action"], edge["target_native_identity"]): (edge["resolution"], edge["target_context_id"])
+               for edge in result["relations"] if edge["action"] in {"send_message", "followup_task", "interrupt_agent"}}
+    assert targets == {
+        ("followup_task", "review"): ("resolved", contexts["child"]),
+        ("send_message", "review/deep"): ("resolved", contexts["grand"]),
+        ("send_message", "/root"): ("resolved", contexts["root"]),
+        ("followup_task", "deep"): ("resolved", contexts["grand"]),
+        ("interrupt_agent", "/root/review/deep"): ("resolved", contexts["grand"]),
+        ("send_message", "missing"): ("missing", None),
+    }
+    assert all(edge["resolution"] == "resolved" for edge in result["relations"] if edge["kind"] == "spawns")
+
+
+_ROOT = {"session_id": "root"}
+_WORKER = {"session_id": "thread-b", "agent": "/root/worker", "parent_session_id": "root", "is_sub_agent": True}
+_PATHLESS = {"session_id": "thread-a", "agent": "thread-a", "parent_session_id": "root", "is_sub_agent": True}
+
+
+@pytest.mark.parametrize("rows,caller,expected", [
+    # An absolute path, a caller-relative name and a v1 thread ID.
+    ([_ROOT, _PATHLESS, _WORKER], 0, {"/root/worker": 2, "worker": 2, "thread-a": 1}),
+    # A caller without a recorded path has no base for a relative name.
+    ([_ROOT, _PATHLESS, _WORKER], 1, {"worker": "missing", "/root": 0}),
+    # With two unparented roots, neither is "/root" or a base for names.
+    ([_ROOT, {"session_id": "other"}, _WORKER], 0, {"/root": "missing", "worker": "missing"}),
+    # A child rollout loaded alone is not the root.
+    ([_WORKER], 0, {"/root": "missing"}),
+    # An exact identity and a relative path naming different threads.
+    ([_ROOT, _WORKER, {**_WORKER, "session_id": "worker", "agent": "/root/other"}], 0, {"worker": "ambiguous"}),
+])
+def test_codex_agent_paths_resolve_only_from_recorded_bases(rows, caller, expected):
+    run = _threads("codex", rows)
+    call = _call("send_message", "message")
+    call["metadata"]["_execution_evidence"] = execution_evidence(producer="codex", profile="codex_native_v1", relations=[
+        {"kind": "message_sent", "target": {"kind": "agent", "id": target}, "basis": "codex_lifecycle_other.send_message",
+         "profile": "codex_lifecycle_other", "action": "send_message", "status": "requested", "source_refs": [],
+         "blocking_prerequisite": False} for target in expected])
+    _set_call(run, caller, call)
+    result = build_execution_evidence(run)
+    owner = {node["source_ref"]["step_position"]: node["context_id"] for node in result["nodes"] if node["kind"] == "step"}
+    actual = {edge["target_native_identity"]: (edge["resolution"], edge["target_context_id"])
+              for edge in result["relations"] if edge["kind"] == "message_sent"}
+    assert actual == {target: (outcome, None) if isinstance(outcome, str) else ("resolved", owner[outcome])
+                      for target, outcome in expected.items()}
+
+
+@pytest.mark.parametrize("root_loaded", [True, False])
+def test_shared_session_siblings_never_become_each_others_parent(root_loaded):
+    # Claude Code and OTLP children share the root's session ID; only the
+    # root's own rows can make that session their parent.
+    siblings = [{"session_id": "root", "agent": agent, "parent_agent_id": "", "is_sub_agent": True} for agent in "ab"]
+    run = _threads("claude_code", [{"session_id": "root"}] * root_loaded + siblings)
+    contexts = build_execution_evidence(run)["contexts"]
+    parents = {context["native_scope"]["thread_id"]: context["parent_context_id"] for context in contexts}
+    assert parents["a"] == parents["b"] == ("c0" if root_loaded else None)
 
 
 def test_atif_scope_and_copied_work_do_not_collapse(tmp_path):
@@ -181,7 +342,9 @@ def test_otlp_parent_link_execution_and_wait_remain_separate_nonblocking_facts()
     timings = {node["native_span"]["span_id"]: node["timing"] for node in result["nodes"] if node["native_span"]}
     assert timings["wall"]["duration_ns"] == 3000
     assert timings["permission"]["duration_ns"] == 1000 and timings["execute"]["duration_ns"] == 2000
-    assert result["recorded_timestamp_overlaps"]["total_pairs"] == 2
+    # Both spans lie inside their recorded parent, so neither pair is an overlap candidate.
+    overlap = result["recorded_timestamp_overlaps"]
+    assert (overlap["total_pairs"], overlap["excluded_nested_pairs"], overlap["pairs"]) == (0, 2, [])
     assert result["parallel_intervals"]["status"] == "unavailable"
     assert result["critical_path"]["status"] == "unavailable"
     assert not any(edge["blocking_prerequisite"] for edge in result["relations"])
@@ -252,6 +415,85 @@ def test_overlap_sweep_counts_without_quadratic_pair_materialization():
     assert overlap["returned_pairs"] == len(overlap["pairs"]) == 100
     assert overlap["truncated"] is True
     assert result["scope"]["total_steps"] == 1000
+
+
+def _timed_row(row, start_ms, end_ms):
+    row.update(time_created_ms=start_ms, time_completed_ms=end_ms, duration=(end_ms - start_ms) / 1000)
+    row["field_evidence"]["duration"] = _fact("derived")
+
+
+def _timed_call(start_ms, end_ms, identity="timed"):
+    call = _call(identity=identity)
+    call.update(time_start=start_ms, time_end=end_ms, duration_ms=end_ms - start_ms)
+    call["metadata"]["field_evidence"]["duration"] = _fact("observed")
+    return call
+
+
+def _overlap_pairs(overlap):
+    return [(pair["left_node_id"], pair["right_node_id"]) for pair in overlap["pairs"]]
+
+
+def test_recorded_containment_is_not_an_overlap_candidate():
+    # A step's own tool call lies inside the step; only the two steps overlap.
+    run = _run(3)
+    _timed_row(run.steps[1], 1000, 3000)
+    _timed_row(run.steps[2], 2000, 4000)
+    _set_call(run, 1, _timed_call(1100, 1900))
+    overlap = build_execution_evidence(run)["recorded_timestamp_overlaps"]
+    assert _overlap_pairs(overlap) == [("step:1", "step:2")]
+    assert (overlap["total_pairs"], overlap["returned_pairs"], overlap["excluded_nested_pairs"]) == (1, 1, 1)
+    assert overlap["truncated"] is False and overlap["eligible_intervals"] == 3
+
+
+def test_containment_pairs_cannot_fill_the_returned_overlap_slots():
+    # 120 earlier step/own-call pairs used to fill all 100 slots before the later sibling pair.
+    run = _run(122)
+    for position in range(1, 121):
+        start = position * 10_000
+        _timed_row(run.steps[position], start, start + 5000)
+        _set_call(run, position, _timed_call(start + 1000, start + 2000, identity=f"call-{position}"))
+    _timed_row(run.steps[121], 1_204_000, 1_208_000)
+    result = build_execution_evidence(run, limit=10)
+    overlap = result["recorded_timestamp_overlaps"]
+    assert _overlap_pairs(overlap) == [("step:120", "step:121")]
+    assert (overlap["total_pairs"], overlap["excluded_nested_pairs"], overlap["truncated"]) == (1, 120, False)
+    finding, = [row for row in result["findings"] if row["code"] == "overlapping_recorded_timestamp_ranges"]
+    assert finding["count"] == 1
+
+
+def test_recorded_span_ancestry_is_not_an_overlap_candidate():
+    # Wait and execution spans lie inside their tool span, and both tools inside the turn.
+    run = _run(1, format_id="otlp")
+    _stamp_spans(run, [_span("turn", start=1000, end=9000, kind="operation"),
+                       _span("tool_a", parent="turn", start=2000, end=6000, kind="operation"),
+                       _span("wait_a", parent="tool_a", start=2000, end=2500, kind="permission_wait"),
+                       _span("exec_a", parent="tool_a", start=2500, end=5500),
+                       _span("tool_b", parent="turn", start=4000, end=8000, kind="operation"),
+                       _span("exec_b", parent="tool_b", start=4500, end=7500)])
+    result = build_execution_evidence(run)
+    relations = result["coverage"]["relations"]
+    assert (relations["span_parent"], relations["contains_execution"], relations["contains_permission_wait"]) == (2, 2, 1)
+    names = {node["id"]: node["native_span"]["span_id"] for node in result["nodes"] if node["native_span"]}
+    overlap = result["recorded_timestamp_overlaps"]
+    # Only operations from different tools remain; the turn contains every other span.
+    expected = (("tool_a", "tool_b"), ("tool_a", "exec_b"), ("exec_a", "tool_b"), ("exec_a", "exec_b"))
+    assert {frozenset((names[left], names[right])) for left, right in _overlap_pairs(overlap)} == {
+        frozenset(pair) for pair in expected}
+    assert (overlap["total_pairs"], overlap["returned_pairs"], overlap["excluded_nested_pairs"]) == (4, 4, 8)
+
+
+def test_cyclic_recorded_span_parents_end_the_overlap_ancestry():
+    run = _run(1, format_id="otlp")
+    _stamp_spans(run, [_span("one", parent="two", start=1000, end=3000, kind="operation"),
+                       _span("two", parent="one", start=2000, end=4000, kind="operation"),
+                       _span("other", start=2500, end=3500, kind="operation")])
+    result = build_execution_evidence(run)
+    assert any(row["code"] == "span_parent_cycle" for row in result["coverage"]["incomplete_reasons"])
+    names = {node["id"]: node["native_span"]["span_id"] for node in result["nodes"] if node["native_span"]}
+    overlap = result["recorded_timestamp_overlaps"]
+    assert sorted(sorted((names[left], names[right])) for left, right in _overlap_pairs(overlap)) == [
+        ["one", "other"], ["other", "two"]]
+    assert (overlap["total_pairs"], overlap["excluded_nested_pairs"]) == (2, 1)
 
 
 def test_immutable_index_and_public_projection_are_isolated_and_run_scoped():
@@ -335,6 +577,76 @@ def test_full_and_lightweight_replay_preserve_graph_and_do_not_read_sources(tmp_
             actual = build_execution_evidence(restored)
         assert actual == expected
 
+
+@pytest.mark.parametrize("replay", [None, False, True], ids=["loaded", "light", "full"])
+def test_otlp_sub_agent_launch_resolves_from_span_ancestry(replay):
+    run = tv.load(Path(__file__).parent / "fixtures" / "otlp_claude_2_1_310_content" / "manifest.json", format="otlp")
+    if replay is not None:
+        run = tv.Trajectory.from_dict(json.loads(json.dumps(run.to_dict(include_raw=replay))))
+    # The reviewer's spans descend from the Agent call's execution span.
+    assert {(step["agent"], step.get("_spawn_call_id")) for step in run.steps} == {
+        ("", None), ("recorded-reviewer", "call-recorded-5")}
+    result = build_execution_evidence(run)
+    reviewer, = [context["id"] for context in result["contexts"]
+                 if context["native_scope"]["thread_id"] == "recorded-reviewer"]
+    spawn, = [edge for edge in result["relations"] if edge["kind"] == "spawns"]
+    launch, = [node for node in result["nodes"] if node["id"] == spawn["from_node_id"]]
+    assert launch["kind"] == "tool_call" and launch["label"] == "Agent"
+    assert (spawn["resolution"], spawn["target_context_id"], spawn["to_node_id"]) == (
+        "resolved", reviewer, "context:" + reviewer)
+    branch, = [branch for branch in result["branches"] if branch["context_id"] == reviewer]
+    assert branch["launch_resolution"] == "resolved" and branch["launch_ref"] == launch["source_ref"]
+    assert not any(branch["context_id"] is None for branch in result["branches"])
+
+
+def _unstamped_otlp_export(include_raw):
+    run = tv.load(Path(__file__).parent / "fixtures" / "otlp_claude_2_1_310_content" / "manifest.json", format="otlp")
+    saved = json.loads(json.dumps(run.to_dict(include_raw=include_raw)))
+    # Exports saved by 0.7.2 and earlier have no _spawn_call_id on child rows.
+    for step in saved["steps"] + saved.get("raw", {}).get("_otlp_parsed_steps", []):
+        step.pop("_spawn_call_id", None)
+    return run, saved
+
+
+@pytest.mark.parametrize("include_raw", [False, True], ids=["light", "full"])
+def test_saved_otlp_export_without_child_launch_stamp_resolves_recorded_launch(include_raw):
+    run, saved = _unstamped_otlp_export(include_raw)
+    old = tv.Trajectory.from_dict(saved)
+    assert not any("_spawn_call_id" in step for step in old.steps)
+    assert [(child["agent_id"], child["spawned_by"]) for child in old.raw["_otlp_sub_agents"]] == [
+        ("recorded-reviewer", "call-recorded-5")]
+    result = build_execution_evidence(old)
+    reviewer, = [context["id"] for context in result["contexts"]
+                 if context["native_scope"]["thread_id"] == "recorded-reviewer"]
+    spawns = [edge for edge in result["relations"] if edge["kind"] == "spawns"]
+    assert [(edge["resolution"], edge["target_context_id"], edge["to_node_id"]) for edge in spawns] == [
+        ("resolved", reviewer, "context:" + reviewer)]
+    launch, = [node for node in result["nodes"] if node["id"] == spawns[0]["from_node_id"]]
+    assert (launch["kind"], launch["label"], launch["source_ref"]["call_id"]) == ("tool_call", "Agent", "call-recorded-5")
+    branch, = [branch for branch in result["branches"] if branch["context_id"] == reviewer]
+    assert branch["launch_resolution"] == "resolved" and branch["launch_ref"] == launch["source_ref"]
+    assert result == build_execution_evidence(run)
+
+
+@pytest.mark.parametrize("agents,launch", [
+    (7, "missing"),
+    (["recorded-reviewer", None], "missing"),
+    ([{"agent_id": "recorded-reviewer", "spawned_by": {"id": "call-recorded-5"}}], "missing"),
+    ([{"agent_id": "recorded-reviewer", "spawned_by": ""}], "missing"),
+    ([{"agent_id": "recorded-reviewer", "spawned_by": "call-recorded-5"},
+      {"agent_id": "recorded-reviewer", "spawned_by": "call-recorded-1"}], "ambiguous"),
+], ids=["not-a-list", "not-objects", "not-text", "empty", "conflicting"])
+def test_unusable_recorded_otlp_sub_agents_never_choose_a_launch(agents, launch):
+    _, saved = _unstamped_otlp_export(False)
+    saved["telemetry"]["agents"] = agents
+    result = build_execution_evidence(tv.Trajectory.from_dict(saved))
+    reviewer, = [context["id"] for context in result["contexts"]
+                 if context["native_scope"]["thread_id"] == "recorded-reviewer"]
+    spawns = [edge for edge in result["relations"] if edge["kind"] == "spawns"]
+    assert [(edge["resolution"], edge["target_context_id"], edge["to_node_id"]) for edge in spawns] == (
+        [("ambiguous", reviewer, None)] * 2 if launch == "ambiguous" else [])
+    branch, = [branch for branch in result["branches"] if branch["context_id"] == reviewer]
+    assert (branch["launch_resolution"], branch["launch_ref"]) == (launch, None)
 
 
 def test_orphan_otlp_tool_wrapper_is_not_another_timed_operation():

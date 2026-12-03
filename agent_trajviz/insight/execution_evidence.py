@@ -31,8 +31,12 @@ MAX_RELATIONS = 200_000
 MAX_WINDOW = 200
 MAX_WINDOW_RELATIONS = 400
 MAX_OVERLAPS = 100
+MAX_ANCESTORS = 64
 MAX_REFS = 4
 _STATES = {"observed", "derived", "estimated", "partial", "unavailable", "unknown"}
+# Recorded containment, where a child record is part of its parent. A launch
+# (spawns) only associates a call with a child context, so it is not included.
+_HIERARCHY = frozenset({"contains", "contains_execution", "contains_permission_wait", "span_parent"})
 
 
 class ExecutionEvidenceError(ValueError):
@@ -266,7 +270,26 @@ def _empty_timing(ref: dict[str, Any]) -> ExecutionTiming:
             "evidence": "unavailable", "clock_domain": None, "source_refs": [dict(ref)]}
 
 
-def _overlaps(nodes: list[dict[str, Any]]) -> dict[str, Any]:
+def _recorded_ancestors(identity: str, parents: Mapping[str, Mapping[str, None]]) -> list[str]:
+    """Nearest recorded containers first, at most MAX_ANCESTORS; a cycle ends the walk."""
+    found: list[str] = []
+    seen = {identity}
+    frontier = [identity]
+    cursor = 0
+    while cursor < len(frontier):
+        for parent in parents.get(frontier[cursor], ()):
+            if parent in seen:
+                continue
+            if len(found) >= MAX_ANCESTORS:
+                return found
+            seen.add(parent)
+            found.append(parent)
+            frontier.append(parent)
+        cursor += 1
+    return found
+
+
+def _overlaps(nodes: list[dict[str, Any]], relations: list[dict[str, Any]]) -> dict[str, Any]:
     intervals = []
     for node in nodes:
         timing = node["timing"]
@@ -275,28 +298,53 @@ def _overlaps(nodes: list[dict[str, Any]]) -> dict[str, Any]:
                 and type(start) is int and type(end) is int and end > start):
             intervals.append((start, end, node["id"], timing["kind"]))
     intervals.sort()
+    # A record overlaps its recorded container (a step its own call, a tool its
+    # execution span) by construction, so neither direction is a candidate.
+    parents: dict[str, dict[str, None]] = defaultdict(dict)
+    for edge in relations:
+        source, target = edge["from_node_id"], edge["to_node_id"]
+        if edge["kind"] in _HIERARCHY and edge["resolution"] == "resolved" and source and target and source != target:
+            parents[target][source] = None
+    order = {identity: rank for rank, (_, _, identity, _) in enumerate(intervals)}
+    ancestry = {identity: [item for item in _recorded_ancestors(identity, parents) if item in order]
+                for identity in order} if parents else {}
     active: dict[str, tuple[int, int, str, str]] = {}
+    # Descendants already active when their container's interval starts later.
+    early_descendants: dict[str, set[str]] = defaultdict(set)
     heap: list[tuple[int, str]] = []
     pairs: list[dict[str, Any]] = []
-    total = 0
+    total = excluded = 0
     for start, end, identity, kind in intervals:
         while heap and heap[0][0] <= start:
             _, expired = heapq.heappop(heap)
             active.pop(expired, None)
-        total += len(active)
-        if len(pairs) < MAX_OVERLAPS:
+            for ancestor in ancestry.get(expired, ()):
+                waiting = early_descendants.get(ancestor)
+                if waiting is not None:
+                    waiting.discard(expired)
+        nested = early_descendants.pop(identity, set())
+        nested.update(ancestor for ancestor in ancestry.get(identity, ()) if ancestor in active)
+        total += len(active) - len(nested)
+        excluded += len(nested)
+        if len(pairs) < MAX_OVERLAPS and len(active) > len(nested):
             for left in active.values():
                 if len(pairs) >= MAX_OVERLAPS:
                     break
+                if left[2] in nested:
+                    continue
                 lo, hi = start, min(end, left[1])
                 pairs.append({"left_node_id": left[2], "right_node_id": identity,
                               "start_ns": lo, "end_ns": hi, "duration_ns": hi - lo,
                               "left_kind": left[3], "right_kind": kind, "clock_qualified": False})
         active[identity] = start, end, identity, kind
         heapq.heappush(heap, (end, identity))
+        for ancestor in ancestry.get(identity, ()):
+            if order[ancestor] > order[identity]:
+                early_descendants[ancestor].add(identity)
     return {"status": "available" if pairs else "unavailable", "basis": "recorded_timestamp_ranges",
             "clock_comparability": "unknown", "eligible_intervals": len(intervals), "total_pairs": total,
-            "returned_pairs": len(pairs), "truncated": total > len(pairs), "pairs": pairs,
+            "excluded_nested_pairs": excluded, "returned_pairs": len(pairs), "truncated": total > len(pairs),
+            "pairs": pairs,
             "reason_codes": ["unknown_or_incomparable_clock"] if intervals else ["missing_positioned_execution_time"]}
 
 
@@ -479,12 +527,15 @@ def build_execution_index(run: Trajectory) -> ExecutionIndex:
 
     context_by_id = {context["id"]: context for context in contexts}
     native_roots: dict[str, set[str]] = defaultdict(set)
+    child_contexts: set[str] = set()
     for context in contexts:
         for position in context_rows[context["id"]]:
             row = steps[position]
             sid, parent = _text(row.get("session_id")), _text(row.get("parent_session_id"))
             if not (row.get("is_sub_agent") or row.get("parent_agent_id") or parent and parent != sid):
                 native_roots[sid].add(context["id"])
+            else:
+                child_contexts.add(context["id"])
     parent_candidates: dict[tuple[str, str], set[str]] = {}
     for context in contexts:
         cid = context["id"]
@@ -502,7 +553,10 @@ def build_execution_index(run: Trajectory) -> ExecutionIndex:
                 candidates.update(target for target in native_contexts.get(right, set())
                                   if context_by_id[target]["native_scope"]["session_id"] in {left, None})
             else:
-                candidates.update(native_roots.get(left, set()))
+                # A nested child's parent thread is itself a child. Agents that
+                # share the root's session ID are not that session's context.
+                session = context_by_key.get(("session", left))
+                candidates.update(native_roots.get(left) or ({session["id"]} if session else set()))
             parent_candidates[left, right] = candidates - before
         candidates.discard(cid)
         if len(candidates) == 1:
@@ -540,7 +594,9 @@ def build_execution_index(run: Trajectory) -> ExecutionIndex:
             relation("source_order", f"step:{previous}", f"step:{current}",
                      basis="loaded_context_row_order", refs=[_reference(reference_context, current)])
 
-    # Exact message ancestry is not a completion prerequisite.
+    # Exact message ancestry is not a completion prerequisite. A converter can
+    # stamp _parent_step_id when the parent record is not a step ("" when its
+    # recorded chain reaches a root first); the native parent stays the identity.
     message_ids: dict[tuple[str, str], set[int]] = defaultdict(set)
     for position, cid in position_context.items():
         for id_field in ("id", "message_id"):
@@ -549,16 +605,19 @@ def build_execution_index(run: Trajectory) -> ExecutionIndex:
                 message_ids[cid, value].add(position)
     for position, cid in position_context.items():
         parent = _text(steps[position].get("parent_id"))
-        if not parent or isinstance(steps[position].get("_otel"), dict):
+        nearest = steps[position].get("_parent_step_id")
+        if not parent or nearest == "" or isinstance(steps[position].get("_otel"), dict):
             continue
-        owners = set(message_ids.get((cid, parent), set()))
+        lookup = nearest if isinstance(nearest, str) else parent
+        owners = set(message_ids.get((cid, lookup), set()))
         if not owners and context_by_id[cid]["parent_context_id"]:
-            owners.update(message_ids.get((context_by_id[cid]["parent_context_id"], parent), set()))
+            owners.update(message_ids.get((context_by_id[cid]["parent_context_id"], lookup), set()))
         owners.discard(position)
         resolution = "resolved" if len(owners) == 1 else "ambiguous" if owners else "missing"
         target = f"step:{next(iter(owners))}" if len(owners) == 1 else None
-        relation("message_parent", target, f"step:{position}", native=parent,
-                 resolution=resolution, basis="scoped_native_message_parent", refs=[_reference(reference_context, position)])
+        relation("message_parent", target, f"step:{position}", native=parent, resolution=resolution,
+                 basis="nearest_recorded_step_ancestor" if isinstance(nearest, str) else "scoped_native_message_parent",
+                 refs=[_reference(reference_context, position)])
 
     unparented_targets: dict[str, set[str]] = defaultdict(set)
     child_targets: dict[tuple[str, str], set[str]] = defaultdict(set)
@@ -570,9 +629,28 @@ def build_execution_index(run: Trajectory) -> ExecutionIndex:
             else:
                 child_targets[parent, identity].add(candidate)
 
+    # Codex multi-agent v2 addresses threads by agent path (AgentPath.resolve
+    # at the revision pinned in formats/codex.py): "/root" is the root thread,
+    # which records no path of its own, and a name without a leading "/"
+    # descends from the caller's path. Spawn targets are resolved above.
+    agent_paths: dict[str, str] = {}
+    if run.format == "codex":
+        for context in contexts:
+            path = context["native_scope"]["thread_id"]
+            if isinstance(path, str) and path.startswith("/"):
+                agent_paths[context["id"]] = path
+        roots = [context["id"] for context in contexts
+                 if context["parent_context_id"] is None and context["id"] not in child_contexts]
+        if len(roots) == 1 and not native_contexts.get("/root"):
+            agent_paths[roots[0]] = "/root"
+            native_contexts["/root"].add(roots[0])
+
     def target_agent(identity: str, caller: str, *, spawn: bool = False) -> tuple[str | None, str]:
         if not spawn:
-            candidates = native_contexts.get(identity, set())
+            candidates = set(native_contexts.get(identity, set()))
+            if caller in agent_paths and not identity.startswith("/"):
+                # A thread ID and a relative name naming different threads stay ambiguous.
+                candidates.update(native_contexts.get(agent_paths[caller] + "/" + identity, set()))
             return (next(iter(candidates)), "resolved") if len(candidates) == 1 else (None, "ambiguous" if candidates else "missing")
         found = set()
         for group in (unparented_targets.get(identity, set()), child_targets.get((caller, identity), set())):
@@ -598,6 +676,14 @@ def build_execution_index(run: Trajectory) -> ExecutionIndex:
                  target_context=target, native=native, resolution=resolution,
                  basis="explicit_native_child_identifier", refs=[_reference(reference_context, position, ti)], action="spawn_agent", status="acknowledged")
 
+    # OTLP exports saved before child rows carried _spawn_call_id keep the
+    # converter's span-ancestry launch call only in its sub-agent list.
+    recorded_launches: dict[str, set[str]] = defaultdict(set)
+    sub_agents = run.raw.get("_otlp_sub_agents") if run.format == "otlp" else None
+    for child in sub_agents if isinstance(sub_agents, list) else ():
+        if isinstance(child, dict) and _text(child.get("agent_id")) and _text(child.get("spawned_by")):
+            recorded_launches[child["agent_id"]].add(child["spawned_by"])
+
     # Embedded ATIF/other retained launch-call references have explicit scope.
     for context in contexts:
         cid = context["id"]
@@ -606,7 +692,8 @@ def build_execution_index(run: Trajectory) -> ExecutionIndex:
         for position in context_rows[cid]:
             step = steps[position]
             native_call = _text(step.get("_spawn_call_id"))
-            if not native_call:
+            native_calls = {native_call} if native_call else recorded_launches.get(_text(step.get("agent")), set())
+            if not native_calls:
                 continue
             metadata = _mapping(step.get("_atif"))
             parent_pointer = metadata.get("launch_parent_document_pointer", metadata.get("parent_document_pointer"))
@@ -614,12 +701,16 @@ def build_execution_index(run: Trajectory) -> ExecutionIndex:
             parent_cid = parent_context["id"] if parent_context else context["parent_context_id"]
             if not parent_cid:
                 continue
-            owner_id = metadata.get("launch_parent_step_id") or step.get("parent_id")
-            for owner_pos, owner_ti in call_ids.get((parent_cid, native_call), []):
-                if owner_id and owner_id not in {steps[owner_pos].get("id"), steps[owner_pos].get("message_id")}:
-                    continue
-                launches.add((owner_pos, owner_ti))
-                launch_refs.append(_reference(reference_context, position))
+            # An OTLP parent_id is a span ID, never a row ID; that converter
+            # derives the launch call itself from span ancestry.
+            owner_id = metadata.get("launch_parent_step_id") or (
+                None if isinstance(step.get("_otel"), dict) else step.get("parent_id"))
+            for native_call in sorted(native_calls):
+                for owner_pos, owner_ti in call_ids.get((parent_cid, native_call), []):
+                    if owner_id and owner_id not in {steps[owner_pos].get("id"), steps[owner_pos].get("message_id")}:
+                        continue
+                    launches.add((owner_pos, owner_ti))
+                    launch_refs.append(_reference(reference_context, position))
         if launches:
             resolution = "resolved" if len(launches) == 1 else "ambiguous"
             for owner_pos, owner_ti in sorted(launches):
@@ -841,7 +932,7 @@ def build_execution_index(run: Trajectory) -> ExecutionIndex:
         reasons.append("incomplete_relation_capture")
     if not index_complete:
         reasons.append("scope_truncated")
-    overlaps = _overlaps(nodes)
+    overlaps = _overlaps(nodes, relations)
     coverage = {"identity": dict(Counter(context["identity_status"] for context in contexts)),
                 "relations": dict(Counter(edge["kind"] for edge in relations)),
                 "relation_resolution": dict(Counter(edge["resolution"] for edge in relations)),

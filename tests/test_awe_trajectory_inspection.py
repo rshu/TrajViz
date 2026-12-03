@@ -5,6 +5,7 @@ import copy
 import json
 import socket
 import subprocess
+from inspect import signature
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -191,6 +192,12 @@ def test_empty_recording_has_a_clear_load_prompt():
     assert result["available"] is False
     assert result["reason"].startswith("Load a trajectory")
     assert not result["findings"]
+
+
+def test_documented_signature_takes_only_the_loaded_run():
+    # Tasks evidence shares its projection through a private helper, so the
+    # public API reference keeps showing inspect_trajectory(run).
+    assert list(signature(awe.inspect_trajectory).parameters) == ["run"]
 
 
 def test_hidden_tool_fields_do_not_turn_placeholders_into_failure_or_file_evidence():

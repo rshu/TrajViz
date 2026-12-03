@@ -88,6 +88,32 @@ def test_filter_exclusion_is_distinct_from_a_selection_on_another_page():
     assert reveal["positions"] == [0, 1, 2, 3, 4] and reveal["selected_in_window"]
 
 
+def test_keep_window_centers_only_a_selection_the_window_at_offset_lacks():
+    steps = _steps(139)
+    kept = build_workflow_window(steps, selected_position=45, offset=39, center_selection=True, keep_window=True)
+    assert kept["positions"] == list(range(39, 139)) and kept["selected_in_window"]
+    assert build_workflow_window(steps, selected_position=45, offset=39, center_selection=True)["offset"] == 0
+    outside = build_workflow_window(steps, selected_position=10, offset=39, center_selection=True, keep_window=True)
+    assert outside["offset"] == 0 and outside["selected_in_window"]
+    # Offsets count matching rows, so membership is judged over the matches being rendered: an offset
+    # left by other filters never keeps a window that drops the selection.
+    regrouped = build_workflow_window(steps, matching_positions=[0, *range(21, 139)], selected_position=45,
+                                      offset=39, center_selection=True, keep_window=True)
+    assert regrouped["offset"] == 0 and regrouped["selected_in_window"]
+    for count in range(12):
+        small, matches = _steps(count), list(range(0, count, 2))
+        for selected in [None, *range(count)]:
+            for limit, offset in ((1, 0), (2, 3), (5, 3), (5, 50)):
+                options = {"matching_positions": matches, "selected_position": selected, "offset": offset, "limit": limit}
+                paged = build_workflow_window(small, **options)
+                result = build_workflow_window(small, center_selection=True, keep_window=True, **options)
+                if paged["selected_in_window"] or selected not in matches:
+                    assert result == paged
+                else:
+                    assert result == build_workflow_window(small, center_selection=True, **options)
+                    assert result["selected_in_window"]
+
+
 def test_paging_moves_forward_in_source_order_without_repeating_a_shifted_last_page():
     steps = _steps(205)
     offset, visited = 0, []
@@ -143,6 +169,7 @@ def test_hundred_thousand_step_window_does_not_copy_or_materialize_the_full_reco
     ({"offset": False}, "invalid_offset"), ({"selected_position": -1}, "invalid_selection"),
     ({"selected_position": 7}, "invalid_selection"), ({"selected_position": "2"}, "invalid_selection"),
     ({"center_selection": 1}, "invalid_center_selection"),
+    ({"keep_window": 1}, "invalid_keep_window"),
     ({"matching_positions": [2, 2]}, "invalid_positions"),
     ({"matching_positions": [3, 1]}, "invalid_positions"),
     ({"matching_positions": [-1]}, "invalid_positions"),

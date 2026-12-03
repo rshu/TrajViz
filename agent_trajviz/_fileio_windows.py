@@ -5,9 +5,13 @@ processing, checked through the held handle, and kept pinned until validation
 finishes. Only then is a file handle transferred to Python's bounded reader.
 
 API basis: Microsoft's CreateFileW, GetFinalPathNameByHandleW,
-GetFileInformationByHandle, GetFileType and _open_osfhandle documentation.
-Ordinary local drive paths are supported; device namespaces, network shares,
-alternate streams, aliases and reparse points fail closed.
+GetShortPathNameW, GetFileInformationByHandle, GetFileType and _open_osfhandle
+documentation. Ordinary local drive paths are supported in any letter case, and
+a component may be typed as its own 8.3 short name; the kernel's final path of
+every component must still be a direct child of the previously validated
+directory. Device namespaces, network shares, alternate streams, other aliases
+and reparse points fail closed. ``final_path`` gives the kernel's own spelling,
+which a selected source is registered under so it has only one.
 """
 from __future__ import annotations
 
@@ -16,7 +20,7 @@ from dataclasses import dataclass
 import importlib
 import ntpath
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, Never
 
 _GENERIC_READ = 0x80000000
@@ -109,12 +113,17 @@ class _Kernel:
         self.dll.GetFileInformationByHandle.restype = ctypes.c_int
         self.dll.GetFinalPathNameByHandleW.argtypes = [handle, ctypes.c_wchar_p, word, word]
         self.dll.GetFinalPathNameByHandleW.restype = word
+        self.dll.GetShortPathNameW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, word]
+        self.dll.GetShortPathNameW.restype = word
         self.dll.CloseHandle.argtypes = [handle]
         self.dll.CloseHandle.restype = ctypes.c_int
 
-    def open(self, path: str, *, directory: bool) -> int:
-        flags = _OPEN_REPARSE_POINT | (_BACKUP_SEMANTICS if directory else _SEQUENTIAL_SCAN)
-        access = _READ_ATTRIBUTES if directory else _GENERIC_READ
+    def open(self, path: str, *, directory: bool, attributes_only: bool = False) -> int:
+        # A file opened only for its attributes and name is opened like a
+        # directory, without data access, which a writer's sharing mode allows.
+        metadata = directory or attributes_only
+        flags = _OPEN_REPARSE_POINT | (_BACKUP_SEMANTICS if metadata else _SEQUENTIAL_SCAN)
+        access = _READ_ATTRIBUTES if metadata else _GENERIC_READ
         # Deny DELETE and WRITE while validating each component. In particular
         # a directory must not be turned into a reparse point after inspection.
         sharing = _SHARE_READ
@@ -149,6 +158,25 @@ class _Kernel:
             _fail("changed_during_read")
         return _canonical(buffer.value)
 
+    def short_name(self, path: str) -> str | None:
+        """GetShortPathNameW's spelling of a kernel final path, or None if the call fails.
+
+        The last component of the result is that entry's 8.3 alias, or its long
+        name where it has none. A failed call, or a result the buffer no longer
+        holds, gives no alias at all. This looks the path up by name. Callers
+        must hold that component and every ancestor open without delete
+        sharing, so none can be renamed.
+        """
+        long_path = "\\\\?\\" + path
+        needed = self.dll.GetShortPathNameW(long_path, None, 0)
+        if not 0 < needed <= _MAX_PATH_CHARS:
+            return None
+        buffer = ctypes.create_unicode_buffer(needed)
+        written = self.dll.GetShortPathNameW(long_path, buffer, needed)
+        if not 0 < written < needed:
+            return None
+        return _canonical(buffer.value)
+
 
 def _kernel() -> _Kernel:
     if os.name != "nt":
@@ -161,23 +189,62 @@ def _close_chain(kernel: _Kernel, chain: list[tuple[int, str, _FileInfo]]) -> No
         kernel.close(handle)
 
 
-def _open_chain(path: str | Path, *, directory: bool) -> tuple[_Kernel, list[tuple[int, str, _FileInfo]]]:
+def _names_opened_child(kernel: _Kernel, prefix: str, final: str, parent: str | None) -> bool:
+    """Fail unless ``prefix`` names the entry the kernel opened; return whether an 8.3 alias did.
+
+    The drive root must be exactly the requested drive. Any later component's
+    final path must be a direct child of the previous component's final path,
+    compared as exact kernel strings. Its typed name may differ from the on-disk
+    name only in letter case or by being that same entry's 8.3 alias, the last
+    component of its short path. Without a short path nothing else matches.
+    """
+    if parent is None:
+        if final != prefix:
+            _fail("scope_unavailable")
+        return False
+    if ntpath.dirname(final) != parent:
+        _fail("scope_unavailable")
+    typed = ntpath.normcase(ntpath.basename(prefix))
+    if typed == ntpath.normcase(ntpath.basename(final)):
+        return False
+    short = kernel.short_name(final)
+    if short is None or typed != ntpath.normcase(ntpath.basename(short)):
+        _fail("scope_unavailable")
+    return True
+
+
+def _open_chain(path: str | Path, *, directory: bool,
+                attributes_only: bool = False) -> tuple[_Kernel, list[tuple[int, str, _FileInfo]]]:
+    """Open and validate every component; the chain records each one's kernel final path.
+
+    With ``attributes_only`` a file is opened for its attributes alone, like
+    every directory, so its content cannot be read through the chain.
+    """
     prefixes = _prefixes(path)
     kernel = _kernel()
     chain: list[tuple[int, str, _FileInfo]] = []
+    aliased = False
     try:
         for position, prefix in enumerate(prefixes):
             is_directory = directory or position < len(prefixes) - 1
-            handle = kernel.open(prefix, directory=is_directory)
+            handle = kernel.open(prefix, directory=is_directory, attributes_only=attributes_only)
             try:
                 info = kernel.info(handle)
-                if (info.attributes & _REPARSE_POINT or bool(info.attributes & _DIRECTORY) != is_directory
-                        or kernel.final_path(handle) != prefix):
+                if info.attributes & _REPARSE_POINT or bool(info.attributes & _DIRECTORY) != is_directory:
                     _fail("scope_unavailable")
+                final = kernel.final_path(handle)
+                aliased = _names_opened_child(kernel, prefix, final, chain[-1][1] if chain else None) or aliased
             except BaseException:
                 kernel.close(handle)
                 raise
-            chain.append((handle, prefix, info))
+            chain.append((handle, final, info))
+        if aliased:
+            # Callers check private names on the typed spelling, which an 8.3
+            # alias would hide, so the on-disk names are checked here as well.
+            from ._fileio import private_source_path
+
+            if private_source_path(PureWindowsPath(chain[-1][1]), directory=directory):
+                _fail("scope_unavailable")
         return kernel, chain
     except BaseException:
         _close_chain(kernel, chain)
@@ -208,11 +275,26 @@ def _configure_descriptor(descriptor: int) -> None:
     os.set_inheritable(descriptor, False)
 
 
+def final_path(path: Path, *, directory: bool) -> str:
+    """The kernel's spelling of a local path: long names in on-disk letter case.
+
+    Every component is validated as for a read, but opened for its attributes
+    alone, so a program still writing the file is not refused. Nothing stays
+    pinned; each later read validates the returned path again.
+    """
+    kernel, chain = _open_chain(path, directory=directory, attributes_only=True)
+    _close_chain(kernel, chain)
+    return chain[-1][1]
+
+
 def source_descriptor(path: Path, *, directory: bool = False) -> int:
     """Return a validated read-only descriptor; caller owns its lifetime.
 
     The caller must first check lexical containment in its explicit source
-    scope. Exact final-handle path equality prevents junction/alias redirection.
+    scope. Each component's final handle path must be a direct child of the
+    previously validated directory, which prevents junction and alias
+    redirection; the typed name may differ only in letter case or as that
+    entry's own 8.3 alias.
     """
     kernel, chain = _open_chain(path, directory=directory)
     try:

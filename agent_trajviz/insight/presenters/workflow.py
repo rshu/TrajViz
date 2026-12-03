@@ -20,6 +20,7 @@ from ..rendering import (
     workflow_agent_chip_options,
 )
 from ..chart_data import WORKFLOW_FEATURE_FILTERS, WORKFLOW_ROLE_FILTERS, workflow_step_filters
+from ..tool_failure import step_error_kind, tool_call_error_kind, tool_call_failed
 
 logger = logging.getLogger(__name__)
 
@@ -190,47 +191,127 @@ def build_workflow_outputs(steps: list[dict]) -> dict:
     }
 
 
-def bounded_display_step(step: dict, *, budget: int = 32_000) -> tuple[dict, bool]:
-    """Copy a bounded display projection; the loaded source remains untouched.
+_DISPLAY_ELEMENTS = 800  # collection items and dict entries per allowance
+_DISPLAY_DEPTH = 12
+_DISPLAY_STRING = 16_000  # longest single string copied
+_DISPLAY_SHORT = 200  # identifiers, statuses, part types and labels are never elided
+_DISPLAY_PREVIEW = 2_000  # the card shows one line of the preview
+_DISPLAY_CALL_HEADERS = 256  # tool calls whose classifying fields are copied
 
-    Text, collection size and nesting are bounded before Markdown/JSON renderers
-    run. Full data is still available through the saved trajectory export.
-    """
-    remaining = budget
-    elements = 800
-    shortened = False
 
-    def visit(value, depth=0):
-        nonlocal remaining, elements, shortened
+class _DisplayAllowance:
+    """Characters and collection elements a display copy may still spend."""
+
+    def __init__(self, budget: int) -> None:
+        self.remaining = budget
+        self.elements = _DISPLAY_ELEMENTS
+        self.shortened = False
+
+    def take(self) -> bool:
+        """Spend one element, or note that the copy stops here."""
+        if self.elements <= 0:
+            self.shortened = True
+            return False
+        self.elements -= 1
+        return True
+
+    def copy(self, value, depth: int):
         if isinstance(value, str):
-            take = min(len(value), max(remaining, 0), 16_000)
-            remaining -= take
+            if len(value) <= _DISPLAY_SHORT:
+                return value
+            # Longer text gets what is left of the budget, but never less than a short value.
+            take = min(len(value), _DISPLAY_STRING, max(self.remaining, _DISPLAY_SHORT))
+            self.remaining -= take
             if take < len(value):
-                shortened = True
+                self.shortened = True
                 return value[:take] + "…"
             return value
         if isinstance(value, (dict, list, tuple)):
-            if depth >= 12 or elements <= 0:
-                shortened = True
+            if depth >= _DISPLAY_DEPTH or self.elements <= 0:
+                self.shortened = True
                 return {} if isinstance(value, dict) else []
             if isinstance(value, dict):
                 out = {}
                 for key, item in value.items():
-                    if elements <= 0:
-                        shortened = True
+                    if not self.take():
                         break
-                    elements -= 1
-                    out[str(key)[:200]] = visit(item, depth + 1)
+                    out[str(key)[:200]] = self.copy(item, depth + 1)
                 return out
-            out = []
+            items = []
             for item in value:
-                if elements <= 0:
-                    shortened = True
+                if not self.take():
                     break
-                elements -= 1
-                out.append(visit(item, depth + 1))
-            return out
+                items.append(self.copy(item, depth + 1))
+            return items
         return value
+
+
+def _display_size(value) -> int:
+    """Collection elements under *value*, counted to just past one allowance."""
+    count, pending = 0, [(value, 0)]
+    while pending and count <= _DISPLAY_ELEMENTS:
+        node, depth = pending.pop()
+        if depth >= _DISPLAY_DEPTH or not isinstance(node, (dict, list, tuple)):
+            continue
+        for item in (node.values() if isinstance(node, dict) else node):
+            count += 1
+            if count > _DISPLAY_ELEMENTS:
+                break
+            pending.append((item, depth + 1))
+    return count
+
+
+def _display_scalar(value):
+    """A short stand-in that classifies like *value* (failure statuses, truthiness)."""
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    if isinstance(value, str):
+        return value if len(value) <= _DISPLAY_SHORT else value[:_DISPLAY_SHORT] + "…"
+    return "…" if value else value
+
+
+def _tool_call_header(call: dict) -> dict:
+    """What classifies a tool call: its name, status, error fields and exit code."""
+    header = {"type": "tool_call"}
+    for key in ("tool_name", "tool_id", "status", "error", "error_type"):
+        if key in call:
+            header[key] = _display_scalar(call[key])
+    metadata = call.get("metadata")
+    if isinstance(metadata, dict) and "exit" in metadata:
+        header["metadata"] = {"exit": _display_scalar(metadata["exit"])}
+    return header
+
+
+def bounded_display_step(step: dict, *, budget: int = 32_000) -> tuple[dict, bool]:
+    """Copy a bounded display projection; the loaded source remains untouched.
+
+    Text, collection size and nesting are bounded before Markdown/JSON renderers
+    run. The message parts and the step's other recorded values have separate
+    allowances, smaller values are copied first, and strings of up to 200
+    characters are never elided, so neither long message bodies nor large
+    recorded values can blank what a card shows and classifies by (preview,
+    finish, sub-agent flag, model error, tool-call status). ``text_preview`` is
+    clipped on its own and ``tool_calls`` keeps what classifies each call. Full
+    data is still available through the saved trajectory export.
+    """
+    facts, bodies = _DisplayAllowance(budget), _DisplayAllowance(budget)
+    result: dict = {}
+    recorded = [(key, value) for key, value in step.items() if key not in {"parts", "tool_calls", "text_preview"}]
+    for key, value in sorted(recorded, key=lambda item: _display_size(item[1])):
+        if not facts.take():
+            break
+        result[str(key)[:200]] = facts.copy(value, 1)
+    if "parts" in step and bodies.take():
+        result["parts"] = bodies.copy(step["parts"], 1)
+    preview = step.get("text_preview")
+    result["text_preview"] = (
+        (preview if len(preview) <= _DISPLAY_PREVIEW else preview[:_DISPLAY_PREVIEW] + "…")
+        if isinstance(preview, str) else ""
+    )
+    calls = step.get("tool_calls")
+    calls = [call for call in calls if isinstance(call, dict)] if isinstance(calls, list) else []
+    result["tool_calls"] = [_tool_call_header(call) for call in calls[:_DISPLAY_CALL_HEADERS]]
+    shortened = facts.shortened or bodies.shortened
 
     # Required scalar fields must survive body exhaustion, but restoring a
     # producer-owned container here would undo every bound above.
@@ -240,7 +321,6 @@ def bounded_display_step(step: dict, *, budget: int = 32_000) -> tuple[dict, boo
         except OverflowError:
             return None
 
-    result = visit(step)
     for key in ("index", "duration", "tool_call_count", "error_count"):
         result[key] = number(step.get(key))
     result["has_reasoning"] = step.get("has_reasoning") if type(step.get("has_reasoning")) is bool else None
@@ -277,9 +357,14 @@ def bounded_display_step(step: dict, *, budget: int = 32_000) -> tuple[dict, boo
         metadata["fields"] = {key: fields.get(key) if isinstance(fields.get(key), str) and len(fields[key]) <= 32 else "unknown"
                               for key in quality_fields}
         result["_otel"] = metadata
+    if len(calls) > _DISPLAY_CALL_HEADERS:
+        # A failure past the header cap can still decide the step's error kind.
+        kind = step_error_kind({**result, "tool_calls": calls})
+        if kind is not None and step_error_kind(result) != kind:
+            decisive = next((call for call in calls if tool_call_failed(call) and tool_call_error_kind(call) == kind), None)
+            if decisive is not None:
+                result["tool_calls"].append(_tool_call_header(decisive))
     result.setdefault("parts", [])
-    result.setdefault("tool_calls", [])
-    result.setdefault("text_preview", "")
     return result, shortened
 
 
@@ -309,7 +394,7 @@ def workflow_selection_detail(steps: list[dict], position: int | None, *, hidden
 def build_workflow_page(
     steps: list[dict], *, epoch: str, filter_csv: str, keyword: str = "",
     selected_position: int | None = None, offset: int = 0, limit: int = 100,
-    center_selection: bool = False, expanded: bool = False, current_toc: str = "",
+    center_selection: bool = False, keep_window: bool = False, expanded: bool = False, current_toc: str = "",
     request_id: int = 0, action: str = "load", error: bool = False, render_revision: int = 0,
 ) -> dict:
     """Build one bounded Workflow window from full-run coordinates.
@@ -326,7 +411,7 @@ def build_workflow_page(
     matching = filter_workflow_steps(steps, active, keyword)
     window = build_workflow_window(
         steps, matching_positions=matching, selected_position=selected_position,
-        offset=offset, limit=limit, center_selection=center_selection,
+        offset=offset, limit=limit, center_selection=center_selection, keep_window=keep_window,
     )
     positions = window["positions"]
     visible = []

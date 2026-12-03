@@ -52,8 +52,9 @@ def test_explicit_document_launches_win_over_shared_sessions_and_nearby_calls(tm
     run = _family(tmp_path)
     before = copy.deepcopy(run.steps)
     links = _spawn_step_map(run.steps)
-    assert links == {"atif:/subagent_trajectories/0": 1, "atif:/subagent_trajectories/1": 3}
+    assert links == {"atif:/subagent_trajectories/0": 1, "atif:/subagent_trajectories/1": 6}
     assert "shared" not in links
+    nearby = next(step["index"] for step in run.steps if step["_atif"]["step_pointer"] == "/steps/4")
     rendered = render_workflow_html(run.steps)
     for step in run.steps:
         pointer = step["_atif"]["document_pointer"]
@@ -63,11 +64,11 @@ def test_explicit_document_launches_win_over_shared_sessions_and_nearby_calls(tm
         if pointer.endswith("/2"):
             assert "spawned by" not in header  # Container nesting alone proves no launch.
         else:
-            expected = 1 if pointer.endswith("/0") else 3
+            expected = 1 if pointer.endswith("/0") else 6
             assert links[_spawn_child_key(step)] == expected
             assert f"spawned by #{expected}" in header
             assert f"tvGotoWorkflowStep({expected})" in header
-            assert "spawned by #4" not in header
+            assert f"spawned by #{nearby}" not in header
     assert run.steps == before
 
 
@@ -81,7 +82,7 @@ def test_duplicate_workflow_parent_identity_does_not_create_an_ambiguous_link(tm
     run = _family(tmp_path)
     duplicate = copy.deepcopy(run.steps[1])
     duplicate["index"] = 99
-    assert _spawn_step_map([*run.steps, duplicate]) == {"atif:/subagent_trajectories/1": 3}
+    assert _spawn_step_map([*run.steps, duplicate]) == {"atif:/subagent_trajectories/1": 6}
 
 
 def test_nested_child_launch_is_scoped_to_its_recorded_parent_document(tmp_path: Path) -> None:
@@ -131,13 +132,13 @@ def test_long_145_step_workflow_links_every_child_to_its_actual_launcher(tmp_pat
     before = run.view("session_tasks").data
     assert [task["usage"]["tokens"] for task in before["tasks"]] == [63405, 104805, 140360]
     links = _spawn_step_map(run.steps)
-    assert links == {"atif:/subagent_trajectories/0": 14, "atif:/subagent_trajectories/1": 56}
+    assert links == {"atif:/subagent_trajectories/0": 14, "atif:/subagent_trajectories/1": 65}
     rendered = render_workflow_html(run.steps)
     _colors, labels, agent_id = bind_timeline_agents(run.steps)
     for step in run.steps:
         if not step["is_sub_agent"]:
             continue
-        expected = 14 if step["_atif"]["document_pointer"].endswith("/0") else 56
+        expected = 14 if step["_atif"]["document_pointer"].endswith("/0") else 65
         assert links[_spawn_child_key(step)] == expected
         header = _header(rendered, step["index"])
         assert f"spawned by #{expected}" in header

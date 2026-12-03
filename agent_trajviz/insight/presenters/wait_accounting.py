@@ -138,12 +138,16 @@ def _label(value: Any) -> str:
 def _duration(value: Any) -> str:
     if not _valid_ns(value):
         return text("Not recorded")
-    for divisor, unit in ((1_000_000_000, "s"), (1_000_000, "ms"), (1_000, "µs")):
+    units = ((1_000_000_000, "s"), (1_000_000, "ms"), (1_000, "µs"))
+    for level, (divisor, unit) in enumerate(units):
         if value >= divisor:
             whole, remainder = divmod(value, divisor)
             thousandths = (remainder * 1000 + divisor // 2) // divisor
             if thousandths == 1000:
                 whole, thousandths = whole + 1, 0
+            if whole == 1000 and level:
+                # A carry such as 999.9995 ms rounds to exactly one larger unit.
+                whole, unit = 1, units[level - 1][1]
             suffix = ("." + f"{thousandths:03d}".rstrip("0")) if thousandths else ""
             return f"<code>{whole}{suffix} {unit}</code>"
     return f"<code>{value} ns</code>"

@@ -15,7 +15,7 @@ import hashlib
 import io
 import re
 import stat
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Any
 from collections.abc import Iterable, Mapping
 
@@ -27,7 +27,7 @@ _PRIVATE_SOURCE_VARIANTS = frozenset({"local", "backup", "bak", "old", "new", "p
                                      "development", "test", "staging", "private", "profiles", "storage", "store"})
 
 
-def private_source_path(path: Path, *, directory: bool = False) -> bool:
+def private_source_path(path: PurePath, *, directory: bool = False) -> bool:
     """Block actual private names without treating task keywords as secrets."""
     if any(part.lower() in _PRIVATE_SOURCE_DIRECTORIES or part.lower().startswith(".env") for part in path.parts):
         return True
@@ -70,6 +70,23 @@ class SourceReadError(ValueError):
 def lexical_path(path: str | Path) -> Path:
     """Absolute lexical path; source metadata never resolves or approves paths."""
     return Path(os.path.abspath(os.fspath(path)))
+
+
+def final_source_path(path: str | Path) -> Path:
+    """An existing local source as the filesystem spells it; elsewhere its lexical path.
+
+    Windows also opens a path typed in another letter case or with 8.3 short
+    names, which lexical comparisons and name rules would take for another
+    source. There the kernel's spelling (long names, on-disk case) is returned
+    after the component checks of a read. Raises SourceReadError, with
+    ``source_missing`` for a path that does not exist.
+    """
+    target = lexical_path(path)
+    if os.name != "nt":
+        return target
+    from ._fileio_windows import final_path
+
+    return Path(final_path(target, directory=target.is_dir()))
 
 
 def _source_descriptor(path: Path, *, directory: bool = False) -> int:
@@ -156,13 +173,20 @@ MAX_RECEIPT_DIRECTORIES = 4096
 
 
 class SourceReadScope:
-    """Private bounded, immutable physical snapshots for a library import."""
+    """Private bounded, immutable physical snapshots for a library import.
+
+    ``verify_cached=False`` checks a file against the disk only while it is
+    first read. Later opens serve exactly those verified bytes, for a caller
+    that publishes their own digest rather than a receipt of the current file.
+    """
 
     def __init__(self, selected: str | Path, *, approved_roots: Iterable[str | Path] = (),
                  include_family: bool = False, remaining_bytes: int | None = None,
-                 excluded_paths: Iterable[str | Path] = (), source_limit: int = 256 * 1024 * 1024) -> None:
+                 excluded_paths: Iterable[str | Path] = (), source_limit: int = 256 * 1024 * 1024,
+                 verify_cached: bool = True) -> None:
         self.selected = lexical_path(selected)
         self.include_family = include_family
+        self.verify_cached = verify_cached
         self.roots = tuple(lexical_path(path) for path in approved_roots)
         self.excluded = {lexical_path(path) for path in excluded_paths}
         self.source_limit = source_limit
@@ -281,7 +305,8 @@ class SourceReadScope:
         entry = self.files[target]
         if entry["byte_size"] > limit:
             self.fail("size_limit")
-        self._verify(target, entry)
+        if self.verify_cached:
+            self._verify(target, entry)
         return _SourceBuffer(entry["data"], self, target)
 
     def __enter__(self) -> SourceReadScope:
@@ -291,8 +316,9 @@ class SourceReadScope:
     def verify(self) -> None:
         if self.failure is not None:
             raise self.failure
-        for path, entry in self.files.items():
-            self._verify(path, entry)
+        if self.verify_cached:
+            for path, entry in self.files.items():
+                self._verify(path, entry)
         for path, identity in self.directories.items():
             try:
                 descriptor = _source_descriptor(path, directory=True)

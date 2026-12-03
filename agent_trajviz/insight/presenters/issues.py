@@ -868,12 +868,14 @@ def _fmt_k(n: float) -> str:
     return f"{n / 1_000_000:.2f}M"
 
 
-def _run_numbers_html(steps: list[dict], metrics: dict) -> list[str]:
-    """The headline numbers of a run, marked for display in both locales."""
+def _run_numbers_html(steps: list[dict], metrics: dict, wall: float | None = None) -> list[str]:
+    """The headline numbers of a run, marked for display in both locales.
+
+    *wall* is the recorded session clock in seconds; it is shown when positive.
+    """
     from ..metrics import format_duration_seconds
 
     nums = [paired_text(f"{len(steps)} steps", f"{len(steps)} 步")]
-    wall = metrics.get("wall_clock")
     if isinstance(wall, (int, float)) and wall > 0:
         nums.append(format_duration_seconds(wall))
     toks = metrics.get("tokens") or {}
@@ -1003,7 +1005,10 @@ def build_run_summary_html(
     elif ai_pending:
         rows.append(_row("Task and outcome", "任务与结局", _run_pending_value_html()))
     metrics = getattr(session, "metrics", None) or {}
-    rows.append(_row("Metrics", "数字", " · ".join(_run_numbers_html(steps, metrics))))
+    # The recorded clock, as Overview's Wall-Clock card shows it; session
+    # stand-ins without one keep the legacy metric.
+    wall = getattr(session, "wall_clock_seconds", metrics.get("wall_clock"))
+    rows.append(_row("Metrics", "数字", " · ".join(_run_numbers_html(steps, metrics, wall))))
     return "<div class='ov-run-summary'>" + "".join(rows) + "</div>"
 
 

@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 from ..awe._engine.trajectory import EDIT, READ, RUN_COMMAND, SEARCH, WRITE, plan_items
 from ..awe._engine.verification import tool_observations
-from ..awe.inspection import _parts, _projection, inspect_trajectory
+from ..awe.inspection import _inspect, _parts, _projection
 from ..awe.native import _execution_tool
 from .tasks import _is_child
 from .shell_cmd import _shell_segments
@@ -29,7 +29,7 @@ _BLOCKED = re.compile(
     r"|requires (?:human )?(?:approval|permission)\b|受阻\s*[:：]|等待(?:批准|授权|凭据))", re.I
 )
 
-_NO_FOLLOWUP = re.compile(r"^(?:none|nothing(?: remaining)?|n/a|无|没有)\.?$", re.I)
+_NO_FOLLOWUP = re.compile(r"^(?:none|nothing(?: remaining)?|n/a|无|没有)[.。]?$", re.I)
 
 _OPEN_TODO_STATES = {"pending", "in_progress", "in progress", "todo", "blocked"}
 
@@ -71,6 +71,11 @@ def _latest_plan(steps: list[dict]) -> tuple[int | None, list[dict]]:
                     return step.get("index"), plan_items(args[key])
     return None, []
 
+def _states_blocker(text: str) -> bool:
+    """A recorded blocker, not an explicit statement such as "Blocked: none"."""
+    match = _BLOCKED.match(text)
+    return bool(match) and not _NO_FOLLOWUP.fullmatch(text[match.end():].strip().lstrip(":：").strip())
+
 def _recorded_followup(main_steps: list[dict], reply: str, reply_index: int | None) -> tuple[list[tuple[int | None, str]], bool, bool]:
     followup = []
     blocked = False
@@ -91,8 +96,11 @@ def _recorded_followup(main_steps: list[dict], reply: str, reply_index: int | No
         line = line[bullet.end():] if bullet else line
         line = line.replace("**", "").strip()
         if _BLOCKED.match(line):
-            followup.append((reply_index, line))
-            blocked = True
+            # "Blocked: none" records no blocker, but it does not say that no
+            # other work remains either.
+            if _states_blocker(line):
+                followup.append((reply_index, line))
+                blocked = True
         elif match := _NEXT.match(line):
             note = match[1].strip()
             next_list = not note
@@ -100,6 +108,7 @@ def _recorded_followup(main_steps: list[dict], reply: str, reply_index: int | No
                 no_remaining |= bool(_NO_FOLLOWUP.fullmatch(note))
                 followup.append((reply_index, note))
         elif next_list and bullet:
+            no_remaining |= bool(_NO_FOLLOWUP.fullmatch(line))
             followup.append((reply_index, line))
         elif line:
             next_list = False
@@ -109,12 +118,14 @@ def _recorded_followup(main_steps: list[dict], reply: str, reply_index: int | No
         status = todo["status"]
         if todo["content"] and status in _OPEN_TODO_STATES:
             followup.append((index, todo["content"]))
-            blocked |= status == "blocked" or bool(_BLOCKED.match(todo["content"]))
+            blocked |= status == "blocked" or _states_blocker(todo["content"])
     # The latest reply appears first, so it supplies the citation if it also
-    # states a check from the plan.
+    # states a check from the plan. Differently worded "nothing left"
+    # statements are one statement, not a conflict.
     unique = {}
     for index, note in followup:
-        unique.setdefault(_local_check(note) or " ".join(note.split()), (index, note))
+        key = None if _NO_FOLLOWUP.fullmatch(note) else _local_check(note) or " ".join(note.split())
+        unique.setdefault(key, (index, note))
     if no_remaining and len(unique) == 1:
         return [], False, False
     return list(unique.values()), blocked, no_remaining
@@ -249,8 +260,8 @@ def _recorded_outcome(tool: dict, result=None) -> str:
     return "succeeded" if str(tool.get("status") or "").lower() in {"success", "completed"} else "unknown"
 
 
-def _file_evidence(snapshot, context: dict) -> list[dict]:
-    trajectory, tools = _projection(snapshot, snapshot.steps, {step["index"] for step in snapshot.steps})
+def _file_evidence(context: dict, projected) -> list[dict]:
+    trajectory, tools = projected
     files = {}
     for _cp, call, _rp, result, _linkage in tool_observations(trajectory):
         action = call.canonical_action
@@ -311,27 +322,32 @@ def _test_outcome(tests: list[dict]) -> dict:
 
 def _test_targets(command: str) -> list[str]:
     """Named pytest operands before redirects; option values are not paths."""
-    values = {"-k", "-m", "-c", "-o", "--override-ini", "--rootdir", "--confcutdir", "--basetemp",
-              "--junitxml", "--junit-xml", "--log-file", "--capture", "--tb", "--durations", "--durations-min",
-              "--import-mode", "--color", "--code-highlight", "--cov", "--cov-report", "--cov-config", "--maxfail"}
+    short_values = {"-k", "-m", "-c", "-o", "-p", "-n", "-W", "-r"}
+    values = short_values | {
+        "--override-ini", "--rootdir", "--confcutdir", "--basetemp", "--junitxml", "--junit-xml", "--log-file",
+        "--capture", "--tb", "--durations", "--durations-min", "--import-mode", "--color", "--code-highlight",
+        "--cov", "--cov-report", "--cov-config", "--maxfail", "--ignore", "--ignore-glob", "--deselect",
+        "--numprocesses", "--dist"}
     flags = {"--disable-warnings", "--no-header", "--no-summary", "--strict-markers", "--strict-config",
              "--lf", "--ff", "--last-failed", "--failed-first", "--pyargs"}
     targets = []
     for segment in _shell_segments(command):
-        # Shell redirection and heredoc bodies are not pytest operands. Stop
-        # at the first redirect so a later heredoc line cannot masquerade as
-        # another test command. Quoted angle brackets are conservatively
-        # treated the same way; missing a target is safer than inventing one.
+        # Shell redirection and heredoc bodies are not pytest operands. A
+        # redirect ends its own command's operands. Heredoc bodies lex as later
+        # segments, so a heredoc (or here-string) ends all parsing and a body
+        # line cannot masquerade as another test command. Quoted angle
+        # brackets are conservatively treated the same way; missing a target
+        # is safer than inventing one.
+        heredoc = any("<<" in value for value in segment)
         redirect = next((i for i, value in enumerate(segment) if "<" in value or ">" in value), None)
-        args_before_redirect = segment[:redirect] if redirect is not None else segment
-        segment = args_before_redirect
+        segment = segment[:redirect] if redirect is not None else segment
         head = segment[0].replace("\\", "/").rsplit("/", 1)[-1].lower() if segment else ""
         if head in {"pytest", "pytest.exe"}:
             args = segment[1:]
         elif re.fullmatch(r"(?:python|python3|pypy3?)(?:\.\d+)*(?:\.exe)?", head) and segment[1:3] == ["-m", "pytest"]:
             args = segment[3:]
         else:
-            if redirect is not None:
+            if heredoc:
                 break
             continue
         i = 0
@@ -343,14 +359,17 @@ def _test_targets(command: str) -> list[str]:
                 break
             if option in values:
                 i += 1 if separator else 2
-            elif value in flags or re.fullmatch(r"-[qvxs]+", value):
+            elif (value in flags or re.fullmatch(r"-[qvxsl]+", value)
+                  or (value[:2] in short_values and len(value) > 2)):  # Attached value: -ra, -n4.
                 i += 1
+            elif value.startswith("--") and separator:
+                i += 1  # An inline value cannot consume the following operand.
             elif value.startswith("-"):
                 break  # An unknown option may consume the following operand.
             else:
                 targets.append(value)
                 i += 1
-        if redirect is not None:
+        if heredoc:
             break
     return list(dict.fromkeys(targets))
 
@@ -396,8 +415,11 @@ def build_task_evidence(run, task: dict, *, context: dict | None = None) -> dict
     steps = [{**copy.deepcopy(run.steps[position]), "index": position} for position in task["step_positions"]]
     snapshot = SimpleNamespace(steps=steps, source=getattr(run, "source", None),
                                sha256=getattr(run, "sha256", None), format=getattr(run, "format", "unknown"))
-    inspection = inspect_trajectory(snapshot)
-    files = _file_evidence(snapshot, context)
+    # Project once; inspection and file evidence only read the projection.
+    # Task positions are unique, so every index is an allowed Workflow link.
+    projected = _projection(snapshot, steps, {step["index"] for step in steps})
+    inspection = _inspect(snapshot, projected)
+    files = _file_evidence(context, projected)
     tests = [_referenced_row(context, row, "test") for row in inspection["tests"]]
     _link_files_and_tests(files, tests)
     failures = [_referenced_row(context, row, "failure") for row in inspection["failures"]]

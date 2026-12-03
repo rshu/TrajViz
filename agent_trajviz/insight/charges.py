@@ -14,7 +14,7 @@ from .execution_evidence import _freeze, _plain, _safe_reference, build_executio
 from .native_evidence import get_field_evidence
 from .pricing_bindings import PricingBindings, resolve_pricing_bindings, validate_pricing_bindings
 from .pricing_capture import validate_charge_evidence
-from .pricing_identity import validate_pricing_identity
+from .pricing_identity import step_time_instant, validate_pricing_identity
 from .pricing_metering import meter_tokens
 from .pricing_terms import PricingTerms, validate_pricing_terms
 from .usage_latency import build_usage_latency_index
@@ -40,8 +40,11 @@ REASON_CODES = (
     "recorded_includes_children", "unsupported_charge_evidence", "charge_capture_truncated",
     "modeled_charge_incomplete", "recorded_charge_coverage_incomplete", "recorded_currency_mismatch",
     "recorded_scope_not_comparable", "multiple_recorded_currencies", "no_eligible_usage",
-    "charge_snapshot_limit",
+    "charge_snapshot_limit", "recorded_identity_differs_from_rule",
 )
+# A source-owned time and a recorded step time both date a row, each under its own basis.
+_IN_PERIOD = {"recorded_utc": "recorded_in_period", "recorded_step_time": "recorded_step_time_in_period"}
+_IDENTITY_MISMATCH = "recorded_identity_differs_from_rule"
 
 
 class ChargesError(TrajVizError, ValueError):
@@ -114,7 +117,8 @@ def _sum(values: Sequence[str | None]) -> str | None:
         return _money(sum(numbers, Decimal(0))) if numbers else None
 
 
-def _identity(step: Mapping[str, Any], reference: Mapping[str, Any], format_id: str) -> dict[str, Any]:
+def _identity(step: Mapping[str, Any], reference: Mapping[str, Any], format_id: str,
+              step_time: object = None) -> dict[str, Any]:
     candidate = step.get("_pricing_identity")
     try:
         validated = validate_pricing_identity(candidate, format_id)
@@ -122,13 +126,19 @@ def _identity(step: Mapping[str, Any], reference: Mapping[str, Any], format_id: 
         validated = None
     if validated is not None:
         candidate = validated
-        return {"provider_id": _text(candidate.get("provider_id")), "model_id": _text(candidate.get("model_id")),
-                "origin_quality": candidate["origin_quality"], "basis": candidate["basis"],
-                "source_refs": _refs([*candidate.get("source_refs", ()), reference]),
-                "timestamp": _text(candidate.get("timestamp"), 64), "timestamp_basis": candidate["timestamp_basis"]}
-    return {"provider_id": _text(step.get("provider_id")), "model_id": _text(step.get("model_id")),
-            "origin_quality": "unknown", "basis": "unqualified_normalized_identity", "source_refs": _refs([reference]),
-            "timestamp": None, "timestamp_basis": "unknown"}
+        identity = {"provider_id": _text(candidate.get("provider_id")), "model_id": _text(candidate.get("model_id")),
+                    "origin_quality": candidate["origin_quality"], "basis": candidate["basis"],
+                    "source_refs": _refs([*candidate.get("source_refs", ()), reference]),
+                    "timestamp": _text(candidate.get("timestamp"), 64), "timestamp_basis": candidate["timestamp_basis"]}
+    else:
+        identity = {"provider_id": _text(step.get("provider_id")), "model_id": _text(step.get("model_id")),
+                    "origin_quality": "unknown", "basis": "unqualified_normalized_identity", "source_refs": _refs([reference]),
+                    "timestamp": None, "timestamp_basis": "unknown"}
+    recorded = step_time_instant(step_time) if identity["timestamp"] is None else None
+    if recorded is not None:
+        # A source-owned time wins; otherwise the row's recorded step time dates it under its own basis.
+        identity.update(timestamp=recorded, timestamp_basis="recorded_step_time")
+    return identity
 
 
 def _stable_ref(reference: Mapping[str, Any], member_hashes: Mapping[str, str]) -> dict[str, Any]:
@@ -233,7 +243,7 @@ def build_charges_index(run: Trajectory) -> ChargesIndex:
     for position, source in enumerate(usage.atoms):
         step = dict(run.steps[position])
         reference = dict(source["source_ref"])
-        identity = _identity(step, reference, run.format)
+        identity = _identity(step, reference, run.format, source["snapshot"].get("time_created_ms"))
         counts = dict(source["snapshot"]["tokens"])
         for key in _FIELDS:
             if source["invalid"][key] or get_field_evidence(step, "tokens." + key).get("reason") == "invalid_source_value":
@@ -288,6 +298,12 @@ def build_charges_index(run: Trajectory) -> ChargesIndex:
         _freeze(dict(by_position)), _freeze({code: count for code, count in issues.items() if count}))
 
 
+def _scope_exclusions(observations: Sequence[Mapping[str, Any]]) -> int:
+    """Count excluded current-scope observations; copied history is outside the scope."""
+    return sum(fact["aggregation_status"] == "excluded" and "copied_context_charge" not in fact["reason_codes"]
+               for fact in observations)
+
+
 def _recorded(observations: Sequence[Mapping[str, Any]], eligible: frozenset[int], *, limit: int) -> dict[str, Any]:
     included = [fact for fact in observations if fact["aggregation_status"] == "included"]
     currencies = sorted({fact["currency"] for fact in included})
@@ -300,7 +316,7 @@ def _recorded(observations: Sequence[Mapping[str, Any]], eligible: frozenset[int
     excluded = sum(fact["aggregation_status"] == "excluded" for fact in observations)
     refs = sum(fact["aggregation_status"] == "reference_only" for fact in observations)
     ordered = sorted(observations, key=lambda fact: fact["aggregation_status"] != "reference_only")
-    status = ("available" if included and not excluded and subtotal_positions == eligible else
+    status = ("available" if included and not _scope_exclusions(observations) and subtotal_positions == eligible else
               "partial" if any(fact["amount_decimal"] is not None for fact in observations) else "unavailable")
     return {"status": status,
             "known_subtotals": totals, "observations": [_plain(fact) for fact in ordered[:limit]],
@@ -328,20 +344,25 @@ def _decision(atom: Mapping[str, Any], terms: PricingTerms | None, selection: An
             basis = "recorded_identity" if rule else "unmatched"
             if rule is None:
                 reasons.append("pricing_rule_not_found")
+    elif any(identity[key] is not None and identity[key] != getattr(rule, key) for key in ("provider_id", "model_id")):
+        # The explicit selection still prices the row; a different recorded provider or model is reported.
+        reasons.append(_IDENTITY_MISMATCH)
     if rule is not None and terms is not None and terms.effective_period is not None:
+        dated = identity["timestamp_basis"] in _IN_PERIOD and bool(identity["timestamp"])
         inside = False
-        if identity["timestamp_basis"] == "recorded_utc" and identity["timestamp"]:
+        if dated:
             try:
                 inside = terms.effective_period.contains(identity["timestamp"])
             except ValueError:
-                pass
+                dated = False
         if inside:
-            period_basis = "recorded_in_period"
+            period_basis = _IN_PERIOD[identity["timestamp_basis"]]
         elif selection and selection[1].allow_outside_period:
+            # Only a row outside the period, or without a usable time, needs the scenario.
             period_basis = "explicit_historical_scenario"
             reasons.append("explicit_historical_scenario")
         else:
-            reasons.append("outside_terms_period" if identity["timestamp_basis"] == "recorded_utc" and identity["timestamp"] else "timestamp_not_qualified")
+            reasons.append("outside_terms_period" if dated else "timestamp_not_qualified")
     blocked = any(reason in {"outside_terms_period", "timestamp_not_qualified"} for reason in reasons)
     calculation = None
     if rule is not None and not blocked:
@@ -362,6 +383,7 @@ def _modeled(decisions: Sequence[Mapping[str, Any]], currency: str | None) -> di
     complete = sum(calc["result"]["status"] == "complete" for calc in calculations)
     partial = sum(calc["result"]["status"] == "partial" for calc in calculations)
     subtotal = _sum([calc["result"]["known_subtotal"] for calc in calculations])
+    mismatched = sum(_IDENTITY_MISMATCH in decision["reason_codes"] for decision in decisions)
     done = bool(decisions) and complete == len(decisions)
     status = "complete" if done else "partial" if subtotal is not None else "unavailable"
     return {"currency": currency, "complete_amount": subtotal if done else None, "known_subtotal": subtotal,
@@ -371,7 +393,8 @@ def _modeled(decisions: Sequence[Mapping[str, Any]], currency: str | None) -> di
                 "partial_rows": partial, "unpriced_rows": len(decisions)-complete-partial,
                 "invalid_rows": sum(bool(calc["result"]["coverage"]["invalid_components"]) for calc in calculations),
                 "explicit_binding_rows": sum(calc["binding_basis"] == "explicit_user_binding" for calc in calculations),
-                "automatic_match_rows": sum(calc["binding_basis"] == "recorded_identity" for calc in calculations)},
+                "automatic_match_rows": sum(calc["binding_basis"] == "recorded_identity" for calc in calculations),
+                "identity_mismatch_rows": mismatched},
             "reason_codes": sorted({reason for decision in decisions for reason in decision["reason_codes"]}
                                    | ({"no_eligible_usage"} if not decisions else set())),
             "calculations": [_plain(calc) for calc in calculations[:MAX_CALCULATIONS]], "calculation_count": len(calculations),
@@ -389,7 +412,7 @@ def _comparison(recorded: Mapping[str, Any], modeled: Mapping[str, Any], observa
     if set(owners) != set(eligible) or any(count != 1 for count in owners.values()) or not eligible:
         reasons.append("recorded_charge_coverage_incomplete")
     if (any(fact["kind"] != "source_step_charge" or fact["status"] not in {"observed", "derived"} for fact in included)
-            or recorded["coverage"]["excluded_observations"]):
+            or _scope_exclusions(observations)):
         reasons.append("recorded_scope_not_comparable")
     totals = recorded["known_subtotals"]
     if len(totals) != 1:
@@ -426,7 +449,8 @@ def unavailable_charges(run: Trajectory, *, group_by: str, limit: int) -> Charge
         "recorded": recorded, "modeled": modeled, "comparison": comparison,
         "reconciliation": {"status": "unavailable", "task": [], "context": [], "operation": []},
         "binding_discovery": {"eligible_rows": 0, "explicit_binding_rows": 0, "automatic_match_rows": 0,
-            "needs_binding_rows": 0, "returned_rows": 0, "truncated": True, "rows": []}, "rows": [],
+            "needs_binding_rows": 0, "identity_mismatch_rows": 0, "returned_rows": 0, "truncated": True, "rows": []},
+        "rows": [],
         "window": {"group_by": group_by, "offset": 0, "limit": limit, "returned": 0, "total": 0, "has_more": False},
         "findings": [{"code": reason, "count": 1, "source_refs": []}]}
 
@@ -506,7 +530,9 @@ def build_charges(
                    identity=_plain(selected.atoms[positions[0]]["identity"]) if len(positions)==1 else None)
         rows.append(row)
     discovery = []
-    for decision in sorted(decisions.values(), key=lambda item: item["calculation"] is not None)[:200]:
+    # Rows that still need a selection lead, then rows selected for a rule recorded as another identity.
+    for decision in sorted(decisions.values(), key=lambda item: (item["calculation"] is not None,
+                                                                 _IDENTITY_MISMATCH not in item["reason_codes"]))[:200]:
         identity = decision["identity"]
         discovery.append({"step_position": decision["position"], "source_ref": _plain(decision["source_ref"]),
             "provider_id": identity["provider_id"], "model_id": identity["model_id"], "origin_quality": identity["origin_quality"],
@@ -524,6 +550,7 @@ def build_charges(
         "binding_discovery": {"eligible_rows": len(decisions), "explicit_binding_rows": modeled["coverage"]["explicit_binding_rows"],
             "automatic_match_rows": modeled["coverage"]["automatic_match_rows"],
             "needs_binding_rows": sum(decision["calculation"] is None for decision in decisions.values()),
+            "identity_mismatch_rows": modeled["coverage"]["identity_mismatch_rows"],
             "returned_rows": len(discovery), "truncated": len(decisions)>len(discovery), "rows": discovery},
         "rows": rows, "window": {"group_by": group_by, "offset": start, "limit": limit, "returned": len(rows),
                                  "total": len(descriptors), "has_more": start+len(rows)<len(descriptors)},

@@ -1113,6 +1113,10 @@ body, p, td, li { font-size: 13px; font-weight: 400; }
 #wf-filter-hidden {
     display: none !important;
 }
+/* Workflow load record: always mounted for its script, never shown. */
+#wf-load-record {
+    display: none !important;
+}
 /* Overview → AI sidebar bridge (Gradio must mount these; hide visually). */
 #tv-issue-ask,
 #tv-issue-ask-btn {

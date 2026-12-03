@@ -164,6 +164,36 @@ def test_pi_duration_source_and_tool_evidence(duration: int | None, status: str,
     assert facts["tool_outputs"]["source_refs"][0]["raw_index"] == 2
 
 
+def test_pi_every_fact_points_at_its_jsonl_event_not_the_message_position() -> None:
+    call = _pi("assistant", 3, [{"type": "toolCall", "name": "read", "id": "call", "arguments": {}},
+                                {"type": "toolCall", "name": "read", "id": "pending", "arguments": {}}],
+               usage={"input": 1, "output": 2})
+    result = _pi("toolResult", 4, "", toolCallId="call", isError=False,
+                 nestedCalls={"calls": [{"id": "nested", "name": "read", "arguments": {}, "status": "ok"}]})
+    result["parentId"] = call["id"]
+    bash = {"type": "message", "id": "bash-5", "timestamp": _stamp(5),
+            "message": {"role": "bashExecution", "command": "ls", "output": "", "exitCode": 0}}
+    steps = _steps(_convert_pi_to_internal([
+        {"type": "session", "id": "pi", "version": 3},
+        {"type": "model_change", "id": "model", "provider": "provider", "modelId": "model"},
+        _pi("user", 2, [{"type": "text", "text": "work"}]), call, result, bash,
+    ]))
+    assert [(step["id"], step["raw_index"]) for step in steps] == [("user-2", 0), ("assistant-3", 1), ("bash-5", 2)]
+
+    def offsets(facts: dict) -> dict:
+        return {key: [ref["raw_index"] for ref in fact["source_refs"]] for key, fact in facts.items()}
+
+    for step, offset in zip(steps, (2, 3, 5), strict=True):
+        # Unavailable facts too: the loaded-step fallback would name a message position.
+        assert offsets(step["field_evidence"]) == dict.fromkeys(step["field_evidence"], [offset])
+    tools = {tool["tool_id"]: offsets(tool["metadata"]["field_evidence"])
+             for step in steps for tool in step["tool_calls"]}
+    assert tools["call"] == {"tool_inputs": [3], "tool_outputs": [4], "tool_outcomes": [4], "duration": [4]}
+    assert tools["pending"] == dict.fromkeys(("tool_inputs", "tool_outputs", "tool_outcomes", "duration"), [3])
+    assert tools["nested"] == dict.fromkeys(("tool_inputs", "tool_outputs", "tool_outcomes", "duration"), [4])
+    assert tools["bash-5"] == dict.fromkeys(("tool_inputs", "tool_outputs", "tool_outcomes", "duration"), [5])
+
+
 def test_codex_zero_usage_and_unreported_cache_write() -> None:
     step = _assistant(_steps(_convert_codex_to_internal([
         _codex("session_meta", 0, {"id": "codex"}),

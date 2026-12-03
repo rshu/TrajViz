@@ -77,6 +77,17 @@ def test_layout_and_atomic_load_clear_without_eager_execution_index(controls):
     assert "RECORDED" not in packed["execution_html"]
 
 
+def test_focus_checkbox_triggers_only_on_user_input(controls):
+    # Each load resets the box. That programmatic update must not build the
+    # whole execution index while the panel may be collapsed. Gradio's
+    # Checkbox fires select for a click, Space and Enter, and never for a
+    # programmatic update; input misses Enter, and change also fires on loads.
+    focus = controls.refs.focus_selected._id
+    bound = [(fn.api_name, event) for fn in controls.app.fns.values()
+             for target, event in fn.targets if target == focus]
+    assert bound == [("execution_evidence_focus", "select")]
+
+
 def test_explicit_inspection_pages_global_nodes_and_focuses_position_zero(controls):
     run = _run()
     first = _invoke(controls, "inspect", run)

@@ -8,6 +8,8 @@ import.
 from __future__ import annotations
 
 import logging
+import os
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 from .._fileio import open_source
@@ -55,20 +57,41 @@ from .formats.sniff import (
 
 logger = logging.getLogger(__name__)
 
+SOURCE_LIMIT_ENV = "TRAJVIZ_MAX_SOURCE_BYTES"
+DEFAULT_SELECTED_SOURCE_BYTES = 256 * 1024 * 1024
+
+
+def _configured_source_limit(environ: Mapping[str, str]) -> int:
+    value = environ.get(SOURCE_LIMIT_ENV, "").strip()
+    if not value:
+        return DEFAULT_SELECTED_SOURCE_BYTES
+    try:
+        limit = int(value) if value.isascii() and value.isdigit() else 0
+    except ValueError:
+        limit = 0
+    if limit > 0:
+        return limit
+    logger.warning("Ignoring invalid %s. Using the default byte limit of %s.",
+                   SOURCE_LIMIT_ENV, f"{DEFAULT_SELECTED_SOURCE_BYTES:,}")
+    return DEFAULT_SELECTED_SOURCE_BYTES
+
+
 # Cap the selected native/export container before decoding or hashing it.
 # Individual archive members and adapter data structures keep stricter limits.
-MAX_SELECTED_SOURCE_BYTES = 256 * 1024 * 1024
+MAX_SELECTED_SOURCE_BYTES = _configured_source_limit(os.environ)
 
 
-def _selected_source_size_error() -> str:
-    return f"Selected trajectory source exceeds the {MAX_SELECTED_SOURCE_BYTES:,}-byte limit (256 MiB by default)."
+def _selected_source_size_error(limit: int | None = None) -> str:
+    limit = MAX_SELECTED_SOURCE_BYTES if limit is None else limit
+    return (f"Selected trajectory source exceeds the {limit:,}-byte limit. "
+            f"To raise it, set {SOURCE_LIMIT_ENV} before starting TrajViz.")
 
 
 def read_selected_bytes(handle: Any, *, limit: int | None = None) -> bytes:
     """Read one selected binary stream with bounded allocation and lookahead.
 
     Read at most *limit* + 1 bytes, so callers can reject oversized inputs.
-    Small chunks avoid allocating a 256 MiB buffer for a tiny selected file.
+    Small chunks avoid allocating a full-sized buffer for a tiny selected file.
     The default is resolved at call time to share the selected-source limit.
     """
     limit = MAX_SELECTED_SOURCE_BYTES if limit is None else limit
@@ -164,6 +187,7 @@ def _convert_claude_events(payload: list, *, source_path: str | None = None) -> 
     bundle = discover_claude_children(payload, source_path) if source_path else ClaudeSessionFiles(payload)
     result = convert_claude_code_events(
         payload, source_path=source_path, child_event_lists=bundle.children, child_warnings=bundle.warnings,
+        selected_file_only=bundle.selected_file_only,
     )
     result["_claude_code_child_hashes"] = bundle.child_hashes
     result["_import_members"] = bundle.members
@@ -510,7 +534,7 @@ def read_payload(file_path: str) -> tuple[Any, str | None, str | None]:
     The parsed JSON is the document, or for JSON Lines the list of records:
     what a format registered by an application (``agent_trajviz.Format``)
     parses. On failure the first element is ``None`` and the error is set.
-    Selected sources are limited to 256 MiB before decode, hash, or parsing.
+    Selected sources are bounded before decoding, hashing, or parsing.
     """
     try:
         with open_source(file_path, max_bytes=MAX_SELECTED_SOURCE_BYTES) as f:
@@ -584,8 +608,8 @@ def load_trajectory(file_path: str, format_hint: str | None = None) -> dict:
     enough to exhaust the recursion limit, used to raise out of whichever line
     touched it first. The traceback goes to the log; the caller
     gets a message. See :func:`_load_trajectory_unguarded` for the dispatch.
-    The selected native file or ZIP container is limited to 256 MiB before
-    decoding; adapter-specific and archive-member limits may be stricter.
+    The selected native file or ZIP container is bounded before decoding.
+    Adapter-specific and archive-member limits may be stricter.
     """
     from ..errors import LoadError
 

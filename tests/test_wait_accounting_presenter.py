@@ -186,6 +186,17 @@ def test_duration_keeps_observed_zero_and_sub_millisecond_values_without_float_r
     assert _duration(1_000_000_001) == "<code>1 s</code>"
 
 
+def test_rounding_carry_promotes_the_unit():
+    assert _duration(999_999_499) == "<code>999.999 ms</code>"
+    assert _duration(999_999_500) == _duration(999_999_999) == "<code>1 s</code>"
+    assert _duration(999_999) == "<code>999.999 µs</code>"
+    assert _duration(1_999_999_500) == "<code>2 s</code>"
+    assert _duration(999_999_999_999) == "<code>1000 s</code>"  # seconds are the largest unit
+    for value in (*range(999_000, 1_000_001), *range(999_999_000, 1_000_000_001)):
+        amount, unit = _duration(value).removeprefix("<code>").removesuffix("</code>").split(" ")
+        assert unit == "s" or float(amount) < 1000, value
+
+
 def test_qualified_titles_need_actual_valid_numeric_sections_and_explicit_scope():
     value = data()
     value["parallel"].update(status="qualified", profile_scope={"profile": "controlled"}, concurrent_union_ns=3_000_000_000,

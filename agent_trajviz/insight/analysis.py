@@ -21,7 +21,7 @@ from .context_usage import (
     detect_compaction_aftermath,
     detect_premature_compactions,
     pressure_agent_choices,
-    step_context_occupancy,
+    step_occupancy_tokens,
 )
 from .diagnostics import (
     annotate_clusters_with_agents,
@@ -106,7 +106,7 @@ def _top_growth_rows(message_rows: list[dict], limit: int, steps: list[dict] | N
             if segments["reading"] == "total_only" and "context_window" not in tokens and "prompt_peak" not in tokens:
                 successor.pop(agent, None)
                 continue
-            prompt = step_context_occupancy(step)["occupancy"]
+            prompt = step_occupancy_tokens(step)
         if prompt <= 0:
             continue
         nxt = successor.get(agent)
@@ -189,10 +189,14 @@ class Analysis:
         return compute_metrics(self.steps, self.raw, message_rows=self.message_rows)
 
     @cached_property
-    def wall_clock(self) -> str:
+    def wall_clock_seconds(self) -> float | None:
+        """The recorded session clock every display shows (``None`` without one)."""
         timing = self.raw.get("timing")
-        seconds = session_wall_clock_seconds(self.steps, timing if isinstance(timing, dict) else None)
-        return wall_clock_fmt({"wall_clock": seconds})[1]
+        return session_wall_clock_seconds(self.steps, timing if isinstance(timing, dict) else None)
+
+    @cached_property
+    def wall_clock(self) -> str:
+        return wall_clock_fmt({"wall_clock": self.wall_clock_seconds})[1]
 
     @cached_property
     def step_analytics(self) -> list[dict]:

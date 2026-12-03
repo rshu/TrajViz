@@ -125,6 +125,60 @@ def test_dsh_children_with_the_same_basename_keep_distinct_source_members(tmp_pa
     assert run.metrics["tokens"]["total"] == 39
 
 
+_NESTED_DSH = {"subagents/c1/session.jsonl", "subagents/c1/subagents/g/session.jsonl",
+               "subagents/c2/session.jsonl", "subagents/c2/subagents/g/session.jsonl"}
+
+
+def _dsh_nested_family(export):
+    """A DSH export whose two children each delegated to a grandchild with the same id."""
+    root, child = _dsh_events("Nested child")
+    export.mkdir(parents=True)
+    (export / "session.jsonl").write_bytes(_jsonl(root))
+    for identity in ("c1", "c2"):
+        events, grand = copy.deepcopy(child), copy.deepcopy(child)
+        events[0]["id"] = identity
+        grand[0].update(id="g", parentSession=identity)
+        for name, rows in ((f"subagents/{identity}/session.jsonl", events),
+                           (f"subagents/{identity}/subagents/g/session.jsonl", grand)):
+            (export / name).parent.mkdir(parents=True)
+            (export / name).write_bytes(_jsonl(rows))
+    return root
+
+
+def _assert_unique_exportable(run):
+    report = run.import_report
+    assert len({member["id"] for member in report["members"]}) == len(report["members"])
+    assert run.to_dict()["import_report"] == report
+
+
+@pytest.mark.parametrize("cwd,relative", [("tree", "session.jsonl"), (".", "tree/session.jsonl"), (".", "tree")])
+def test_dsh_relative_load_keeps_nested_member_names(tmp_path, monkeypatch, cwd, relative):
+    _dsh_nested_family(tmp_path / "tree")
+    expected = tv.load(tmp_path / "tree" / "session.jsonl").import_report
+    monkeypatch.chdir(tmp_path / cwd)
+    run = tv.load(relative)
+    assert set(_members(run)) == {"session.jsonl", *_NESTED_DSH}
+    assert run.import_report == expected
+    _assert_unique_exportable(run)
+
+
+@pytest.mark.parametrize("relative", [False, True])
+def test_dsh_export_root_children_have_unique_member_names(tmp_path, monkeypatch, relative):
+    root = _dsh_nested_family(tmp_path / "exports" / "dsh-session-session-parent")
+    upload = tmp_path / "upload" / "session.jsonl"
+    upload.parent.mkdir()
+    upload.write_bytes(_jsonl(root))  # an isolated copy, as a dashboard upload is
+    monkeypatch.setenv("TRAJVIZ_DSH_EXPORT_ROOT", str(tmp_path / "exports"))
+    expected = tv.load(upload).import_report
+    if relative:
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv("TRAJVIZ_DSH_EXPORT_ROOT", "exports")
+    run = tv.load("upload/session.jsonl" if relative else upload)
+    assert set(_members(run)) == {"session.jsonl", *(f"dsh-session-session-parent/{name}" for name in _NESTED_DSH)}
+    assert run.import_report == expected
+    _assert_unique_exportable(run)
+
+
 def test_claude_archive_members_retain_exact_parent_child_and_skipped_hashes(tmp_path):
     parent, child = make_tree(tmp_path / "native")
     unrelated = [{"type": "user", "sessionId": "other", "message": {"role": "user", "content": "unrelated"}}]

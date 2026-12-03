@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import json
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -58,6 +59,26 @@ def test_tasks_unassigned_and_contexts_reconcile_with_existing_ledger():
     assert sum(row["usage"]["ledger"]["tokens"] for row in rows) == 30
 
 
+def test_same_task_relaunch_keeps_child_usage_in_the_task_row():
+    spawn = {"tool_name": "task", "metadata": {"sessionId": "child"}}
+    root = {"session_id": "root"}
+    child = {"session_id": "child", "parent_session_id": "root", "is_sub_agent": True}
+    run = tv.Trajectory.from_steps([
+        {"role": "user", "text_preview": "Inspect the queue", **root},
+        {"role": "assistant", "tokens": {"total": 10}, "tool_calls": [spawn], **root},
+        {"role": "assistant", "tokens": {"total": 20}, **child},
+        {"role": "assistant", "tokens": {"total": 30}, "tool_calls": [spawn], **root},
+        {"role": "assistant", "tokens": {"total": 40}, **child},
+    ])
+    value = build_usage_latency(run)
+    task, unassigned = value["rows"]
+    assert task["task_id"] == "task-1" and task["usage"]["ledger"]["tokens"] == 100
+    assert task["coverage"]["source_steps"] == 5
+    assert unassigned["task_id"] is None and unassigned["usage"]["ledger"]["tokens"] == 0
+    assert unassigned["coverage"]["source_steps"] == 0
+    assert value["reconciliation"]["status"] == "reconciled"
+
+
 def test_all_timing_missing_is_null_and_source_backed_zero_remains_zero():
     run = make_run(2)
     missing = build_usage_latency(run)
@@ -97,6 +118,21 @@ def test_exact_timestamp_endpoints_have_covered_population_and_refs():
     assert timing["status"] == "partial" and timing["clock_comparability"] == "unknown"
 
 
+@pytest.mark.parametrize("fraction", [0.0, 0.5, 0.25, 0.123])
+def test_float_millisecond_span_matches_session_envelope(fraction):
+    # Epoch milliseconds times 10**6 exceed float precision; one recorded range
+    # must not report two nanosecond values under the same basis.
+    start = 1_792_963_200_123 + fraction
+    run = make_run(2)
+    run.steps[0]["time_created_ms"] = start
+    run.steps[1].update(time_created_ms=start + 5927.0, time_completed_ms=start + 5927.0)
+    value = build_usage_latency(run)
+    for latency in (value["latency"], value["rows"][0]["latency"]):
+        span, session = latency["recorded_timestamp_span"], latency["session_duration"]
+        assert span["basis"] == session["basis"] == "recorded_timestamp_range"
+        assert span["value"] == session["value"] == 5_927_000_000
+
+
 def test_loader_envelope_has_one_source_summary_not_invented_step_ref():
     run = make_run(3)
     run.raw["timing"] = {"total_duration": 9}
@@ -114,6 +150,44 @@ def test_untimed_output_is_not_included_in_timed_rate_population():
     assert value["value"] == 2 and value["numerator"] == 4 and value["denominator"] == 2
     assert value["population"]["known"] == 1 and value["population"]["eligible"] == 2
     assert [ref["step_position"] for ref in value["source_refs"]] == [1]
+
+
+def test_model_operation_and_generation_residual_share_the_request_window():
+    # A Claude Code transcript row starts at its first persisted block; its
+    # request was recorded 1.2 s earlier and the blocks span 0.3 s.
+    run = make_run(2)
+    row = run.steps[1]
+    row.update(duration=0.3, time_created_ms=1_792_963_210_000, time_completed_ms=1_792_963_210_300,
+               request_started_ms=1_792_963_208_800, timing_source="transcript")
+    row["field_evidence"]["duration"] = field_evidence("derived", basis="claude-code.transcript_message_interval")
+    row["tokens"] = {"total": 130, "input": 100, "output": 30, "reasoning": 0, "cache_read": 0, "cache_write": 0}
+    value = build_usage_latency(run)
+    step, = [entry for entry in build_usage_latency(run, group_by="operation")["rows"] if entry["id"] == "step:1"]
+    for latency in (value["latency"], value["rows"][0]["latency"], step["latency"]):
+        model, residual, rate = (latency[key] for key in ("model_operation_duration", "generation_residual", "output_rate"))
+        assert model["value"] == residual["value"] == 1_500_000_000
+        assert model["status"] == residual["status"] == "derived"
+        assert "request_lead" in model["basis"]
+        assert rate["value"] == run.metrics["output_tokens_per_sec"] == 20.0
+        assert rate["numerator"] == 30 and rate["denominator"] == 1.5
+
+
+@pytest.mark.parametrize("name", ["astropy__astropy-13033.jsonl", "django__django-11477.jsonl"])
+def test_claude_code_generation_residual_never_exceeds_its_model_operation(name):
+    run = tv.load(Path(__file__).resolve().parent / "fixtures" / "native_claude_code" / name)
+    index = build_usage_latency_index(run)
+    compared, offset, has_more = 0, 0, True
+    while has_more:
+        page = build_usage_latency(run, group_by="operation", offset=offset, limit=200, index=index)
+        for row in page["rows"]:
+            model, residual = (row["latency"][key]["value"] for key in ("model_operation_duration", "generation_residual"))
+            if row["operation_kind"] == "step" and model is not None and residual is not None:
+                compared += 1
+                assert residual <= model, row["id"]
+        offset, has_more = offset + page["window"]["returned"], page["window"]["has_more"]
+    assert compared
+    latency = index.latency
+    assert latency["generation_residual"]["value"] <= latency["model_operation_duration"]["value"]
 
 
 def test_cache_and_reasoning_are_not_added_to_total_or_between_group_axes():

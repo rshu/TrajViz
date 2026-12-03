@@ -114,7 +114,9 @@ def search(library: SessionLibrary, query: str, *, filters: Mapping[str, Any] | 
         mode = connection.execute("SELECT value FROM meta WHERE key='search_mode'").fetchone()[0]
         effective = "fts5_trigram" if text and len(text) >= 3 and "\x00" not in text and mode == "fts5_trigram" else "bounded_literal"
         clauses, parameters = _where(selected)
-        if not include_stale:
+        if not include_stale and "status" not in selected:
+            # An explicit status (or state) filter already names the states to
+            # select; adding ready-only here would make every other state empty.
             clauses.append("e.status='ready'")
         inherited = bool(selected.get("include_inherited", False))
         chunk_conditions, chunk_parameters = ["instr(c.text,?)>0"], [text]
