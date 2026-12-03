@@ -129,7 +129,8 @@ def test_large_raw_preview_is_bounded_valid_json_and_explicitly_incomplete():
     text = raw_json_text(raw)
     parsed = json.loads(text)
     assert parsed["preview_only"] is True
-    assert parsed["original_characters"] > len(parsed["preview"])
+    assert "text_limit" in parsed["limits_hit"]
+    assert json.loads(parsed["preview"])["text"] != raw["text"]
     assert "Download complete trajectory JSON" in parsed["note"]
     assert len(text.encode("utf-8")) < 500_000
     assert raw == before

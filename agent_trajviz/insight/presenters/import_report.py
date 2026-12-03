@@ -9,7 +9,7 @@ from __future__ import annotations
 import html
 from collections.abc import Mapping
 
-from ...i18n import paired_text
+from ...i18n import attrs, paired_text, text
 
 _ROW_LIMIT = 100
 _NOTE_LIMIT = 20
@@ -34,13 +34,14 @@ _STYLE = """<style>
 .import-report .import-facts{display:flex;gap:8px 24px;flex-wrap:wrap;margin:8px 0}
 .import-report .import-facts>div{min-width:150px}
 .import-report .import-facts strong{font-weight:600}
-.import-report .import-table-wrap{overflow:auto;max-height:32rem;border:1px solid var(--border-color-primary,#dbe3ed);border-radius:6px;margin:12px 0}
-.import-report table{border-collapse:collapse;width:100%;font-size:13px}
+.import-report .import-table-wrap{overflow:auto;max-width:100%;max-height:32rem;border:1px solid var(--border-color-primary,#dbe3ed);border-radius:6px;margin:12px 0}
+.import-report .import-table-wrap:focus-visible{outline:2px solid var(--color-accent,#2563eb);outline-offset:2px}
+.import-report table{border-collapse:collapse;min-width:540px;width:100%;font-size:13px}
 .import-report th,.import-report td{padding:8px 10px;text-align:left;vertical-align:top;border-bottom:1px solid var(--border-color-primary,#dbe3ed)}
 .import-report th{font-weight:600;background:var(--background-fill-secondary,#f7f9fc)}
 .import-report code{white-space:normal;overflow-wrap:anywhere;word-break:break-word;color:inherit;font-size:12px}
 .import-report .import-digest{min-width:140px;max-width:220px}
-.import-report .import-note{font-size:12px;color:#4b5563;margin:5px 0}
+.import-report .import-note{font-size:12px;color:inherit;margin:5px 0}
 .import-report h4{font-size:14px;margin:12px 0 5px}
 .import-report ul{padding-left:20px}
 .import-report li{margin:4px 0;overflow-wrap:anywhere}
@@ -93,8 +94,16 @@ def import_report_status(*, unavailable: bool = False) -> str:
     return f"<div class='import-report' role='status'>{message}</div>"
 
 
-def build_import_report_html(report: Mapping) -> str:
-    """Render declared provenance, keeping unknown values and omissions explicit."""
+def import_member_page_count(report: Mapping) -> int:
+    """Return the number of bounded member pages, including a single empty page."""
+    return max(1, (len(report.get("members") or ()) + _ROW_LIMIT - 1) // _ROW_LIMIT)
+
+
+def build_import_report_html(report: Mapping, *, page: int = 1) -> str:
+    """Render one member page with report-wide totals and provenance."""
+    if type(page) is not int or not 1 <= page <= import_member_page_count(report):
+        raise ValueError("invalid_import_member_page")
+    start = (page - 1) * _ROW_LIMIT
     adapter = report.get("adapter") or {}
     source = report.get("source") or {}
     counts = report.get("record_counts") or {}
@@ -128,7 +137,7 @@ def build_import_report_html(report: Mapping) -> str:
              "manifest": ("Manifest", "清单"), "data": ("Data", "数据"), "container": ("Container", "容器")}
     statuses = {"included": ("Included", "已纳入"), "skipped": ("Skipped", "已跳过")}
     rows = []
-    for member in members[:_ROW_LIMIT]:
+    for member in members[start:start + _ROW_LIMIT]:
         role, status = member.get("role"), member.get("status")
         role = paired_text(*roles[role]) if role in roles else _known_text(role)
         status = paired_text(*statuses[status]) if status in statuses else _known_text(status)
@@ -139,22 +148,21 @@ def build_import_report_html(report: Mapping) -> str:
             f"<td>{_count(member.get('records'))}</td><td>{_count(member.get('byte_size'))}</td>"
             f"<td class='import-digest'>{_known_text(member.get('sha256'))}</td></tr>"
         )
-    table = (f"<div class='import-table-wrap'><table><thead><tr>{headings}</tr></thead>"
-             f"<tbody>{''.join(rows)}</tbody></table></div>") if members else (
+    region_label = attrs("Recorded source members", attribute="aria-label")
+    table = (f"<div class='import-table-wrap' role='region' tabindex='0' {region_label}>"
+             f"<table><thead><tr>{headings}</tr></thead><tbody>{''.join(rows)}</tbody></table></div>") if members else (
         "<p class='import-note'>" + paired_text("No source-member details were retained.", "未保留源成员详情。") + "</p>"
     )
-    if hidden_included or hidden_skipped:
-        shown, listed = min(len(members), _ROW_LIMIT), len(members)
-        total = listed + hidden_included + hidden_skipped
-        table += "<p class='import-note'>" + paired_text(
-            f"Showing {shown:,} of {total:,} members. Counts include every member; "
-            f"the report lists {listed:,} row{'' if listed == 1 else 's'} to stay within its size limit.",
-            f"显示 {total:,} 个成员中的 {shown:,} 个。统计包含全部成员；为不超出大小限制，报告仅列出 {listed:,} 行。",
+    if len(members) > _ROW_LIMIT:
+        table += "<p class='import-note' role='status'>" + text(
+            "Showing members {first}–{last} of {total}. Counts include every member.",
+            first=f"{start + 1:,}", last=f"{start + len(rows):,}", total=f"{len(members):,}",
         ) + "</p>"
-    elif len(members) > _ROW_LIMIT:
+    if omitted_count := hidden_included + hidden_skipped:
+        listed, total = len(members), len(members) + omitted_count
         table += "<p class='import-note'>" + paired_text(
-            f"Showing {_ROW_LIMIT:,} of {len(members):,} members. Counts include every member; the full report JSON retains all rows.",
-            f"显示 {len(members):,} 个成员中的 {_ROW_LIMIT:,} 个。统计包含全部成员，完整报告 JSON 保留所有行。",
+            f"The report retains {listed:,} of {total:,} member rows within its size limit. Counts include every member.",
+            f"受大小限制，报告保留 {total:,} 个成员中的 {listed:,} 行。统计包含全部成员。",
         ) + "</p>"
     declarations = report.get("declarations") or {}
     declared = _note_list("Adapter-declared capabilities", "适配器声明的能力", declarations.get("capabilities") or [])
