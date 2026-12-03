@@ -5,12 +5,12 @@ from __future__ import annotations
 import html
 from collections import Counter
 from collections.abc import Mapping
+from dataclasses import dataclass
 
 from ...awe._engine.trajectory import EDIT, WRITE
-from ...awe.inspection_render import _STYLE, _step
-from ...i18n import attrs, paired_text
+from ...awe.inspection_render import _STYLE
+from ...i18n import attrs, paired_text, text
 from ..parser import cache_read_share
-from ..session import MAX_STEPS
 
 _DETAIL_LIMIT = 30
 _TASK_LIMIT = 100
@@ -126,15 +126,33 @@ def _list(english: str, chinese: str, rows: list[str]) -> str:
     return f"{heading}<ul>{body}</ul>"
 
 
-def _ref(row: Mapping | None, links: set[int]) -> str:
+@dataclass(frozen=True)
+class _TaskLinks:
+    count: int
+    unique_indices: dict[int, int]
+
+
+def _source_step(ref: Mapping, links: _TaskLinks) -> str:
+    position = ref.get("step_position")
+    if position is None:
+        index = ref.get("workflow_index")
+        position = links.unique_indices.get(index) if type(index) is int else None
+    valid = type(position) is int and 0 <= position < links.count
+    label_index = position if valid else ref.get("workflow_index")
+    if type(label_index) is not int or label_index < 0:
+        return ""
+    label = text("Step {index}", index=label_index)
+    if valid:
+        return (f"<a class='ai-step' href='#tv-position-{position}' "
+                + attrs("Open Workflow step {index}", attribute="aria-label", index=position) + f">{label}</a>")
+    return f"<span class='ai-step'>{label}</span>"
+
+
+def _ref(row: Mapping | None, links: _TaskLinks) -> str:
     if not isinstance(row, Mapping):
         return ""
     ref = row.get("source_ref")
-    if isinstance(ref, Mapping):
-        index = ref.get("workflow_index")
-    else:
-        index = row.get("workflow_index")
-    return _step(index, links, True)
+    return _source_step(ref if isinstance(ref, Mapping) else row, links)
 
 
 def _check_result(row: dict) -> str:
@@ -180,9 +198,21 @@ def _outcomes(evidence: dict) -> str:
     return "<div class='task-outcomes'>" + "".join(rows) + "</div>"
 
 
-def _file_row(row: dict, links: set[int]) -> str:
-    indices = row.get("step_indices") or []
-    chips = "".join(_step(index, links, True) for index in dict.fromkeys(indices[:8]))
+def _file_row(row: dict, links: _TaskLinks) -> str:
+    refs = [event["source_ref"] for event in row.get("events", [])
+            if isinstance(event, Mapping) and isinstance(event.get("source_ref"), Mapping)]
+    if not refs and "step_positions" in row:
+        refs = [{"step_position": position} for position in row["step_positions"]]
+    if not refs:
+        refs = [{"workflow_index": index} for index in row.get("step_indices") or []]
+    shown = []
+    seen = set()
+    for ref in refs:
+        identity = tuple(value if type(value) is int else None for value in (ref.get("step_position"), ref.get("workflow_index")))
+        if identity not in seen:
+            seen.add(identity)
+            shown.append(_source_step(ref, links))
+    chips = "".join(shown[:8])
     result = f"<code>{_quote(row['path'])}</code> {chips}"
     # File events describe tool-reported attempts, not an independently read
     # filesystem snapshot or proof that all requested edits were applied.
@@ -200,7 +230,7 @@ def _file_row(row: dict, links: set[int]) -> str:
     return result
 
 
-def _test_lineage(row: dict, links: set[int]) -> str:
+def _test_lineage(row: dict, links: _TaskLinks) -> str:
     parts = []
     targets = row.get("test_targets") or []
     if targets:
@@ -254,7 +284,7 @@ def _nav_usage(usage: dict) -> str:
     return f"{prefix}{usage['tokens']:,}"
 
 
-def _task_html(task: dict, number: int, links: set[int]) -> str:
+def _task_html(task: dict, number: int, links: _TaskLinks) -> str:
     evidence = task["evidence"]
     writes, others = [], []
     for row in evidence.get("files") or []:
@@ -278,9 +308,11 @@ def _task_html(task: dict, number: int, links: set[int]) -> str:
     recovery = []
     for row in evidence.get("recovery") or []:
         item = f"<code>{_quote(row.get('command') or row.get('tool_name'))}</code> {_ref(row, links)}"
-        recovered = row.get("recovery_workflow_index")
-        if type(recovered) is int:
-            item += " · " + paired_text("Later successful call recorded", "已记录后续成功调用") + " " + _step(recovered, links, True)
+        recovered = row.get("recovery_source_ref")
+        if not isinstance(recovered, Mapping):
+            recovered = {"workflow_index": row.get("recovery_workflow_index")}
+        if type(recovered.get("step_position")) is int or type(recovered.get("workflow_index")) is int:
+            item += " · " + paired_text("Later successful call recorded", "已记录后续成功调用") + " " + _source_step(recovered, links)
         else:
             item += " · " + paired_text("Successful recovery not recorded", "未记录成功恢复")
         recovery.append(item)
@@ -326,8 +358,8 @@ def _task_html(task: dict, number: int, links: set[int]) -> str:
 def build_tasks_html(run, report: dict) -> str:
     """Render the same immutable task report exposed by the public JSON view."""
     indices = Counter(step.get("index") for step in run.steps if type(step.get("index")) is int)
-    links = {step["index"] for step in run.steps[:MAX_STEPS]
-             if type(step.get("index")) is int and indices[step["index"]] == 1}
+    links = _TaskLinks(len(run.steps), {step["index"]: position for position, step in enumerate(run.steps)
+                                      if type(step.get("index")) is int and indices[step["index"]] == 1})
     tasks = report["tasks"]
     shown = tasks[:_TASK_LIMIT]
     navigation = "".join(

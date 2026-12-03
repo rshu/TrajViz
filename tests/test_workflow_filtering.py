@@ -325,8 +325,8 @@ class WorkflowFilteringTests(unittest.TestCase):
         hidden_filter_source = hidden_filter_source[:hidden_filter_source.index("wf_count_html")]
         self.assertIn("visible=True", hidden_filter_source)
         self.assertIn("tvSetGradioText('#wf-filter-hidden'", source)
-        self.assertIn("wf_filter_hidden.change(", source)
-        self.assertIn("outputs=[workflow_html, wf_count_html, toc_html]", source)
+        self.assertIn("refs.wf_filter_hidden, refs.wf_search", source)
+        self.assertIn("component.change(fn=do_filter_workflow, inputs=inputs, outputs=outputs", source)
 
     def test_hidden_filter_bridge_is_visually_hidden_with_css(self):
         from pathlib import Path
@@ -358,39 +358,28 @@ class WorkflowFilteringTests(unittest.TestCase):
         source = inspect.getsource(workflow_tab)
 
         self.assertIn(
-            "filter_inputs = [state_steps, wf_filter_hidden, wf_search, toc_html, wf_view_mode]",
+            "inputs = [shared.state_run, refs.navigation_state, refs.wf_filter_hidden, refs.wf_search, refs.toc_html, refs.wf_view_mode]",
             source,
         )
-        self.assertIn("outputs=[workflow_html, wf_count_html, toc_html]", source)
+        self.assertIn("component.change(fn=do_filter_workflow, inputs=inputs, outputs=outputs", source)
         # The view-mode radio re-renders through the same filtered path so
         # Cards/Expanded and the filters compose.
-        self.assertIn("wf_view_mode.change(", source)
+        self.assertIn("for component in (refs.wf_view_mode,", source)
 
-    def test_hidden_selection_watcher_reacts_to_rerenders_not_page_load(self):
-        # The message must come from a DOM watcher (re-renders never re-run
-        # js_on_load in Gradio 6), must never fire while the detail panel
-        # still shows its placeholder, and must restore the step's detail
-        # when its card reappears. A stale URL hash is dropped, not
-        # explained away as "hidden by the current filters".
+    def test_selection_observer_reads_only_bounded_server_navigation_response(self):
         from agent_trajviz.insight.ui import workflow_tab
 
         source = inspect.getsource(workflow_tab)
-
-        self.assertIn("new MutationObserver(", source)
-        self.assertIn("data-wf-hidden-msg", source)
-        self.assertIn("data-wf-detail-placeholder", source)
-        self.assertIn("Selected step is hidden by the current filters", source)
-        watcher = source[source.index("__wfHiddenStepObserverAttached"):]
-        watcher = watcher[:watcher.index("MutationObserver")]
-        self.assertIn("selectCard(card, { pushHistory: false })", watcher)
-        deep_link = source[source.index("Deep link: on load"):source.index("Hidden-selection watcher")]
-        self.assertNotIn("hidden by the current filters", deep_link)
-        self.assertIn("waitForDeepLink", deep_link)
-        self.assertIn("tvGotoWorkflowStep", deep_link)
-        self.assertIn("restore: true", deep_link)
-        self.assertIn("history.pushState(", source)
-        self.assertIn("pushHistory", source)
-        self.assertIn("tvWorkflowStepUrl", source)
+        self.assertIn("new MutationObserver(applyWorkflowNavigation)", source)
+        self.assertIn("root.__wfNavigationObserver.observe(root", source)
+        self.assertNotIn(".observe(document.body", source)
+        self.assertIn("data-wf-navigation", source)
+        self.assertIn("window.tvRestoreWorkflowLocation?.()", source)
+        self.assertIn("window.tvRecordWorkflowLocation?.(", source)
+        self.assertNotIn("JSON.parse(atob(", source)
+        # A selected row may be absent from this page without being filtered
+        # out. The server distinguishes these states against all source rows.
+        self.assertIn("selected_hidden", source)
 
 
 @unittest.skipUnless(shutil.which("node"), "requires Node.js to execute the chip state machine")

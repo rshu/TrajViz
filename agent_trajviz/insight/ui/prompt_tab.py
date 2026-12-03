@@ -11,7 +11,6 @@ from typing import Any
 import gradio as gr
 
 from ...i18n import text, translate
-from ..session import MAX_STEPS
 from . import prompt_composition, prompt_text
 from .prompt_evolution import event_label, evolution_chart
 from .shared import SharedState, is_latest_run
@@ -135,9 +134,15 @@ def _summary(detail: dict, run: Any) -> str:
                     + html.escape(str(tokens if label == "Estimated visible tokens" and type(tokens) in (int, float) else value), quote=True)
                     + "'>" + html.escape(prompt_composition.compact_count(value)) + "</b></div>" for label, value in counts)
     step = detail.get("step_index")
-    shown = {s.get("index") for s in run.steps[:MAX_STEPS]}
-    link = (f"<a href='#tv-step-{step}'>" + text("Open step #{step} in Workflow", step=step) + "</a>"
-            if type(step) is int and step in shown else "")
+    position = detail.get("step_position")
+    target = ""
+    if type(position) is int and 0 <= position < len(run.steps):
+        target = f"#tv-position-{position}"
+    elif type(step) is int and step >= 0:
+        if sum(type(row.get("index")) is int and row["index"] == step for row in run.steps) == 1:
+            target = f"#tv-step-{step}"
+    link = (f"<a href='{target}'>" + text("Open step #{step} in Workflow", step=step) + "</a>"
+            if target and type(step) is int else "")
     metadata = [detail.get("model") or "", detail.get("agent_id") or detail.get("session_id") or ""]
     meta = "".join("<span>" + html.escape(str(value)) + "</span>" for value in metadata if value)
     return ("<div class='pc-summary'><div class='pc-heading'><strong>" + text(scope)

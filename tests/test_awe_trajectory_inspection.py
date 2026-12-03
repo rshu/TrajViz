@@ -114,7 +114,8 @@ def test_explicit_read_and_write_actions_survive_original_command_metadata():
     write["input"]["file_path"] = "src/app.py"
     result = awe.inspect_trajectory(run(step(4, [read]), step(8, [write])))
     assert result["files"] == [{"path": "src/app.py", "actions": ["read", "write"], "step_indices": [4, 8],
-                                "threads": ["main"], "first_step": 4, "last_step": 8}]
+                                "step_positions": [0, 1], "threads": ["main"], "first_step": 4, "last_step": 8,
+                                "first_step_position": 0, "last_step_position": 1}]
     assert result["summary"]["edited_files"] == 1
 
 

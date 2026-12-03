@@ -94,7 +94,7 @@ def pinned(entries: list[dict]) -> str:
     ) + "</p><ul>" + rows + "</ul></section>"
 
 
-def hit_detail(run, hit: dict | None, rendered_count: int) -> str:
+def hit_detail(run, hit: dict | None) -> str:
     if hit is None:
         return status("Opened the complete recording. Select a matching step to inspect its saved text.",
                       "已打开完整记录。可选择匹配步骤来检查其保存的文本。")
@@ -108,15 +108,7 @@ def hit_detail(run, hit: dict | None, rendered_count: int) -> str:
     text = part.get("text") if isinstance(part, dict) else None
     text = text if isinstance(text, str) else str(hit.get("excerpt") or "")
     label = paired_text(f"Saved hit · step position {position}", f"保存的匹配文本 · 步骤位置 {position}")
-    index = step.get("index")
-    indices = [row.get("index") for row in run.steps[:rendered_count]]
-    if position < rendered_count and type(index) is int and indices.count(index) == 1:
-        navigation = f"<a href='#tv-step-{index}'>" + paired_text("Open Workflow step", "打开工作流步骤") + "</a>"
-    else:
-        navigation = paired_text(
-            "This hit is outside the rendered Workflow window. The text below is from the exact full-recording step; session totals still include it.",
-            "此匹配项位于工作流渲染窗口之外。下方文本来自完整记录中的准确步骤，会话总量仍包含该步骤。",
-        )
+    navigation = f"<a href='#tv-position-{position}'>" + paired_text("Open Workflow step", "打开工作流步骤") + "</a>"
     return (STYLE + "<section class='tv-library'><h4>" + label + "</h4><p>" + navigation + "</p><pre>"
             + literal(hit.get("excerpt") or "", limit=3000) + "</pre><details><summary>"
             + paired_text("Recorded message text", "记录中的消息文本") + "</summary><pre>" + literal(text, limit=20000)

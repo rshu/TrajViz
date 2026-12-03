@@ -338,14 +338,14 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
                     window.tvPushTabReturnPoint = function (tabLabel) {
                         if (!tabLabel || tabLabel === 'Workflow') return;
                         const cur = history.state || {};
-                        if (cur.tvTab === tabLabel && !window.location.hash.startsWith('#step-')) {
+                        if (cur.tvTab === tabLabel && window.tvWorkflowLocation() === null) {
                             return;
                         }
                         history.pushState(
                             { tvTab: tabLabel },
                             '',
                             window.location.pathname + window.location.search
-                                + (window.location.hash.startsWith('#step-') ? '' : window.location.hash)
+                                + (window.tvWorkflowLocation() !== null ? '' : window.location.hash)
                         );
                     };
                     window.tvFocusWorkflowCard = function (card, opts) {
@@ -355,8 +355,14 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
                         document.querySelectorAll('.wf-card.wf-flash').forEach((el) => {
                             el.classList.remove('wf-flash');
                         });
-                        card.scrollIntoView({behavior: 'smooth', block: 'center'});
-                        if (typeof window.tvSelectWorkflowCard === 'function') {
+                        const narrow = window.matchMedia?.('(max-width: 768px)').matches;
+                        const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+                        const target = narrow && opts.select === false
+                            ? document.getElementById('wf-detail-panel') || card : card;
+                        target.scrollIntoView({behavior: reducedMotion ? 'auto' : 'smooth', block: 'center'});
+                        if (opts.select === false) {
+                            // The server already committed the selection.
+                        } else if (typeof window.tvSelectWorkflowCard === 'function') {
                             window.tvSelectWorkflowCard(card, {
                                 pushHistory: opts.pushHistory !== false,
                             });
@@ -371,30 +377,15 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
                             card.__tvFlashTimer = null;
                         }, 2000);
                     };
-                    window.tvGotoWorkflowStep = function (idx, opts) {
-                        opts = opts || {};
-                        const restore = !!opts.restore;
+                    window.tvWorkflowLocation = function () {
+                        const match = /^#(step|position)-(\\d+)$/.exec(window.location.hash);
+                        if (!match) return null;
+                        const value = Number(match[2]);
+                        return Number.isSafeInteger(value)
+                            ? { kind: match[1] === 'step' ? 'index' : 'position', value } : null;
+                    };
+                    window.tvOpenWorkflowTab = function () {
                         const priorTab = window.tvActiveMainTab();
-                        if (!restore && priorTab !== 'Workflow') {
-                            window.tvPushTabReturnPoint(priorTab);
-                        }
-                        const targetHash = '#step-' + idx;
-                        /* Set the hash first so Workflow js_on_load auto-select
-                           does not steal the target, and so a late card mount
-                           can still deep-link. Use pathname+search so a <base>
-                           href or reverse-proxy prefix cannot drop the app path. */
-                        if (!restore) {
-                            const url = window.tvWorkflowStepUrl(idx);
-                            const histState = { tvTab: 'Workflow' };
-                            if (window.location.hash !== targetHash) {
-                                history.pushState(histState, '', url);
-                            } else {
-                                history.replaceState(histState, '', url);
-                            }
-                        }
-                        /* The prior tab precedes the step entry. Suppress the
-                           manual-click capture hook during this synchronous tab
-                           switch, including Back/Forward restoration. */
                         if (priorTab !== 'Workflow') {
                             const previous = window.__tvProgrammaticWorkflowTab;
                             window.__tvProgrammaticWorkflowTab = true;
@@ -404,69 +395,76 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
                                 window.__tvProgrammaticWorkflowTab = previous;
                             }
                         }
-                        window.__tvGotoGen = (window.__tvGotoGen || 0) + 1;
-                        const gen = window.__tvGotoGen;
-                        const started = Date.now();
-                        let askedReset = false;
-                        const tryFocus = function () {
-                            if (gen !== window.__tvGotoGen) return;
-                            const c = document.getElementById('wf-card-' + idx);
-                            if (c) {
-                                window.tvFocusWorkflowCard(c, {
-                                    flash: !restore,
-                                    pushHistory: false,
-                                });
-                                return;
+                        return priorTab;
+                    };
+                    window.tvRecordWorkflowLocation = function (kind, value, opts) {
+                        opts = opts || {};
+                        if (opts.restore || !Number.isSafeInteger(value) || value < 0) return;
+                        if (opts.generation != null && opts.generation !== window.__tvWorkflowRequest) return;
+                        if (opts.priorTab) window.tvPushTabReturnPoint(opts.priorTab);
+                        const hash = (kind === 'position' ? '#position-' : '#step-') + value;
+                        const url = window.location.pathname + window.location.search + hash;
+                        const state = { tvTab: 'Workflow', tvWorkflowEpoch: opts.epoch ?? window.__wfNavigation?.epoch };
+                        if (opts.replace || window.location.hash === hash) {
+                            history.replaceState(state, '', url);
+                        } else {
+                            history.pushState(state, '', url);
+                        }
+                    };
+                    window.tvRequestWorkflowNavigation = function (kind, value, options) {
+                        if ((kind !== 'position' && kind !== 'index') || !Number.isSafeInteger(value) || value < 0) return;
+                        const priorTab = window.tvOpenWorkflowTab();
+                        const generation = (window.__tvWorkflowRequest || 0) + 1;
+                        window.__tvWorkflowRequest = generation;
+                        const opts = { priorTab, ...options, generation };
+                        let attempts = 0;
+                        function dispatch() {
+                            if (generation !== window.__tvWorkflowRequest) return;
+                            if (window.tvActiveMainTab() === 'Workflow'
+                                    && typeof window.tvNavigateWorkflow === 'function') {
+                                window.tvNavigateWorkflow(kind, value, opts);
+                            } else if (++attempts < 60) {
+                                setTimeout(dispatch, 50);
                             }
-                            const elapsed = Date.now() - started;
-                            /* Cards are on screen but this step is not: filters
-                               (or search) hid it. Reset chips once, then keep
-                               waiting for the Gradio re-render. */
-                            if (!askedReset && !restore
-                                    && document.querySelector('.wf-card')
-                                    && elapsed > 400) {
-                                askedReset = true;
-                                const reset = document.querySelector(
-                                    '[data-wf-action="reset-filters"]'
-                                );
-                                if (reset) reset.click();
-                            }
-                            if (elapsed < 8000) {
-                                setTimeout(tryFocus, 50);
-                                return;
-                            }
-                            if (restore && document.querySelector('.wf-card')) {
-                                /* Stale hash from an earlier session or another
-                                   trajectory: drop it rather than guess. */
-                                history.replaceState(
-                                    null, '',
-                                    window.location.pathname + window.location.search
-                                );
-                            }
-                        };
-                        setTimeout(tryFocus, 0);
+                        }
+                        dispatch();
+                    };
+                    window.tvGotoWorkflowStep = function (idx, opts) {
+                        window.tvRequestWorkflowNavigation('index', idx, opts);
+                    };
+                    window.tvRestoreWorkflowLocation = function () {
+                        const target = window.tvWorkflowLocation();
+                        if (!target) return false;
+                        const epoch = history.state?.tvWorkflowEpoch;
+                        if (epoch && window.__wfNavigation?.epoch !== epoch) {
+                            history.replaceState(null, '', window.location.pathname + window.location.search);
+                            return false;
+                        }
+                        window.tvRequestWorkflowNavigation(target.kind, target.value, { restore: true });
+                        return true;
                     };
                     if (!window.__tvHistoryBound) {
                         window.__tvHistoryBound = true;
                         window.addEventListener('popstate', function () {
                             const state = history.state || {};
                             if (state.tvTab && state.tvTab !== 'Workflow') {
+                                window.__tvWorkflowRequest = (window.__tvWorkflowRequest || 0) + 1;
                                 window.tvClickMainTab(state.tvTab);
                                 return;
                             }
-                            const m = window.location.hash.match(/^#step-(\\d+)$/);
-                            if (m) {
-                                window.tvGotoWorkflowStep(Number(m[1]), { restore: true });
-                            }
+                            window.tvRestoreWorkflowLocation();
                         });
                         /* Capture phase: read the prior tab before Gradio switches. */
                         document.addEventListener('click', function (e) {
                             const tab = e.target && e.target.closest && e.target.closest('button');
                             const canonical = tab && (window.tvCanonicalText?.(tab.textContent.trim())
                                 || tab.textContent.trim());
-                            if (!tab || canonical !== 'Workflow'
-                                    || !window.tvMainTabButtons().includes(tab)
+                            if (!tab || !window.tvMainTabButtons().includes(tab)
                                     || window.__tvProgrammaticWorkflowTab) return;
+                            if (canonical !== 'Workflow') {
+                                window.__tvWorkflowRequest = (window.__tvWorkflowRequest || 0) + 1;
+                                return;
+                            }
                             window.tvPushTabReturnPoint(window.tvActiveMainTab());
                         }, true);
                     };
@@ -481,7 +479,7 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
                         /* Rebind on every schedule: Gradio Plotly.react / newPlot
                            reuses the graph div and drops .on() listeners, which
                            a one-shot bind flag would miss. */
-                        ['duration-chart', 'tool-outcome-chart', 'tool-duration-chart', 'agent-swimlane-chart'].forEach((id) => {
+                        ['duration-chart', 'tool-outcome-chart', 'tool-duration-chart', 'agent-swimlane-chart', 'gantt-chart'].forEach((id) => {
                             const root = document.getElementById(id);
                             if (!root) return;
                             const gd = root.querySelector('.js-plotly-plot')
@@ -493,8 +491,14 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
                             const handler = function (data) {
                                 const pt = data && data.points && data.points[0];
                                 if (!pt) return;
+                                const position = pt.customdata?.step_position;
+                                if (Number.isSafeInteger(position) && position >= 0) {
+                                    window.tvRequestWorkflowNavigation('position', position);
+                                    return;
+                                }
                                 let idx = pt.customdata;
                                 if (Array.isArray(idx)) idx = idx[0];
+                                if (typeof idx !== 'number' && (typeof idx !== 'string' || !idx.trim())) return;
                                 const n = Number(idx);
                                 if (!Number.isFinite(n)) return;
                                 window.tvGotoWorkflowStep(Math.trunc(n));
@@ -560,24 +564,19 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
                         gd.on('plotly_click', handler);
                         if (gd.style.cursor !== 'pointer') gd.style.cursor = 'pointer';
                     };
-                    // Markdown tables (Deep Dive hotspots) link steps as
-                    // #tv-step-N anchors: the client-side markdown sanitizer
-                    // (DOMPurify) strips onclick attributes, so the jump goes
-                    // through this document-level delegation instead. Bound
-                    // once; delegation survives every markdown re-render.
+                    // Evidence links survive Markdown sanitization. Exact positions
+                    // and legacy Workflow indexes use distinct URL namespaces.
                     if (!window.__tvStepLinkHandler) {
                         window.__tvStepLinkHandler = function (e) {
                             const a = e.target && e.target.closest
-                                ? e.target.closest("a[href^='#tv-step-']") : null;
+                                ? e.target.closest("a[href^='#tv-step-'],a[href^='#tv-position-']") : null;
                             if (!a) return;
-                            const m = /^#tv-step-(\\d+)$/.exec(
-                                a.getAttribute('href') || ''
-                            );
-                            if (!m) return;
+                            const match = /^#tv-(step|position)-(\\d+)$/.exec(a.getAttribute('href') || '');
+                            if (!match) return;
                             e.preventDefault();
-                            if (typeof window.tvGotoWorkflowStep === 'function') {
-                                window.tvGotoWorkflowStep(Number(m[1]));
-                            }
+                            window.tvRequestWorkflowNavigation(
+                                match[1] === 'step' ? 'index' : 'position', Number(match[2])
+                            );
                         };
                         document.addEventListener('click', window.__tvStepLinkHandler);
                     }

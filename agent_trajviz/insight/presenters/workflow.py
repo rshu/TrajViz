@@ -6,6 +6,7 @@ from ...i18n import text as ui_text
 import base64
 import json
 import logging
+import math
 
 from ..timeline_agents import timeline_agent_id_of
 from ..rendering import (
@@ -186,4 +187,187 @@ def build_workflow_outputs(steps: list[dict]) -> dict:
         "toc_html_val": toc_html_val,
         "wf_html": wf_html,
         "detail_store_val": detail_store_val,
+    }
+
+
+def bounded_display_step(step: dict, *, budget: int = 32_000) -> tuple[dict, bool]:
+    """Copy a bounded display projection; the loaded source remains untouched.
+
+    Text, collection size and nesting are bounded before Markdown/JSON renderers
+    run. Full data is still available through the saved trajectory export.
+    """
+    remaining = budget
+    elements = 800
+    shortened = False
+
+    def visit(value, depth=0):
+        nonlocal remaining, elements, shortened
+        if isinstance(value, str):
+            take = min(len(value), max(remaining, 0), 16_000)
+            remaining -= take
+            if take < len(value):
+                shortened = True
+                return value[:take] + "…"
+            return value
+        if isinstance(value, (dict, list, tuple)):
+            if depth >= 12 or elements <= 0:
+                shortened = True
+                return {} if isinstance(value, dict) else []
+            if isinstance(value, dict):
+                out = {}
+                for key, item in value.items():
+                    if elements <= 0:
+                        shortened = True
+                        break
+                    elements -= 1
+                    out[str(key)[:200]] = visit(item, depth + 1)
+                return out
+            out = []
+            for item in value:
+                if elements <= 0:
+                    shortened = True
+                    break
+                elements -= 1
+                out.append(visit(item, depth + 1))
+            return out
+        return value
+
+    # Required scalar fields must survive body exhaustion, but restoring a
+    # producer-owned container here would undo every bound above.
+    def number(value):
+        try:
+            return value if type(value) in {int, float} and math.isfinite(value) else None
+        except OverflowError:
+            return None
+
+    result = visit(step)
+    for key in ("index", "duration", "tool_call_count", "error_count"):
+        result[key] = number(step.get(key))
+    result["has_reasoning"] = step.get("has_reasoning") if type(step.get("has_reasoning")) is bool else None
+    role = step.get("role")
+    result["role"] = role[:200] + ("…" if len(role) > 200 else "") if isinstance(role, str) else ""
+    if isinstance(role, str) and len(role) > 200:
+        shortened = True
+    tokens = step.get("tokens") if isinstance(step.get("tokens"), dict) else {}
+    token_keys = ("total", "input", "output", "reasoning", "cache_read", "cache_write", "context_window")
+    result["tokens"] = {key: number(tokens[key]) for key in token_keys if key in tokens}
+    if set(tokens) - set(token_keys):
+        shortened = True
+    # Evidence/adapter markers affect numeric availability. Retain their small
+    # guards even if a large body exhausted the collection budget first.
+    from ..native_evidence import get_field_evidence
+
+    quality_fields = (*("tokens." + key for key in token_keys), "duration", "context")
+    if isinstance(step.get("_atif"), dict):
+        metadata = result.get("_atif")
+        metadata = metadata if isinstance(metadata, dict) else {}
+        metadata["llm_call_count"] = number(step["_atif"].get("llm_call_count"))
+        metadata["is_copied_context"] = step["_atif"].get("is_copied_context") is True
+        result["_atif"] = metadata
+        result["field_evidence"] = {
+            field: {"status": get_field_evidence(step, field)["status"],
+                    "basis": "bounded_display_projection", "source_refs": []}
+            for field in quality_fields
+        }
+    if isinstance(step.get("_otel"), dict):
+        metadata = result.get("_otel")
+        metadata = metadata if isinstance(metadata, dict) else {}
+        fields = step["_otel"].get("fields")
+        fields = fields if isinstance(fields, dict) else {}
+        metadata["fields"] = {key: fields.get(key) if isinstance(fields.get(key), str) and len(fields[key]) <= 32 else "unknown"
+                              for key in quality_fields}
+        result["_otel"] = metadata
+    result.setdefault("parts", [])
+    result.setdefault("tool_calls", [])
+    result.setdefault("text_preview", "")
+    return result, shortened
+
+
+def workflow_selection_detail(steps: list[dict], position: int | None, *, hidden: bool = False) -> str:
+    """Render just the selected original row, with an explicit display bound."""
+    if position is None or not 0 <= position < len(steps):
+        return DETAIL_PLACEHOLDER
+    if hidden:
+        return (
+            "<div id='wf-detail-content'><div data-wf-hidden-msg='1' class='wf-count'>"
+            f"<p>{ui_text('Selected step is hidden by the current filters')}</p>"
+            f"<p>{ui_text('Adjust the filters to show it again.')}</p></div></div>"
+        )
+    projected, shortened = bounded_display_step(steps[position])
+    try:
+        detail = format_step_detail(projected)
+    except Exception:  # noqa: BLE001 — a selected bad row must not blank navigation
+        logger.exception("could not render Workflow position %s", position)
+        detail = ui_text("The requested step is unavailable or ambiguous.")
+    note = (
+        f"<p class='wf-count'>{ui_text('Displayed content is shortened. The saved trajectory is unchanged.')}</p>"
+        if shortened else ""
+    )
+    return f"<div id='wf-detail-content' data-selected-position='{position}'>{note}{detail}</div>"
+
+
+def build_workflow_page(
+    steps: list[dict], *, epoch: str, filter_csv: str, keyword: str = "",
+    selected_position: int | None = None, offset: int = 0, limit: int = 100,
+    center_selection: bool = False, expanded: bool = False, current_toc: str = "",
+    request_id: int = 0, action: str = "load", error: bool = False, render_revision: int = 0,
+) -> dict:
+    """Build one bounded Workflow window from full-run coordinates.
+
+    The JSON response contains only navigation coordinates; recorded strings
+    are escaped by the existing card/detail renderers, never executable state.
+    """
+    from collections import Counter
+    from html import escape
+
+    from ..workflow_navigation import build_workflow_window
+
+    active = [value.strip() for value in (filter_csv or "").split(",") if value.strip()]
+    matching = filter_workflow_steps(steps, active, keyword)
+    window = build_workflow_window(
+        steps, matching_positions=matching, selected_position=selected_position,
+        offset=offset, limit=limit, center_selection=center_selection,
+    )
+    positions = window["positions"]
+    visible = []
+    for position in positions:
+        projected, shortened = bounded_display_step(steps[position], budget=2_000)
+        projected["_wf_display_shortened"] = shortened
+        visible.append(projected)
+    cards = render_workflow_html(visible, expanded=expanded, context_steps=steps, positions=positions)
+    collapsed = "toc-hidden" in (current_toc or "")
+    toc = render_toc_sidebar(visible, collapsed=collapsed, positions=positions)
+    selected = window["selected_position"]
+    index = steps[selected].get("index") if selected is not None else None
+    counts = Counter(row.get("index") for row in steps if type(row.get("index")) is int)
+    legacy = type(index) is int and index == selected and counts[index] == 1
+    meta = {key: value for key, value in window.items() if key not in {"rows", "positions"}}
+    meta.update({
+        "schema_version": 1, "epoch": epoch, "request_id": request_id, "action": action, "total_steps": len(steps), "render_revision": render_revision,
+        "selected_position": selected, "location_kind": "index" if legacy else "position",
+        "location_value": index if legacy else selected, "error": error,
+        "first_position": positions[0] if positions else None,
+        "last_position": positions[-1] if positions else None,
+        "previous_position": None, "next_position": None,
+    })
+    if selected in matching:
+        ordinal = matching.index(selected)
+        meta["previous_position"] = matching[ordinal - 1] if ordinal > 0 else None
+        meta["next_position"] = matching[ordinal + 1] if ordinal + 1 < len(matching) else None
+    count = ui_text(
+        "Showing matches {start}–{end} of {matches} · {total} recorded steps",
+        start=window["offset"] + 1 if positions else 0, end=window["stop"],
+        matches=window["total"], total=len(steps),
+    )
+    count_html = f"<div class='wf-count' role='status' aria-live='polite'>{count}</div>"
+    if error:
+        count_html += f"<div class='wf-count' role='alert'>{ui_text('The requested step is unavailable or ambiguous.')}</div>"
+    response = (
+        "<div data-wf-navigation='" + escape(json.dumps(meta, separators=(",", ":")), quote=True)
+        + "' hidden></div>"
+    )
+    return {
+        "workflow_html": cards, "toc_html": toc, "wf_count_html": count_html,
+        "detail_html": workflow_selection_detail(steps, selected, hidden=window["selected_hidden"]),
+        "navigation_state": meta, "navigation_response": response,
     }

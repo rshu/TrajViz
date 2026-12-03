@@ -9,6 +9,9 @@ change the public API (the names exported from `agent_trajviz`).
 
 ### Added
 
+- Navigate the full recording in Workflow with bounded step windows, details
+  on demand, and exact links from evidence and the execution timeline.
+
 - Search an explicit local session library, reopen verified source revisions,
   and save reviewed run groups without running an evaluator.
 

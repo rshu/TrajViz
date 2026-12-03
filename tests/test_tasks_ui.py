@@ -52,7 +52,7 @@ def test_presenter_uses_only_canonical_evidence_and_keeps_outcome_dimensions():
     assert "without an attributed summary" in rendered
     assert "Task completed" not in rendered
     assert "Tool outcomes: 0 success, 0 failed, 1 unknown" in rendered
-    assert "tvGotoWorkflowStep(2)" in rendered
+    assert "href='#tv-position-1'" in rendered
 
 
 def test_bilingual_prose_keeps_recorded_prompt_command_and_reply_literal():
@@ -69,13 +69,15 @@ def test_bilingual_prose_keeps_recorded_prompt_command_and_reply_literal():
     assert '<widget>' not in rendered and '<literal>' not in rendered
 
 
-def test_unknown_or_ambiguous_source_does_not_create_a_workflow_link():
+def test_exact_source_position_remains_routable_when_legacy_index_is_ambiguous():
     run = SimpleNamespace(steps=[{"index": 1}, {"index": 2}, {"index": 2}])
     report = _report()
     report["tasks"][0]["evidence"]["tests"][0]["source_ref"]["workflow_index"] = None
     rendered = tasks.build_tasks_html(run, report)
-    assert "tvGotoWorkflowStep(1)" in rendered
-    assert "tvGotoWorkflowStep(2)" not in rendered
+    assert "href='#tv-position-0'" in rendered
+    assert "href='#tv-position-1'" in rendered
+    assert "href='#tv-position-2'" not in rendered
+    assert "tvGotoWorkflowStep(" not in rendered
 
 
 def test_file_test_associations_keep_failed_attempts_and_unverified_revision_explicit():
@@ -96,7 +98,7 @@ def test_file_test_associations_keep_failed_attempts_and_unverified_revision_exp
     assert "Earlier recorded task writes" in rendered
     assert "tool-reported failure" in rendered and "工具报告失败" in rendered
     assert "The tested code revision is not recorded" in rendered
-    assert "tvGotoWorkflowStep(1)" in rendered
+    assert "href='#tv-position-0'" in rendered
     assert "covers src/cache.py" not in rendered
 
 
@@ -109,7 +111,7 @@ def test_result_source_and_capture_coverage_remain_visible():
     run = _run()
     run.steps.append({"index": 3})
     rendered = tasks.build_tasks_html(run, report)
-    assert "tvGotoWorkflowStep(3)" in rendered
+    assert "href='#tv-position-2'" in rendered
     assert "0/2 tool outputs" in rendered and "0/1 test summaries" in rendered
     assert "已捕获字段" in rendered
 

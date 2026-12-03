@@ -208,6 +208,11 @@ def task_identity(context: dict, prompt_position: int) -> str:
 
 def _referenced_row(context: dict, row: dict, kind: str) -> dict:
     result = copy.deepcopy(row)
+    # Inspection positions belong to the task-local projection. Tasks already
+    # maps its synthetic indices back to full-snapshot SourceRefs below; retain
+    # that public contract rather than leaking coordinates from another scope.
+    for key in ("step_position", "result_step_position", "recovery_step_position", "step_positions"):
+        result.pop(key, None)
     ref = source_reference(context, row.get("workflow_index"), row)
     result["source_ref"] = ref
     result["id"] = _identity(context, kind, ref or {}, str(row.get("command") or ""))

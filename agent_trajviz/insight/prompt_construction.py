@@ -379,7 +379,8 @@ def _transcript_detail(steps: list[dict], row: dict) -> dict:
         limitations.append("The recorded ATIF replacement boundary resets transcript candidates to its observations and later turns; actual model-request inclusion remains unrecorded.")
     if not system and not messages:
         limitations.append("No earlier readable input was recorded for this boundary; an empty list does not mean an empty prompt.")
-    return {**{key: value for key, value in row.items() if key != "_position"}, "system": system, "tools": [],
+    return {**{key: value for key, value in row.items() if key != "_position"}, "step_position": position,
+            "system": system, "tools": [],
             "messages": messages, "parameters": {}, "sources": system_sources + message_sources,
             "system_refs": system_refs, "tools_refs": [], "message_refs": message_refs,
             "limitations": limitations}

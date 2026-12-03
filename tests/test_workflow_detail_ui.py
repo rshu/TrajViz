@@ -375,7 +375,8 @@ class ChartWorkflowJumpBinderTests(unittest.TestCase):
         script = r"""
         var jumped = [];
         var window = {
-            tvGotoWorkflowStep: function (idx) { jumped.push(idx); }
+            tvGotoWorkflowStep: function (idx) { jumped.push(idx); },
+            tvRequestWorkflowNavigation: function (kind, value) { jumped.push([kind, value]); }
         };
         function makePlot() {
             var listeners = [];
@@ -411,6 +412,8 @@ class ChartWorkflowJumpBinderTests(unittest.TestCase):
         if (plot.count() !== 0) throw new Error('wipe failed');
         window.tvBindChartWorkflowJumps();
         plot.fire({ points: [{ customdata: 9 }] });
+        plot.fire({ points: [{ customdata: { step_position: 20 } }] });
+        plot.fire({ points: [{ customdata: null }] });
         console.log(JSON.stringify({ jumped: jumped, listeners: plot.count() }));
         """
         proc = subprocess.run(
@@ -419,7 +422,7 @@ class ChartWorkflowJumpBinderTests(unittest.TestCase):
         if proc.returncode != 0:
             raise AssertionError(f"node failed: {proc.stderr}\n{proc.stdout}")
         result = json.loads(proc.stdout)
-        self.assertEqual(result["jumped"], [7, 9])
+        self.assertEqual(result["jumped"], [7, 9, ["position", 20]])
         self.assertEqual(result["listeners"], 1)
 
 

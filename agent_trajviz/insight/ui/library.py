@@ -222,7 +222,7 @@ def bind(refs: LibraryRefs, *, db_path: str, slots: dict[str, Any], state_dark):
             hits = item.get("hits") or []
             hit_index = int(selected_hit) if selected_hit is not None else -1
             hit = hits[hit_index] if 0 <= hit_index < len(hits) else None
-            detail = present.hit_detail(run, hit, len(session.steps))
+            detail = present.hit_detail(run, hit)
             source = (item.get("entry") or {}).get("relative_source", "")
             note = present.status(f"Opened catalog source: {source}", f"已打开会话库源记录：{source}")
         except Exception as exc:

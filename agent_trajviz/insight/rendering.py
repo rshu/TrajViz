@@ -411,7 +411,9 @@ def render_filter_chips(
     )
 
 
-def render_toc_sidebar(steps: list[dict], collapsed: bool = False) -> str:
+def render_toc_sidebar(
+    steps: list[dict], collapsed: bool = False, *, positions: list[int] | None = None,
+) -> str:
     """Generate an HTML ``<nav>`` listing step numbers and role badges for a TOC sidebar.
 
     ``collapsed`` re-applies the user's ``toc-hidden`` state so re-renders
@@ -420,8 +422,9 @@ def render_toc_sidebar(steps: list[dict], collapsed: bool = False) -> str:
     if not steps:
         return ""
     items: list[str] = []
-    for step in steps:
+    for ordinal, step in enumerate(steps):
         idx = _step_index(step.get("index", 0))
+        position = positions[ordinal] if positions is not None else None
         role = workflow_role(step)
         role_style = _ROLE_BADGE_STYLES.get(role, _filled_badge_style("var(--wf-border-default)"))
         onclick = (
@@ -432,13 +435,18 @@ def render_toc_sidebar(steps: list[dict], collapsed: bool = False) -> str:
             f"else{{c.scrollIntoView({{behavior:'smooth',block:'center'}});c.click();}}"
             f"}})()"
         )
+        if position is not None:
+            onclick = f"window.tvRequestWorkflowNavigation('position',{position})"
         toc_indent = "padding-left:16px;" if step.get("is_sub_agent") else ""
+        coordinate = f" data-step-position='{position}'" if position is not None else ""
+        tag = "button type='button'" if position is not None else "div"
+        close_tag = "button" if position is not None else "div"
         items.append(
-            f"<div class='toc-entry' onclick=\"{onclick}\" data-step-idx='{idx}' style='{toc_indent}'>"
+            f"<{tag} class='toc-entry' onclick=\"{onclick}\" data-step-idx='{idx}'{coordinate} style='{toc_indent}'>"
             f"<span class='toc-num'>#{idx}</span>"
             f"<span class='wf-badge' data-wf-role='{html.escape(role, quote=True)}' style='{role_style};font-size:11px;padding:2px 6px;'>"
             f"{ui_text(workflow_role_label(step)) if role in _ROLE_COLORS else html.escape(workflow_role_label(step))}</span>"
-            f"</div>"
+            f"</{close_tag}>"
         )
     nav_class = "wf-toc-sidebar toc-hidden" if collapsed else "wf-toc-sidebar"
     return (
@@ -551,7 +559,10 @@ def _model_error_text(step: dict) -> str:
     return ": ".join(details) or "The captured model request failed."
 
 
-def render_workflow_html(steps: list[dict], *, expanded: bool = False) -> str:
+def render_workflow_html(
+    steps: list[dict], *, expanded: bool = False,
+    context_steps: list[dict] | None = None, positions: list[int] | None = None,
+) -> str:
     """Render vertical card flow as self-contained HTML with scroll container.
 
     ``expanded`` appends each step's full conversation content (message text
@@ -570,13 +581,16 @@ def render_workflow_html(steps: list[dict], *, expanded: bool = False) -> str:
         from .presenters.transcript import TRANSCRIPT_CSS, build_step_parts_html
 
         css += TRANSCRIPT_CSS
-    color_map, labels, agent_id_of = bind_timeline_agents(steps)
+    context = context_steps if context_steps is not None else steps
+    color_map, labels, agent_id_of = bind_timeline_agents(context)
     has_agents = len(color_map) > 1
-    spawn_step_of = _spawn_step_map(steps)
+    spawn_step_of = _spawn_step_map(context)
+    index_counts = Counter(row.get("index") for row in context if type(row.get("index")) is int)
     shown_spawn: set[str] = set()
 
     cards_html = []
     for i, step in enumerate(steps):
+        identity_step = context[positions[i]] if positions is not None else step
         bg, border, label, err_kind = _card_style(step)
         dur = f"{step['duration']}s" if step["duration"] is not None else "\u2014"
         tok = f"{step['tokens']['total']:,}" if field_observed(step, "tokens.total") else "n/a"
@@ -616,7 +630,7 @@ def render_workflow_html(steps: list[dict], *, expanded: bool = False) -> str:
         agent_badge = ''
         agent_left_border = ""
         if has_agents:
-            aid = agent_id_of(step)
+            aid = agent_id_of(identity_step)
             aidx = color_map.get(aid, 0)
             agent_bg, agent_border = AGENT_CSS_COLORS[aidx % len(AGENT_CSS_COLORS)]
             agent_hex = AGENT_COLORS[aidx % len(AGENT_COLORS)]
@@ -632,6 +646,11 @@ def render_workflow_html(steps: list[dict], *, expanded: bool = False) -> str:
         role_label = workflow_role_label(step)
 
         orig_idx = _step_index(step.get("index", i))
+        position = positions[i] if positions is not None else None
+        card_id = f"wf-card-{orig_idx}"
+        if position is not None and (type(step.get("index")) is not int or index_counts[orig_idx] != 1):
+            card_id = f"wf-card-position-{position}"
+        coordinate = f' data-step-position="{position}"' if position is not None else ""
 
         sub_agent_badge = ""
         sub_indent = ""
@@ -639,8 +658,8 @@ def render_workflow_html(steps: list[dict], *, expanded: bool = False) -> str:
         if step.get("is_sub_agent"):
             sub_agent_badge = f'<span class="wf-badge" style="{_filled_badge_style("var(--wf-border-reasoning)")}font-size:10px;">{ui_text("sub-agent")}</span>'
             sub_indent = "margin-left:24px;"
-            child = _spawn_child_key(step)
-            atif_child = isinstance(step.get("_atif"), dict)
+            child = _spawn_child_key(identity_step)
+            atif_child = isinstance(identity_step.get("_atif"), dict)
             if child and child in spawn_step_of and (atif_child or child not in shown_spawn):
                 spawn_idx = spawn_step_of[child]
                 spawn_badge = _step_link_chip(
@@ -651,11 +670,15 @@ def render_workflow_html(steps: list[dict], *, expanded: bool = False) -> str:
                 shown_spawn.add(child)
 
         if expanded:
-            body = f"<div class='wf-expand-body'>{build_step_parts_html(step)}</div>"
+            shortened_note = (
+                f"<p class='wf-count'>{ui_text('Displayed content is shortened. The saved trajectory is unchanged.')}</p>"
+                if step.get("_wf_display_shortened") else ""
+            )
+            body = f"<div class='wf-expand-body'>{shortened_note}{build_step_parts_html(step)}</div>"
         else:
             body = f"<div class='wf-preview'>{preview}</div>"
         card = f"""
-        <div class="wf-card" id="wf-card-{orig_idx}" data-step-idx="{orig_idx}"
+        <div class="wf-card" id="{card_id}" data-step-idx="{orig_idx}"{coordinate} tabindex="0" role="button"
              style="background:{bg};border-color:{border};{agent_left_border}{sub_indent}">
             <div class="wf-header">
                 <span class="wf-badge" style="{_filled_badge_style(border)}">#{orig_idx}</span>

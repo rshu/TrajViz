@@ -5,7 +5,7 @@ path keeps at module level, in ``os.environ``, or at a shared filesystem path is
 shared by every viewer at once. These tests pin the properties that make that
 safe:
 
-* a load is a pure function of the file — two viewers loading different
+* analysis and visible evidence depend on the file — two viewers loading different
   trajectories at the same moment must each get their own numbers back, and a
   swap would silently publish one run's metrics under another run's name;
 * loads are order-independent — loading B (or any other format) between two
@@ -248,11 +248,18 @@ def _write_opencode(path: Path, *, title: str, assistant_steps: int, input_token
 
 
 def _digest(path: str, *, dark: bool = False) -> str:
-    """Stable fingerprint of everything the load handler hands the UI."""
+    """Fingerprint the load outputs except for the per-load navigation epoch."""
     session = load_session(path)
     if isinstance(session, LoadError):
         return f"LoadError:{session.code}"
     packed = pack_load_outputs(session, dark=dark)
+    # The epoch identifies one load, even when two clients open the same file.
+    # Verify both copies agree before normalizing this one ephemeral value.
+    state = packed["navigation_state"]
+    epoch = state["epoch"]
+    assert len(epoch) == 32 and packed["detail_store"].count(epoch) == 1
+    packed["navigation_state"] = {**state, "epoch": "<load>"}
+    packed["detail_store"] = packed["detail_store"].replace(epoch, "<load>", 1)
     flat: dict[str, str] = {}
     for key, value in packed.items():
         to_json = getattr(value, "to_json", None)  # Plotly figures
