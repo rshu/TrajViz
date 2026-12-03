@@ -275,10 +275,14 @@ def test_prompt_callbacks_keep_selection_and_language_input_arity():
     with gr.Blocks() as app:
         state = gr.State(run)
         language = gr.State("en")
+        navigation = gr.State({"epoch": "prompt-callback"})
         refs = prompt_tab.layout()
         trigger = gr.Button("Load test trajectory")
         event = trigger.click(fn=lambda: run, outputs=[state])
-        prompt_tab.bind(refs, SimpleNamespace(state_run=state, state_dark=gr.State(False)), [event], language=language)
+        prompt_tab.bind(
+            refs, SimpleNamespace(state_run=state, state_dark=gr.State(False)),
+            [event], language=language, navigation=navigation,
+        )
     callbacks = [fn for fn in app.fns.values() if getattr(fn.fn, "__name__", "").startswith("on_prompt_")]
     assert callbacks
     selected_id = run.view("prompt_construction").data["selected_request"]["id"]
@@ -288,13 +292,15 @@ def test_prompt_callbacks_keep_selection_and_language_input_arity():
         for callback in callbacks:
             parameters = inspect.signature(callback.fn).parameters
             assert len([name for name in parameters if name != "request"]) == len(callback.inputs)
-            assert callback.inputs[0] is state and callback.inputs[-1] is language
+            assert callback.inputs[0] is state and callback.inputs[-2:] == [language, navigation]
             inputs = []
             for component in callback.inputs:
                 if component is state:
                     inputs.append(run)
                 elif component is language:
                     inputs.append("en")
+                elif component is navigation:
+                    inputs.append({"epoch": "prompt-callback"})
                 elif component is refs.capture.state:
                     inputs.append(prompt_tab.prompt_capture.initial_state(run))
                 elif component is refs.capture.source:

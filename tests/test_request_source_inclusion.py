@@ -105,6 +105,21 @@ def test_snapshot_pinned_binding_replays_and_keeps_occurrence_identity_separate(
         assert replay.request_capture == saved and _detail(replay) == second
 
 
+@pytest.mark.parametrize("profile", ["canonical", "recorded"])
+def test_analysis_bundle_includes_source_bindings_only_by_explicit_selection(profile):
+    run = _run()
+    saved = _capture(run)
+    attached = run.with_request_capture(saved)
+    omitted = tv.read_analysis_bundle(tv.prepare_analysis_bundle(attached, profile=profile).to_zip_bytes())
+    assert omitted.run.request_capture is None
+    assert "source_bindings" not in omitted.run.view("prompt_construction").data["selected_request"]
+    included = tv.read_analysis_bundle(
+        tv.prepare_analysis_bundle(attached, profile=profile, include_request_capture=True).to_zip_bytes(),
+    )
+    assert included.run.request_capture == saved
+    assert _detail(included.run)["source_bindings"] == _detail(attached)["source_bindings"]
+
+
 @pytest.mark.parametrize("profile", [OPENAI_RESPONSES, ANTHROPIC_MESSAGES])
 def test_provider_profiles_accept_and_replay_normalized_request_bindings(profile):
     base = _run()
@@ -243,14 +258,26 @@ def test_served_queued_binding_links_open_canonical_workflow_positions(served_pr
     _load_http(app, client, original)
     attached = _queue(app, client, "capture_attach", file=_upload_capture(client, capture), language="zh-CN")
     assert attached[-1]["source_bindings"] == _detail(run.with_request_capture(_capture(run)))["source_bindings"]
-    assert "href='#tv-position-0'" in attached[7] and "href='#tv-position-1'" in attached[7]
-    assert 'data-tv-i18n="Recorded source links"' in attached[7]
-    assert translate("Recorded source links", "zh-CN") == "已记录的来源链接"
     navigation = _function(app, "navigate")
     state = app.state_holder[client.session_hash][navigation.inputs[1]._id]
+    for position in (0, 1):
+        assert f"href='#tv-position-{position}' data-prompt-source-epoch='{state['epoch']}'" in attached[7]
+    assert 'data-tv-i18n="Recorded source links"' in attached[7]
+    assert translate("Recorded source links", "zh-CN") == "已记录的来源链接"
     selected = _call(app, client, "navigate", {"wf-navigation-request": json.dumps({
         "epoch": state["epoch"], "kind": "position", "value": 0, "request_id": 1,
     })})
     assert 'data-step-position="0"' in selected["wf-window"] and VALUE in selected["wf-detail-panel"]
     detached = _queue(app, client, "capture_detach")
-    assert "source_bindings" not in detached[-1] and "Recorded source links" not in detached[7]
+    assert "source_bindings" not in detached[-1] and "data-prompt-source-epoch" not in detached[7]
+
+    replacement = tmp_path / "replacement.json"
+    other_steps = _steps()
+    other_steps[0]["parts"][0]["text"] = "A different recorded request."
+    other = _run(other_steps)
+    replacement.write_text(json.dumps(other.to_dict()), encoding="utf-8")
+    _load_http(app, client, replacement)
+    current = app.state_holder[client.session_hash][navigation.inputs[1]._id]
+    assert current["epoch"] != state["epoch"]
+    refused = _queue(app, client, "capture_attach", file=_upload_capture(client, capture))
+    assert "source_bindings" not in refused[-1] and "data-prompt-source-epoch" not in refused[7]

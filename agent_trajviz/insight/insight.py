@@ -234,7 +234,7 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
         tasks_tab.bind(tasks, shared, load_events, language=upload_refs.language, navigation=workflow.navigation_state)
         raw_tab.bind(raw, shared, load_events)
         views_tab.bind(views, shared, load_events)
-        prompt_tab.bind(prompt, shared, load_events, language=upload_refs.language)
+        prompt_tab.bind(prompt, shared, load_events, language=upload_refs.language, navigation=workflow.navigation_state)
         # Gradio 6.14 can enter a render loop when changed tab labels
         # invalidate its measuring buttons. Localize the rendered text.
         tab_groups = tuple(group for group in app.blocks.values() if isinstance(group, gr.Tabs))
@@ -708,7 +708,8 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
                                 a.getAttribute('data-usage-latency-epoch') ?? a.getAttribute('data-charges-epoch') ??
                                 a.getAttribute('data-wait-accounting-epoch') ?? a.getAttribute('data-review-notes-epoch') ??
                                 a.getAttribute('data-artifact-epoch') ?? a.getAttribute('data-workflow-bookmark-epoch') ??
-                                a.getAttribute('data-task-intent-epoch') ?? a.getAttribute('data-repository-lineage-epoch');
+                                a.getAttribute('data-task-intent-epoch') ?? a.getAttribute('data-repository-lineage-epoch') ??
+                                a.getAttribute('data-prompt-source-epoch');
                             const focus = e.detail === 0 ? window.tvWorkflowFocusIntent('detail') : undefined;
                             window.tvRequestWorkflowNavigation(
                                 match[1] === 'step' ? 'index' : 'position', Number(match[2]), {...focus, sourceEpoch}
