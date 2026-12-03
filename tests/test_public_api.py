@@ -37,6 +37,8 @@ class ApiSurfaceTests(unittest.TestCase):
             "view_schema", "view_schemas", "list_sessions",
             "ADAPTER_API_VERSION", "AdapterDeclarations", "AdapterInfo", "FieldEvidence", "ImportMember",
             "ImportRecordCounts", "ImportReport", "ImportSource", "ParseResult", "SourceRef",
+            "PricingPeriod", "PricingReceipt", "PricingRule", "PricingTerms", "PricingTermsError",
+            "load_pricing_input", "load_pricing_terms", "pricing_schemas", "pricing_terms_schema",
         ]))
         for name in tv.__all__:
             self.assertTrue(hasattr(tv, name), name)

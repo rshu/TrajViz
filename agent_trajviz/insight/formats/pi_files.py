@@ -14,6 +14,8 @@ from .parse import _normalize_payload, _parse_trajectory_text
 from .pi import _pi_extract_usage
 from .sniff import _detect_event_stream_format
 from ..import_report import manifest_member
+from ..pricing_capture import capture_pi_event
+from ..pricing_identity import capture_pricing_identity
 
 
 def pi_session_usage(events: list) -> dict[str, Any]:
@@ -51,25 +53,40 @@ def normalize_pi_stream(events: list) -> tuple[list, bool, list[str]]:
     """
     streamed = any(isinstance(event, dict) and event.get("type") in {"message_start", "message_update", "message_end"}
                    for event in events)
+    session_id = next((event.get("id") for event in events if isinstance(event, dict) and event.get("type") == "session"
+                       and isinstance(event.get("id"), str)), "")
+
+    def owned(event, raw_index, prefix=""):
+        copied = {key: value for key, value in event.items() if key not in {"_charge_evidence", "_pricing_identity"}}
+        copied["_charge_evidence"] = capture_pi_event(copied, raw_index=raw_index, session_id=session_id, prefix=prefix)
+        message = copied.get("message")
+        if copied.get("type") == "message" and isinstance(message, dict) and message.get("role") == "assistant":
+            identity = capture_pricing_identity(message.get("provider"), message.get("model"),
+                basis="pi.assistant_message_model", raw_index=raw_index, pointer=prefix + "/message",
+                message_id=copied.get("id"), session_id=session_id, timestamp=message.get("timestamp"))
+            if identity is not None:
+                copied["_pricing_identity"] = identity
+        return copied
+
     if not streamed:
-        return events, False, []
+        return [owned(event, index) if isinstance(event, dict) else event for index, event in enumerate(events)], False, []
     finalized = []
     started = ended = 0
-    for event in events:
+    for raw_index, event in enumerate(events):
         if not isinstance(event, dict):
             continue
         kind = event.get("type")
         if kind == "session":
-            finalized.append(event)
+            finalized.append(owned(event, raw_index))
         elif kind == "message_start":
             started += 1
         elif kind == "message_end" and isinstance(event.get("message"), dict):
             ended += 1
-            finalized.append({"type": "message", "message": event["message"]})
+            finalized.append(owned({"type": "message", "message": event["message"]}, raw_index))
         elif kind == "entry_appended" and isinstance(event.get("entry"), dict):
-            finalized.append(event["entry"])
+            finalized.append(owned(event["entry"], raw_index, "/entry"))
         elif kind == "compaction_end" and isinstance(event.get("result"), dict) and not event.get("aborted"):
-            finalized.append({**event["result"], "type": "compaction"})
+            finalized.append(owned({**event["result"], "type": "compaction"}, raw_index, "/result"))
         elif kind == "session_info_changed":
             finalized.append({"type": "session_info", "name": event.get("name") or ""})
     warnings = []

@@ -9,6 +9,9 @@ change the public API (the names exported from `agent_trajviz`).
 
 ### Added
 
+- Inspect saved charges separately from local, versioned token-price estimates
+  in Overview and the `charges` view. Reopen pricing receipts against the same recording.
+
 - Inspect reconciled usage, separate timing metrics and measurement coverage
   by task, context or operation in Overview and the `usage_latency` view.
 

@@ -26,6 +26,10 @@ from .api import (
     write_report,
 )
 from .errors import LoadError, MissingExtraError, PluginError, ReportError, TrajVizError
+from .insight.pricing_receipts import PricingReceipt, load_pricing_input
+from .insight.pricing_terms import (
+    PricingPeriod, PricingRule, PricingTerms, PricingTermsError, load_pricing_terms, pricing_schemas, pricing_terms_schema,
+)
 from .model import (
     AdapterDeclarations, AdapterInfo, FieldEvidence, ImportMember, ImportRecordCounts,
     ImportReport, ImportSource, SourceRef, Step, TokenUsage, ToolCall,
@@ -68,6 +72,11 @@ __all__ = [
     "LoadError",
     "MissingExtraError",
     "PluginError",
+    "PricingPeriod",
+    "PricingReceipt",
+    "PricingRule",
+    "PricingTerms",
+    "PricingTermsError",
     "ParseResult",
     "ReportError",
     "Step",
@@ -86,6 +95,10 @@ __all__ = [
     "load",
     "list_sessions",
     "load_plugins",
+    "load_pricing_input",
+    "load_pricing_terms",
+    "pricing_schemas",
+    "pricing_terms_schema",
     "register_format",
     "register_view",
     "run_group_views",

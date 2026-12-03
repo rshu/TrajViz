@@ -42,7 +42,7 @@ from ..token_explain import build_token_step_panel_html
 from ..issue_judge import JUDGE_ISSUE_CAP, iter_judge_overview_issues
 from ..llm_config import request_reply_language, resolve_session_settings
 from ..session import LoadedSession, session_from_run
-from . import usage_latency_panel
+from . import charges_panel, usage_latency_panel
 from .shared import SharedState, is_latest_run, safe_callback
 from .upload import (
     UploadRefs,
@@ -372,6 +372,7 @@ def load_slots(refs: OverviewRefs) -> dict:
     """Named Gradio components filled by the load packer."""
     return {
         **usage_latency_panel.load_slots(refs.usage_latency),
+        **charges_panel.load_slots(refs.usage_latency.charges),
         "overview_kpi_html": refs.overview_kpi_html,
         "session_detail_html": refs.session_detail_html,
         "issues_html": refs.issues_html,
@@ -410,7 +411,7 @@ def pack_load(session: LoadedSession | None = None, *, dark: bool = False, banne
     del banner
     fig = empty_plotly_fig()
     export_off = _export_off()
-    usage_reset = usage_latency_panel.pack_load(session)
+    usage_reset = {**usage_latency_panel.pack_load(session), **charges_panel.pack_load()}
     if session is None:
         return {
             **usage_reset,

@@ -129,6 +129,13 @@ and coverage by task, context or operation. The view keeps estimates and
 overlapping timing categories separate and links each measurement to its
 recorded source. Python exposes the same data through `run.view("usage_latency")`.
 
+Expand **Charges** to review recorded amounts and their source. Load a local
+pricing JSON file, review matching rules or select response positions, and apply
+it to estimate token charges. A pricing receipt preserves the rate revision and
+selections for replay. Python supports `run.view("charges", terms=tv.load_pricing_terms(path))`
+or `run.view("charges", receipt=tv.load_pricing_input(receipt_path))`.
+Use `tv.pricing_schemas()` for the input formats.
+
 **Workflow** lets you search the complete recording, page through matching
 steps, and open the selected step's details. Evidence links and the execution
 timeline can jump directly to a step.

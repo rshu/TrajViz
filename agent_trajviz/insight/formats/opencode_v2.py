@@ -151,7 +151,7 @@ def _uses_native_opencode_records(records: list, info: dict) -> bool:
     return not desktop
 
 
-def normalize_opencode_v2(raw: dict) -> dict:
+def normalize_opencode_v2(raw: dict, *, capture_charges: bool = False) -> dict:
     """Normalize only native v2 records; retain the original capture as evidence.
 
     Lifecycle markers are preserved in raw data, rather than invented as
@@ -173,10 +173,19 @@ def normalize_opencode_v2(raw: dict) -> dict:
     warning_errors: list[str] = []
     terminal_error: str | None = None
     control_count = 0
-    for record in records:
+    for raw_index, record in enumerate(records):
         if not isinstance(record, dict):
             continue
         if isinstance(record.get("info"), dict):
+            from ..pricing_capture import capture_opencode_message, is_converter_charge_evidence
+
+            if not capture_charges:
+                record["info"].pop("_charge_evidence", None)
+            elif not is_converter_charge_evidence(record["info"].get("_charge_evidence")):
+                evidence = capture_opencode_message(record, raw_index=raw_index, session_id=root_id)
+                record["info"].pop("_charge_evidence", None)
+                if evidence["facts"] or evidence["truncated_facts"]:
+                    record["info"]["_charge_evidence"] = evidence
             messages.append(record)
             continue
         kind = _text(record.get("type"))
@@ -205,6 +214,16 @@ def normalize_opencode_v2(raw: dict) -> dict:
         if kind == "compaction" and record.get("status") == "completed":
             role = "compaction"
         info = {key: deepcopy(record[key]) for key in ("id", "time", "agent", "finish", "cost") if key in record}
+        from ..pricing_capture import capture_opencode_message
+        from ..pricing_identity import capture_opencode_pricing
+
+        if capture_charges:
+            evidence = capture_opencode_message(record, raw_index=raw_index, session_id=session_id, flat=True, native_v2=True)
+            if evidence["facts"] or evidence["truncated_facts"]:
+                info["_charge_evidence"] = evidence
+            identity = capture_opencode_pricing(record, raw_index=raw_index, basis="opencode.v2_model")
+            if identity is not None:
+                info["_pricing_identity"] = identity
         info.update({"role": role, "sessionID": _text(record.get("sessionID")) or root_id,
                      "opencode_event_type": kind})
         if kind == "compaction":

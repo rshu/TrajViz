@@ -8,6 +8,7 @@ from typing import Any
 import gradio as gr
 
 from ..presenters.usage_latency import build_usage_latency_outputs, usage_latency_status
+from . import charges_panel
 from .shared import SharedState, is_latest_run
 
 logger = logging.getLogger(__name__)
@@ -22,6 +23,7 @@ class UsageLatencyRefs:
     next_window: gr.Button
     result: gr.HTML
     navigation_state: gr.State
+    charges: charges_panel.ChargesRefs
 
 
 def _empty_state() -> dict[str, Any]:
@@ -38,9 +40,10 @@ def layout() -> UsageLatencyRefs:
                                    value="task", label="Group by", scale=1, min_width=160)
             previous = gr.Button("Previous usage window", size="sm", scale=0, min_width=175, interactive=False)
             following = gr.Button("Next usage window", size="sm", scale=0, min_width=175, interactive=False)
+        charges = charges_panel.layout()
         result = gr.HTML(usage_latency_status(), elem_id="usage-latency-result")
         state = gr.State(_empty_state())
-    return UsageLatencyRefs(accordion, inspect, group_by, previous, following, result, state)
+    return UsageLatencyRefs(accordion, inspect, group_by, previous, following, result, state, charges)
 
 
 def load_slots(refs: UsageLatencyRefs) -> dict[str, Any]:

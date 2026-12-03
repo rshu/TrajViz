@@ -717,6 +717,14 @@ def parse_steps(raw: dict) -> list[dict]:
         })
         if isinstance(info.get("sourcePath"), str):
             steps[-1]["source_path"] = info["sourcePath"]
+        from .pricing_capture import is_converter_charge_evidence, validate_charge_evidence
+        from .pricing_identity import is_converter_pricing_identity, validate_pricing_identity
+
+        if is_converter_charge_evidence(info.get("_charge_evidence")):
+            steps[-1]["_charge_evidence"] = validate_charge_evidence(info["_charge_evidence"])
+        identity = info.get("_pricing_identity")
+        if is_converter_pricing_identity(identity):
+            steps[-1]["_pricing_identity"] = validate_pricing_identity(identity, identity["basis"].split(".", 1)[0])
         source_index = info.get("rawIndex")
         if isinstance(source_index, int) and not isinstance(source_index, bool) and source_index >= 0:
             steps[-1]["raw_index"] = source_index

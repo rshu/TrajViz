@@ -233,3 +233,7 @@ class Step(TypedDict, total=False):
     compaction_reason: str
     #: Original telemetry context and observed-field coverage, when imported.
     _otel: dict[str, Any]
+    #: Bounded monetary observations carried from a named native source profile.
+    _charge_evidence: dict[str, Any]
+    #: Preserved evidence for model identity on a supported native assistant row.
+    _pricing_identity: dict[str, Any]

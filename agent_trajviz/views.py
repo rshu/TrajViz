@@ -45,6 +45,9 @@ from .insight.context_usage import (
 if TYPE_CHECKING:
     from .api import Trajectory
     from .insight.analysis import Analysis
+    from .insight.pricing_bindings import PricingBindings
+    from .insight.pricing_receipts import PricingReceipt
+    from .insight.pricing_terms import PricingTerms
 
 #: Version of the layout of :meth:`View.to_dict` and the files :func:`export_json` writes.
 VIEWS_SCHEMA_VERSION = 2
@@ -271,6 +274,31 @@ def _usage_latency(
     ))
 
 
+def _charges(
+    run: Trajectory,
+    a: Analysis,
+    *,
+    group_by: str = "task",
+    offset: int = 0,
+    limit: int = 100,
+    terms: PricingTerms | Mapping[str, Any] | None = None,
+    bindings: PricingBindings | Mapping[str, Any] | None = None,
+    receipt: PricingReceipt | Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    from .insight.charges import build_charges
+    from .insight.pricing_bindings import PricingBindingsError
+    from .insight.pricing_receipts import PricingReceipt
+
+    if receipt is not None:
+        if terms is not None or bindings is not None:
+            raise PricingBindingsError("conflicting_pricing_inputs")
+        selected = receipt if isinstance(receipt, PricingReceipt) else PricingReceipt.from_dict(receipt)
+        if selected.usage_snapshot_sha256 != run._charges_index.usage_snapshot_sha256:
+            raise PricingBindingsError("stale_usage_snapshot")
+        terms, bindings = selected.terms, selected.bindings
+    return dict(build_charges(run, group_by=group_by, offset=offset, limit=limit, terms=terms, bindings=bindings))
+
+
 def _failure_chains(run: Trajectory, a: Analysis) -> dict[str, Any]:
     return {"metrics": a.chain_metrics, "chains": a.failure_chains}
 
@@ -309,6 +337,17 @@ _SPECS: dict[str, _Spec] = {
             "group_by": "Group by task, context or operation (default task).",
             "offset": "Zero-based row offset in the selected group (default 0).",
             "limit": "Maximum rows to return, from 1 to 200 (default 100).",
+        }),
+    "charges": _Spec(
+        "table", "Charges",
+        "Recorded monetary observations and separate local estimates from explicit, versioned pricing terms.",
+        _charges, {
+            "group_by": "Group by task, context or operation (default task).",
+            "offset": "Zero-based row offset in the selected group (default 0).",
+            "limit": "Maximum rows to return, from 1 to 200 (default 100).",
+            "terms": "Validated PricingTerms or an in-memory pricing terms mapping.",
+            "bindings": "Optional explicit rule selections pinned to the usage snapshot and terms digest.",
+            "receipt": "A saved pricing receipt for this snapshot, supplied instead of terms and bindings.",
         }),
     "import_report": _Spec(
         "summary", "Import report",
@@ -657,6 +696,12 @@ def build_view(run: Trajectory, analysis: Analysis, view_id: str, options: Mappi
         availability = {
             "status": "partial" if any(quantity["value"] is not None for quantity in quantities) else "unavailable",
             "basis": "reconciled_usage_and_separate_timing_evidence", "fields": {},
+        }
+    elif view_id == "charges":
+        recorded, modeled = data["recorded"]["status"], data["modeled"]["status"]
+        availability = {
+            "status": "partial" if recorded != "unavailable" or modeled != "unavailable" else "unavailable",
+            "basis": "recorded_charge_observations_and_explicit_local_pricing", "fields": {},
         }
     return View(view_id, spec.title, spec.kind, spec.description, data, availability)
 
