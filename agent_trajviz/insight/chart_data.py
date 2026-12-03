@@ -329,7 +329,9 @@ def agent_swimlane(steps: list[dict]) -> dict:
 
     Lanes run bottom to top: the main agent, sub-agents in first-appearance
     order, then the human user (``id`` ``"__user__"``). ``color_index`` is the
-    agent's palette position (``None`` for the user lane).
+    agent's palette position (``None`` for the user lane). A sub-agent's
+    incoming prompt (the parent task message, recorded as a user turn with no
+    tokens) is not a lane.
     """
     color_map, label_map, agent_id_of = bind_timeline_agents(steps)
     runs: dict[str, list[list[int]]] = defaultdict(list)
@@ -340,7 +342,10 @@ def agent_swimlane(steps: list[dict]) -> dict:
     for s in steps:
         if not isinstance(s, dict):
             continue
-        agent = USER_LANE_ID if workflow_role(s) == "user" else agent_id_of(s)
+        role = workflow_role(s)
+        if role == "task":
+            continue
+        agent = USER_LANE_ID if role == "user" else agent_id_of(s)
         idx = int(s.get("index") if s.get("index") is not None else 0)
         tok = int((s.get("tokens") or {}).get("total") or 0)
         tools = int(s.get("tool_call_count") or 0)

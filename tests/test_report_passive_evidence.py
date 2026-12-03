@@ -138,3 +138,25 @@ def test_passive_issues_hint_and_fix_details_preserve_evidence(judged):
     assert "step numbers refer to the recorded trajectory" in output
     if judged:
         assert "Check the recorded failure" in output and "fixture.py:7" in output
+
+
+def test_html_report_embeds_ai_suggested_fixes_when_issues_are_passed(evidence_session):
+    """Export HTML must keep Suggest-fixes judgments, not rebuild heuristics only."""
+    issue = OverviewIssue(
+        kind="error",
+        title="Fixture failure",
+        detail="Recorded error",
+        why="Recorded recovery",
+        steps=(7, 12),
+        judgment=IssueJudgment(
+            where="fixture.py:7",
+            fix="Check the recorded failure at the highlighted location",
+            confidence="high",
+        ),
+    )
+    output = build_report_html(evidence_session, issues=[issue])
+    elements = _Elements(output)
+    assert "Check the recorded failure at the highlighted location" in output
+    assert "fixture.py:7" in output
+    assert "overview-issue-fix" in elements.classes
+    assert not any("tvGotoWorkflowStep" in handler for handler in elements.handlers)

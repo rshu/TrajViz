@@ -1755,6 +1755,17 @@ html.tv-theme-dark {
 .overview-section-content {
     min-width: 0;
 }
+/* Token and duration charts share a row. A narrow half-column clips axis
+   labels once many agent panels are stacked, so the pair wraps to the full
+   section width when two charts will not both fit. */
+.overview-paired-charts {
+    flex-wrap: wrap !important;
+    align-items: flex-start !important;
+}
+.overview-paired-charts > * {
+    flex: 1 1 22rem !important;
+    min-width: min(100%, 22rem) !important;
+}
 @media (max-width: 768px) {
     .overview-content-layout {
         display: block !important;

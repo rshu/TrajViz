@@ -251,6 +251,38 @@ class ExecutionGanttTests(unittest.TestCase):
         fig = build_execution_gantt_chart(steps, dark=True)
         self.assertIsNotNone(fig)
 
+    def test_subagent_handoff_prompts_are_not_lanes(self):
+        steps = [
+            step(0, agent="build", session_id="ses_root", created_ms=10_000, completed_ms=12_000),
+            step(1, role="user", session_id="ses_child", created_ms=12_000, completed_ms=12_100),
+            step(2, agent="explore", session_id="ses_child", created_ms=12_100, completed_ms=14_000),
+        ]
+        steps[1].update(is_sub_agent=True, session_title="Review changes")
+        steps[2].update(is_sub_agent=True, session_title="Review changes")
+        fig = build_execution_gantt_chart(steps)
+        lanes = list(fig.layout.yaxis.categoryarray)
+        self.assertIn("build", lanes)
+        self.assertTrue(any("explore" in lane for lane in lanes))
+        self.assertFalse(any("prompt" in lane for lane in lanes))
+
+    def test_title_stays_above_the_legend_on_a_tall_chart(self):
+        steps = [
+            step(
+                i,
+                agent=f"agent-{i}",
+                session_id=f"s-{i}",
+                created_ms=10_000 + i * 1000,
+                completed_ms=10_500 + i * 1000,
+            )
+            for i in range(12)
+        ]
+        fig = build_execution_gantt_chart(steps)
+        height = float(fig.layout.height)
+        self.assertEqual(fig.layout.title.yref, "container")
+        self.assertEqual(fig.layout.legend.yref, "container")
+        gap_px = (float(fig.layout.title.y) - float(fig.layout.legend.y)) * height
+        self.assertGreaterEqual(gap_px, 20)
+
 
 class OverviewGanttWiringTests(unittest.TestCase):
     """The new component must appear at every OverviewRefs hook point."""

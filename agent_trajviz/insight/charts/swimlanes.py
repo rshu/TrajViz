@@ -83,16 +83,20 @@ def draw_agent_swimlane(data: dict, dark: bool = False) -> go.Figure:
                 )
             )
 
+    # A fixed gutter. automargin on a chart that is first drawn while its
+    # section is hidden (width 0) grows the margin until the plot recurses.
+    longest = max((len(label) for label in y_labels), default=0)
+    left = max(100, min(320, longest * 7 + 24))
     _apply_chart_layout(
         fig,
         "Agent Swimlane",
         xaxis="Step Index",
         height=max(160, 80 * max(1, len(lanes))),
         barmode="overlay",
-        margin=dict(l=100, r=20, t=40, b=30),
+        margin=dict(l=left, r=20, t=40, b=30),
     )
     fig.update_layout(
-        yaxis=dict(categoryorder="array", categoryarray=y_labels, automargin=True),
+        yaxis=dict(categoryorder="array", categoryarray=y_labels, automargin=False),
         clickmode="event",
     )
     _apply_dark(fig, dark)

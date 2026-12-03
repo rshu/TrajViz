@@ -233,15 +233,26 @@ def stage_gradio_download(
     return gr.update(value=path, interactive=True)
 
 
-def prepare_html_export(source, _steps=None, dark=False, request: gr.Request | None = None):
-    """Build the HTML snapshot after a trajectory loads.
+def prepare_html_export(
+    source,
+    _steps=None,
+    dark=False,
+    issues_rows=None,
+    request: gr.Request | None = None,
+):
+    """Build the HTML snapshot after a trajectory loads (or after Suggest fixes).
 
     Gradio's DownloadButton only saves in the same click that already has a
     file URL. Generating on click (then JS-clicking a hidden button) is
     blocked as a non-gesture download, and ``value=callable`` toasts on page
     load. So the report is prepared here and the button just downloads.
+
+    *issues_rows* is the Overview issues Gradio State (JSON-friendly dicts).
+    When it includes LLM judgments from Suggest fixes, those AI suggested
+    fixes are embedded in the exported Issues panel.
     """
     from ...api import Trajectory
+    from ..presenters.issues import overview_issues_from_payload
     from ..session import session_from_run
 
     if isinstance(source, Trajectory):
@@ -252,6 +263,7 @@ def prepare_html_export(source, _steps=None, dark=False, request: gr.Request | N
         payload = source if isinstance(source, dict) else {}
         if not payload or payload.get("_error"):
             return _export_off()
+    issues = overview_issues_from_payload(issues_rows)
     directory = path = None
     try:
         # Gradio otherwise copies DownloadButton files into its shared,
@@ -261,7 +273,9 @@ def prepare_html_export(source, _steps=None, dark=False, request: gr.Request | N
         cache_root = gr.utils.get_upload_folder()
         os.makedirs(cache_root, exist_ok=True)
         directory = tempfile.mkdtemp(prefix=_TEMP_EXPORT_PREFIX, dir=cache_root)
-        path = write_report_file(payload, dest=directory, dark=bool(dark))
+        path = write_report_file(
+            payload, dest=directory, dark=bool(dark), issues=issues,
+        )
     except ReportError:
         return _export_off()
     except Exception:
@@ -276,16 +290,26 @@ def prepare_html_export(source, _steps=None, dark=False, request: gr.Request | N
     return gr.update(value=path, interactive=True)
 
 
+def html_export_success(shared: SharedState, button) -> dict:
+    """Gradio success spec that arms Export HTML from the current issues state."""
+    return dict(
+        fn=prepare_html_export,
+        inputs=[
+            shared.state_run,
+            shared.state_steps,
+            shared.state_dark,
+            shared.state_overview_issues,
+        ],
+        outputs=button,
+        show_progress="minimal",
+        show_progress_on=button,
+    )
+
+
 def bind_export(refs: UploadRefs, shared: SharedState, load_events: tuple) -> None:
     """Enable Export HTML after a successful load (not as DownloadButton value=)."""
     for event in load_events:
-        event.success(
-            fn=prepare_html_export,
-            inputs=[shared.state_run, shared.state_steps, shared.state_dark],
-            outputs=refs.export_btn,
-            show_progress="minimal",
-            show_progress_on=refs.export_btn,
-        )
+        event.success(**html_export_success(shared, refs.export_btn))
 
 
 def pack_load(session: LoadedSession | None = None, *, dark: bool = False, banner: str = "") -> dict:

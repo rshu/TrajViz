@@ -580,6 +580,17 @@ def overview_issue_from_payload(
     )
 
 
+def overview_issues_from_payload(rows: object) -> list[OverviewIssue] | None:
+    """Rebuild Gradio State rows. A missing or empty list stays unset."""
+    if not isinstance(rows, list) or not rows:
+        return None
+    return [
+        overview_issue_from_payload(row, max_steps=None)
+        for row in rows
+        if isinstance(row, dict)
+    ]
+
+
 def issue_analysis_question(issue: OverviewIssue, number: int) -> str:
     """Focused sidebar question for one ranked Overview issue."""
     step_ids = issue.steps[:12]

@@ -311,6 +311,39 @@ class TokenChartTests(unittest.TestCase):
         self.assertIn("Cache Read", legend)
         self.assertIn("Fresh Input", legend)
 
+    def test_many_agent_panels_keep_a_readable_axis(self):
+        # A gap near Plotly's maximum used to leave each axis about 10px tall
+        # once a dozen agents shared the capped 2400px figure.
+        steps = [
+            balanced(i, inp=1000 * (i + 1), output=100, agent=f"agent-{i}", session_id=f"s-{i}")
+            for i in range(12)
+        ]
+        fig = build_token_chart(steps, format="opencode")
+        height = float(fig.layout.height)
+        spans = []
+        for i in range(1, 13):
+            axis = fig.layout[f"yaxis{'' if i == 1 else i}"]
+            spans.append((axis.domain[1] - axis.domain[0]) * height)
+        self.assertGreaterEqual(min(spans), 140)
+        self.assertEqual(fig.layout.title.yref, "container")
+        self.assertEqual(fig.layout.legend.yref, "container")
+        gap_px = (float(fig.layout.title.y) - float(fig.layout.legend.y)) * height
+        self.assertGreaterEqual(gap_px, 20)
+
+    def test_zero_token_agents_are_omitted_when_another_agent_has_bars(self):
+        steps = [
+            balanced(0, inp=0, output=0, agent="main", session_id="s-main"),
+            balanced(1, inp=100, output=10, agent="build", session_id="s-build"),
+            balanced(2, inp=0, output=0, agent="prompt", session_id="s-child"),
+            balanced(3, inp=400, output=80, agent="explore", session_id="s-explore"),
+        ]
+        fig = build_token_chart(steps, format="opencode")
+        titles = [ann.text for ann in fig.layout.annotations if ann.text]
+        self.assertTrue(any("build" in title for title in titles))
+        self.assertTrue(any("explore" in title for title in titles))
+        self.assertFalse(any(title in {"main", "prompt"} for title in titles))
+        self.assertEqual(len({getattr(tr, "xaxis", None) or "x" for tr in fig.data}), 2)
+
 
 # --------------------------------------------------------------------------
 # Step Duration
@@ -328,6 +361,25 @@ class DurationChartTests(unittest.TestCase):
             for x, y in zip(tr.x or [], tr.y or [], strict=True):
                 per[x] = per.get(x, 0.0) + (y or 0.0)
         return per
+
+    def test_agents_without_duration_are_omitted_when_another_agent_has_time(self):
+        steps = [
+            step(0, duration=None, agent="main", session_id="s-main"),
+            step(1, duration=4.0, agent="build", session_id="s-build"),
+            step(2, duration=None, agent="prompt", session_id="s-child"),
+            step(3, duration=2.5, agent="explore", session_id="s-explore"),
+        ]
+        fig = build_duration_chart(steps)
+        titles = [ann.text for ann in fig.layout.annotations if ann.text]
+        self.assertTrue(any("build" in title for title in titles))
+        self.assertTrue(any("explore" in title for title in titles))
+        self.assertFalse(any(title in {"main", "prompt"} for title in titles))
+        self.assertEqual(len({getattr(tr, "xaxis", None) or "x" for tr in fig.data if tr.type == "bar"}), 2)
+        height = float(fig.layout.height)
+        self.assertEqual(fig.layout.title.yref, "container")
+        self.assertEqual(fig.layout.legend.yref, "container")
+        gap_px = (float(fig.layout.title.y) - float(fig.layout.legend.y)) * height
+        self.assertGreaterEqual(gap_px, 20)
 
     def test_bar_equals_step_duration_excluding_spawn(self):
         steps = [
@@ -552,6 +604,19 @@ class SwimlaneTests(unittest.TestCase):
         steps = [step(4, total=1), step(5, total=1), step(6, total=1)]
         fig = build_agent_swimlane_chart(steps)
         self.assertEqual([t.customdata[0] for t in fig.data], [4])
+
+    def test_subagent_handoff_prompts_are_not_lanes(self):
+        parent = step(0, total=100, agent="build", session_id="ses_root")
+        handoff = step(1, role="user", total=0, session_id="ses_child")
+        handoff.update(is_sub_agent=True, session_title="Review changes")
+        child = step(2, total=50, agent="explore", session_id="ses_child")
+        child.update(is_sub_agent=True, session_title="Review changes")
+        fig = build_agent_swimlane_chart([parent, handoff, child])
+        labels = [tr.y[0] for tr in fig.data]
+        self.assertTrue(any(label == "build" for label in labels))
+        self.assertTrue(any("explore" in label for label in labels))
+        self.assertFalse(any("prompt" in label for label in labels))
+        self.assertEqual(sum(tr.x[0] for tr in fig.data), 2)
 
     def test_out_of_order_steps_still_cover_every_step(self):
         steps = [step(i, total=1) for i in (5, 3, 4, 0, 1, 2)]

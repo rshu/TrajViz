@@ -500,8 +500,20 @@ def build_token_summary_html(session: LoadedSession) -> str:
     )
 
 
-def build_overview_outputs(session: LoadedSession, *, ai_pending: bool = False, workflow_links: bool = True) -> dict:
-    """Compute overview-related outputs: banner, KPI, metadata, and metrics markdown."""
+def build_overview_outputs(
+    session: LoadedSession,
+    *,
+    ai_pending: bool = False,
+    workflow_links: bool = True,
+    issues: list[OverviewIssue] | None = None,
+    ai_summary: tuple[str, str] | None = None,
+) -> dict:
+    """Compute overview-related outputs: banner, KPI, metadata, and metrics markdown.
+
+    Pass *issues* (optionally with LLM judgments) and *ai_summary* to reuse the
+    live Suggest-fixes panel in a standalone HTML export; otherwise the panel is
+    rebuilt from heuristics only.
+    """
     steps = session.steps
     raw = session.raw
     metrics = session.metrics
@@ -510,7 +522,7 @@ def build_overview_outputs(session: LoadedSession, *, ai_pending: bool = False, 
     wfmt = session.wall_clock
 
     summary = build_summary_outputs(session)
-    ranked_issues = prepare_overview_issues(session)
+    ranked_issues = issues if issues is not None else prepare_overview_issues(session)
     kpi_html = build_overview_kpi_html(
         metrics,
         wfmt,
@@ -521,7 +533,11 @@ def build_overview_outputs(session: LoadedSession, *, ai_pending: bool = False, 
         tokens_estimated=tokens_are_estimates(session.raw),
     )
     issues_html = build_overview_issues_html(
-        session, issues=ranked_issues, ai_pending=ai_pending, workflow_links=workflow_links,
+        session,
+        issues=ranked_issues,
+        ai_pending=ai_pending,
+        ai_summary=ai_summary,
+        workflow_links=workflow_links,
     )
     issues_payload = overview_issues_payload(ranked_issues)
     metrics_text = format_performance_md(metrics, wfmt)

@@ -317,6 +317,36 @@ class ReportBuildTests(unittest.TestCase):
         with open(path, encoding="utf-8") as f:
             self.assertIn("TrajViz HTML report", f.read())
 
+    def test_prepare_export_embeds_ai_suggested_fixes_from_issues_state(self):
+        from agent_trajviz.insight.ui.upload import prepare_html_export
+
+        raw = self._loaded()
+        issues_rows = [
+            {
+                "kind": "error",
+                "title": "Exported failure",
+                "detail": "detail",
+                "why": "why",
+                "steps": [1],
+                "source_id": "export-1",
+                "judgment": {
+                    "where": "main.py:10",
+                    "fix": "Apply the highlighted AI suggested fix",
+                    "also": "",
+                    "confidence": "high",
+                },
+            }
+        ]
+        upd = prepare_html_export(raw, None, False, issues_rows)
+        self.assertTrue(upd.get("interactive"))
+        path = upd.get("value")
+        self.assertTrue(path and os.path.isfile(path))
+        with open(path, encoding="utf-8") as f:
+            html_doc = f.read()
+        self.assertIn("Apply the highlighted AI suggested fix", html_doc)
+        self.assertIn("main.py:10", html_doc)
+        self.assertIn("overview-issue-fix", html_doc)
+
     def test_prepare_export_replaces_previous_temp_dir(self):
         from agent_trajviz.insight.ui.upload import prepare_html_export
 

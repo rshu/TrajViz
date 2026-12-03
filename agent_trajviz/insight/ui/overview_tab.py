@@ -25,7 +25,7 @@ from ..issue_export import write_issues_agent_export
 from ..presenters.label_ui import build_label_ui_payload
 from ..presenters.issues import (
     build_overview_issues_html,
-    overview_issue_from_payload,
+    overview_issues_from_payload,
     overview_issues_payload,
     prepare_overview_issues,
 )
@@ -47,6 +47,7 @@ from .upload import (
     UploadRefs,
     _TEMP_ISSUES_EXPORT_PREFIX,
     _export_off,
+    html_export_success,
     stage_gradio_download,
 )
 
@@ -180,7 +181,7 @@ def layout(overview_kpi_html: gr.HTML) -> OverviewRefs:
                         "",
                         elem_classes=["token-summary-wrap"],
                     )
-                    with gr.Row(equal_height=True):
+                    with gr.Row(equal_height=True, elem_classes=["overview-paired-charts"]):
                         token_chart = gr.Plot(
                             show_label=False,
                             label="Token Usage",
@@ -518,13 +519,7 @@ def prepare_issues_agent_download(run, issues_rows, request: gr.Request | None =
         return _export_off()
     try:
         session = session_from_run(run)
-        issues = None
-        if isinstance(issues_rows, list) and issues_rows:
-            issues = [
-                overview_issue_from_payload(row, max_steps=None)
-                for row in issues_rows
-                if isinstance(row, dict)
-            ]
+        issues = overview_issues_from_payload(issues_rows)
         return stage_gradio_download(
             lambda directory: write_issues_agent_export(
                 session, directory, issues=issues,
@@ -731,12 +726,16 @@ def bind(
         show_progress="minimal",
         show_progress_on=refs.export_issues_btn,
     )
+    # Mirror Export issues JSON: after Suggest fixes finishes, rebuild the
+    # HTML report so AI judgments land in Export HTML (not only the live panel).
+    html_export_event = html_export_success(shared, upload.export_btn)
     # Arm the download as soon as load succeeds (heuristic issues already in
     # State). An explicit judge request refreshes the file with its judgments.
     for _ev in load_events:
         _ev.success(**export_event)
     judge_dependency = refs.suggest_fixes_btn.click(**judge_event)
     judge_dependency.success(**export_event)
+    judge_dependency.success(**html_export_event)
 
     @safe_callback("Context utilization")
     def _rebuild_utilization(agent_key, window_limit, snapshot_key, steps, raw, dark):

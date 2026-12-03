@@ -391,6 +391,35 @@ const flush = async () => { for (let index = 0; index < 8; index++) await new Pr
     assert.equal(JSON.stringify(graph.data[0].hovertext),
         '["file_discovery (understand)","<b>Step understand — user prompt</b><br>file_discovery &lt;raw&gt;"]');
     window.tvSetLanguage('zh-CN'); await flush(); verifyTaxonomy();
+    // A one-point bar keeps its label as a one-element array. That must
+    // count as already shown, or every swimlane segment is restyled forever.
+    window.Plotly.restyle = (node, updates, indices) => {
+        for (const [position, index] of indices.entries()) {
+            for (const [key, value] of Object.entries(updates)) {
+                const stored = Array.isArray(value) ? value[position] : value;
+                node.data[index][key] = typeof stored === 'string' ? [stored] : stored;
+            }
+        }
+        events.plotly_afterplot?.();
+        return Promise.resolve();
+    };
+    graph.data[0] = {
+        text: ['1 steps, 0 tok'],
+        hovertext: ['main: steps 0–0<br>0 tokens, 0 tool calls'],
+    };
+    graph.layout.title = {text: 'Agent Swimlane'};
+    graph.layout.xaxis = {title: {text: 'Step Index'}};
+    graph.layout.meta = {tv_i18n: {layout: {'title.text': 'Agent Swimlane', 'xaxis.title.text': 'Step Index'},
+        trace_labels: {'0': {
+            text: {template: '{width} steps, {tokens:,} tok', params: {width: 1, tokens: 0}},
+            hovertext: {template: '{agent}: steps {start}–{end}<br>{tokens:,} tokens, {calls} tool calls',
+                params: {agent: 'main', start: 0, end: 0, tokens: 0, calls: 0}},
+        }}}};
+    const settled = calls;
+    window.tvSetLanguage('en'); await flush();
+    for (let index = 0; index < 10; index++) events.plotly_afterplot();
+    await flush();
+    assert.equal(calls, settled, 'a matching one-point bar must not be restyled');
     console.log('plot localization state and race checks passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """

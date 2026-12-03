@@ -110,10 +110,11 @@ class SingleLoadPathTests(unittest.TestCase):
         self.assertEqual(len(inspect_fns), 1)
         self.assertEqual(list(inspect_fns[0].targets), [(file_id, "change")])
 
-    def test_the_export_writer_is_registered_once(self):
+    def test_the_export_writer_is_registered_for_load_and_judge(self):
         app, _ = _app()
         exports = [bf for bf in _fns(app) if bf.fn is upload.prepare_html_export]
-        self.assertEqual(len(exports), 1, "one load gesture writes the HTML report twice")
+        # Load arms the DownloadButton; Suggest fixes refreshes it with judgments.
+        self.assertEqual(len(exports), 2, "HTML export should arm on load and refresh after Suggest fixes")
 
     def test_the_load_resets_are_registered_once_each(self):
         app, cfg = _app()

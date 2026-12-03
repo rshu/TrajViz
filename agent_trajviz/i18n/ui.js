@@ -51,10 +51,17 @@
             for (const [key, expression] of Object.entries(value.labels || {})) params[key] = chrome(expression);
             return window.tvTranslate(value.template, params);
         };
-        const same = (actual, expected) => Array.isArray(expected)
-            ? Array.isArray(actual) && actual.length === expected.length
-                && expected.every((item, index) => same(actual[index], item))
-            : actual === expected;
+        const same = (actual, expected) => {
+            if (Array.isArray(expected)) {
+                return Array.isArray(actual) && actual.length === expected.length
+                    && expected.every((item, index) => same(actual[index], item));
+            }
+            // A one-point bar stores its label as a one-element array. Treat
+            // that as the scalar, or a chart with one trace per segment is
+            // restyled on every redraw and the page stops responding.
+            if (Array.isArray(actual) && actual.length === 1) return same(actual[0], expected);
+            return actual === expected;
+        };
         // Explicit display fields never include plotted coordinates, category
         // IDs or customdata. Literal expressions keep recorded labels intact.
         const layoutLabels = {...metadata.layout};
@@ -76,7 +83,7 @@
         }
         let state = figures.get(node);
         if (!state) {
-            state = {language: null, fingerprint: null, pending: false};
+            state = {pending: false};
             figures.set(node, state);
             node.on?.("plotly_afterplot", () => plot(node));
         }
@@ -86,10 +93,8 @@
             ([key, original]) => same(read(node.layout, key), chrome(original)))
             && Object.entries(traceLabels).every(([index, fields]) => Object.entries(fields).every(
                 ([field, original]) => same(node.data?.[Number(index)]?.[field], chrome(original))));
-        if (state.pending || state.language === language && state.fingerprint === fingerprint && current()) return;
+        if (state.pending || current()) return;
         state.pending = true;
-        state.language = language;
-        state.fingerprint = fingerprint;
         const requested = language;
         const update = {};
         for (const [key, original] of Object.entries(layoutLabels)) {
@@ -108,7 +113,7 @@
                 await window.Plotly.restyle(node, updates, [Number(index)]);
             }
             succeeded = true;
-        }).catch(() => { state.fingerprint = null; }).finally(() => {
+        }).catch(() => {}).finally(() => {
             state.pending = false;
             if (requested !== language || succeeded && (!current()
                     || JSON.stringify(node.layout?.meta?.tv_i18n) !== fingerprint)) plot(node);

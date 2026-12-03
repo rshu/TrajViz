@@ -22,6 +22,7 @@ from .._fileio import ensure_output_does_not_overwrite, input_sources, write_tex
 from .formatting import _step_link_md
 
 from .loaders import FORMAT_LABELS
+from .presenters.issues import OverviewIssue
 from .presenters.overview import (
     build_chart_outputs,
     build_diagnostics_outputs,
@@ -68,6 +69,8 @@ def build_report_html(
     file_path: str | None = None,
     dark: bool = False,
     inline_plotly: bool = False,
+    issues: list[OverviewIssue] | None = None,
+    ai_summary: tuple[str, str] | None = None,
 ) -> str:
     """Return a full HTML document for a loaded session or raw trajectory dict.
 
@@ -75,9 +78,14 @@ def build_report_html(
     small but needs the network when the report is opened. ``inline_plotly``
     embeds the library (several MB) so the report works offline and makes no
     request at all.
+
+    Pass *issues* (with optional LLM judgments) and *ai_summary* so an export
+    after Suggest fixes keeps the AI fix cards instead of rebuilding heuristics.
     """
     session = _as_session(source, file_path=file_path)
-    ov = build_overview_outputs(session, workflow_links=False)
+    ov = build_overview_outputs(
+        session, workflow_links=False, issues=issues, ai_summary=ai_summary,
+    )
     ch = build_chart_outputs(session, dark=dark, workflow_links=False)
     dg = build_diagnostics_outputs(session, dark=dark, workflow_links=False)
     pat_tool = render_tool_sequences_html(session.tool_sequences, workflow_links=False)
@@ -205,6 +213,8 @@ def write_report_file(
     file_path: str | None = None,
     dark: bool = False,
     inline_plotly: bool = False,
+    issues: list[OverviewIssue] | None = None,
+    ai_summary: tuple[str, str] | None = None,
 ) -> str:
     """Write the report to *dest* (file or directory) and return the path.
 
@@ -219,7 +229,10 @@ def write_report_file(
         sources = [path for path in input_sources(session.path, session.raw) if os.path.isfile(path)]
         ensure_output_does_not_overwrite(dest, sources, exc=ReportError)
     # Rendering can fail; do not allocate an unowned scratch directory first.
-    html_out = build_report_html(session, dark=dark, inline_plotly=inline_plotly)
+    html_out = build_report_html(
+        session, dark=dark, inline_plotly=inline_plotly,
+        issues=issues, ai_summary=ai_summary,
+    )
     temporary_directory = None
     if dest is None:
         temporary_directory = tempfile.mkdtemp(prefix="trajviz-report-")

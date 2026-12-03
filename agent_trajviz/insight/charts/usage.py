@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter, defaultdict
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from ...i18n import localize_figure
 
@@ -128,33 +128,97 @@ def _workflow_x_range(rows: list[dict]) -> list[float]:
     return [-0.5, max(xs) + 0.5] if xs else [-0.5, 0.5]
 
 
-def _agent_panel_height(n_panels: int, base: int) -> int:
-    return min(2400, max(base, 200 * n_panels + 100))
+# One agent row stays tall enough to read its bars and tick labels. The gap
+# holds that row's step ticks and the next row's title. Plotly spends
+# ``spacing * (n - 1)`` of the figure on those gaps, so a gap near the legal
+# maximum leaves only a sliver of plot once many agents are stacked.
+_AGENT_PANEL_PLOT_PX = 160
+_AGENT_PANEL_GAP_PX = 64
+_AGENT_PANEL_TOP_PX = 110
+_AGENT_PANEL_BOTTOM_PX = 84
 
 
-def _panel_legend_y(height: int, top_margin: int, bottom_margin: int = 40, clear_px: int = 28) -> float:
-    """Legend y (paper coords) that clears the first subplot's title band.
+def _agent_panel_geometry(n_panels: int, base: int) -> tuple[int, float]:
+    """Figure height and vertical spacing for *n_panels* agent rows.
 
-    Subplot titles sit at paper y=1.0 (yanchor="bottom") and extend upward
-    by their font height, so the flat ``y=1.02`` the single-panel charts use
-    collides with them. Paper units scale with the plot-area height, so the
-    offset is derived from pixels instead.
+    Returns ``(height, 0)`` for a single panel. Otherwise the figure grows
+    with the agent count so every axis keeps about 160px.
     """
-    plot_h = max(height - top_margin - bottom_margin, 1)
-    return 1 + round(clear_px / plot_h, 4)
+    if n_panels <= 1:
+        return base, 0.0
+    height = max(
+        base,
+        _AGENT_PANEL_TOP_PX
+        + _AGENT_PANEL_BOTTOM_PX
+        + n_panels * _AGENT_PANEL_PLOT_PX
+        + (n_panels - 1) * _AGENT_PANEL_GAP_PX,
+    )
+    return height, _AGENT_PANEL_GAP_PX / height
 
 
-def _make_agent_subplots(agents: list[dict]) -> go.Figure:
+def _stacked_header(height: int, legend: dict) -> tuple[dict, dict]:
+    """Pin the chart title above the legend by a fixed pixel gap.
+
+    A fractional title (``y=0.99``) is a percent of the figure. On a tall
+    stack that percent is dozens of pixels, so the title slides down onto
+    the legend. Container coordinates keep both at the top.
+    """
+    title = dict(y=1 - 8 / height, yref="container", yanchor="top", x=0.5, xanchor="center")
+    placed = {
+        **legend,
+        "orientation": "h",
+        "yref": "container",
+        "yanchor": "top",
+        "y": 1 - 36 / height,
+        "xanchor": "center",
+        "x": 0.5,
+    }
+    return title, placed
+
+
+def _agents_with_drawn_rows(
+    agents: list[dict],
+    groups: dict[str, list[dict]],
+    drawn: Callable[[list[dict]], bool],
+) -> list[dict]:
+    """Drop lanes with nothing to plot.
+
+    If every lane is empty, keep them so the chart still has a panel.
+    """
+    keep = [agent for agent in agents if drawn(groups[agent["id"]])]
+    return keep or list(agents)
+
+
+def _duration_rows_drawn(rows: list[dict]) -> bool:
+    """True when a panel has a recorded duration, not only missing turns."""
+    return any(
+        isinstance(row.get("duration_s"), (int, float))
+        and not isinstance(row.get("duration_s"), bool)
+        and row["duration_s"] > 0
+        for row in rows
+    )
+
+
+def _token_rows_drawn(rows: list[dict]) -> bool:
+    """True when a panel has a bar to draw, not only zero-token turns."""
+    for row in rows:
+        if row.get("invalid") and (row.get("usable_total") or 0) > 0:
+            return True
+        for key in ("fresh_input", "cache_read", "cache_write", "output", "reasoning", "total"):
+            value = row.get(key)
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+                return True
+    return False
+
+
+def _make_agent_subplots(agents: list[dict], vertical_spacing: float) -> go.Figure:
     """One shared-x row per timeline agent; room for per-panel Step axes."""
-    n = len(agents)
-    # Plotly requires vertical_spacing <= 1/(rows-1). 0.12 keeps room for the
-    # upper panel's tick labels plus the lower panel's subplot title.
     return make_subplots(
-        rows=n,
+        rows=len(agents),
         cols=1,
         shared_xaxes=True,
         subplot_titles=[a["label"] for a in agents],
-        vertical_spacing=min(0.12, 0.95 / max(n - 1, 1)),
+        vertical_spacing=vertical_spacing,
     )
 
 
@@ -328,6 +392,7 @@ def draw_token_usage(data: dict, dark: bool = False) -> go.Figure:
         return fig
 
     agents, groups = _group_rows_by_agent(data)
+    agents = _agents_with_drawn_rows(agents, groups, _token_rows_drawn)
     fmt = data.get("format")
     has_breakdown = data["has_breakdown"]
     opencode_schema = fmt in ("opencode", "codearts", "codeagent")
@@ -359,7 +424,8 @@ def draw_token_usage(data: dict, dark: bool = False) -> go.Figure:
         )
 
     n = len(agents)
-    fig = _make_agent_subplots(agents)
+    height, spacing = _agent_panel_geometry(n, 380)
+    fig = _make_agent_subplots(agents, spacing)
     flagged_total = 0
     for row_i, agent in enumerate(agents, start=1):
         flagged_total += _draw_token_panel(
@@ -372,15 +438,15 @@ def draw_token_usage(data: dict, dark: bool = False) -> go.Figure:
             include_empty=opencode_schema and row_i == 1,
         )
     _apply_shared_step_axes(fig, n_panels=n, x_range=x_range, y_title="Tokens")
-    height = _agent_panel_height(n, 380)
+    title_layout, legend = _stacked_header(height, legend)
     return _finalize_step_chart(
         fig,
         title=_token_title(flagged_total),
         height=height,
         barmode="stack",
-        legend={**legend, "y": _panel_legend_y(height, 110)},
+        legend=legend,
         dark=dark,
-        extra_layout=dict(clickmode="event", margin=dict(t=110)),
+        extra_layout=dict(clickmode="event", margin=dict(t=_AGENT_PANEL_TOP_PX), title=title_layout),
     )
 
 
@@ -506,6 +572,7 @@ def draw_step_durations(data: dict, dark: bool = False) -> go.Figure:
         return fig
 
     agents, groups = _group_rows_by_agent(data)
+    agents = _agents_with_drawn_rows(agents, groups, _duration_rows_drawn)
     x_range = _workflow_x_range(rows)
     legend = dict(
         orientation="h",
@@ -537,7 +604,8 @@ def draw_step_durations(data: dict, dark: bool = False) -> go.Figure:
         )
 
     n = len(agents)
-    fig = _make_agent_subplots(agents)
+    height, spacing = _agent_panel_geometry(n, 400)
+    fig = _make_agent_subplots(agents, spacing)
     legend_shown: dict[str, bool] = {}
     for row_i, agent in enumerate(agents, start=1):
         _draw_duration_panel(
@@ -548,15 +616,15 @@ def draw_step_durations(data: dict, dark: bool = False) -> go.Figure:
             legend_shown=legend_shown,
         )
     _apply_shared_step_axes(fig, n_panels=n, x_range=x_range, y_title="Duration (s)")
-    height = _agent_panel_height(n, 400)
+    title_layout, legend = _stacked_header(height, legend)
     return _finalize_step_chart(
         fig,
         title="Step Duration",
         height=height,
         barmode="overlay",
-        legend={**legend, "y": _panel_legend_y(height, 110)},
+        legend=legend,
         dark=dark,
-        extra_layout={**duration_layout, "margin": dict(t=110)},
+        extra_layout={**duration_layout, "margin": dict(t=_AGENT_PANEL_TOP_PX), "title": title_layout},
     )
 
 
