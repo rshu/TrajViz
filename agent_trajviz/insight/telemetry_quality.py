@@ -10,6 +10,8 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any
 
+from .native_evidence import STATES, get_field_evidence
+
 TOKEN_FIELDS = ("total", "input", "output", "reasoning", "cache_read", "cache_write")
 QUALITY_FIELDS = tuple(f"tokens.{key}" for key in TOKEN_FIELDS) + (
     "duration", "text", "tool_inputs", "tool_outputs", "tool_outcomes", "context",
@@ -49,12 +51,48 @@ def _items(steps: list[dict], field: str) -> list[dict]:
     return [step["_otel"] for step in steps if (step.get("_otel") or {}).get("kind") in {"prompt", "model_request"}]
 
 
+def _native_items(steps: list[dict], field: str) -> list[dict]:
+    if field.startswith("tool_"):
+        key = "duration" if field == "tool_duration" else field
+        return [get_field_evidence(call, key, tool=True)
+                for step in steps for call in step.get("tool_calls", []) if isinstance(call, dict)]
+    if field.startswith("tokens.") or field in {"duration", "context"}:
+        # User placeholders are not model requests. Include an unusual row only
+        # when its source sidecar actually records usage, occupancy or timing.
+        items = []
+        for step in steps:
+            entry = get_field_evidence(step, field)
+            if step.get("role") == "assistant" or entry["status"] in {"observed", "derived", "estimated", "partial"}:
+                items.append(entry)
+        return items
+    return [get_field_evidence(step, field) for step in steps
+            if step.get("role") in {"user", "assistant", "compaction"}]
+
+
+def _aggregate(items: list[dict]) -> dict:
+    states = Counter(item["status"] for item in items)
+    if not items:
+        status = "unknown"
+    elif states["observed"] == len(items):
+        status = "observed"
+    elif any(states[state] for state in ("observed", "derived", "estimated", "partial")):
+        status = "partial"
+    elif states["unknown"]:
+        status = "unknown"
+    else:
+        status = "unavailable"
+    reasons = Counter(item["reason"] or item["basis"] for item in items if item["status"] != "observed")
+    return {"status": status, **{state: states[state] for state in STATES}, "total": len(items),
+            "reasons": dict(sorted(reasons.items()))}
+
+
 def data_quality(steps: list[dict], raw: dict | None = None) -> dict[str, Any]:
     """Describe coverage over captured operations, without claiming capture completeness."""
     metadata = (raw or {}).get("_otel")
     otel = isinstance(metadata, dict) or any(is_otel_step(step) for step in steps)
     if not otel:
-        return {"source": "native", "basis": "source_records", "capture_complete": None, "fields": {}}
+        fields = {field: _aggregate(_native_items(steps, field)) for field in (*QUALITY_FIELDS, "tool_duration")}
+        return {"source": "native", "basis": "source_records", "capture_complete": None, "fields": fields}
     metadata = metadata if isinstance(metadata, dict) else {}
     fields: dict[str, dict] = {}
     for field in QUALITY_FIELDS:
@@ -77,6 +115,7 @@ def data_quality(steps: list[dict], raw: dict | None = None) -> dict[str, Any]:
         )
         fields[field] = {
             "status": status, "observed": observed, "partial": states["partial"], "total": len(items),
+            "derived": 0, "estimated": 0, "unavailable": states["unavailable"], "unknown": states["unknown"],
             "reasons": dict(sorted(reasons.items())),
         }
     return {
@@ -124,7 +163,22 @@ def view_availability(view_id: str, quality: dict, steps: list[dict] | None = No
         "bottlenecks": ("duration",),
     }.get(view_id, ())
     if quality["source"] != "otlp":
-        return {"status": "unknown", "basis": quality["basis"], "fields": {}}
+        if view_id in {"token_usage", "agent_tokens"}:
+            dependencies = tuple(f"tokens.{key}" for key in TOKEN_FIELDS)
+        elif view_id == "tool_durations":
+            dependencies = ("tool_duration",)
+        fields = {field: quality["fields"][field] for field in dependencies if field in quality["fields"]}
+        if not fields:
+            status = "unknown"
+        elif all(field["status"] == "observed" for field in fields.values()):
+            status = "observed"
+        elif any(field["observed"] or field["derived"] or field["estimated"] or field["partial"] for field in fields.values()):
+            status = "partial"
+        elif any(field["status"] == "unknown" for field in fields.values()):
+            status = "unknown"
+        else:
+            status = "unavailable"
+        return {"status": status, "basis": quality["basis"], "fields": fields}
     if view_id in {"token_usage", "agent_tokens"}:
         fields = {f"tokens.{key}": quality["fields"][f"tokens.{key}"] for key in TOKEN_FIELDS}
         complete = all(field["status"] == "observed" for field in fields.values())
@@ -142,6 +196,8 @@ def view_availability(view_id: str, quality: dict, steps: list[dict] | None = No
                           for item in items if item.get("fields", {}).get("duration") != "observed")
         return {"status": status, "basis": quality["basis"], "fields": {"tool_duration": {
             "status": status, "observed": observed, "partial": partial, "total": len(items),
+            "derived": 0, "estimated": 0, "unavailable": sum(item.get("fields", {}).get("duration") == "unavailable" for item in items),
+            "unknown": sum(item.get("fields", {}).get("duration", "unknown") == "unknown" for item in items),
             "reasons": dict(sorted(reasons.items())),
         }}}
     fields = {field: quality["fields"][field] for field in dependencies}

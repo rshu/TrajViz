@@ -744,7 +744,7 @@ class StepSchemaContract(unittest.TestCase):
         "mode", "message_id", "id", "parent_id", "session_id", "cwd", "root",
         "is_sub_agent", "parent_session_id", "session_depth", "session_title",
         "summary", "message_type", "is_compaction_checkpoint", "compaction_reason",
-        "_metrics_unavailable_fields",
+        "_metrics_unavailable_fields", "field_evidence",
     })
 
     def setUp(self):

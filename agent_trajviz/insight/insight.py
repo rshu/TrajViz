@@ -176,6 +176,7 @@ def build_ui(*, allow_server_paths: bool = True) -> gr.Blocks:
         comparison_tab.bind(comparison, shared, upload_refs)
         workflow_tab.bind(workflow, shared)
         tasks_tab.bind(tasks, shared, load_events)
+        raw_tab.bind(raw, shared)
         views_tab.bind(views, shared, load_events)
         prompt_tab.bind(prompt, shared, load_events, language=upload_refs.language)
         bind_language(app, upload_refs.language)

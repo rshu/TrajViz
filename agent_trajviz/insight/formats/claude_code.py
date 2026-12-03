@@ -13,6 +13,7 @@ import math
 import os
 from collections import Counter
 
+from ..native_evidence import capture_step_fields, capture_tool_fields, field_evidence
 from .common import _iso_to_epoch_ms, as_text
 from .sniff import _looks_like_claude_code_events
 
@@ -23,6 +24,62 @@ _USAGE_FIELDS = {
     "cache_read_input_tokens": "Cache Read",
     "cache_creation_input_tokens": "Cache Write",
 }
+_USAGE_ALIASES = {
+    "input_tokens": "input", "output_tokens": "output", "cache_read_input_tokens": "cache_read",
+    "cache_creation_input_tokens": "cache_write",
+}
+
+
+def _cc_source_ref(record: dict, *, call_id: str = "") -> dict:
+    ref = {"raw_index": record.get("_source_index"),
+           "session_id": as_text(record.get("sessionId")) or None,
+           "message_id": as_text(_message(record).get("id")) or as_text(record.get("uuid")) or None}
+    if call_id:
+        ref["call_id"] = call_id
+    return {key: value for key, value in ref.items() if value is not None
+            and (type(value) is int and 0 <= value <= 2**53 - 1
+                 or isinstance(value, str) and len(value) <= 4096)}
+
+
+def _cc_step_evidence(entry: dict, parts: list[dict]) -> dict:
+    """Capture presence before Anthropic's missing counters become numeric zero."""
+    usage = entry.get("usage")
+    usage = usage if isinstance(usage, dict) else {}
+    tokens = {target: usage[source] for source, target in _USAGE_ALIASES.items() if source in usage}
+    given = {"tokens": tokens, "parts": parts}
+    if entry.get("first_ms") is not None:
+        given["time_created_ms"] = entry["first_ms"]
+    evidence = capture_step_fields(given, format_id="claude-code")
+    visible = any(isinstance(item.get("text") if item.get("type") == "text" else item.get("thinking"), str)
+                  for item in entry.get("content", []) if item.get("type") in {"text", "thinking"})
+    if entry.get("compaction"):
+        visible = isinstance(entry["record"].get("content"), str)
+    content_refs = entry.get("content_source_refs", []) if visible else []
+    evidence["text"] = field_evidence(
+        "partial" if len(content_refs) > 256 else "observed" if visible else "unavailable",
+        basis="claude-code.message_content",
+        reason=("Source references are limited to the first 256 native records." if len(content_refs) > 256
+                else None if visible else "No visible text was recorded; redacted thinking is not an observed empty string."),
+        source_refs=content_refs[:256],
+    )
+    refs = [entry.get("usage_source_ref") or _cc_source_ref(entry["record"])]
+    available = [key for key in tokens if type(tokens[key]) in (int, float)
+                 and math.isfinite(tokens[key]) and tokens[key] >= 0]
+    if available:
+        complete = len(available) == len(_USAGE_ALIASES)
+        evidence["tokens.total"] = field_evidence(
+            "derived" if complete else "partial", basis="claude-code.usage_component_sum",
+            reason=None if complete else "The total sums available disjoint counters; other components were not reported.",
+            source_refs=refs,
+        )
+    evidence["tokens.reasoning"] = field_evidence(
+        "unavailable", basis="claude-code.usage",
+        reason="Thinking tokens are included in output; a separate reasoning counter was not recorded.",
+    )
+    for key, fact in evidence.items():
+        if key.startswith("tokens.") and fact["status"] != "unavailable" and not fact["source_refs"]:
+            fact["source_refs"] = refs
+    return evidence
 
 
 def _cc_token_value(value: object) -> int | float:
@@ -242,7 +299,8 @@ def _merge_messages(records: list[dict]) -> list[dict]:
                      "raw_index": record.get("_source_index", raw_index),
                      "first_ms": _timestamp(record), "last_ms": _timestamp(record),
                      "request_ms": captured_ms if captured_ms is not None else prior_ms,
-                     "block_times": {}, "pieces": {}, "role": role,
+                     "block_times": {}, "block_refs": {}, "pieces": {}, "role": role,
+                     "content_source_refs": [],
                      "usage": None, "finish": "", "model": ""}
             groups[key] = entry
             merged.append(entry)
@@ -255,12 +313,18 @@ def _merge_messages(records: list[dict]) -> list[dict]:
         piece_id = uuid or (("inline", mid, _signature(content))
                            if record.get("_inline_progress") and mid else ("line", raw_index))
         entry["pieces"][piece_id] = content
+        ref = _cc_source_ref(record)
+        if ref not in entry["content_source_refs"]:
+            entry["content_source_refs"].append(ref)
         for block in entry["pieces"][piece_id]:
             tid = as_text(block.get("id"))
             if tid and tid not in entry["block_times"]:
                 entry["block_times"][tid] = ts
+            if tid:
+                entry["block_refs"][tid] = {**ref, **({"call_id": tid} if len(tid) <= 4096 else {})}
         if isinstance(msg.get("usage"), dict):
             entry["usage"] = msg["usage"]
+            entry["usage_source_ref"] = _cc_source_ref(record)
         entry["finish"] = as_text(msg.get("stop_reason")) or entry["finish"]
         entry["model"] = as_text(msg.get("model")) or entry["model"]
     for entry in merged:
@@ -303,9 +367,11 @@ def _tool_results(records: list[dict]) -> dict[str, dict]:
                 continue
             output = item.get("content", "")
             results[tool_id] = {"output": output,
+                                "output_present": "content" in item,
                                 "status": "error" if item.get("is_error") else "success",
                                 "error": _output_text(output) if item.get("is_error") else None,
-                                "time_end": _timestamp(record), "metadata": metadata}
+                                "time_end": _timestamp(record), "metadata": metadata,
+                                "source_ref": _cc_source_ref(record, call_id=tool_id)}
     return results
 
 
@@ -336,6 +402,38 @@ def _parts(entry: dict, results: dict[str, dict]) -> list[dict]:
                 metadata["timing_source"] = "tool_result"
             elif valid_interval:
                 metadata["timing_source"] = "transcript"
+            captured = {}
+            if "input" in item:
+                captured["input"] = item["input"]
+            if result:
+                captured["status"] = result["status"]
+                if result.get("output_present"):
+                    captured["output"] = result["output"]
+            if reported_duration is not None:
+                captured["duration_ms"] = reported_duration
+            facts = capture_tool_fields(captured, format_id="claude-code")
+            call_ref = entry["block_refs"].get(tool_id, _cc_source_ref(entry["record"], call_id=tool_id))
+            for field, fact in facts.items():
+                if fact["status"] != "unavailable":
+                    fact["source_refs"] = [call_ref if field == "tool_inputs" else result.get("source_ref", call_ref)]
+            if reported_duration is None and valid_interval:
+                facts["duration"] = field_evidence(
+                    "derived", basis="claude-code.transcript_tool_interval",
+                    reason="Elapsed transcript timestamps include delivery overhead; no tool runtime was reported.",
+                    source_refs=[call_ref, result["source_ref"]],
+                )
+            if result:
+                facts["tool_outcomes"] = field_evidence(
+                    "derived", basis="claude-code.tool_result_status", source_refs=[result["source_ref"]],
+                    reason="The completed tool-result record and its error flag determine the normalized status.",
+                )
+            metadata["field_evidence"] = facts
+            if not result:
+                metadata["_outcome_observed"] = False
+            if "input" not in item:
+                metadata["_input_observed"] = False
+            if not result.get("output_present"):
+                metadata["_output_observed"] = False
             parts.append({
                 "type": "tool_call", "tool_name": as_text(item.get("name")) or "?",
                 "tool_id": tool_id, "status": result.get("status", "unknown"),
@@ -564,6 +662,13 @@ def convert_claude_code_events(events: list[dict], *, source_path: str | None = 
                     # first one appears after the model has already been busy.
                     step["request_started_ms"] = request_ms
             step["raw_index"] = entry["raw_index"]
+            step["field_evidence"] = _cc_step_evidence(entry, step["parts"])
+            if step["duration"] is not None:
+                step["field_evidence"]["duration"] = field_evidence(
+                    "derived", basis="claude-code.transcript_message_interval",
+                    reason="Elapsed transcript message and tool-result timestamps are not a separately recorded model runtime.",
+                    source_refs=[_cc_source_ref(record)],
+                )
             if agent:
                 agent_info = info.get(agent, {})
                 step["parent_agent_id"] = as_text(agent_info.get("parent_agent_id"))

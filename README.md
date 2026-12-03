@@ -73,7 +73,10 @@ Reload `out/trajectory.json` with `tv.load()` to continue an analysis.
 
 View exports use **schema version 2**: unavailable measurements can be `null`,
 health checks can be `unavailable`, and `availability` describes their evidence.
-The `data_quality` view explains missing or partial observations. Normalized
+The `data_quality` view counts observed, derived, estimated and missing fields.
+Inspect individual fields in **Raw Data → Field evidence**, or with
+`run.view("field_evidence", step_position=1).data`. Source coordinates describe
+the saved recording; normalized placeholder zeros do not prove observations. Normalized
 trajectory exports remain schema version 1 and existing exports stay readable.
 
 Use `tv.compare()` or `tv.compare_runs()` for run comparisons. Optional Plotly

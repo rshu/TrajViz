@@ -90,7 +90,10 @@
                       "type": "integer"
                     },
                     "tokens": {
-                      "type": ["integer", "null"]
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
                     },
                     "tool_calls": {
                       "type": "integer"
@@ -160,6 +163,22 @@
                   "type": "integer",
                   "minimum": 0
                 }
+              },
+              "derived": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "estimated": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "unavailable": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "unknown": {
+                "type": "integer",
+                "minimum": 0
               }
             }
           }

@@ -14,6 +14,7 @@ from copy import deepcopy
 from typing import Any
 
 from ...collect.cursor import _estimate_step_tokens
+from ..native_evidence import capture_tool_fields, field_evidence
 from .cursor import _convert_cursor_to_internal
 
 _TOOLS = {
@@ -117,14 +118,39 @@ def _output_text(result):
     return ""
 
 
+def _has_recorded_output(value):
+    """An explicit empty text/list is different from an absent output."""
+    if isinstance(value, str):
+        return True
+    if isinstance(value, list):
+        return not value or any(_has_recorded_output(item) for item in value)
+    if isinstance(value, dict):
+        return any(key in value and _has_recorded_output(value[key])
+                   for key in ("interleavedOutput", "content", "output", "text", "diff", "message", "stdout", "stderr"))
+    return False
+
+
 def _update_tool(part, event):
     wrapper, name, payload = _tool_payload(event)
     state = part["state"]
+    metadata = state["metadata"]
+    fields = metadata.setdefault("field_evidence", capture_tool_fields({}, format_id="cursor_cli"))
     if name != "?":
         part["tool"] = name
     if "args" in payload or "arguments" in payload:
         state["input"] = _arguments(payload, name)
-    metadata = state["metadata"]
+        source_args = payload.get("args", payload.get("arguments"))
+        if isinstance(source_args, str):
+            try:
+                source_args = json.loads(source_args)
+            except (ValueError, RecursionError):
+                source_args = None
+        fields["tool_inputs"] = (
+            capture_tool_fields({"input": state["input"]}, format_id="cursor_cli")["tool_inputs"]
+            if isinstance(source_args, dict) else field_evidence(
+                "unavailable", basis="cursor_cli_arguments", reason="tool_arguments_invalid_or_unsupported",
+            )
+        )
     metadata["cursor_raw_tool"] = deepcopy(wrapper)
     start = _number(wrapper.get("startedAtMs"))
     end = _number(wrapper.get("completedAtMs"))
@@ -140,14 +166,27 @@ def _update_tool(part, event):
     if span.get("start") is not None and span.get("end") is not None and span["end"] >= span["start"]:
         metadata["timing_source"] = "cursor_cli_execution"
         metadata["totalDurationMs"] = span["end"] - span["start"]
+    fields["duration"] = capture_tool_fields(
+        {f"time_{key}": span[key] for key in ("start", "end") if key in span}, format_id="cursor_cli",
+    )["duration"]
     result = payload.get("result")
     if not isinstance(result, dict):
+        if "result" in payload:
+            fields["tool_outputs"] = field_evidence(
+                "unavailable", basis="cursor_cli_result", reason="tool_result_shape_invalid_or_unsupported",
+            )
         return
     metadata["cursor_raw_result"] = deepcopy(result)
     outcome = next((key for key in ("failure", "error", "rejected", "cancelled", "success") if key in result), None)
     data = result.get(outcome) if outcome else result
     state["output"] = _output_text(data)
     metadata["output_available"] = bool(state["output"])
+    fields["tool_outputs"] = (
+        capture_tool_fields({"output": state["output"]}, format_id="cursor_cli")["tool_outputs"]
+        if _has_recorded_output(data) else field_evidence(
+            "unavailable", basis="cursor_cli_result", reason="tool_output_not_recorded",
+        )
+    )
     if outcome == "success":
         state["status"] = "completed"
     elif outcome in {"failure", "error"}:
@@ -166,6 +205,12 @@ def _update_tool(part, event):
             if exit_code:
                 state["status"] = "error"
                 state["error"] = state["output"] or f"Command exited with code {exit_code}"
+    fields["tool_outcomes"] = capture_tool_fields(
+        {"status": state["status"], "metadata": {"_outcome_observed": outcome is not None}},
+        format_id="cursor_cli",
+    )["tool_outcomes"]
+    if isinstance(data, dict) and type(data.get("exitCode")) is int and data["exitCode"]:
+        fields["tool_outcomes"] = field_evidence("derived", basis="cursor_cli_recorded_exit_code")
 
 
 def convert_cursor_stream(events: list, *, source_path: str | None = None) -> dict[str, Any]:
@@ -317,7 +362,7 @@ def convert_cursor_stream(events: list, *, source_path: str | None = None) -> di
                             "generator_name": "cursor_cli_stream", "token_semantics": "estimated_log_tokens",
                             "complete": terminal is not None, "warnings": warnings},
     }
-    converted = _convert_cursor_to_internal(raw)
+    converted = _convert_cursor_to_internal(raw, preserve_field_evidence=True)
     converted["_cursor_cli_stream"] = True
     converted["_cursor_cli_events"] = deepcopy(records)
     warnings.append("Cursor CLI captures tool execution clocks but not model request intervals; generation timing is unavailable.")

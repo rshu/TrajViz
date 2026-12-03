@@ -34,7 +34,11 @@ def _tokens(value: dict) -> dict:
     values = [tokens.get("input"), tokens.get("output"), tokens.get("reasoning"),
               cache.get("read"), cache.get("write")]
     # OpenCode 2's TokenUsage.total explicitly sums all five components.
-    if all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in values):
+    try:
+        usable = all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in values)
+    except OverflowError:
+        usable = False
+    if usable:
         tokens["total"] = sum(values)
     return tokens
 
@@ -72,6 +76,32 @@ def _content(part: dict, message_id: str, position: int) -> dict:
             state["error"] = "Tool timed out" if metadata.get("timeout") is True else "Tool reported an error"
     if _text(state.get("status")) in {"streaming", "running"}:
         metadata["_outcome_observed"] = False
+    from ..native_evidence import capture_tool_fields, field_evidence
+
+    native_state = _dict(part.get("state"))
+    source_call = {key: native_state[key] for key in ("input", "output", "status", "error") if key in native_state}
+    if isinstance(native_state.get("content"), list):
+        source_call["output"] = native_state["content"]
+    if "ran" in time:
+        source_call["time_start"] = time["ran"]
+    if "completed" in time:
+        source_call["time_end"] = time["completed"]
+    fields = capture_tool_fields(source_call, format_id="opencode_v2")
+    if "content" in native_state and not isinstance(native_state["content"], list) and "output" not in native_state:
+        fields["tool_outputs"] = field_evidence(
+            "unavailable", basis="opencode_tool_content_mapping", reason="unsupported_non_list_content",
+        )
+    if isinstance(content, list):
+        fields["tool_outputs"] = field_evidence(
+            "derived" if all(isinstance(item, dict) and item.get("type") == "text"
+                             and isinstance(item.get("text"), str) for item in content) else "partial",
+            basis="opencode_tool_text_content_projection",
+            reason=None if all(isinstance(item, dict) and item.get("type") == "text" for item in content)
+            else "non_text_content_not_in_text_output",
+        )
+    if metadata.get("error") is True or metadata.get("timeout") is True:
+        fields["tool_outcomes"] = field_evidence("derived", basis="recorded_tool_error_metadata")
+    metadata["field_evidence"] = fields
     metadata["opencode_v2_tool"] = deepcopy(part)
     result["state"] = state
     return result
@@ -200,6 +230,9 @@ def normalize_opencode_v2(raw: dict) -> dict:
             info["providerID"] = _text(model.get("providerID"))
             info["model"] = {"modelID": info["modelID"], "providerID": info["providerID"]}
         if isinstance(record.get("tokens"), dict):
+            from .opencode import _opencode_field_evidence
+
+            info["field_evidence"] = _opencode_field_evidence(record["tokens"], include_reasoning=True)
             info["tokens"] = _tokens(record["tokens"])
         parts = []
         if kind == "assistant":
@@ -219,6 +252,25 @@ def normalize_opencode_v2(raw: dict) -> dict:
                                 "metadata": {"_outcome_observed": observed, "opencode_v2_shell": deepcopy(record)},
                                 "time": {"start": _dict(record.get("time")).get("created"),
                                          "end": _dict(record.get("time")).get("completed")}}}]
+            from ..native_evidence import capture_tool_fields, field_evidence
+
+            source_call = {}
+            if "command" in record:
+                source_call["input"] = {"command": record["command"]}
+            output = _dict(record.get("output"))
+            if "output" in output:
+                source_call["output"] = output["output"]
+            time = _dict(record.get("time"))
+            if "created" in time:
+                source_call["time_start"] = time["created"]
+            if "completed" in time:
+                source_call["time_end"] = time["completed"]
+            fields = capture_tool_fields(source_call, format_id="opencode_v2_shell")
+            fields["tool_outcomes"] = field_evidence(
+                "derived" if observed else "unavailable", basis="recorded_shell_exit",
+                reason=None if observed else "terminal_exit_not_recorded",
+            )
+            parts[0]["state"]["metadata"]["field_evidence"] = fields
         else:
             text = record.get("summary") if kind == "compaction" else record.get("text")
             if isinstance(text, str):

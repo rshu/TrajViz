@@ -193,6 +193,8 @@ class Step(TypedDict, total=False):
     tool_call_count: int
     error_count: int
     tokens: TokenUsage
+    #: Source presence and derivation, independent of normalized placeholder values.
+    field_evidence: dict[str, FieldEvidence]
     has_reasoning: bool
     finish: str
     duration: float | None
