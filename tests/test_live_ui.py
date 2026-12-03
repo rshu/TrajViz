@@ -153,6 +153,36 @@ def test_reopening_same_live_revision_after_an_upload_has_new_run_identity(confi
     assert shown.steps == run.steps
 
 
+def test_opening_a_bundle_marks_the_live_panel_as_another_trajectory(configured, tmp_path, monkeypatch):
+    app, _source, live_path = configured
+    opened = function(app, "open_verified_analysis_bundle")
+    hooks = {fn._id: fn for fn in app.fns.values() if getattr(fn.fn, "__name__", "") == "live_other_source_loaded"}
+    after_open = [item for item in app.config["dependencies"]
+                  if item["id"] in hooks and item["trigger_after"] == opened._id]
+    assert [item["trigger_only_on_success"] for item in after_open] == [True]
+    req = request("live-bundle")
+    first = function(app, "refresh_live_source").fn(None, None, req)
+    _result, live_run = adopt(app, first[2], first[3], None, req)
+    with live_path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(records("Another live reply")[-1]) + "\n")
+    pending = function(app, "refresh_live_source").fn(live_run, first[2], req)
+    assert pending[2].pending is not None
+    # The bundle panel only opens uploads that are inside Gradio's upload folder.
+    monkeypatch.setenv("GRADIO_TEMP_DIR", str(tmp_path))
+    bundle = tmp_path / "other-recording.zip"
+    bundle.write_bytes(tv.prepare_analysis_bundle(tv.Trajectory.from_steps(
+        [{"role": "user", "text_preview": "Bundled recording"}])).to_zip_bytes())
+    staged = function(app, "inspect_bundle_upload").fn(str(bundle), live_run, req)
+    shown = opened.fn(str(bundle), staged[3], live_run, False, "en", req)[opened.inputs[2]]
+    assert shown is not live_run and is_latest_run(req.session_hash, shown)
+    status, accept = hooks[after_open[0]["id"]].fn(shown, first[2], req)
+    assert status == live.status_html(live._OTHER) and accept["visible"] is False
+    assert first[2].pending is None and first[2].revision.run is live_run
+    with pytest.raises(gr.Error):
+        adopt(app, pending[2], pending[3], shown, req)
+    assert is_latest_run(req.session_hash, shown)
+
+
 def test_invalid_or_superseded_adoption_cannot_become_a_successful_load(configured):
     app, _source, _path = configured
     req = request("live-superseded")
