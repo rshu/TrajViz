@@ -44,6 +44,7 @@ const timeline = chart(1036, 1300), hidden = chart(509, 380, false);
 const fixed = chart(450); fixed.layout.autosize = false;
 const plots = [left, right, timeline, hidden, fixed];
 const window = {
+    location: {hash: ''},
     addEventListener(type, fn) { listeners[type] = fn; },
     Plotly: {Plots: {resize(plot) {
         calls.push(plot);

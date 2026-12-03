@@ -125,12 +125,15 @@ def build_workflow_window(
     offset: int = 0,
     limit: int = DEFAULT_WINDOW,
     center_selection: bool = False,
+    keep_window: bool = False,
 ) -> WorkflowWindow:
     """Return at most 200 original-position rows in recorded source order.
 
     Filtering belongs to the caller and must use the full loaded run. Selection
     and paging are separate: a paging request need not return to the selected
-    row. ``selected_hidden`` means excluded by filters; ``selected_in_window``
+    row. ``keep_window`` narrows ``center_selection`` to a selection that the
+    window at ``offset`` lacks, so selecting a row already shown keeps its page.
+    ``selected_hidden`` means excluded by filters; ``selected_in_window``
     additionally reflects the current page. No hidden selection is replaced
     with a neighboring match. Returned rows reference the original mappings;
     callers must keep them read-only.
@@ -143,6 +146,8 @@ def build_workflow_window(
         raise NavigationError("invalid_offset")
     if type(center_selection) is not bool:
         raise NavigationError("invalid_center_selection")
+    if type(keep_window) is not bool:
+        raise NavigationError("invalid_keep_window")
     if selected_position is not None and (type(selected_position) is not int or not 0 <= selected_position < len(steps)):
         raise NavigationError("invalid_selection")
     total = len(positions)
@@ -153,7 +158,8 @@ def build_workflow_window(
             selected_ordinal = candidate
     last_page = ((total - 1) // limit) * limit if total else 0
     start = max(0, offset) if offset < total else last_page
-    if center_selection and selected_ordinal is not None:
+    if (center_selection and selected_ordinal is not None
+            and not (keep_window and start <= selected_ordinal < start + limit)):
         start = max(0, min(selected_ordinal - limit // 2, max(total - limit, 0)))
     stop = min(start + limit, total)
     visible = list(positions[start:stop])

@@ -129,7 +129,7 @@ const document={documentElement:{style:{},classList:{remove(){}}},body:{classLis
     if(selector.startsWith('#pc-select-request button'))return buttonPresent?button:null;
     return null;
   },querySelectorAll(){return [];},addEventListener(){}};
-const window={HTMLTextAreaElement:NativeInput,HTMLInputElement:NativeInput,addEventListener(){}};
+const window={HTMLTextAreaElement:NativeInput,HTMLInputElement:NativeInput,location:{hash:''},addEventListener(){}};
 const context={window,document,InputEvent:DOMEvent,Event:DOMEvent,setTimeout,clearTimeout,
   queueMicrotask:fn=>microtasks.push(fn),MutationObserver:class{constructor(fn){mutations=fn;}observe(){}}};
 vm.runInNewContext('('+source+')()',context);

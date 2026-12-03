@@ -258,8 +258,10 @@ def _digest(path: str, *, dark: bool = False) -> str:
     state = packed["navigation_state"]
     epoch = state["epoch"]
     assert len(epoch) == 32 and packed["detail_store"].count(epoch) == 1
+    assert packed["wf_load_record"].count(epoch) == (1 if state["total_steps"] else 0)
     packed["navigation_state"] = {**state, "epoch": "<load>"}
     packed["detail_store"] = packed["detail_store"].replace(epoch, "<load>", 1)
+    packed["wf_load_record"] = packed["wf_load_record"].replace(epoch, "<load>", 1)
     flat: dict[str, str] = {}
     for key, value in packed.items():
         to_json = getattr(value, "to_json", None)  # Plotly figures

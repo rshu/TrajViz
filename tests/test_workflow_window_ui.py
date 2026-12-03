@@ -7,6 +7,8 @@ import html
 import json
 import shutil
 import subprocess
+from html.parser import HTMLParser
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -32,7 +34,7 @@ def make_run(count=2105):
 def controls():
     with gr.Blocks() as app:
         shared = SharedState(*[gr.State(None) for _ in range(7)])
-        refs = workflow_tab.layout()
+        refs = workflow_tab.layout(workflow_tab.new_load_record())
         workflow_tab.bind(refs, shared)
     functions = {fn.api_name: fn.fn for fn in app.fns.values()}
     try:
@@ -78,6 +80,48 @@ def test_exact_late_position_loads_its_actual_row(controls):
     assert "2105 recorded steps" in count and "data-wf-navigation" in response
     assert "2104" in toc and state["next_position"] is None
     assert state["previous_position"] == 2103
+
+
+def _click_handler(controls, button):
+    """The bound click handler of a Workflow button; only the navigation request has an api_name."""
+    return next(fn.fn for fn in controls.app.fns.values() if (button._id, "click") in fn.targets)
+
+
+@pytest.mark.parametrize("view_mode", ["Cards", "Expanded"])
+def test_selecting_a_mounted_card_keeps_the_window(controls, view_mode):
+    # A card click or j/k (navigate intents), the step buttons and Go to step all select a card already
+    # on screen without moving the window: unchanged card, count and TOC markup leaves the mounted list,
+    # its scroll position and any opened Expanded details alone. A target outside the window centers it.
+    run = make_run(139)
+    request = SimpleNamespace(session_hash=None)
+    filters, unchanged = "Assistant,User,All", slice(0, 3)  # workflow_html, wf_count_html, toc_html
+
+    def navigate(state, value, seq):
+        message = json.dumps({"epoch": state["epoch"], "kind": "position", "value": value, "request_id": seq})
+        return controls.navigate(run, state, filters, "", "", view_mode, message, request)
+
+    def press(button, state, *position):
+        return _click_handler(controls, button)(run, state, filters, "", "", view_mode, *position, request)
+
+    late = navigate(_load(run)["navigation_state"], 138, 1)
+    assert (late[5]["offset"], late[5]["first_position"], late[5]["last_position"]) == (39, 39, 138)
+    clicked = navigate(late[5], 45, 2)
+    assert clicked[5]["selected_position"] == 45 and clicked[5]["offset"] == 39
+    assert clicked[unchanged] == late[unchanged]
+    assert "Recorded content 45" in clicked[3]
+    stepped = press(controls.refs.next_step, clicked[5])
+    assert stepped[5]["selected_position"] == 46 and stepped[5]["offset"] == 39
+    assert stepped[unchanged] == late[unchanged]
+    stepped_back = press(controls.refs.previous_step, stepped[5])
+    assert stepped_back[5]["selected_position"] == 45 and stepped_back[5]["offset"] == 39
+    assert stepped_back[unchanged] == late[unchanged]
+    gone = press(controls.refs.go, stepped_back[5], 60)  # centering 60 would start the window at 10
+    assert gone[5]["selected_position"] == 60 and gone[5]["offset"] == 39
+    assert gone[unchanged] == late[unchanged]
+    outside = navigate(gone[5], 10, 3)
+    assert outside[5]["selected_position"] == 10 and outside[5]["offset"] == 0
+    assert 'data-step-position="0"' in outside[0] and 'data-step-position="99"' in outside[0]
+    assert 'data-step-position="100"' not in outside[0]
 
 
 @pytest.mark.parametrize("bad", [True, 1.0, -1, 2105, "1", None])
@@ -171,22 +215,18 @@ def test_window_keeps_offscreen_scoped_spawn_and_agent_context(tmp_path):
     assert "spawned by #3" not in page["workflow_html"]
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js executes the shipped selection bridge")
-def test_shipped_bridge_retains_initial_hash_then_rejects_stale_capture_and_late_history():
-    source = workflow_tab.WORKFLOW_JS.split("/* Server-owned selection:", 1)[1]
-    source = source[source.index("window.__wfPendingNavigation"):]
-    script = r"""
+_SELECTION_BRIDGE = r"""
 const assert = require('node:assert/strict');
 let current = {epoch:'empty',request_id:0,total_steps:0,selected_position:null,location_kind:'position',location_value:null};
-let observer, activeTab='Workflow', restored=0, recorded=[], focused=[], dispatched=[], messages=[], activated=0;
+let observer, activeTab='Workflow', restored=0, restoredFirstEpoch, recorded=[], focused=[], dispatched=[], messages=[], activated=0;
 const cards = [0,1,2104].map(position => ({dataset:{stepPosition:String(position)},
   classList:{toggle(){activated++;}},setAttribute(){},scrollIntoView(){}}));
 const node = {get dataset(){return {wfNavigation:JSON.stringify(current)};}};
 const root = {};
-const window = {location:{hash:'#position-2104',pathname:'/proxy/app',search:'?capture=fixture'},
+const window = {location:{hash:initialHash,pathname:'/proxy/app',search:'?capture=fixture'},
   __tvWorkflowRequest:7, tvActiveMainTab:()=>activeTab,
   tvSetGradioText:(selector,text)=>messages.push(JSON.parse(text)),
-  tvRestoreWorkflowLocation:()=>restored++,
+  tvRestoreWorkflowLocation:()=>{restored++;restoredFirstEpoch=window.__wfFirstEpoch;},
   tvRecordWorkflowLocation:(kind,value,opts)=>recorded.push({kind,value,opts}),
   tvFocusWorkflowCard:(card,opts)=>focused.push({position:card.dataset.stepPosition,opts})};
 const document = {addEventListener(){},dispatchEvent:event=>dispatched.push(event),
@@ -198,7 +238,20 @@ const history = {state:{tvTab:'Workflow'},replaceState(state,unused,url){this.st
 class MutationObserver {constructor(callback){observer=callback;}observe(){}}
 class CustomEvent {constructor(type,options){this.type=type;this.detail=options.detail;}}
 function setTimeout(){}
-""" + source + r"""
+"""
+
+
+def _run_selection_bridge(initial_hash, scenario):
+    source = workflow_tab.WORKFLOW_JS.split("/* Server-owned selection:", 1)[1]
+    source = source[source.index("window.__wfPendingNavigation"):]
+    script = f"const initialHash = {json.dumps(initial_hash)};\n" + _SELECTION_BRIDGE + source + scenario
+    result = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js executes the shipped selection bridge")
+def test_shipped_bridge_retains_initial_hash_then_rejects_stale_capture_and_late_history():
+    _run_selection_bridge("#position-2104", r"""
 assert.equal(restored,0);assert.equal(window.location.hash,'#position-2104');
 current={...current,epoch:'alpha',total_steps:2105,selected_position:1,location_kind:'index',location_value:1};observer();
 assert.equal(restored,1);assert.equal(recorded.length,0);
@@ -222,6 +275,171 @@ assert.ok(Object.keys(window.__wfPendingNavigation).length<=33);
 assert.equal(window.tvNavigateWorkflow('position',true),false);
 assert.equal(window.tvNavigateWorkflow('index',1.2),false);
 assert.equal(window.tvNavigateWorkflow('url',1),false);
+""")
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js executes the shipped selection bridge")
+@pytest.mark.parametrize("initial_hash", ["#position-3", ""], ids=["opened_by_a_jump", "opened_by_hand"])
+def test_shipped_bridge_leaves_the_page_first_recording_to_the_load_record(initial_hash):
+    # Recordings alpha and beta both loaded before Workflow first rendered, so the always-mounted load record
+    # kept alpha. Workflow then renders on beta: a jump keeps the page's link hash, opening it by hand drops it.
+    _run_selection_bridge(initial_hash, r"""
+window.__wfFirstEpoch='alpha';
+current={...current,epoch:'beta',total_steps:4,selected_position:1,location_kind:'index',location_value:1};observer();
+assert.equal(window.__wfNavigation.epoch,'beta');
+assert.equal(restored,initialHash?1:0);
+if(initialHash) assert.equal(restoredFirstEpoch,'alpha');
+assert.equal(window.__wfFirstEpoch,'alpha');
+""")
+
+
+class _ElementTree(HTMLParser):
+    """Tags and attributes of rendered markup, for the Node DOM stand-in below."""
+
+    _VOID = frozenset({"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "wbr"})
+
+    def __init__(self, markup):
+        super().__init__(convert_charrefs=True)
+        self.root = {"tag": "body", "attrs": {}, "children": []}
+        self._open = [self.root]
+        self.feed(markup)
+        self.close()
+
+    def handle_starttag(self, tag, attrs):
+        node = {"tag": tag, "attrs": {name: value or "" for name, value in attrs}, "children": []}
+        self._open[-1]["children"].append(node)
+        if tag not in self._VOID:
+            self._open.append(node)
+
+    def handle_endtag(self, tag):
+        for depth in range(len(self._open) - 1, 0, -1):
+            if self._open[depth]["tag"] == tag:
+                del self._open[depth:]
+                return
+
+
+# Elements built from _ElementTree with closest/querySelector over simple
+# selectors (tag, #id, .class, [attr], [attr="value"], descendant, comma lists).
+# Anything else throws, so a guard the stand-in cannot evaluate fails loudly.
+_NODE_DOM = r"""
+function compound(text) {
+  const parsed = {tag: null, id: null, classes: [], attributes: []};
+  const token = /([a-z][\w-]*)|#([\w-]+)|\.([\w-]+)|\[([\w-]+)(?:=(?:"([^"]*)"|'([^']*)'))?\]/giy;
+  let match;
+  while (token.lastIndex < text.length && (match = token.exec(text))) {
+    if (match[1]) parsed.tag = match[1].toLowerCase();
+    else if (match[2]) parsed.id = match[2];
+    else if (match[3]) parsed.classes.push(match[3]);
+    else parsed.attributes.push([match[4], match[5] ?? match[6]]);
+  }
+  if (!text || token.lastIndex !== text.length) throw new Error('Unsupported selector: ' + text);
+  return parsed;
+}
+function matchesCompound(element, part) {
+  const classes = (element.getAttribute('class') || '').split(/\s+/);
+  return (!part.tag || element.tag === part.tag) && (!part.id || element.getAttribute('id') === part.id)
+    && part.classes.every(name => classes.includes(name))
+    && part.attributes.every(([name, value]) => value === undefined
+      ? element.getAttribute(name) !== null : element.getAttribute(name) === value);
+}
+function matchesSelector(element, selector) {
+  return selector.split(',').some(alternative => {
+    const parts = alternative.trim().split(/\s+/).map(compound);
+    if (!matchesCompound(element, parts.at(-1))) return false;
+    let ancestor = element.parentElement;
+    for (let i = parts.length - 2; i >= 0; i--) {
+      while (ancestor && !matchesCompound(ancestor, parts[i])) ancestor = ancestor.parentElement;
+      if (!ancestor) return false;
+      ancestor = ancestor.parentElement;
+    }
+    return true;
+  });
+}
+class Element {
+  constructor(node, parentElement = null) {
+    this.tag = node.tag; this.attributes = {...node.attrs}; this.parentElement = parentElement;
+    this.children = node.children.map(child => new Element(child, this));
+  }
+  get tagName() { return this.tag.toUpperCase(); }
+  get dataset() {
+    return Object.fromEntries(Object.entries(this.attributes).filter(([name]) => name.startsWith('data-'))
+      .map(([name, value]) => [name.slice(5).replace(/-([a-z])/g, (_, letter) => letter.toUpperCase()), value]));
+  }
+  get classList() {
+    const element = this;
+    const names = () => (element.attributes.class || '').split(/\s+/).filter(Boolean);
+    return {
+      contains: name => names().includes(name),
+      toggle(name, force) {
+        const on = force ?? !names().includes(name);
+        element.attributes.class = names().filter(other => other !== name).concat(on ? [name] : []).join(' ');
+        return on;
+      },
+      add(name) { this.toggle(name, true); },
+      remove(name) { this.toggle(name, false); },
+    };
+  }
+  getAttribute(name) { return this.attributes[name] ?? null; }
+  setAttribute(name, value) { this.attributes[name] = String(value); }
+  matches(selector) { return matchesSelector(this, selector); }
+  closest(selector) {
+    for (let node = this; node; node = node.parentElement) if (node.matches(selector)) return node;
+    return null;
+  }
+  querySelectorAll(selector) {
+    return this.children.flatMap(child => (child.matches(selector) ? [child] : []).concat(child.querySelectorAll(selector)));
+  }
+  querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
+  scrollIntoView() {}
+}
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js executes the shipped selection bridge")
+def test_spawn_chip_click_does_not_select_its_card():
+    """The in-card "spawned by #N" chip opens the spawning step, not the sub-agent card around it."""
+    run = tv.load(Path(__file__).parent / "fixtures/claude_current/session-current.jsonl")
+    loaded = _load(run)
+    tree = _ElementTree(f"<div id='wf-detail-store'>{loaded['detail_store']}</div>{loaded['workflow_html']}").root
+    source = workflow_tab.WORKFLOW_JS.split("/* Server-owned selection:", 1)[1]
+    source = source[source.index("window.__wfPendingNavigation"):]
+    script = r"""
+const assert = require('node:assert/strict');
+""" + _NODE_DOM + "const body = new Element(" + json.dumps(tree) + r""");
+const clickListeners = [], messages = [];
+const document = {
+  addEventListener(type, listener) { if (type === 'click') clickListeners.push(listener); },
+  dispatchEvent() {},
+  getElementById: id => body.querySelector('#' + id),
+  querySelector: selector => body.querySelector(selector),
+  querySelectorAll: selector => body.querySelectorAll(selector),
+};
+const history = {state: null, pushState() {}, replaceState() {}};
+const window = {location: {hash: '', pathname: '/', search: ''}, tvActiveMainTab: () => 'Workflow',
+  tvSetGradioText: (selector, text) => messages.push(JSON.parse(text)),
+  // With Workflow open, the app's tvGotoWorkflowStep reaches tvNavigateWorkflow synchronously.
+  tvGotoWorkflowStep: (index, options) => window.tvNavigateWorkflow('index', index, options || {})};
+class MutationObserver { observe() {} }
+class CustomEvent { constructor(type, options) { this.type = type; this.detail = options.detail; } }
+function setTimeout() {}
+""" + source + r"""
+function click(target) {
+  // Target and bubble phases: inline handlers from the target up, then document listeners.
+  const event = {target, stopped: false, stopPropagation() { this.stopped = true; }, preventDefault() {}};
+  for (let node = target; node && !event.stopped; node = node.parentElement) {
+    const handler = node.getAttribute('onclick');
+    if (handler) new Function('event', handler).call(node, event);
+  }
+  if (!event.stopped) clickListeners.forEach(listener => listener(event));
+}
+const sent = () => messages.splice(0).map(message => [message.kind, message.value]);
+const card = body.querySelector('.wf-card[data-step-position="2"]');
+const chip = card.querySelector('.insight-step-link');
+assert.match(chip.getAttribute('onclick'), /tvGotoWorkflowStep\(1\)/);
+click(chip);
+assert.deepEqual(sent(), [['index', 1]]);
+click(card.querySelector('.wf-preview'));
+assert.deepEqual(sent(), [['position', 2]]);
 """
     result = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
@@ -265,3 +483,102 @@ def test_large_body_cannot_drop_atif_availability_guards():
     assert shortened and projected["_atif"]["llm_call_count"] == 0
     assert projected["_atif"]["is_copied_context"] is True
     assert field_observed(projected, "tokens.total") is False
+
+
+_FAILED_GREP = {"type": "tool_call", "tool_name": "Grep", "tool_id": "call_grep", "status": "error",
+                "input": {"pattern": "needle"}, "output": "", "error": "No such file"}
+# Recorded content that precedes a step's other values in the loader's key order: message text
+# that spends the whole card budget, many small parts that spend the element allowance, and one
+# large recorded value (OpenCode keeps each turn's file diffs, full contents included, in `summary`).
+_LARGE_VALUES = {
+    "long_text": {"parts": [{"type": "text", "text": "x" * 2_500}]},
+    "many_parts": {"parts": [{"type": "text", "text": f"part {n}"} for n in range(900)]},
+    "large_value": {"parts": [{"type": "text", "text": "B" * 1_500}], "summary": {"diffs": [
+        {"file": f"src/f{n}.py", "before": "b" * 5_000, "after": "a" * 5_000} for n in range(300)]}},
+}
+
+
+def _card_after(large, *, failed_grep=False, expanded=False, **facts):
+    """Card markup of a step that records *facts* after one of the large values above."""
+    row = {"index": 1, "role": "assistant", **copy.deepcopy(_LARGE_VALUES[large]),
+           "text_preview": "Short recorded preview", **facts, "tokens": {"total": 10}, "session_id": "main"}
+    if failed_grep:
+        call = copy.deepcopy(_FAILED_GREP)
+        row["parts"].append(call)
+        row["tool_calls"] = [call]
+    run = tv.Trajectory.from_steps([
+        {"index": 0, "role": "user", "parts": [{"type": "text", "text": "hi"}], "tokens": {"total": 1}, "session_id": "main"},
+        row,
+    ], format="opencode")
+    page = build_workflow_page(run._analysis.steps, epoch="facts", filter_csv="Assistant,User,All",
+                               selected_position=1, expanded=expanded)
+    return page["workflow_html"].split('data-step-position="1"', 1)[1]
+
+
+def test_card_preview_and_final_survive_long_message_body():
+    card = _card_after("long_text", finish="stop")
+    assert "<div class='wf-preview'>Short recorded preview</div>" in card
+    assert "var(--wf-border-final)" in card and ">Final</span>" in card
+
+
+@pytest.mark.parametrize("large", sorted(_LARGE_VALUES))
+def test_card_facts_survive_large_recorded_values(large):
+    card = _card_after(large, finish="stop", is_sub_agent=True,
+                       _otel={"kind": "model_request", "success": False, "error_class": "RateLimitError"})
+    assert "<div class='wf-preview'>Short recorded preview</div>" in card
+    assert ">Final</span>" in card and ">sub-agent</span>" in card
+    assert "class='wf-model-error'" in card and "Model request failed:" in card and "RateLimitError</div>" in card
+    failed = _card_after(large, failed_grep=True)
+    assert ">System Error</span>" in failed and "var(--wf-border-system-error)" in failed
+
+
+def test_large_recorded_value_cannot_crowd_out_the_message_body():
+    # The recorded values other than the message parts have an allowance of their own.
+    assert "B" * 1_500 in _card_after("large_value", expanded=True)
+
+
+def test_card_error_kind_counts_calls_past_the_header_cap():
+    # The only failure is the 301st call, past both the element allowance and the copied call headers.
+    calls = [{"type": "tool_call", "tool_name": "Read", "tool_id": f"read_{n}", "status": "completed",
+              "input": {"file_path": f"src/f{n}.py"}, "output": "ok"} for n in range(300)]
+    calls.append(copy.deepcopy(_FAILED_GREP))
+    run = tv.Trajectory.from_steps([{"index": 0, "role": "assistant", "parts": calls, "tool_calls": calls,
+                                     "tokens": {"total": 1}, "session_id": "main"}], format="opencode")
+    page = build_workflow_page(run._analysis.steps, epoch="calls", filter_csv="Assistant,User,All", selected_position=0)
+    assert ">System Error</span>" in page["workflow_html"]
+    projected, _ = bounded_display_step(run._analysis.steps[0], budget=2_000)
+    assert len(projected["tool_calls"]) < 300
+
+
+@pytest.mark.parametrize("fixture", [
+    "native_claude_code/astropy__astropy-13033.jsonl", "native_claude_code/django__django-11477.jsonl",
+    "claude_current/session-current.jsonl", "codex_current/root.jsonl", "otlp_claude_2_1_310", "dsh_native_v4/root",
+])
+def test_bounded_cards_classify_recorded_rows_like_the_filters(fixture):
+    from agent_trajviz.insight.chart_data import step_category, workflow_step_filters
+    from agent_trajviz.insight.rendering import _model_error_text
+    from agent_trajviz.insight.workflow_role import workflow_role
+
+    steps = tv.load(Path(__file__).parent / "fixtures" / fixture)._analysis.steps
+    page = build_workflow_page(steps, epoch="fixture", filter_csv="Assistant,User,All", selected_position=0)
+    assert "<div class='wf-preview'>…</div>" not in page["workflow_html"]
+    for row in steps:
+        card, _ = bounded_display_step(row, budget=2_000)
+        assert (step_category(card), workflow_role(card), workflow_step_filters(card)) == (
+            step_category(row), workflow_role(row), workflow_step_filters(row))
+        assert (bool(card.get("is_sub_agent")), _model_error_text(card)) == (
+            bool(row.get("is_sub_agent")), _model_error_text(row))
+        preview = row["text_preview"]
+        assert card["text_preview"] == (preview if len(preview) <= 2_000 else preview[:2_000] + "…")
+
+
+@pytest.mark.parametrize("budget", [2_000, 32_000])
+def test_short_values_stay_whole_within_a_fixed_projection_size(budget):
+    # Short strings are never elided, but the element allowances still cap how many are copied.
+    run = make_run(2)
+    row = run._analysis.steps[1]
+    row["parts"] = [{"type": "text", "text": "z", "metadata": {"lines": ["z" * 200] * 5_000}}]
+    row["summary"] = ["y" * 200] * 5_000
+    projected, shortened = bounded_display_step(row, budget=budget)
+    assert shortened and len(json.dumps(projected)) < 400_000
+    assert projected["parts"][0]["metadata"]["lines"][-1] == "z" * 200
