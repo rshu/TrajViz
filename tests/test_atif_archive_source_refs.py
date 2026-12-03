@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import jsonschema
 
 import agent_trajviz as tv
@@ -38,3 +40,13 @@ def test_archive_task_and_graph_references_keep_their_source_member(tmp_path):
     assert restored.view("execution_evidence").data == graph
     assert restored.view("session_tasks").data == tasks
     assert restored.view("usage_latency", group_by="context").data == latency
+
+
+def test_masked_clock_aliases_do_not_appear_as_source_coordinates(tmp_path):
+    original = tv.load(_archive(tmp_path)[0])
+    replay = tv.Trajectory.from_dict(json.loads(tv.prepare_masked_replay(original).to_json_bytes()))
+    replay = tv.read_analysis_bundle(tv.prepare_analysis_bundle(replay).to_zip_bytes()).run
+    assert replay.metrics["wall_clock"] is None
+    graph = _validate_view(replay, "execution_evidence")
+    assert all("member_id" not in node["source_ref"] for node in graph["nodes"])
+    assert all("member_id" not in ref for edge in graph["relations"] for ref in edge["source_refs"])
