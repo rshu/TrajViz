@@ -109,6 +109,8 @@ Opening an entry verifies its recorded revision. Registration without
 The panel is available on local launches. Scripts can use
 `agent_trajviz.library.SessionLibrary` and its standalone JSON schemas.
 In **Session library → Matched trials**, choose a pinned group and two variants.
+Compare recorded user text by request order and inspect changes in recorded
+edit and verification counts.
 Pairs require declared dataset, task, repository revision, experiment, and trial
 metadata. Set these fields with `agent-trajviz-library tag`. The report separates
 complete recorded deltas from partial usage subtotals. The same report is available

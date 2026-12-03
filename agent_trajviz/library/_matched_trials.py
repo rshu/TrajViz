@@ -1,17 +1,74 @@
 """Measure explicitly matched, revision-pinned trial recordings."""
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Mapping
+from hashlib import sha256
+from itertools import zip_longest
 from statistics import median
 from typing import TYPE_CHECKING, Any
 
-from ._models import LibraryError, TRIAL_COMPARISON_LIMIT, TRIAL_MATCH_FIELDS, TRIAL_METRICS
+from ..insight.native_evidence import get_field_evidence, is_copied_context
+from ..insight.repository_evolution import json_bytes
+from ._models import (
+    LibraryError, TRIAL_COMPARISON_LIMIT, TRIAL_MATCH_FIELDS, TRIAL_METRICS,
+    TRIAL_REQUEST_LIMIT, TRIAL_REQUEST_STATUSES, TRIAL_WORK_FIELDS,
+)
 
 if TYPE_CHECKING:
     from ..api import Trajectory
     from ._index import SessionLibrary
     from ._models import CohortManifest
+
+
+def _requests(run: Trajectory) -> tuple[int, list[tuple[int, str | None]]]:
+    """Capture exact positions and private text fingerprints of recorded user requests."""
+    total = 0
+    observations: list[tuple[int, str | None]] = []
+    for position, step in enumerate(run.steps):
+        if step.get("role") != "user" or step.get("is_sub_agent") is True or is_copied_context(step):
+            continue
+        total += 1
+        if len(observations) == TRIAL_REQUEST_LIMIT:
+            continue
+        parts = step.get("parts") or ()
+        fragments = [part["text"] for part in parts if isinstance(part, Mapping)
+                     and part.get("type") == "text" and isinstance(part.get("text"), str)] if len(parts) <= 128 else []
+        digest = None
+        if (fragments and sum(map(len, fragments)) <= 65_536
+                and get_field_evidence(step, "text")["status"] == "observed"):
+            digest = sha256(json_bytes(fragments)).hexdigest()
+        observations.append((position, digest))
+    return total, observations
+
+
+def _compare_requests(left: tuple[int, list[tuple[int, str | None]]],
+                      right: tuple[int, list[tuple[int, str | None]]]) -> dict[str, Any]:
+    baseline_count, baseline = left
+    candidate_count, candidate = right
+    rows = []
+    for before, after in zip_longest(baseline, candidate):
+        if before is None:
+            status = "candidate_only"
+        elif after is None:
+            status = "baseline_only"
+        elif before[1] is None or after[1] is None:
+            status = "text_unavailable"
+        else:
+            status = "same_text" if before[1] == after[1] else "changed_text"
+        rows.append({"baseline_position": before[0] if before else None,
+                     "candidate_position": after[0] if after else None, "status": status})
+    counts = Counter(row["status"] for row in rows)
+    return {"baseline_count": baseline_count, "candidate_count": candidate_count, "rows": rows,
+            "omitted_rows": max(baseline_count, candidate_count) - len(rows),
+            "counts": {status: counts[status] for status in TRIAL_REQUEST_STATUSES}}
+
+
+def _compare_work(left: Mapping[str, Any] | None, right: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    if left is None or right is None:
+        return None
+    return {category: {key: right[category][key] - left[category][key] for key in keys}
+            for category, keys in TRIAL_WORK_FIELDS.items()}
 
 
 _WALL_CLOCK_BASES = frozenset({"loader_total_duration", "recorded_timestamp_range"})
@@ -76,12 +133,14 @@ def _measure(run: Trajectory) -> dict[str, Any]:
     verification = build_verification_lineage(run)["coverage"]
     return {"format": run.format, "steps": len(run.steps),
             "copied_steps_excluded": accounting.scope["copied_steps_excluded"], "measurements": measurements,
-            "repository": {key: changes[key] for key in ("change_attempts", "fragment_pairs", "hunks")},
-            "verification": {key: verification[key] for key in ("test_runs", "matched_results", "revision_bound_runs")},
+            "repository": {key: changes[key] for key in TRIAL_WORK_FIELDS["repository"]},
+            "verification": {key: verification[key] for key in TRIAL_WORK_FIELDS["verification"]},
             "official_outcome": "not_established"}
 
 
-def _open(library: SessionLibrary, pin: Mapping[str, str]) -> dict[str, Any]:
+def _open(library: SessionLibrary, pin: Mapping[str, str]) -> tuple[
+    dict[str, Any], tuple[int, list[tuple[int, str | None]]] | None
+]:
     try:
         run = library.open(pin["entry_id"], expected_revision=pin["revision"])
     except LibraryError as exc:
@@ -94,8 +153,8 @@ def _open(library: SessionLibrary, pin: Mapping[str, str]) -> dict[str, Any]:
             else:
                 if catalog_status != "ready":
                     status = catalog_status
-        return {"pin": dict(pin), "status": status, "recorded": None}
-    return {"pin": dict(pin), "status": "ready", "recorded": _measure(run)}
+        return {"pin": dict(pin), "status": status, "recorded": None}, None
+    return {"pin": dict(pin), "status": "ready", "recorded": _measure(run)}, _requests(run)
 
 
 def _delta(left: Mapping[str, Any], right: Mapping[str, Any], key: str) -> dict[str, Any]:
@@ -131,9 +190,13 @@ def compare_trials(library: SessionLibrary, cohort_id: str, *, baseline: str, ca
     rows = []
     start = min(offset, len(pairs))
     for pair in pairs[start:start + limit]:
-        left, right = _open(library, pair["baseline"]), _open(library, pair["candidate"])
+        left, left_requests = _open(library, pair["baseline"])
+        right, right_requests = _open(library, pair["candidate"])
         rows.append({"keys": pair["keys"], "baseline": left, "candidate": right,
-                     "deltas": {key: _delta(left, right, key) for key in TRIAL_METRICS}})
+                     "deltas": {key: _delta(left, right, key) for key in TRIAL_METRICS},
+                     "request_comparison": _compare_requests(left_requests, right_requests)
+                     if left_requests is not None and right_requests is not None else None,
+                     "recorded_work_changes": _compare_work(left["recorded"], right["recorded"])})
     return {"schema_version": 1, "cohort_id": manifest["id"], "cohort_name": manifest["name"],
             "baseline": baseline, "candidate": candidate, "match_fields": list(TRIAL_MATCH_FIELDS), "rows": rows,
             "window": {"offset": start, "limit": limit, "total_pairs": len(pairs), "returned": len(rows),

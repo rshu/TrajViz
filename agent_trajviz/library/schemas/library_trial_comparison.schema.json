@@ -907,6 +907,158 @@
               "trial_id"
             ],
             "type": "object"
+          },
+          "recorded_work_changes": {
+            "additionalProperties": false,
+            "properties": {
+              "repository": {
+                "additionalProperties": false,
+                "properties": {
+                  "change_attempts": {
+                    "type": "integer"
+                  },
+                  "fragment_pairs": {
+                    "type": "integer"
+                  },
+                  "hunks": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "change_attempts",
+                  "fragment_pairs",
+                  "hunks"
+                ],
+                "type": "object"
+              },
+              "verification": {
+                "additionalProperties": false,
+                "properties": {
+                  "matched_results": {
+                    "type": "integer"
+                  },
+                  "revision_bound_runs": {
+                    "type": "integer"
+                  },
+                  "test_runs": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "matched_results",
+                  "revision_bound_runs",
+                  "test_runs"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "repository",
+              "verification"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "request_comparison": {
+            "additionalProperties": false,
+            "properties": {
+              "baseline_count": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "candidate_count": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "counts": {
+                "additionalProperties": false,
+                "properties": {
+                  "baseline_only": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "candidate_only": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "changed_text": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "same_text": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "text_unavailable": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "baseline_only",
+                  "candidate_only",
+                  "changed_text",
+                  "same_text",
+                  "text_unavailable"
+                ],
+                "type": "object"
+              },
+              "omitted_rows": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "rows": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "baseline_position": {
+                      "minimum": 0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "candidate_position": {
+                      "minimum": 0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "status": {
+                      "enum": [
+                        "same_text",
+                        "changed_text",
+                        "text_unavailable",
+                        "baseline_only",
+                        "candidate_only"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "baseline_position",
+                    "candidate_position",
+                    "status"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 64,
+                "type": "array"
+              }
+            },
+            "required": [
+              "baseline_count",
+              "candidate_count",
+              "counts",
+              "omitted_rows",
+              "rows"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           }
         },
         "required": [
