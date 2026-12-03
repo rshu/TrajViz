@@ -1,0 +1,47 @@
+"""Simplified Chinese labels for observed workflow structure."""
+
+ZH_CN = {
+    "Workflow observations": "工作流观察",
+    "Recorded gap before #{step} ({seconds}s gap)": "步骤 #{step} 前的记录间隔（{seconds} 秒）",
+    "Long recorded tool time: {label} ({seconds}s)": "记录中的工具耗时较长：{label}（{seconds} 秒）",
+    "Long step with recorded context at #{step} ({seconds}s)": "步骤 #{step} 耗时较长，记录的上下文较大（{seconds} 秒）",
+    "Long recorded step at #{step} ({seconds}s)": "步骤 #{step} 的记录耗时较长（{seconds} 秒）",
+    "The recording shows a timestamp gap before this step. Activity during the gap and its cause are unknown.":
+        "时间戳显示此步骤前有一段间隔。间隔中的活动及其原因未知。",
+    "Recorded tool durations are the largest measured component. Exclusive wait and the cause of the duration are unknown.":
+        "工具耗时是已测量部分中最长的一项。独占等待时间和耗时原因未知。",
+    "A large recorded prompt or context accompanies this long step. The contributions of context size and cache reuse to its duration are unknown.":
+        "此耗时较长的步骤记录了较大的提示或上下文。上下文大小和缓存复用对耗时的影响未知。",
+    "The recording shows a long model-request or residual interval. Its cause is unknown.":
+        "记录显示模型请求或剩余时间较长。原因未知。",
+    "Inspect workflow observations": "查看工作流观察",
+    "Previous observations": "上一页观察",
+    "Next observations": "下一页观察",
+    "Workflow observations are unavailable for this session.": "此会话无法提供工作流观察。",
+    "Explore": "探索",
+    "Modify": "修改",
+    "Verify": "验证",
+    "Plan": "计划",
+    "Mixed operations": "混合操作",
+    "Unknown phase": "未知阶段",
+    "Repeated searches with empty results": "多次搜索返回空结果",
+    "Repeated failed invocations": "多次调用失败",
+    "Intentional retry": "有意重试",
+    "Transient environment": "环境暂时异常",
+    "External state changed": "外部状态发生变化",
+    "New request boundary": "新的请求边界",
+    "Refresh after compaction": "压缩后重新读取",
+    "Incomplete recording": "记录不完整",
+    "Purpose unavailable in the recording": "记录未说明操作目的",
+    "Structural phases": "按操作结构划分的阶段",
+    "Recorded steps": "已记录的步骤",
+    "Showing {shown} of {total} phase segments.": "显示 {total} 个阶段片段中的 {shown} 个。",
+    "{count} recorded invocations": "已记录 {count} 次调用",
+    "{count} more recorded references": "另有 {count} 条记录引用",
+    "Possible explanations": "可能的解释",
+    "Cause unavailable in the recording.": "记录未提供明确原因。",
+    "{classified} of {indexed} indexed steps have a structural phase.": "已索引的 {indexed} 个步骤中，有 {classified} 个步骤可按操作结构划分阶段。",
+    "No supported repeat patterns in the indexed recording.": "在已索引的记录中未发现本视图支持的重复模式。",
+    "No observations at this offset.": "此偏移量处没有观察结果。",
+    "This view reached its indexed evidence limit.": "此视图已达到证据索引上限。",
+}

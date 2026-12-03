@@ -12,7 +12,7 @@ import re
 from typing import TYPE_CHECKING, Any
 
 from .._json_contracts import copy_json
-from .execution_capture import validate_execution_evidence
+from .execution_capture import matching_codex_result_fields
 from .execution_evidence import _reference, _refs
 from .native_evidence import get_field_evidence, is_copied_context
 from .task_evidence import evidence_context
@@ -153,16 +153,6 @@ def _typed_preview(value: dict, call, result) -> dict:
             "reason": value.get("reason"), "conflicts": conflicts}
 
 
-def _codex_exact(call: dict) -> bool:
-    metadata = call.get("metadata")
-    try:
-        capture = validate_execution_evidence(metadata.get("_execution_evidence") if isinstance(metadata, dict) else None)
-    except (TypeError, ValueError):
-        return False
-    return (capture["producer"] == "codex" and capture["profile"] == "codex_native_v1"
-            and any(item["kind"] == "call_result" for item in capture["relations"]))
-
-
 def build_verification_lineage(run: Trajectory) -> dict[str, Any]:
     """Inspect exact recorded test attempts without deriving official success."""
     from ..awe.inspection import _projection
@@ -208,13 +198,15 @@ def build_verification_lineage(run: Trajectory) -> dict[str, Any]:
         if event.type == "tool_result":
             facts = get_field_evidence(tool, "tool_outputs", tool=True)
             hidden = facts["status"] not in {"observed", "derived", "partial"} and facts["basis"] != "unstamped_normalized_snapshot"
-            codex_missing = run.format == "codex" and not _codex_exact(tool)
+            codex_fields = matching_codex_result_fields(tool) if run.format == "codex" else None
+            codex_missing = codex_fields is not None and "tool_outputs" not in codex_fields
             if codex_missing:
                 unlinked.add(event.call_id)
             if hidden or codex_missing:
                 event.observability = "hidden"
             outcome = get_field_evidence(tool, "tool_outcomes", tool=True)
-            if outcome["status"] not in {"observed", "derived"} and outcome["basis"] != "unstamped_normalized_snapshot":
+            if (outcome["status"] not in {"observed", "derived"} and outcome["basis"] != "unstamped_normalized_snapshot"
+                    or codex_fields is not None and "tool_outcomes" not in codex_fields):
                 event.args.pop("exit_code", None)
 
     observations = verification_observations(trajectory)["runs"]

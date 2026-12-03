@@ -144,6 +144,11 @@ recorded clean-workspace state can link a test to a revision. The report keeps
 process exits, test records, and independent outcomes distinct. Use
 `run.view("repository_evidence")` for the paged JSON data.
 
+In **Overview → Diagnostics → Workflow observations**, inspect structural
+phases, repeated empty searches and repeated failed calls. Rows link back to
+Workflow and describe recorded evidence and possible explanations. The paged
+Python view is `run.view("workflow_diagnostics")`.
+
 In **Overview → Summary → Usage and latency**, inspect captured token subtotals
 and coverage by task, context or operation. The view keeps estimates and
 overlapping timing categories separate and links each measurement to its
