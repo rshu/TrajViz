@@ -222,7 +222,8 @@ _OBSERVED_BOTTLENECK_TITLES = (
 
 def _observed_bottleneck_title(title: str) -> tuple[str, dict[str, str]] | None:
     for pattern, template, names in _OBSERVED_BOTTLENECK_TITLES:
-        if match := re.fullmatch(pattern, title):
+        # A tool label is a command prefix and may span lines.
+        if match := re.fullmatch(pattern, title, re.DOTALL):
             return template, dict(zip(names, match.groups(), strict=True))
     return None
 
@@ -768,12 +769,15 @@ class _IssueGroupView:
     leaves: tuple[tuple[int, OverviewIssue], ...]  # (leaf_number, issue)
 
 
+#: Group headings mirror the leaf titles of ``detect_performance_bottlenecks``:
+#: they name what was recorded and, like the leaves, assert no cause.
 _BOTTLENECK_CAUSE_LABELS = {
-    "idle": ("Idle / queue bottleneck", "空闲/排队瓶颈"),
-    "tool": ("Tool bottleneck", "工具瓶颈"),
-    "context": ("Context / cache bottleneck", "上下文/缓存瓶颈"),
-    "inference": ("Inference bottleneck", "推理瓶颈"),
+    "idle": ("Recorded gaps before steps", "步骤前的记录间隔"),
+    "tool": ("Long recorded tool time", "记录中的工具耗时较长"),
+    "context": ("Long steps with recorded context", "记录上下文较大的长耗时步骤"),
+    "inference": ("Long recorded steps", "记录耗时较长的步骤"),
 }
+_BOTTLENECK_FALLBACK_LABEL = ("Recorded duration outliers", "记录的耗时离群步骤")
 
 
 def _issue_family_key(issue: OverviewIssue) -> tuple[str, ...] | None:
@@ -797,7 +801,7 @@ def _group_parent_title(key: tuple[str, ...], n: int) -> tuple[str, str]:
     if kind == "search_waste":
         return "Wasted searches", "搜索浪费"
     if kind == "bottleneck":
-        english, chinese = _BOTTLENECK_CAUSE_LABELS.get(key[1], ("Performance bottleneck", "性能瓶颈"))
+        english, chinese = _BOTTLENECK_CAUSE_LABELS.get(key[1], _BOTTLENECK_FALLBACK_LABEL)
         return f"{english} ({n})", f"{chinese}（{n}）"
     return f"Related issues ({n})", f"相关问题（{n}）"
 

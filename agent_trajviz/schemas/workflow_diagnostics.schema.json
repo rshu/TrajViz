@@ -494,6 +494,8 @@
         "task_id",
         "first_position",
         "last_position",
+        "step_positions",
+        "step_positions_truncated",
         "operation_count",
         "source_refs",
         "source_ref_count",
@@ -533,6 +535,18 @@
           "minimum": 0
         },
         "last_position": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "step_positions": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "maxItems": 20
+        },
+        "step_positions_truncated": {
           "type": "integer",
           "minimum": 0
         },

@@ -37,7 +37,7 @@ ZH_CN = {
     "Recorded steps": "已记录的步骤",
     "Showing {shown} of {total} phase segments.": "显示 {total} 个阶段片段中的 {shown} 个。",
     "{count} recorded invocations": "已记录 {count} 次调用",
-    "{count} more recorded references": "另有 {count} 条记录引用",
+    "{count} more recorded positions": "另有 {count} 个记录位置",
     "Possible explanations": "可能的解释",
     "Cause unavailable in the recording.": "记录未提供明确原因。",
     "{classified} of {indexed} indexed steps have a structural phase.": "已索引的 {indexed} 个步骤中，有 {classified} 个步骤可按操作结构划分阶段。",

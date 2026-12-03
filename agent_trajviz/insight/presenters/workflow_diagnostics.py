@@ -69,8 +69,11 @@ def _render_finding(row: Mapping[str, Any]) -> str:
     count = text("{count} recorded invocations", count=row["operation_count"])
     preview = row.get("preview")
     literal = "<p><code>" + html.escape(preview[:320]) + "</code></p>" if preview else ""
-    sources = _links(row["source_refs"])
-    more = text("{count} more recorded references", count=row["source_refs_truncated"]) if row["source_refs_truncated"] else ""
+    # Link every listed operation position; the source reference preview can
+    # fill up with one operation's separate input and result records.
+    sources = _links([{"step_position": position} for position in row["step_positions"]])
+    hidden = row["step_positions_truncated"]
+    more = text("{count} more recorded positions", count=hidden) if hidden else ""
     reasons = " · ".join(text(_ALTERNATIVES[code]) for code in row["alternatives"] if code in _ALTERNATIVES)
     alternatives = ("<details><summary>" + text("Possible explanations") + "</summary><p>" + reasons
                     + "</p></details>") if reasons else ""
