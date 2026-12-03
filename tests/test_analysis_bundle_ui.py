@@ -310,6 +310,27 @@ def test_changing_options_revokes_the_old_bundle_and_a_pending_export(tasks_dash
     assert httpx.get(urljoin(app.local_url, other["url"]), timeout=5).is_success
 
 
+def test_preview_uses_new_browser_choices_without_waiting_for_an_older_edit(tasks_dashboard, tmp_path):
+    app = tasks_dashboard
+    client = Client(app.local_url, verbose=False)
+    path = tmp_path / "browser-trajectory.json"
+    path.write_text(json.dumps(source(12).to_dict()), encoding="utf-8")
+    _load(app, client, path)
+    earlier = {"analysis-bundle-revision": "3", "analysis-bundle-raw": True}
+    _session_review(app, client, "bundle_options_changed", earlier)
+    current = {"analysis-bundle-revision": "5", "analysis-bundle-timing": True}
+    previewed = _session_review(app, client, "preview_bundle_export", current)
+    target = previewed["analysis-bundle-download"]["value"]
+    assert 'data-bundle-choices="0010"' in previewed["analysis-bundle-export-preview"]
+    assert "No saved timing capture is available" in previewed["analysis-bundle-export-preview"]
+    for stale in (earlier, {**earlier, "analysis-bundle-revision": "4"}, current):
+        ignored = _session_review(app, client, "bundle_options_changed", stale)
+        assert ignored["analysis-bundle-download"] == gr.skip()
+    ignored = _session_review(app, client, "preview_bundle_export", earlier)
+    assert ignored["analysis-bundle-download"] == gr.skip()
+    assert httpx.get(urljoin(app.local_url, target["url"]), timeout=5).is_success
+
+
 def test_capture_options_say_panel_attachments_are_not_bundled(tasks_dashboard, tmp_path):
     app = tasks_dashboard
     blocks = {getattr(block, "elem_id", None): block for block in app.blocks.values()}

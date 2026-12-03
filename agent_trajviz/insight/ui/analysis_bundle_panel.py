@@ -41,13 +41,17 @@ _DOWNLOAD_GUARD = """
     window.__tvBundleDownloadGuard = true;
     const download = '#analysis-bundle-download';
     const checkboxes = '#analysis-bundle-options input[type="checkbox"]';
+    let revision = 0;
+    const choices = () => Array.from(document.querySelectorAll(checkboxes), box => box.checked);
+    window.tvBundleExportSelection = () => [...choices(), String(revision)];
     const staleSelection = () => {
         const preview = document.querySelector('#analysis-bundle-export-preview [data-bundle-choices]');
-        const choices = Array.from(document.querySelectorAll(checkboxes), box => box.checked ? '1' : '0').join('');
-        return !preview || preview.dataset.bundleChoices !== choices;
+        return !preview || preview.dataset.bundleChoices !== choices().map(Number).join('');
     };
     document.addEventListener('input', (event) => {
-        if (!event.target.matches?.(checkboxes) || !staleSelection()) return;
+        if (!event.target.matches?.(checkboxes)) return;
+        revision += 1;
+        if (!staleSelection()) return;
         const element = document.querySelector(download);
         const button = element?.matches('button') ? element : element?.querySelector('button');
         if (button) button.disabled = true;
@@ -59,11 +63,22 @@ _DOWNLOAD_GUARD = """
     }, true);
 }
 """
+_SELECTION_JS = """(...values) => {
+    const selection = window.tvBundleExportSelection?.();
+    return selection?.length === 5 ? [...values.slice(0, -5), ...selection] : values;
+}"""
+
+
+def _browser_revision(value: object) -> int | None:
+    if isinstance(value, str) and 1 <= len(value) <= 12 and value.isascii() and value.isdecimal():
+        return int(value)
+    return None
 
 
 class _BundleExportState:
     def __init__(self) -> None:
         self.revision = 0
+        self.browser_revision = -1
         self.choices: tuple[bool, bool, bool, bool] | None = None
         self.notes_sha256: str | None = None
         self.lock = Lock()
@@ -91,6 +106,7 @@ class BundleRefs:
     export_status: Any
     download: Any
     export_state: Any
+    export_revision: Any
 
 
 def layout() -> BundleRefs:
@@ -121,8 +137,9 @@ def layout() -> BundleRefs:
             export_status = gr.HTML("", elem_id="analysis-bundle-export-status")
             export_preview = gr.HTML("", elem_id="analysis-bundle-export-preview")
             export_state = gr.State(_BundleExportState())
+            export_revision = gr.Textbox(value="", visible=False, elem_id="analysis-bundle-revision")
     return BundleRefs(upload, inspect, opened, import_preview, import_status, import_state, raw, request_capture,
-                      wait_capture, review_notes, prepare, export_preview, export_status, download, export_state)
+                      wait_capture, review_notes, prepare, export_preview, export_status, download, export_state, export_revision)
 
 
 def _uploaded_path(value: object) -> Path:
@@ -174,12 +191,19 @@ def bind(refs: BundleRefs, shared, workflow, *, slots, language, prior_load_even
         except (BundleError, ValueError, OSError):
             return "", status("The bundle could not be verified."), gr.update(interactive=False), {}
 
-    def preview_bundle_export(run, review_state, selection, raw, requests, waits, notes, request: gr.Request):
+    def preview_bundle_export(run, review_state, selection, raw, requests, waits, notes, revision_value, request: gr.Request):
         session = getattr(request, "session_hash", None)
         choices = bool(raw), bool(requests), bool(waits), bool(notes)
+        browser_revision = _browser_revision(revision_value)
         document = (review_state or {}).get("document") if notes and (review_state or {}).get("base") == id(run) else None
         with selection.lock:
-            if run is None or not is_latest_run(session, run) or (selection.choices is not None and selection.choices != choices):
+            if run is None or not is_latest_run(session, run):
+                return unchanged
+            if browser_revision is not None:
+                if browser_revision < selection.browser_revision:
+                    return unchanged
+                selection.browser_revision, selection.choices = browser_revision, choices
+            elif selection.choices is not None and selection.choices != choices:
                 return unchanged
             clear_export(selection, request)
             if notes and document is None:
@@ -224,8 +248,13 @@ def bind(refs: BundleRefs, shared, workflow, *, slots, language, prior_load_even
                     return unchanged
                 return clear_export(selection, request, "The bundle could not be prepared.")
 
-    def bundle_options_changed(selection, raw, requests, waits, notes, request: gr.Request):
+    def bundle_options_changed(selection, raw, requests, waits, notes, revision_value, request: gr.Request):
+        browser_revision = _browser_revision(revision_value)
         with selection.lock:
+            if browser_revision is not None:
+                if browser_revision <= selection.browser_revision:
+                    return unchanged
+                selection.browser_revision = browser_revision
             selection.choices = bool(raw), bool(requests), bool(waits), bool(notes)
             return clear_export(selection, request)
 
@@ -275,12 +304,13 @@ def bind(refs: BundleRefs, shared, workflow, *, slots, language, prior_load_even
 
     refs.upload.change(clear_import, outputs=import_fields, **concurrency)
     refs.inspect.click(inspect_bundle_upload, inputs=[refs.upload, shared.state_run], outputs=import_fields, **concurrency)
-    refs.prepare.click(preview_bundle_export, inputs=[shared.state_run, workflow.review_notes.state, refs.export_state, *options],
-                       outputs=export_fields, **concurrency)
-    # Coalesce a burst of edits across the four controls. Independent event
-    # requests could leave the server remembering an earlier checkbox tuple.
-    gr.on([option.input for option in options], bundle_options_changed, inputs=[refs.export_state, *options],
-          outputs=export_fields, trigger_mode="always_last", **immediate)
+    selection_inputs = [refs.export_state, *options, refs.export_revision]
+    refs.prepare.click(preview_bundle_export, inputs=[shared.state_run, workflow.review_notes.state, *selection_inputs],
+                       outputs=export_fields, js=_SELECTION_JS, **concurrency)
+    # Read the visible controls and their edit number directly. Rapid edits
+    # can arrive at the server out of order or before Gradio's values settle.
+    gr.on([option.input for option in options], bundle_options_changed, inputs=selection_inputs,
+          outputs=export_fields, trigger_mode="always_last", js=_SELECTION_JS, **immediate)
     workflow.review_notes.state.change(applied_notes_changed, inputs=[workflow.review_notes.state, refs.export_state],
                                        outputs=export_fields, **immediate)
     for event in prior_load_events:
