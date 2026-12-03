@@ -122,7 +122,11 @@ subagent work. Review token totals and cached input alongside file targets,
 test results, completion claims, and visible follow-ups. Step links open the
 supporting Workflow evidence. Download task evidence as JSON, or use
 `run.view("session_tasks").data` in Python. Missing usage and official task
-outcomes remain explicit; overnight guidance is advisory.
+outcomes remain explicit; overnight guidance is advisory. In Claude Code
+sessions, background-task notifications and slash or `!` shell commands that do
+not prompt the model, such as `/model`, stay with the surrounding task. Commands
+that prompt the model, such as `/review` or a `!` command whose output the model
+answers, start one.
 
 In **Overview → Summary → Usage and latency**, inspect captured token subtotals
 and coverage by task, context or operation. The view keeps estimates and

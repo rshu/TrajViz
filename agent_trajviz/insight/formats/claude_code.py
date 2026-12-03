@@ -352,6 +352,111 @@ def _merge_messages(records: list[dict]) -> list[dict]:
     return merged
 
 
+# Claude Code writes these user messages itself: background-task notifications
+# and the caveat and output of a slash or `!` shell command. Older transcripts
+# identify them only by the tag that opens the message.
+_HARNESS_ENVELOPES = (
+    "<task-notification>", "<local-command-caveat>", "<local-command-stdout>",
+    "<local-command-stderr>", "<bash-stdout>", "<bash-stderr>",
+)
+_COMMAND_CAVEAT = ("<local-command-caveat>",)
+_LOCAL_COMMAND_OUTPUT = ("<local-command-stdout>", "<local-command-stderr>")
+_COMMAND_OUTPUT = (*_LOCAL_COMMAND_OUTPUT, "<bash-stdout>", "<bash-stderr>")
+_COMMAND_INVOCATIONS = ("<command-name>", "<command-message>")
+_SHELL_INPUT = ("<bash-input>",)
+# Newer transcripts name the origin of a background-task notification or of a
+# CI-monitor continuation. A tuple, because a malformed kind can be unhashable.
+_HARNESS_ORIGINS = ("task-notification", "ci-monitor-event", "ci-monitor")
+# An app hosting Claude Code continues the session with these messages,
+# whatever prompt source it records for them.
+_HOST_CONTINUATIONS = ("<ci-monitor-event>",)
+# Claude Code records these prompt sources only for text that a person entered.
+# A queued prompt can come from the host app instead.
+_PERSON_PROMPT_SOURCES = ("typed", "suggestion_accepted")
+
+
+def _generated_user_entries(entries: list[dict], records: list[dict]) -> set[int]:
+    """Positions of merged user entries that Claude Code wrote, not a person.
+
+    Newer transcripts record that in a metadata flag, a system prompt source or
+    a harness origin. Older ones lack these fields and mark the entries only
+    with an opening tag. A slash or ``!`` shell command that a person runs
+    starts a task only when it prompts the model, and Claude Code writes a
+    caveat just before one that does not. Without a caveat, a command is local
+    when the model does not answer it. A slash command must also show output,
+    because an interrupted prompt command has neither output nor a reply.
+    """
+    # Local command output can be a system row, which is not a merged entry.
+    # Its parent is the command that printed it.
+    echoed = {as_text(record.get("parentUuid")) for record in records
+              if record.get("type") == "system" and record.get("subtype") == "local_command"} - {""}
+    # Compaction checkpoints do not separate a command from its caveat, output or reply.
+    turns = [(position, entry) for position, entry in enumerate(entries) if not entry.get("compaction")]
+    texts = [next((as_text(block.get("text")).lstrip() for block in entry["content"]
+                   if block.get("type") == "text"), "") if entry["role"] == "user" else ""
+             for _, entry in turns]
+
+    def tagged(index: int, tags: tuple[str, ...]) -> bool:
+        return (texts[index].startswith(tags)
+                and turns[index][1]["record"].get("promptSource") not in _PERSON_PROMPT_SOURCES)
+
+    def flagged(index: int) -> bool:
+        """Context Claude Code adds around a turn: a caveat, a command's prompt or a compaction summary."""
+        entry = turns[index][1]
+        return entry["role"] == "user" and any(entry["record"].get(key) is True
+                                               for key in ("isMeta", "isCompactSummary"))
+
+    def recorded(index: int) -> bool:
+        """A user turn whose fields, not only its opening tag, show that Claude Code wrote it."""
+        entry = turns[index][1]
+        origin = entry["record"].get("origin")
+        return flagged(index) or (entry["role"] == "user" and (
+            entry["record"].get("promptSource") == "system"
+            or (isinstance(origin, dict) and origin.get("kind") in _HARNESS_ORIGINS)))
+
+    def output_turn(index: int) -> int:
+        """Where a command's output belongs: the next turn past recorded context.
+
+        A notification can arrive between a command and its output. A turn marked
+        only by its tag ends the search, and so does the model's reply.
+        """
+        index += 1
+        while index < len(turns) and recorded(index):
+            index += 1
+        return index
+
+    def answered(index: int) -> bool:
+        """Whether the model replies next, past only the command's own context and output.
+
+        A notification in between prompts the model itself, so the reply answers it instead.
+        """
+        index += 1
+        while index < len(turns) and (flagged(index) or tagged(index, _COMMAND_OUTPUT)):
+            index += 1
+        return index < len(turns) and turns[index][1]["role"] == "assistant"
+
+    generated = set()
+    for index, (position, entry) in enumerate(turns):
+        if entry["role"] != "user":
+            continue
+        if recorded(index) or texts[index].startswith(_HOST_CONTINUATIONS) or tagged(index, _HARNESS_ENVELOPES):
+            generated.add(position)
+            continue
+        after_caveat = index > 0 and tagged(index - 1, _COMMAND_CAVEAT)
+        if tagged(index, _SHELL_INPUT):
+            local = after_caveat or not answered(index)
+        elif tagged(index, _COMMAND_INVOCATIONS):
+            output = output_turn(index)
+            printed = (as_text(entry["record"].get("uuid")) in echoed
+                       or (output < len(turns) and tagged(output, _LOCAL_COMMAND_OUTPUT)))
+            local = after_caveat or (printed and not answered(index))
+        else:
+            local = False
+        if local:
+            generated.add(position)
+    return generated
+
+
 def _tool_results(records: list[dict]) -> dict[str, dict]:
     results = {}
     for record in _ordered(records):
@@ -446,10 +551,9 @@ def _parts(entry: dict, results: dict[str, dict]) -> list[dict]:
             })
         else:
             parts.append({"type": as_text(kind), "raw": item})
-    if entry["role"] == "user" and any(entry["record"].get(key) is True
-                                      for key in ("isMeta", "isCompactSummary")):
-        # These flags describe the whole generated message, including image
-        # or document context. Its attachments are not a new user submission.
+    if entry.get("generated"):
+        # Claude Code wrote the whole message, including image or document
+        # context. Its attachments are not a new user submission.
         for part in parts:
             part["synthetic"] = True
     return parts
@@ -597,7 +701,10 @@ def convert_claude_code_events(events: list[dict], *, source_path: str | None = 
                     turn_durations.append({"agent_id": agent, "duration_ms": duration,
                                            "timestamp": record.get("timestamp"),
                                            "parent_uuid": record.get("parentUuid")})
-        for entry in _merge_messages(records):
+        entries = _merge_messages(records)
+        for position in _generated_user_entries(entries, records):
+            entries[position]["generated"] = True
+        for entry in entries:
             record = entry["record"]
             if entry.get("compaction"):
                 compact = record.get("compactMetadata")
