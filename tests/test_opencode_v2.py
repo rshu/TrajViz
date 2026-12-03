@@ -1,6 +1,7 @@
 """OpenCode 2.1.4 native contracts verified against its released schema."""
 from __future__ import annotations
 
+from contextlib import closing
 import copy
 import json
 from pathlib import Path
@@ -279,6 +280,14 @@ CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, s
 """
 
 
+V24_PART_SCHEMA = """
+CREATE TABLE session_part (message_id TEXT NOT NULL, session_id TEXT NOT NULL, ordinal INTEGER NOT NULL,
+ type TEXT, call_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT,
+ PRIMARY KEY (message_id, ordinal));
+CREATE INDEX session_part_session_message_idx ON session_part (session_id, message_id, ordinal);
+"""
+
+
 class NativeOpenCodeV2CollectionTests(unittest.TestCase):
     def database(self):
         conn = sqlite3.connect(":memory:")
@@ -320,16 +329,13 @@ class NativeOpenCodeV2CollectionTests(unittest.TestCase):
         self.assertIsNone(run.metrics["files_changed"])
         self.assertIsNone(run.metrics["churn"])
 
-    def test_projected_parts_fill_empty_assistant_content(self):
+    def test_projected_parts_rebuild_empty_and_mixed_assistant_messages(self):
         tool = {"type": "tool", "id": "call_shell", "name": "shell",
                 "time": {"created": 1500, "ran": 2000, "completed": 4000},
                 "state": {"status": "completed", "input": {"command": "pytest"},
                           "content": [{"type": "text", "text": "3 passed"}]}}
         with self.database() as conn:
-            conn.execute(
-                "CREATE TABLE session_part (message_id TEXT, session_id TEXT, ordinal INTEGER, "
-                "type TEXT, call_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT)"
-            )
+            conn.executescript(V24_PART_SCHEMA)
             assistant = {"time": {"created": 1100, "streamed": 1900, "completed": 4500},
                          "agent": "build", "finish": "tool-calls", "content": [],
                          "model": {"id": "example-model", "providerID": "example"},
@@ -343,24 +349,74 @@ class NativeOpenCodeV2CollectionTests(unittest.TestCase):
                           json.dumps({"type": "text", "text": "Running the tests."})))
             conn.execute("INSERT INTO session_part VALUES (?,?,?,?,?,?,?,?)",
                          ("msg_assistant", "ses_root", 2, "tool", None, 1600, 1600, "[]"))
-            # Embedded content stays authoritative when the message already carries it.
-            inline = {"time": {"created": 2100}, "content": [{"type": "text", "text": "inline"}]}
+            # An older writer can append inline content to an already split row.
+            inline = {"time": {"created": 2100}, "content": [{"type": "text", "text": "inline tail"}]}
+            projected = {"type": "reasoning", "text": "projected prefix"}
             conn.execute("INSERT INTO session_message VALUES (?,?,?,?,?,?,?)",
-                         ("msg_inline", "ses_child", "assistant", 2, 2100, 2100, json.dumps(inline)))
+                         ("msg_mixed", "ses_child", "assistant", 2, 2100, 2100, json.dumps(inline)))
             conn.execute("INSERT INTO session_part VALUES (?,?,?,?,?,?,?,?)",
-                         ("msg_inline", "ses_child", 0, "tool", "call_other", 2200, 2300, json.dumps(tool)))
+                         ("msg_mixed", "ses_child", 0, "reasoning", None, 2200, 2300, json.dumps(projected)))
+            conn.execute("INSERT INTO session_message VALUES (?,?,?,?,?,?,?)",
+                         ("msg_inline_only", "ses_child", "assistant", 3, 2200, 2200, json.dumps(inline)))
             result = export_session_and_collect_children(conn, "ses_root", set())
         assistant_record = next(m for m in result["messages"] if m["id"] == "msg_assistant")
         self.assertEqual([part["type"] for part in assistant_record["content"]], ["text", "tool"])
         self.assertEqual(assistant_record["content"][1]["name"], "shell")
         self.assertIn("invalid part", result["_load_warnings"][0])
-        inline_record = next(m for m in result["messages"] if m["id"] == "msg_inline")
-        self.assertEqual(inline_record["content"], [{"type": "text", "text": "inline"}])
+        mixed = next(m for m in result["messages"] if m["id"] == "msg_mixed")
+        self.assertEqual(mixed["content"], [projected, *inline["content"]])
+        inline_only = next(m for m in result["messages"] if m["id"] == "msg_inline_only")
+        self.assertEqual(inline_only["content"], inline["content"])
         run = NativeOpenCodeV2Tests().load(result)
         call = next(step["tool_calls"][0] for step in run.steps if step.get("tool_calls"))
         self.assertEqual(call["tool_name"], "shell")
         self.assertEqual(call["output"], "3 passed")
         self.assertEqual(call["input"], {"command": "pytest"})
+
+    def test_collect_uses_one_read_snapshot_during_a_writer_commit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "opencode.db"
+            with closing(sqlite3.connect(db)) as writer:
+                writer.execute("PRAGMA journal_mode=WAL")
+                writer.executescript(V2_SCHEMA + V24_PART_SCHEMA)
+                writer.execute("INSERT INTO session_v2 (id) VALUES ('ses_root')")
+
+                def append_assistant(identity, sequence):
+                    with writer:
+                        writer.execute("INSERT INTO session_message VALUES (?,?,?,?,?,?,?)",
+                                       (identity, "ses_root", "assistant", sequence, sequence, sequence,
+                                        '{"content":[]}'))
+                        writer.execute("INSERT INTO session_part VALUES (?,?,?,?,?,?,?,?)",
+                                       (identity, "ses_root", 0, "text", None, sequence, sequence,
+                                        json.dumps({"type": "text", "text": identity})))
+
+                append_assistant("first", 1)
+                with closing(sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True)) as reader:
+                    appended = False
+
+                    def commit_during_export(sql):
+                        nonlocal appended
+                        if not appended and "FROM session_message" in sql:
+                            append_assistant("second", 2)
+                            appended = True
+
+                    reader.set_trace_callback(commit_during_export)
+                    first = export_session_and_collect_children(reader, "ses_root", set())
+                    reader.set_trace_callback(None)
+                    self.assertTrue(appended)
+                    self.assertFalse(reader.in_transaction)
+                    self.assertEqual([(m["id"], len(m["content"])) for m in first["messages"]], [("first", 1)])
+                    second = export_session_and_collect_children(reader, "ses_root", set())
+                    self.assertEqual([(m["id"], len(m["content"])) for m in second["messages"]],
+                                     [("first", 1), ("second", 1)])
+
+    def test_collect_keeps_caller_transaction_open(self):
+        with closing(self.database()) as conn:
+            self.assertTrue(conn.in_transaction)
+            export_session_and_collect_children(conn, "ses_root", set())
+            self.assertTrue(conn.in_transaction)
+            conn.rollback()
+            self.assertEqual(conn.execute("SELECT count(*) FROM session_message").fetchone()[0], 0)
 
     def test_depth_limit_and_unknown_session(self):
         with self.database() as conn:
