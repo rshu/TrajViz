@@ -183,7 +183,7 @@ def test_opening_a_bundle_marks_the_live_panel_as_another_trajectory(configured,
         LocalContext.blocks.reset(token)
     assert shown is not live_run and is_latest_run(req.session_hash, shown)
     status, accept, timer, automatic = hooks[after_open[0]["id"]].fn(shown, first[2], req)
-    assert status == live.status_html(live._OTHER) and accept["visible"] is False
+    assert status == live.status_html(live._OTHER) and accept["interactive"] is False
     assert timer["active"] is False and automatic["interactive"] is False
     assert first[2].pending is None and first[2].revision.run is live_run
     with pytest.raises(gr.Error):
@@ -822,7 +822,7 @@ def test_failed_adoption_reports_the_kept_snapshot_in_the_status(configured, upl
     # A presentation failure pauses refresh and retains the trajectory on screen.
     live_state, status, accept, _committed, timer, automatic = adoption.outputs[-6:]
     assert set(result) == {live_state, status, accept, timer, automatic}
-    assert result[accept]["visible"] is False
+    assert result[accept]["interactive"] is False
     assert result[timer]["active"] is False and result[automatic]["interactive"] is False
     reported = shown(result[status])
     assert reported.startswith(live._FAILED) and "Last accepted live revision 1 · 2 steps." in reported

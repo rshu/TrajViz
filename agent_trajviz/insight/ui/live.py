@@ -25,6 +25,7 @@ CSS = """
 #live-source-controls>*{min-width:0;max-width:100%}
 #live-source-panel{min-width:0;overflow-wrap:anywhere}
 #live-source-controls button{white-space:normal;min-height:38px;line-height:1.3}
+#live-source-accept:disabled{display:none}
 .live-source-status{color:#475569;font-size:13px;overflow-wrap:anywhere}
 @media(max-width:640px){#live-source-controls{flex-wrap:wrap}}
 """
@@ -295,7 +296,7 @@ def layout() -> LiveRefs:
         gr.Markdown("Refresh the local JSONL source selected at launch before enabling auto-refresh. Only that file is read.")
         with gr.Row(elem_id="live-source-controls"):
             refresh = gr.Button("Refresh live source", size="sm", min_width=160, elem_id="live-source-refresh")
-            accept = gr.Button("Accept replacement", size="sm", min_width=160, interactive=False, visible=False,
+            accept = gr.Button("Accept replacement", size="sm", min_width=160, interactive=False,
                                elem_id="live-source-accept")
             automatic = gr.Checkbox(label="Auto-refresh this source", value=False, interactive=False,
                                     elem_id="live-source-auto", min_width=180)
@@ -314,7 +315,7 @@ def _automatic_controls(automatic: bool, ready: bool) -> tuple[dict, dict]:
 
 
 def _replacement_control(confirmation: bool = False) -> dict:
-    return gr.update(visible=confirmation, interactive=confirmation)
+    return gr.update(interactive=confirmation)
 
 
 def bind(refs: LiveRefs, *, source: LiveSource, shared: SharedState, slots: dict[str, Any],
