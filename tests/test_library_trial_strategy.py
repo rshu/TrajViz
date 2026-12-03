@@ -13,6 +13,7 @@ import agent_trajviz as tv
 from agent_trajviz.library import LibraryError, library_schema
 from agent_trajviz.library._matched_trials import _measure_runtime
 from agent_trajviz.library._trial_strategy import _ordered_actions
+from test_codex_multi_file_patch import FILES, PATCH, _call as codex_call, _rollout
 from test_library_trial_evidence import BASELINE, CANDIDATE, make_evidence_catalog
 
 
@@ -101,6 +102,43 @@ def test_action_order_is_monotonic_binds_exact_call_slots_and_excludes_copied_st
     assert all(not item["baseline"] or item["baseline"]["source_ref"]["step_position"] != 1 for item in rows)
     runtime = _measure_runtime(base)
     assert runtime["copied_steps_excluded"] == 1 and runtime["measurements"]["tokens"]["value"] == 27
+
+
+def test_observed_atif_path_matches_the_same_read_in_either_native_spelling(tmp_path):
+    runs = []
+    for field in ("path", "file_path"):
+        source = tmp_path / f"{field}.json"
+        source.write_text(json.dumps({
+            "schema_version": "ATIF-v1.8", "session_id": "root", "trajectory_id": "root",
+            "agent": {"name": "Recorded", "version": "1"},
+            "steps": [
+                {"step_id": 1, "source": "user", "message": "Inspect a file."},
+                {"step_id": 2, "source": "agent", "message": "Read it.", "tool_calls": [
+                    {"tool_call_id": "read-1", "function_name": "read", "arguments": {field: "src/a.py"}},
+                ]},
+            ],
+        }), encoding="utf-8")
+        runs.append(tv.load(source))
+    report = _ordered_actions(runs[0], runs[1], offset=0, limit=10)
+    assert report["counts"]["matched"] == 1
+    row, = report["rows"]
+    assert row["baseline"]["target"] == row["candidate"]["target"] == "src/a.py"
+
+
+def test_large_native_patch_payload_does_not_hide_its_bounded_paths(tmp_path):
+    patch = PATCH.replace("+x = 2", "+x = " + "x" * 9_000)
+    run = _rollout(tmp_path, *codex_call("p1", {"type": "custom_tool_call", "name": "apply_patch", "input": patch}))
+    report = _ordered_actions(run, run, offset=0, limit=10)
+    assert report["counts"]["matched"] == len(FILES)
+    assert [row["baseline"]["target"] for row in report["rows"]] == FILES
+
+
+def test_oversized_bash_command_has_no_comparable_target():
+    call = _call("bash", {"command": "pytest " + "x" * 9_000})
+    run = tv.Trajectory.from_steps([{"role": "assistant", "tool_calls": [call]}])
+    report = _ordered_actions(run, run, offset=0, limit=10)
+    assert report["status"] == "no_comparable_actions"
+    assert report["counts"]["baseline_eligible"] == report["counts"]["candidate_eligible"] == 0
 
 
 def test_limits_hold_back_actions_and_unavailable_sources_clear_all_results(tmp_path):
