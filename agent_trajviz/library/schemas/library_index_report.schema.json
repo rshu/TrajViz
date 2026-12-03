@@ -1,0 +1,150 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "complete": {
+      "type": "boolean"
+    },
+    "counts": {
+      "additionalProperties": false,
+      "properties": {
+        "enumerated": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "missing": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "not_checked": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ready": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "skipped": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unchanged": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "updated": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "enumerated",
+        "missing",
+        "not_checked",
+        "ready",
+        "skipped",
+        "unchanged",
+        "updated"
+      ],
+      "type": "object"
+    },
+    "entries": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "changed": {
+            "type": "boolean"
+          },
+          "entry_id": {
+            "pattern": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "entry_id",
+          "status"
+        ],
+        "type": "object"
+      },
+      "maxItems": 100000,
+      "type": "array"
+    },
+    "generation": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "limits": {
+      "additionalProperties": false,
+      "properties": {
+        "max_chunk_bytes": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_db_bytes": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_depth": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_directories": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_files": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_text_bytes": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_total_bytes": {
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "max_chunk_bytes",
+        "max_db_bytes",
+        "max_depth",
+        "max_directories",
+        "max_files",
+        "max_text_bytes",
+        "max_total_bytes"
+      ],
+      "type": "object"
+    },
+    "roots": {
+      "items": {
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "warnings": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "complete",
+    "counts",
+    "entries",
+    "generation",
+    "limits",
+    "roots",
+    "schema_version",
+    "warnings"
+  ],
+  "title": "Library index report",
+  "type": "object"
+}

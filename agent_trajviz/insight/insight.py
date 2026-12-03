@@ -44,13 +44,15 @@ LAUNCH_PRESENTATION = presentation({
 })
 
 
-def build_ui(*, allow_server_paths: bool = True) -> gr.Blocks:
+def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None) -> gr.Blocks:
     """Build the full Gradio Blocks UI.
 
     ``allow_server_paths=False`` removes every input that names a path on the
     serving machine (the AWE attribution view's reference-data root), and the
     callbacks ignore such a value even if a client sends one. Launch with it
     whenever the app is reachable from other machines.
+    ``library_path`` is an operator-supplied existing local catalog, never a
+    browser-provided path. It is disabled when server paths are disallowed.
     """
     load_env_files()
 
@@ -74,7 +76,8 @@ def build_ui(*, allow_server_paths: bool = True) -> gr.Blocks:
 
         sidebar_refs = sidebar.layout()
         settings_refs = sidebar_refs.settings
-        upload_refs = upload.layout()
+        configured_library = library_path if allow_server_paths else None
+        upload_refs = upload.layout(library_path=configured_library) if configured_library else upload.layout()
         state_awe_mode = gr.State("inspection")
         # Global health strip stays above the main navigation.
         overview_kpi_html = gr.HTML(
@@ -161,6 +164,10 @@ def build_ui(*, allow_server_paths: bool = True) -> gr.Blocks:
             state_dark=shared.state_dark,
             slots=slots,
         )
+        if upload_refs.library is not None and configured_library is not None:
+            from .ui import library
+            load_events += library.bind(upload_refs.library, db_path=configured_library,
+                                        slots=slots, state_dark=shared.state_dark)
         upload.bind_export(upload_refs, shared, load_events)
 
         sidebar_events = sidebar.bind(sidebar_refs, shared, load_events, language=upload_refs.language,
@@ -176,7 +183,7 @@ def build_ui(*, allow_server_paths: bool = True) -> gr.Blocks:
         comparison_tab.bind(comparison, shared, upload_refs)
         workflow_tab.bind(workflow, shared)
         tasks_tab.bind(tasks, shared, load_events)
-        raw_tab.bind(raw, shared)
+        raw_tab.bind(raw, shared, load_events)
         views_tab.bind(views, shared, load_events)
         prompt_tab.bind(prompt, shared, load_events, language=upload_refs.language)
         bind_language(app, upload_refs.language)

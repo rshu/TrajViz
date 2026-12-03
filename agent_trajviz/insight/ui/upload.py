@@ -7,6 +7,7 @@ import os
 import shutil
 import logging
 import tempfile
+from contextlib import nullcontext
 from dataclasses import dataclass
 from threading import Lock
 from typing import Any
@@ -41,20 +42,11 @@ class UploadRefs:
     label_badge_html: gr.HTML
     session_selector: gr.Dropdown
     language: gr.Radio
+    library: Any = None
 
 
-def layout() -> UploadRefs:
-    with gr.Row(elem_id="tv-app-header", equal_height=False):
-        gr.HTML(
-            "<div class='tv-header'>"
-            "<span class='tv-brand'>TrajViz</span>"
-            "<span class='tv-subtitle'>Coding Agent Trajectory Analysis Dashboard</span>"
-            "</div>",
-            elem_classes=["app-title"],
-        )
-        language = language_selector()
-
-    with gr.Column(elem_classes=["upload-row"]) as upload_accordion, gr.Row(equal_height=False):
+def _input_fields() -> dict[str, Any]:
+    with gr.Row(equal_height=False):
         format_selector = gr.Dropdown(
             label="Format",
             choices=format_choices(),
@@ -97,6 +89,32 @@ def layout() -> UploadRefs:
             )
             label_load_btn = gr.Button("Load Labels", variant="secondary", size="sm", min_width=120, scale=0)
 
+    return dict(format_selector=format_selector, file_upload=file_upload, load_btn=load_btn,
+                export_btn=export_btn, label_file_upload=label_file_upload, label_load_btn=label_load_btn,
+                session_selector=session_selector)
+
+
+def layout(*, library_path: str | None = None) -> UploadRefs:
+    with gr.Row(elem_id="tv-app-header", equal_height=False):
+        gr.HTML(
+            "<div class='tv-header'>"
+            "<span class='tv-brand'>TrajViz</span>"
+            "<span class='tv-subtitle'>Coding Agent Trajectory Analysis Dashboard</span>"
+            "</div>",
+            elem_classes=["app-title"],
+        )
+        language = language_selector()
+
+    library_refs = None
+    with (gr.Column(elem_classes=["upload-row"]) as upload_accordion,
+          gr.Tabs(elem_id="trajectory-source-tabs") if library_path else nullcontext()):
+        with gr.Tab("Upload file") if library_path else nullcontext():
+            fields = _input_fields()
+        if library_path:
+            from . import library
+            with gr.Tab("Session library"):
+                library_refs = library.layout()
+
     with gr.Column(visible=False) as summary_area:
         summary_banner = gr.HTML("", container=False, padding=False)
         # Hidden until Load Labels fills it — an empty gr.HTML still paints a
@@ -105,17 +123,12 @@ def layout() -> UploadRefs:
 
     return UploadRefs(
         upload_accordion=upload_accordion,
-        format_selector=format_selector,
-        file_upload=file_upload,
-        load_btn=load_btn,
-        export_btn=export_btn,
-        label_file_upload=label_file_upload,
-        label_load_btn=label_load_btn,
         summary_area=summary_area,
         summary_banner=summary_banner,
         label_badge_html=label_badge_html,
-        session_selector=session_selector,
         language=language,
+        library=library_refs,
+        **fields,
     )
 
 
@@ -132,11 +145,14 @@ def load_slots(refs: UploadRefs) -> dict:
 _TEMP_EXPORT_PREFIX = "trajviz-report-"
 _TEMP_ISSUES_EXPORT_PREFIX = "trajviz-issues-"
 _TEMP_TASKS_EXPORT_PREFIX = "trajviz-tasks-"
-_TEMP_EXPORT_PREFIXES = (_TEMP_EXPORT_PREFIX, _TEMP_ISSUES_EXPORT_PREFIX, _TEMP_TASKS_EXPORT_PREFIX)
+_TEMP_TRAJECTORY_EXPORT_PREFIX = "trajviz-trajectory-"
+_TEMP_EXPORT_PREFIXES = (_TEMP_EXPORT_PREFIX, _TEMP_ISSUES_EXPORT_PREFIX, _TEMP_TASKS_EXPORT_PREFIX,
+                         _TEMP_TRAJECTORY_EXPORT_PREFIX)
 _EXPORT_KIND_BY_PREFIX = {
     _TEMP_EXPORT_PREFIX: "report",
     _TEMP_ISSUES_EXPORT_PREFIX: "issues",
     _TEMP_TASKS_EXPORT_PREFIX: "tasks",
+    _TEMP_TRAJECTORY_EXPORT_PREFIX: "trajectory",
 }
 # Keyed by (Gradio session hash, export kind). One process serves every viewer;
 # replacing an export of the same kind deletes only that kind's previous dir so

@@ -53,17 +53,23 @@ __all__ = [
 
 # -- the dashboards -----------------------------------------------------------
 
-def insight_app(*, allow_server_paths: bool = True) -> gr.Blocks:
+def insight_app(*, allow_server_paths: bool = True, library: str | os.PathLike[str] | None = None) -> gr.Blocks:
     """The Insight dashboard as an unlaunched ``gr.Blocks``.
 
     Gradio applies CSS at launch, so pass :func:`insight_presentation` to
     ``launch()`` (or use :func:`launch_insight`). ``allow_server_paths=False``
     removes inputs that name paths on the serving machine; use it whenever
     the app is reachable from other machines.
+
+    *library* enables an existing local SQLite session catalog. It is ignored
+    without reading the database when ``allow_server_paths=False``.
     """
     from .insight.insight import build_ui
 
-    return build_ui(allow_server_paths=allow_server_paths)
+    options: dict[str, Any] = {"allow_server_paths": allow_server_paths}
+    if library is not None and allow_server_paths:
+        options["library_path"] = os.fspath(library)
+    return build_ui(**options)
 
 
 def insight_presentation() -> dict[str, Any]:
@@ -102,17 +108,23 @@ def launch_insight(
     share: bool = False,
     auth: tuple[str, str] | None = None,
     max_file_size: str | int | None = _serve.DEFAULT_MAX_FILE_SIZE,
+    library: str | os.PathLike[str] | None = None,
     **launch_kwargs: Any,
 ) -> Any:
     """Build and launch the Insight dashboard; returns what ``Blocks.launch`` returns.
 
     *auth* defaults to ``TRAJVIZ_AUTH``. Other keyword arguments go to
     ``Blocks.launch`` (for example ``prevent_thread_lock=True``).
+    *library* enables an existing catalog only on a loopback launch without
+    sharing; exposed launches do not register catalog controls or callbacks.
     """
     login = _resolve_auth(auth)
     server = _serve.server_kwargs(host=host, port=port, share=share, max_file_size=max_file_size, auth=login)
     exposed = share or not _serve.is_loopback(host)
-    app = insight_app(allow_server_paths=not exposed)
+    app_options: dict[str, Any] = {"allow_server_paths": not exposed}
+    if library is not None and not exposed:
+        app_options["library"] = library
+    app = insight_app(**app_options)
     return app.launch(**server, **insight_presentation(), **launch_kwargs)
 
 

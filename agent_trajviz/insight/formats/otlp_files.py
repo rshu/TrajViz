@@ -11,6 +11,7 @@ import stat
 import zipfile
 from pathlib import Path, PurePosixPath
 from typing import Any
+from ..._fileio import open_source, source_read_scope
 
 from ...errors import LoadError
 from .otlp import MAX_RECORDS, OtlpCapture, decode_otlp_bytes, deduplicate_capture, looks_like_otlp_payload
@@ -95,6 +96,11 @@ def _consume_file(handle: Any, path: Path, budget: list[int]) -> bytes:
 
 
 def _open_file(path: Path) -> Any:
+    if source_read_scope() is not None:
+        # This opener also serves cheap format probes of native files. The
+        # selected-source cap applies until the format is known; actual OTLP
+        # member reads below retain the stricter per-member limit.
+        return open_source(path)
     try:
         if path.is_symlink():
             raise _error(f"Symlinked OTLP source is not allowed: {path}", str(path), "unsafe_bundle")
@@ -120,6 +126,9 @@ def _open_file(path: Path) -> Any:
 
 
 def _read_file(path: Path, budget: list[int]) -> bytes:
+    if source_read_scope() is not None:
+        with open_source(path, max_bytes=MAX_MEMBER_BYTES) as handle:
+            return _consume_file(handle, path, budget)
     with _open_file(path) as handle:
         return _consume_file(handle, path, budget)
 
@@ -135,6 +144,8 @@ def _check_local_member(base: Path, name: PurePosixPath, label: str) -> Path:
 
 def _read_local_member(base: Path, name: PurePosixPath, budget: list[int], label: str) -> bytes:
     path = _check_local_member(base, name, label)
+    if source_read_scope() is not None:
+        return _read_file(path, budget)
     if os.open not in os.supports_dir_fd or not hasattr(os, "O_NOFOLLOW"):
         return _read_file(path, budget)
     # Open every bundle-relative component under pinned directory descriptors.

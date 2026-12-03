@@ -235,7 +235,14 @@ def evolution_chart(data: dict, selected_id: str, language: str = "en"):
     selected = next((row for row in rows if row["id"] == selected_id), None)
     if selected:
         figure.add_vline(x=selected["order"], line_width=1, line_dash="dot", line_color="#2563eb")
-    figure.update_xaxes(dtick=1)
+    # Unit ticks create thousands of SVG labels/gridlines for long or sparse
+    # workflows, even on shared panels. Let Plotly bound generated ticks while
+    # retaining every plotted boundary and its click-selection identity.
+    orders = [row["order"] for row in rows]
+    if len(rows) > 100 or max(orders) - min(orders) > 100:
+        figure.update_xaxes(tickmode="auto", nticks=12, dtick=None)
+    else:
+        figure.update_xaxes(dtick=1)
     figure.update_xaxes(title_text=translate("Workflow response boundary", language), tickformat="d",
                         gridcolor="#e5eaf2", **({"row": events_row, "col": 1} if panel_count > 1 else {}))
     if composed and len(contexts) > 1:

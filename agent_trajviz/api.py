@@ -394,6 +394,11 @@ def load(source: PathLike, *, format: str | None = None, session_id: str | None 
     multiple sessions raises ``LoadError(code="ambiguous_session")`` without
     a selection. Native JSONL and its subagents keep their existing behavior.
     """
+    return _load(source, format=format, session_id=session_id)
+
+
+def _load(source: PathLike, *, format: str | None = None, session_id: str | None = None,
+          allow_plugins: bool = True) -> Trajectory:
     if format is not None and format not in FORMATS:
         raise ValueError(f"unknown format {format!r}; expected one of: {', '.join(FORMATS)}")
     if session_id is not None and (not isinstance(session_id, str) or not session_id):
@@ -432,12 +437,12 @@ def load(source: PathLike, *, format: str | None = None, session_id: str | None 
         return _load_otlp(path, session_id=session_id)
     if session_id is not None:
         raise LoadError("session_id selection applies to saved OTLP captures", code="unsupported_selection", path=path)
-    registered = plugins.registered_format(format)
+    registered = plugins.registered_format(format) if allow_plugins else None
     if registered is not None:
         return _load_registered(registered, path)
     raw = loaders.load_trajectory(path, format_hint=format)
     if raw.get("_error"):
-        if format is None and raw.get("_error_code") == "unknown_format":
+        if allow_plugins and format is None and raw.get("_error_code") == "unknown_format":
             detected = _detect_registered(path)
             if detected is not None:
                 return detected
@@ -453,7 +458,7 @@ def load(source: PathLike, *, format: str | None = None, session_id: str | None 
                         detected=detected_format)
     fmt = raw.get("_source_format") or loaders.detect_format(raw)
     if format is None and fmt == "unknown":
-        detected = _detect_registered(path)
+        detected = _detect_registered(path) if allow_plugins else None
         if detected is not None:
             return detected
         raise LoadError(
@@ -472,6 +477,22 @@ def load(source: PathLike, *, format: str | None = None, session_id: str | None 
         tokens_estimated=loaders.tokens_are_estimates(raw),
         raw=raw,
     )
+
+
+def _load_with_receipt(source: PathLike, *, scope: Any, session_id: str | None = None) -> tuple[Trajectory, dict[str, Any]]:
+    """Private library import: built-ins only, confined to a physical read scope."""
+    from .library._sources import _make_receipt
+
+    with scope:
+        try:
+            run = _load(source, session_id=session_id, allow_plugins=False)
+        except Exception:
+            if scope.failure is not None:
+                raise scope.failure from None
+            raise
+        scope.verify()
+        receipt = _make_receipt(scope, run, selector=session_id)
+    return run, receipt
 
 
 def list_sessions(source: PathLike, *, format: str | None = None) -> list[dict[str, Any]]:
@@ -602,10 +623,11 @@ def _read_exported(path: str, *, bounded: bool = False) -> dict[str, Any] | None
     cheap prefix check keeps every other file on the format loaders' path.
     """
     import json
+    from ._fileio import open_source, source_read_scope
     from .insight.formats.otlp_files import _open_file
 
     try:
-        handle = _open_file(Path(path))
+        handle = open_source(path) if source_read_scope() is not None else _open_file(Path(path))
     except LoadError:
         return None
 

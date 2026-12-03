@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import io
-import os
 import re
 import stat
 import zipfile
 import zlib
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+from ..._fileio import allow_family_directory, open_source, source_read_scope, source_directory_entries, walk_source_tree
 
 from .common import decode_session_text
 from .parse import _normalize_payload, _parse_trajectory_text
@@ -41,6 +41,9 @@ def resolve_session_path(file_path: str) -> tuple[str, str | None]:
     directory = Path(file_path)
     if not directory.is_dir():
         return file_path, None
+    scope = source_read_scope()
+    if scope is not None and not scope.family_directory(directory):
+        return file_path, "The selected directory is outside the approved source scope."
     from .dsh_native import resolve_native_dsh_path
 
     dsh = resolve_native_dsh_path(file_path)
@@ -48,9 +51,11 @@ def resolve_session_path(file_path: str) -> tuple[str, str | None]:
         return dsh, None
     # The directory beside <id>.jsonl contains that session's subagents.
     sibling = directory.parent / (directory.name + ".jsonl")
-    if sibling.is_file() and not directory.is_symlink():
+    if (scope is None or scope.allowed(sibling)) and sibling.is_file() and not directory.is_symlink():
         return str(sibling), None
-    candidates = sorted(p for p in directory.glob("*.jsonl")
+    selected_paths = (directory / name for name, info in source_directory_entries(directory, max_entries=1024)
+                      if stat.S_ISREG(info.st_mode)) if scope is not None else directory.glob("*.jsonl")
+    candidates = sorted(p for p in selected_paths if p.suffix == ".jsonl"
                         if p.is_file() and not p.is_symlink() and not p.name.startswith("agent-"))
     if len(candidates) == 1:
         return str(candidates[0]), None
@@ -135,6 +140,9 @@ def discover_claude_children(events: list, source_path: str) -> ClaudeSessionFil
     transcript contents outside the selected file's directory.
     """
     bundle = ClaudeSessionFiles(events)
+    scope = source_read_scope()
+    if scope is not None and not scope.include_family:
+        return bundle
     source = Path(source_path).resolve()
     base = source.parent
     roots = {source.with_suffix("") / "subagents"}
@@ -144,12 +152,14 @@ def discover_claude_children(events: list, source_path: str) -> ClaudeSessionFil
         roots.add(base / sid / "subagents")
     paths: dict[Path, bool] = {}
     for root in sorted(roots):
+        if not allow_family_directory(root):
+            continue
         # Check every component, rather than only the final directory.
         if not root.is_relative_to(base) or any(p.is_symlink() for p in (root, *root.parents) if p != base):
             continue
         if not root.is_dir():
             continue
-        for current, dirs, files in os.walk(root, followlinks=False):
+        for current, dirs, files in walk_source_tree(root, max_depth=_MAX_DEPTH, max_directories=_MAX_CHILDREN * 2):
             directory = Path(current)
             dirs[:] = sorted(d for d in dirs if not (directory / d).is_symlink())
             if len(directory.relative_to(root).parts) >= _MAX_DEPTH:
@@ -158,8 +168,10 @@ def discover_claude_children(events: list, source_path: str) -> ClaudeSessionFil
                 path = directory / name
                 if name.startswith("agent-") and name.endswith(".jsonl") and not path.is_symlink():
                     paths[path] = False
-    if not standalone_child and sid:
-        for path in sorted(base.glob("agent-*.jsonl")):
+    if not standalone_child and sid and allow_family_directory(base):
+        legacy_paths = (base / name for name, info in source_directory_entries(base, max_entries=1024)
+                        if stat.S_ISREG(info.st_mode) and name.startswith("agent-") and name.endswith(".jsonl")) if scope is not None else base.glob("agent-*.jsonl")
+        for path in sorted(legacy_paths):
             if not path.is_symlink() and path.is_file():
                 paths.setdefault(path, True)
     total = 0
@@ -172,7 +184,7 @@ def discover_claude_children(events: list, source_path: str) -> ClaudeSessionFil
                 bundle.warnings.append(f"Sub-agent log {label} exceeds the session size limit; skipped.")
                 bundle.members.append(manifest_member(label, "child", status="skipped", reason="size_limit"))
                 continue
-            with path.open("rb") as handle:
+            with open_source(path, max_bytes=_MAX_MEMBER_BYTES) as handle:
                 data = handle.read(_MAX_MEMBER_BYTES + 1)
             if len(data) > _MAX_MEMBER_BYTES:
                 bundle.warnings.append(f"Sub-agent log {label} exceeds the session size limit; skipped.")

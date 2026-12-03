@@ -9,6 +9,9 @@ change the public API (the names exported from `agent_trajviz`).
 
 ### Added
 
+- Search an explicit local session library, reopen verified source revisions,
+  and save reviewed run groups without running an evaluator.
+
 - Import versioned ATIF JSON with embedded subagents, source-linked evidence,
   recorded usage and preserved media references.
 

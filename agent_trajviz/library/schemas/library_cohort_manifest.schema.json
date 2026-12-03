@@ -1,0 +1,557 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "coverage": {
+      "additionalProperties": false,
+      "properties": {
+        "pinned": {
+          "const": true
+        },
+        "query_complete": {
+          "const": true
+        }
+      },
+      "required": [
+        "pinned",
+        "query_complete"
+      ],
+      "type": "object"
+    },
+    "created_at": {
+      "format": "date-time",
+      "type": "string"
+    },
+    "id": {
+      "pattern": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+      "type": "string"
+    },
+    "index_generation": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "match_fields": {
+      "items": {
+        "enum": [
+          "dataset",
+          "experiment_id",
+          "repo_revision",
+          "task_id",
+          "trial_id",
+          "variant_id"
+        ]
+      },
+      "maxItems": 6,
+      "minItems": 1,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "matching": {
+      "additionalProperties": false,
+      "properties": {
+        "basis": {
+          "type": "string"
+        },
+        "conflicts": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "entry_ids": {
+                "items": {
+                  "pattern": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                  "type": "string"
+                },
+                "maxItems": 500,
+                "type": "array"
+              },
+              "keys": {
+                "additionalProperties": false,
+                "properties": {
+                  "dataset": {
+                    "maxLength": 512,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "experiment_id": {
+                    "maxLength": 512,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "repo_revision": {
+                    "maxLength": 512,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "task_id": {
+                    "maxLength": 512,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "trial_id": {
+                    "maxLength": 512,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "variant_id": {
+                    "maxLength": 512,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              },
+              "variant_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "entry_ids",
+              "keys",
+              "variant_id"
+            ],
+            "type": "object"
+          },
+          "maxItems": 500,
+          "type": "array"
+        },
+        "eligible": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "groups": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "entry_ids": {
+                "items": {
+                  "pattern": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                  "type": "string"
+                },
+                "maxItems": 500,
+                "type": "array"
+              },
+              "keys": {
+                "additionalProperties": false,
+                "properties": {
+                  "dataset": {
+                    "maxLength": 512,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "experiment_id": {
+                    "maxLength": 512,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "repo_revision": {
+                    "maxLength": 512,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "task_id": {
+                    "maxLength": 512,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "trial_id": {
+                    "maxLength": 512,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "variant_id": {
+                    "maxLength": 512,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              },
+              "matched": {
+                "type": "boolean"
+              },
+              "variant_counts": {
+                "additionalProperties": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "properties": {},
+                "required": [],
+                "type": "object"
+              }
+            },
+            "required": [
+              "entry_ids",
+              "keys",
+              "matched",
+              "variant_counts"
+            ],
+            "type": "object"
+          },
+          "maxItems": 500,
+          "type": "array"
+        },
+        "matched": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "missing_metadata": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "entry_id": {
+                "pattern": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                "type": "string"
+              },
+              "missing_fields": {
+                "items": {
+                  "enum": [
+                    "dataset",
+                    "experiment_id",
+                    "repo_revision",
+                    "task_id",
+                    "trial_id",
+                    "variant_id"
+                  ]
+                },
+                "maxItems": 6,
+                "type": "array"
+              }
+            },
+            "required": [
+              "entry_id",
+              "missing_fields"
+            ],
+            "type": "object"
+          },
+          "maxItems": 500,
+          "type": "array"
+        },
+        "possible_duplicates": {
+          "items": {
+            "items": {
+              "pattern": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+              "type": "string"
+            },
+            "maxItems": 500,
+            "type": "array"
+          },
+          "maxItems": 500,
+          "type": "array"
+        },
+        "unknown_outcomes": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unmatched": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "basis",
+        "conflicts",
+        "eligible",
+        "groups",
+        "matched",
+        "missing_metadata",
+        "possible_duplicates",
+        "unknown_outcomes",
+        "unmatched"
+      ],
+      "type": "object"
+    },
+    "members": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "entry_id": {
+            "pattern": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+            "type": "string"
+          },
+          "include_family": {
+            "type": "boolean"
+          },
+          "locator": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "type": "string"
+          },
+          "metadata": {
+            "additionalProperties": false,
+            "properties": {
+              "dataset": {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              "experiment_id": {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              "repo_revision": {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              "task_id": {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              "trial_id": {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              "variant_id": {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "metadata_basis": {
+            "additionalProperties": false,
+            "properties": {
+              "dataset": {
+                "enum": [
+                  "user_declared"
+                ]
+              },
+              "experiment_id": {
+                "enum": [
+                  "user_declared"
+                ]
+              },
+              "repo_revision": {
+                "enum": [
+                  "user_declared"
+                ]
+              },
+              "task_id": {
+                "enum": [
+                  "user_declared"
+                ]
+              },
+              "trial_id": {
+                "enum": [
+                  "user_declared"
+                ]
+              },
+              "variant_id": {
+                "enum": [
+                  "user_declared"
+                ]
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "revision": {
+            "pattern": "[0-9a-f]{64}",
+            "type": "string"
+          },
+          "root_id": {
+            "pattern": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+            "type": "string"
+          },
+          "root_label": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "selector": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source_receipt": {
+            "additionalProperties": false,
+            "properties": {
+              "adapter": {
+                "additionalProperties": false,
+                "properties": {
+                  "dialect": {
+                    "maxLength": 512,
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "id": {
+                    "maxLength": 512,
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "version": {
+                    "maxLength": 512,
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "dialect",
+                  "id",
+                  "version"
+                ],
+                "type": "object"
+              },
+              "consumed": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "byte_size": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "relative_path": {
+                      "maxLength": 4096,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "sha256": {
+                      "pattern": "[0-9a-f]{64}",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "byte_size",
+                    "relative_path",
+                    "sha256"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 10000,
+                "type": "array"
+              },
+              "physical_digest": {
+                "pattern": "[0-9a-f]{64}",
+                "type": "string"
+              },
+              "selected": {
+                "additionalProperties": false,
+                "properties": {
+                  "byte_size": {
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "kind": {
+                    "enum": [
+                      "file",
+                      "directory"
+                    ]
+                  },
+                  "sha256": {
+                    "pattern": "[0-9a-f]{64}",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "byte_size",
+                  "kind",
+                  "sha256"
+                ],
+                "type": "object"
+              },
+              "selector": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "adapter",
+              "consumed",
+              "physical_digest",
+              "selected",
+              "selector"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "entry_id",
+          "include_family",
+          "locator",
+          "metadata",
+          "metadata_basis",
+          "revision",
+          "root_label",
+          "selector",
+          "source_receipt"
+        ],
+        "type": "object"
+      },
+      "maxItems": 500,
+      "minItems": 1,
+      "type": "array"
+    },
+    "name": {
+      "maxLength": 512,
+      "minLength": 1,
+      "type": "string"
+    },
+    "query": {
+      "additionalProperties": false,
+      "properties": {
+        "effective_mode": {
+          "enum": [
+            "fts5_trigram",
+            "bounded_literal"
+          ]
+        },
+        "filters": {
+          "type": "object"
+        },
+        "hash": {
+          "pattern": "[0-9a-f]{64}",
+          "type": "string"
+        },
+        "text": {
+          "maxLength": 512,
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "type": {
+      "const": "agent-trajviz.cohort"
+    }
+  },
+  "required": [
+    "coverage",
+    "created_at",
+    "id",
+    "index_generation",
+    "match_fields",
+    "matching",
+    "members",
+    "name",
+    "query",
+    "schema_version",
+    "type"
+  ],
+  "title": "Pinned library cohort",
+  "type": "object"
+}

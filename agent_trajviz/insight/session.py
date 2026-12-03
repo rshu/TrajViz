@@ -171,8 +171,11 @@ def session_from_run(run: Trajectory, path: str | None = None) -> LoadedSession:
     steps_total = len(run.steps)
     truncated = steps_total > MAX_STEPS
     shown = dataclasses.replace(run, steps=run.steps[:MAX_STEPS]) if truncated else run
-    # One orchestration for every consumer: the trajectory's own analysis.
+    # Render a bounded workflow while keeping session-wide usage truthful.
+    # Detailed chart/diagnostic rows use the shown snapshot; headline totals,
+    # health and agent counts describe the complete loaded recording.
     a = shown._analysis
+    complete = run._analysis
     steps = a.steps
 
     return LoadedSession(
@@ -182,11 +185,11 @@ def session_from_run(run: Trajectory, path: str | None = None) -> LoadedSession:
         steps_total=steps_total,
         format=run.format,
         message_rows=a.message_rows,
-        metrics=a.metrics,
-        verdicts=a.verdicts,
-        agent_summaries=a.agent_summaries,
+        metrics=complete.metrics,
+        verdicts=complete.verdicts,
+        agent_summaries=complete.agent_summaries,
         step_analytics=a.step_analytics,
-        wall_clock=a.wall_clock,
+        wall_clock=complete.wall_clock,
         tool_sequences=a.tool_sequences,
         failure_patterns=a.failure_patterns,
         file_interactions=a.file_interactions,
