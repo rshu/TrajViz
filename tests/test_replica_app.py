@@ -3,8 +3,9 @@
 examples/trajviz_app reproduces the dashboard -- KPI strip, Overview
 sections, Patterns, Attribution, Comparison, Workflow, Raw Data and the AI
 sidebar -- with nothing but the public API. These tests check that by AST,
-then launch it on a local port and drive every interaction over HTTP through
-Gradio's own client, and check its charts are the original dashboard's.
+render its comparison panel from public view data, then launch it on a local
+port and drive every interaction over HTTP through Gradio's own client, and
+check its charts are the original dashboard's.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ import socket
 import sys
 import tempfile
 import unittest
+from html.parser import HTMLParser
 from pathlib import Path
 
 import agent_trajviz as tv
@@ -25,6 +27,7 @@ REPO = Path(__file__).resolve().parent.parent
 APP_DIR = REPO / "examples" / "trajviz_app"
 REF = REPO / "tests" / "fixtures" / "native_claude_code"
 DJANGO, ASTROPY = REF / "django__django-11477.jsonl", REF / "astropy__astropy-13033.jsonl"
+CURSOR = REPO / "tests" / "fixtures" / "cursor_minimal.json"
 PUBLIC = {"agent_trajviz", "agent_trajviz.figures", "agent_trajviz.llm", "agent_trajviz.attribution",
           "agent_trajviz.dashboard"}
 
@@ -78,6 +81,106 @@ def _labels(trajectory: Path, directory: Path) -> Path:
     return path
 
 
+def _load_panels():
+    spec = importlib.util.spec_from_file_location("trajviz_replica_panels", APP_DIR / "panels.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class _Tables(HTMLParser):
+    """The text of every table cell, grouped by table and row."""
+
+    def __init__(self):
+        super().__init__()
+        self.tables: list[list[list[str]]] = []
+        self._row: list[str] | None = None
+        self._cell: list[str] | None = None
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "table":
+            self.tables.append([])
+        elif tag == "tr":
+            self._row = []
+        elif tag in ("td", "th"):
+            self._cell = []
+
+    def handle_endtag(self, tag):
+        if tag in ("td", "th") and self._cell is not None and self._row is not None:
+            self._row.append("".join(self._cell).strip())
+            self._cell = None
+        elif tag == "tr" and self._row is not None:
+            self.tables[-1].append(self._row)
+            self._row = None
+
+    def handle_data(self, data):
+        if self._cell is not None:
+            self._cell.append(data)
+
+
+def _outcome_rows(html: str) -> list[list[str]]:
+    """The pairwise Outcome table: its header, then the Reference and Compared rows."""
+    parser = _Tables()
+    parser.feed(html)
+    return parser.tables[0]
+
+
+class ComparisonPanelTests(unittest.TestCase):
+    """The pairwise Outcome table qualifies known token subtotals by the view's usage coverage."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.panels = _load_panels()
+
+    def _compare(self, run):
+        views = tv.comparison_views(tv.compare(run, run))
+        summary = views["comparison_summary"].data
+        return summary, _outcome_rows(self.panels.comparison_html(summary, views["evaluation_layers"].data))
+
+    def test_unrecorded_usage_reads_as_unavailable_not_as_a_recorded_zero(self):
+        summary, rows = self._compare(CURSOR)
+        # The view keeps the integer known subtotal; its coverage says no usage was recorded.
+        self.assertEqual(summary["outcome"]["reference_tokens"], 0)
+        self.assertEqual(summary["headline_usage_coverage"]["reference"]["missing"], 3)
+        self.assertEqual([row[:5] for row in rows[1:]], [
+            [side, "cursor_minimal.json", "4", "n/a", "0 known, 0 partial, 3 missing usage rows"]
+            for side in ("Reference", "Compared")])
+        self.assertEqual(rows[0], ["", "File", "Steps", "Known token subtotal", "Token coverage", "Finish"])
+
+    def test_partial_or_missing_usage_is_a_lower_bound_and_complete_usage_a_total(self):
+        partial = tv.Trajectory.from_steps([
+            {"role": "user", "text_preview": "Inspect the saved work"},
+            {"role": "assistant", "tokens": {"total": 0}},
+            {"role": "assistant", "tokens": {"total": 10}},
+            {"role": "assistant", "tokens": {"output": 4, "reasoning": 2}},
+            {"role": "assistant"},
+            {"role": "assistant", "tokens": {"total": -3}},
+        ])
+        complete = tv.Trajectory.from_steps([{"role": "assistant", "tokens": {"total": 1234}}])
+        for run, cells in ((partial, ["≥ 14", "2 known, 1 partial, 2 missing usage rows"]),
+                           (complete, ["1,234", "1 known, 0 partial, 0 missing usage rows"])):
+            with self.subTest(tokens=cells[0]):
+                _, rows = self._compare(run)
+                self.assertEqual([row[3:5] for row in rows[1:]], [cells, cells])
+
+    def test_views_without_valid_coverage_keep_the_recorded_total(self):
+        outcome = {"reference_filename": "a.json", "compared_filename": "b.json", "reference_steps": 4,
+                   "compared_steps": 5, "reference_tokens": 31, "compared_tokens": 0}
+        valid = {"known": 1, "partial": 0, "missing": 0, "copied_source_rows": 0}
+        for coverage in ("absent", None, {"reference": valid}, {"reference": valid, "compared": {"known": "all"}},
+                         {"reference": valid, "compared": {**valid, "missing": True}},
+                         {"reference": valid, "compared": {**valid, "partial": -1}}):
+            summary = {"outcome": outcome}
+            if coverage != "absent":
+                summary["headline_usage_coverage"] = coverage
+            with self.subTest(coverage=coverage):
+                rendered = self.panels.comparison_html(summary, None)
+                rows = _outcome_rows(rendered)
+                self.assertEqual(rows[0], ["", "File", "Steps", "Tokens", "Finish"])
+                self.assertEqual([row[3] for row in rows[1:]], ["31", "0"])
+                self.assertNotIn("usage rows", rendered)
+
+
 class LiveReplicaTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -101,7 +204,8 @@ class LiveReplicaTests(unittest.TestCase):
     def test_load_fills_every_panel_with_the_original_dashboards_numbers(self):
         out = self._load()
         text = json.dumps(out, default=str)
-        for needle in ("Claude Code", "602,021", "217.2 gen tok/s", "95.8%", "EISDIR", "Showing 24 of 24 steps",
+        # Generation is measured from each request, not from the first persisted block.
+        for needle in ("Claude Code", "602,021", "43.7 gen tok/s", "95.8%", "EISDIR", "Showing 24 of 24 steps",
                        "Session details"):
             with self.subTest(needle=needle):
                 self.assertIn(needle, text)
@@ -135,6 +239,12 @@ class LiveReplicaTests(unittest.TestCase):
         detail = self.client.predict(1, api_name="/step")
         self.assertIn("Step #1", detail)
         self.assertIn("translate_url", detail)
+
+    def test_pairwise_compare_never_shows_unrecorded_usage_as_zero_tokens(self):
+        self.client.predict(self.file(str(CURSOR)), "", api_name="/load")
+        compared = self.client.predict(self.file(str(CURSOR)), None, None, "", api_name="/compare")
+        rows = _outcome_rows(compared[0])
+        self.assertEqual([row[3:5] for row in rows[1:]], [["n/a", "0 known, 0 partial, 3 missing usage rows"]] * 2)
 
     def test_export_writes_the_html_report(self):
         self._load()

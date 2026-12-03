@@ -497,7 +497,7 @@ def compare_segments(
             cmp_seg_actions = cmp_seg["actions"]
 
             if ref_seg_actions and cmp_seg_actions:
-                seg_alignment = align_trajectories(ref_seg_actions, cmp_seg_actions)
+                seg_alignment = align_trajectories(ref_seg_actions, cmp_seg_actions, token_rate=token_rate)
                 seg_metrics = compute_alignment_metrics(
                     seg_alignment, ref_seg_actions, cmp_seg_actions, token_rate)
                 recall = seg_metrics["reference_recall"]

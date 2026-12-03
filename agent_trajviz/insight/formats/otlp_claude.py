@@ -16,10 +16,12 @@ from datetime import UTC, datetime
 from typing import Any
 
 from ...errors import LoadError
+from ..execution_capture import MAX_LINKS, MAX_REFS, MAX_SPANS, execution_evidence
 from .claude_code import _cc_build_step
 from .otlp import OtlpCapture
 
 PROFILE_VERSION = 1
+_MAX_EXECUTION_REF_BYTES = 131_072
 _PREFIX = "claude_code."
 _OPERATIONS = {"interaction", "llm_request", "tool", "compaction"}
 _TOKEN_KEYS = {
@@ -136,6 +138,95 @@ def _metadata(span, kind):
         "reasons": dict.fromkeys(_FIELDS, "not_recorded"),
         "source": deepcopy(span.get("source", {})),
     }
+
+
+def _execution_span(span, *, remaining_links=MAX_LINKS, remaining_refs=MAX_REFS,
+                    remaining_ref_bytes=_MAX_EXECUTION_REF_BYTES):
+    """A small source-backed span identity, never an exclusive-work claim."""
+    kind = _span_kind(span)
+    span_kind = ("execution" if kind == "tool.execution" else "permission_wait" if kind == "tool.blocked_on_user"
+                 else "operation" if kind in _OPERATIONS else "context" if kind in {"session", "agent"} else "unknown")
+    timing_kind = {"execution": "execution", "permission_wait": "permission_wait"}.get(span_kind, "inclusive_envelope")
+    start, end = span.get("start_time_unix_nano"), span.get("end_time_unix_nano")
+    start = start if type(start) is int and start > 0 else None
+    end = end if type(end) is int and end > 0 else None
+    if start is not None and end is not None and end < start:
+        start = end = None
+    duration = end - start if start is not None and end is not None else None
+    sources = span.get("sources", [span.get("source", {})])
+    refs, seen, omitted_refs, ref_bytes = [], set(), 0, 0
+    for source in sources:
+        if isinstance(source, dict) and type(source.get("index")) is int and source["index"] >= 0:
+            member_id = source.get("member_id")
+            if member_id is not None and (not isinstance(member_id, str) or not member_id or len(member_id) > 4096):
+                omitted_refs += 1
+                continue
+            identity = member_id, source["index"]
+            if identity in seen:
+                continue
+            seen.add(identity)
+            ref = {"raw_index": source["index"], **({"member_id": member_id} if member_id else {})}
+            size = len(json.dumps(ref, ensure_ascii=True))
+            if len(refs) < remaining_refs and ref_bytes + size <= remaining_ref_bytes:
+                refs.append(ref)
+                ref_bytes += size
+            else:
+                omitted_refs += 1
+    native_links = span.get("links", [])
+    links = [{"trace_id": link["trace_id"], "span_id": link["span_id"]} for link in native_links[:remaining_links]]
+    return {
+        "trace_id": span["trace_id"], "span_id": span["span_id"], "parent_span_id": span.get("parent_span_id", ""),
+        "span_kind": span_kind, "links": links, "source_refs": refs,
+        "timing": {"start_ns": start, "end_ns": end, "duration_ns": duration,
+                   "kind": timing_kind if start is not None or end is not None else "unknown",
+                   "evidence": "derived" if duration is not None else "partial" if start is not None or end is not None else "unavailable",
+                   "clock_domain": None, "source_refs": refs},
+        "dropped_links_count": span.get("dropped_links_count", 0),
+        "dropped_events_count": span.get("dropped_events_count", 0),
+        "dropped_attributes_count": span.get("dropped_attributes_count", 0),
+        "conflicting_identity": bool(span.get("_execution_identity_conflict")),
+    }, {"links": max(0, len(native_links) - remaining_links), "source_refs": omitted_refs, "ref_bytes": ref_bytes}
+
+
+def _capture_execution_graph(steps, spans):
+    """Retain each selected span once, including ancestors with no transcript row.
+
+    A span is stored with its nearest selected ancestor that is a step or tool
+    call, so execution and permission-wait spans stay with their operation and
+    each bundle limit applies per operation. Structural context spans with no
+    such ancestor attach to one display host solely for portable storage.
+    Their native span identity remains separate from that host.
+    """
+    if not steps:
+        return
+    owners = {}
+    for step in steps:
+        owners[_id(step.get("_otel", {}))] = step
+        for call in step.get("tool_calls", []):
+            owners[_id(call.get("metadata", {}).get("_otel", {}))] = call["metadata"]
+    nearest = _inherit_graph_values(spans, {_id(span): span for span in spans}, owners)
+    grouped = {}
+    for span in spans:
+        owner = nearest.get(_id(span)) or steps[0]
+        bundle = grouped.setdefault(id(owner), {"owner": owner, "spans": [], "links": 0, "source_refs": 0,
+                                                "kept_links": 0, "kept_refs": 0, "kept_ref_bytes": 0, "omitted": 0})
+        if len(bundle["spans"]) >= MAX_SPANS:
+            bundle["omitted"] += 1
+            continue
+        fact, omitted = _execution_span(span, remaining_links=MAX_LINKS - bundle["kept_links"],
+                                        remaining_refs=MAX_REFS - bundle["kept_refs"],
+                                        remaining_ref_bytes=_MAX_EXECUTION_REF_BYTES - bundle["kept_ref_bytes"])
+        bundle["spans"].append(fact)
+        bundle["links"] += omitted["links"]
+        bundle["source_refs"] += omitted["source_refs"]
+        bundle["kept_links"] += len(fact["links"])
+        bundle["kept_refs"] += len(fact["source_refs"])
+        bundle["kept_ref_bytes"] += omitted["ref_bytes"]
+    for bundle in grouped.values():
+        bundle["owner"]["_execution_evidence"] = execution_evidence(
+            producer="otlp", profile="claude_code_otlp_v1", spans=bundle["spans"],
+            truncated={"spans": bundle["omitted"], "links": bundle["links"], "source_refs": bundle["source_refs"]},
+        )
 
 
 def _observed(meta, field):
@@ -719,7 +810,12 @@ def convert_otlp_claude(capture: OtlpCapture, session_id: str | None = None) -> 
             target["error_count"] += int(call["status"] == "error")
             attached.add(step["id"])
     steps = [step for step in steps if step["id"] not in attached]
+    _capture_execution_graph(steps, spans)
     for step in steps:
+        # A child's launch call from span ancestry, stamped as the native converter does.
+        spawned_by = agent_info.get(step["agent"], {}).get("spawned_by")
+        if spawned_by:
+            step["_spawn_call_id"] = spawned_by
         if not step["tool_calls"]:
             continue
         for field in ("tool_inputs", "tool_outputs", "tool_outcomes"):
@@ -766,7 +862,8 @@ def convert_otlp_claude(capture: OtlpCapture, session_id: str | None = None) -> 
                            "parent_session_id": session_id, "session_depth": depth(agent),
                            "turns": len(own), "tool_calls": sum(s["tool_call_count"] for s in own),
                            "source": "otlp"})
-    source_info = {key: value for key, value in capture.raw.items() if key not in {"requests", "_input_files"}}
+    source_info = {key: value for key, value in capture.raw.items()
+                   if key not in {"requests", "_input_files", "_import_manifest"}}
     return {
         "metadata": {"session_id": session_id, "agent": "claude-code", "model": model,
                      "directory": "", "directory_name": "", "timestamp_utc": _iso(min(starts)) if starts else "",
@@ -786,6 +883,8 @@ def convert_otlp_claude(capture: OtlpCapture, session_id: str | None = None) -> 
         "trajectory": [], "_source_format": "otlp", "_otlp_format": True,
         "_otlp_parsed_steps": steps, "_otlp_sub_agents": sub_agents,
         "_source_sha256": capture.sha256, "_load_warnings": list(dict.fromkeys(warnings)),
+        **({"_import_manifest": deepcopy(capture.raw["_import_manifest"])}
+           if isinstance(capture.raw.get("_import_manifest"), dict) else {}),
         "_input_files": list(capture.raw.get("_input_files", [])),
         "_otel": {"profile": "claude_code", "profile_version": PROFILE_VERSION,
                   "session_id": session_id, "trace_ids": selected["trace_ids"],

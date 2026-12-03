@@ -12,7 +12,7 @@ import re
 from dataclasses import asdict, dataclass
 from typing import cast, get_args
 
-from ...i18n import paired_text, text as ui_text
+from ...i18n import paired_text, text as ui_text, translate
 from ..context_usage import _explicit_compaction_events
 from ..issues import (  # noqa: F401  (re-exported: UI and judge import them here)
     Confidence,
@@ -208,6 +208,26 @@ def _issue_action_zh(issue: OverviewIssue) -> str:
     return _ISSUE_ACTION_FALLBACK_ZH.get(issue.kind, "")
 
 
+_OBSERVED_BOTTLENECK_TITLES = (
+    (r"Recorded gap before #(\d+) \(([\d.]+)s gap\)",
+     "Recorded gap before #{step} ({seconds}s gap)", ("step", "seconds")),
+    (r"Long recorded tool time: (.+) \(([\d.]+)s\)",
+     "Long recorded tool time: {label} ({seconds}s)", ("label", "seconds")),
+    (r"Long step with recorded context at #(\d+) \(([\d.]+)s\)",
+     "Long step with recorded context at #{step} ({seconds}s)", ("step", "seconds")),
+    (r"Long recorded step at #(\d+) \(([\d.]+)s\)",
+     "Long recorded step at #{step} ({seconds}s)", ("step", "seconds")),
+)
+
+
+def _observed_bottleneck_title(title: str) -> tuple[str, dict[str, str]] | None:
+    for pattern, template, names in _OBSERVED_BOTTLENECK_TITLES:
+        # A tool label is a command prefix and may span lines.
+        if match := re.fullmatch(pattern, title, re.DOTALL):
+            return template, dict(zip(names, match.groups(), strict=True))
+    return None
+
+
 def _issue_title_html(title: str) -> str:
     """Mark authored issue title templates while leaving error/file names intact.
 
@@ -215,6 +235,8 @@ def _issue_title_html(title: str) -> str:
     client-side localization. Dashboard cards still go through
     :func:`_localize_issue_text` for the CodeAgent Chinese presentation.
     """
+    if observed := _observed_bottleneck_title(title):
+        return ui_text(observed[0], **observed[1])
     for pattern, template, names in (
         (r"Context/cache bottleneck at #(\d+) \(([\d.]+)s\)",
          "Context/cache bottleneck at #{step} ({seconds}s)", ("step", "seconds")),
@@ -386,15 +408,19 @@ def _localize_issue_text(issue: OverviewIssue) -> tuple[str, str, str]:
         )
 
     if sid.startswith("antipattern:redundant_reread:"):
-        detail_zh = re.sub(
-            r"(\S+) re-read (\d+)× with no write or compaction in between "
+        # Anchored to the whole detail (built in issues.py): an unanchored
+        # `(\S+) re-read` restarts at every character of a long path, which is
+        # quadratic in the path length, and it dropped paths containing spaces.
+        parsed = re.fullmatch(
+            r"(.+) re-read (\d+)× with no write or compaction in between "
             r"\(steps ([\d, ]+)\)",
-            lambda m: (
-                f"{m.group(1)} 重复读取 {m.group(2)} 次——两次读取之间既没有写入"
-                f"也没有压缩（第 {m.group(3).replace(', ', '、')} 步）"
-            ),
             detail,
+            re.DOTALL,
         )
+        detail_zh = (
+            f"{parsed.group(1)} 重复读取 {parsed.group(2)} 次——两次读取之间既没有写入"
+            f"也没有压缩（第 {parsed.group(3).replace(', ', '、')} 步）"
+        ) if parsed else detail
         return (
             _with_count("重复读取未变更的文件", title),
             detail_zh,
@@ -506,6 +532,20 @@ def _localize_issue_text(issue: OverviewIssue) -> tuple[str, str, str]:
         )
 
     if sid.startswith("bottleneck:"):
+        if observed := _observed_bottleneck_title(title):
+            detail = re.sub(r"Step (\d+):", r"第\1步：", detail)
+            for original, localized in (
+                ("model request elapsed", "模型请求耗时"),
+                ("unattributed step time", "未归因的步骤耗时"),
+                ("recorded gap before step (cause unknown)", "步骤前的记录间隔（原因未知）"),
+                ("executing tools", "用于执行工具"),
+                ("tool execution", "工具执行"),
+                (" total tokens", " 个令牌（总计）"),
+                ("[timing incomplete]", "［计时记录不完整］"),
+            ):
+                detail = detail.replace(original, localized)
+            return translate(observed[0], "zh-CN", **observed[1]), detail, translate(why, "zh-CN")
+
         m = re.match(r"Tool bottleneck: (.+) \((\d+(?:\.\d+)?)s\)$", title)
         if m:
             # Plain title: tool name + duration; the full command/target is in
@@ -740,12 +780,15 @@ class _IssueGroupView:
     leaves: tuple[tuple[int, OverviewIssue], ...]  # (leaf_number, issue)
 
 
+#: Group headings mirror the leaf titles of ``detect_performance_bottlenecks``:
+#: they name what was recorded and, like the leaves, assert no cause.
 _BOTTLENECK_CAUSE_LABELS = {
-    "idle": ("Idle / queue bottleneck", "空闲/排队瓶颈"),
-    "tool": ("Tool bottleneck", "工具瓶颈"),
-    "context": ("Context / cache bottleneck", "上下文/缓存瓶颈"),
-    "inference": ("Inference bottleneck", "推理瓶颈"),
+    "idle": ("Recorded gaps before steps", "步骤前的记录间隔"),
+    "tool": ("Long recorded tool time", "记录中的工具耗时较长"),
+    "context": ("Long steps with recorded context", "记录上下文较大的长耗时步骤"),
+    "inference": ("Long recorded steps", "记录耗时较长的步骤"),
 }
+_BOTTLENECK_FALLBACK_LABEL = ("Recorded duration outliers", "记录的耗时离群步骤")
 
 
 def _issue_family_key(issue: OverviewIssue) -> tuple[str, ...] | None:
@@ -769,7 +812,7 @@ def _group_parent_title(key: tuple[str, ...], n: int) -> tuple[str, str]:
     if kind == "search_waste":
         return "Wasted searches", "搜索浪费"
     if kind == "bottleneck":
-        english, chinese = _BOTTLENECK_CAUSE_LABELS.get(key[1], ("Performance bottleneck", "性能瓶颈"))
+        english, chinese = _BOTTLENECK_CAUSE_LABELS.get(key[1], _BOTTLENECK_FALLBACK_LABEL)
         return f"{english} ({n})", f"{chinese}（{n}）"
     return f"Related issues ({n})", f"相关问题（{n}）"
 
@@ -875,12 +918,14 @@ def _fmt_k(n: float) -> str:
     return f"{n / 1_000_000:.2f}M"
 
 
-def _run_numbers_html(steps: list[dict], metrics: dict) -> list[str]:
-    """The headline numbers of a run, marked for display in both locales."""
+def _run_numbers_html(steps: list[dict], metrics: dict, wall: float | None = None) -> list[str]:
+    """The headline numbers of a run, marked for display in both locales.
+
+    *wall* is the recorded session clock in seconds; it is shown when positive.
+    """
     from ..metrics import format_duration_seconds
 
     nums = [paired_text(f"{len(steps)} steps", f"{len(steps)} 步")]
-    wall = metrics.get("wall_clock")
     if isinstance(wall, (int, float)) and wall > 0:
         nums.append(format_duration_seconds(wall))
     toks = metrics.get("tokens") or {}
@@ -889,7 +934,15 @@ def _run_numbers_html(steps: list[dict], metrics: dict) -> list[str]:
         nums.append(f"{_fmt_k(total_tokens)} tokens")
     cache_read = toks.get("cache_read") or 0
     fresh = toks.get("input") or 0
-    if cache_read + fresh > 0:
+    if metrics.get("data_quality", {}).get("profile") == "atif":
+        from ..telemetry_quality import complete_field
+
+        quality = metrics["data_quality"]
+        if fresh > 0 and all(complete_field(quality, field) for field in ("tokens.input", "tokens.cache_read")):
+            # ATIF's prompt input already includes cache hits.
+            pct = round(cache_read / fresh * 100, 1)
+            nums.append(paired_text(f"{pct}% prompt cache hit", f"输入缓存命中 {pct}%"))
+    elif cache_read + fresh > 0:
         pct = round(cache_read / (cache_read + fresh) * 100)
         nums.append(paired_text(f"{pct}% cache hit", f"缓存命中 {pct}%"))
     tool_n = metrics.get("tool_call_count") or 0
@@ -1002,7 +1055,10 @@ def build_run_summary_html(
     elif ai_pending:
         rows.append(_row("Task and outcome", "任务与结局", _run_pending_value_html()))
     metrics = getattr(session, "metrics", None) or {}
-    rows.append(_row("Metrics", "数字", " · ".join(_run_numbers_html(steps, metrics))))
+    # The recorded clock, as Overview's Wall-Clock card shows it; session
+    # stand-ins without one keep the legacy metric.
+    wall = getattr(session, "wall_clock_seconds", metrics.get("wall_clock"))
+    rows.append(_row("Metrics", "数字", " · ".join(_run_numbers_html(steps, metrics, wall))))
     return "<div class='ov-run-summary'>" + "".join(rows) + "</div>"
 
 
@@ -1023,7 +1079,7 @@ def _verdict_banner_html(
             "此记录的证据不足，无法执行全部工作流检查。",
         )
     elif not issues:
-        color = "var(--ov-success)"
+        color = "var(--ov-success-text)"
         head = paired_text("✅ No major issues detected", "✅ 未检测到明显问题")
         text = paired_text("Explore the execution details in the sections below.", "可在下方各分区查看执行细节。")
     else:

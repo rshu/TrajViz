@@ -1,0 +1,313 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "agents": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "format": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "id": {
+      "pattern": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+      "type": "string"
+    },
+    "indexed_at": {
+      "format": "date-time",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "indexing": {
+      "additionalProperties": false,
+      "properties": {
+        "capture_policy": {
+          "enum": [
+            "root",
+            "pinned"
+          ]
+        },
+        "chunks": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "eligible_bytes": {
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "include_family": {
+          "type": "boolean"
+        },
+        "indexed_bytes": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "limits": {
+          "additionalProperties": false,
+          "properties": {
+            "max_chunk_bytes": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "max_text_bytes": {
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "max_chunk_bytes",
+            "max_text_bytes"
+          ],
+          "type": "object"
+        },
+        "omitted_bytes": {
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "policy_restriction": {
+          "type": "boolean"
+        },
+        "preview_only": {
+          "type": "boolean"
+        },
+        "profile": {
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string"
+        },
+        "text_complete": {
+          "type": "boolean"
+        },
+        "text_policy": {
+          "pattern": "[0-9a-f]{64}",
+          "type": "string"
+        }
+      },
+      "required": [
+        "enabled",
+        "indexed_bytes",
+        "omitted_bytes",
+        "profile",
+        "text_complete"
+      ],
+      "type": "object"
+    },
+    "match_metadata": {
+      "additionalProperties": false,
+      "properties": {
+        "dataset": {
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string"
+        },
+        "experiment_id": {
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string"
+        },
+        "repo_revision": {
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string"
+        },
+        "task_id": {
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string"
+        },
+        "trial_id": {
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string"
+        },
+        "variant_id": {
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "models": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "native_session_ids": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "origin_sha256": {
+      "pattern": "[0-9a-f]{64}",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "physical_digest": {
+      "pattern": "[0-9a-f]{64}",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "project": {
+      "type": "string"
+    },
+    "providers": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "relative_source": {
+      "type": "string"
+    },
+    "revision": {
+      "pattern": "[0-9a-f]{64}",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "root_id": {
+      "pattern": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "selector": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "source_sha256": {
+      "pattern": "[0-9a-f]{64}",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "source_time": {
+      "additionalProperties": false,
+      "properties": {
+        "basis": {
+          "enum": [
+            "recorded",
+            "unknown"
+          ]
+        },
+        "finished_at": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "started_at": {
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "basis",
+        "finished_at",
+        "started_at"
+      ],
+      "type": "object"
+    },
+    "status": {
+      "enum": [
+        "ready",
+        "changed_since_index",
+        "source_missing",
+        "source_unreadable",
+        "scope_unavailable",
+        "parse_failed",
+        "size_limited",
+        "not_checked",
+        "family_member"
+      ]
+    },
+    "summary": {
+      "additionalProperties": false,
+      "properties": {
+        "runtime_steps": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "steps": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tool_calls": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "title": {
+      "type": "string"
+    },
+    "warnings": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "agents",
+    "format",
+    "id",
+    "indexed_at",
+    "indexing",
+    "match_metadata",
+    "models",
+    "native_session_ids",
+    "origin_sha256",
+    "physical_digest",
+    "project",
+    "providers",
+    "relative_source",
+    "revision",
+    "root_id",
+    "schema_version",
+    "selector",
+    "source_sha256",
+    "source_time",
+    "status",
+    "summary",
+    "title",
+    "warnings"
+  ],
+  "title": "Library entry",
+  "type": "object"
+}

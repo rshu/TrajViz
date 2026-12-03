@@ -2,8 +2,12 @@
 
 import json
 import math
+from collections.abc import Sequence
 from typing import Any
 
+from ..native_evidence import capture_step_fields, capture_tool_fields, field_evidence
+from ..pricing_capture import capture_pi_event, is_converter_charge_evidence
+from ..pricing_identity import is_converter_pricing_identity
 from .common import _iso_to_epoch_ms
 
 # Pi coding-agent tools use lowercase names and a `path` argument. Map them to
@@ -18,6 +22,65 @@ _PI_TOOL_NAMES = {
     "find": "Glob",
     "ls": "Glob",
 }
+_PI_USAGE_ALIASES = {
+    "input": "input", "output": "output", "reasoning": "reasoning",
+    "cacheRead": "cache_read", "cacheWrite": "cache_write", "totalTokens": "total",
+}
+
+
+def _pi_source_ref(event: dict, raw_index: int, session: dict, call_id: object = None) -> dict:
+    values = {"raw_index": raw_index, "session_id": session.get("id"),
+              "message_id": event.get("id"), "call_id": call_id}
+    return {key: value for key, value in values.items()
+            if type(value) is int and key == "raw_index" and 0 <= value <= 2**53 - 1
+            or key != "raw_index" and isinstance(value, str) and len(value) <= 4096}
+
+
+def _pi_usage_evidence(usage: Any, *, source_refs: list[dict]) -> dict:
+    usage = usage if isinstance(usage, dict) else {}
+    tokens = {target: usage[source] for source, target in _PI_USAGE_ALIASES.items() if source in usage}
+    facts = {key: fact for key, fact in capture_step_fields(
+        {"tokens": tokens}, format_id="pi",
+    ).items() if key.startswith("tokens.")}
+    components = ("input", "output", "cacheRead", "cacheWrite")
+    def valid(value: Any) -> bool:
+        return type(value) in (int, float) and math.isfinite(value) and value >= 0
+    component_total = sum(_pi_int(usage.get(key)) for key in components)
+    if (not valid(usage.get("totalTokens")) or component_total > _pi_int(usage.get("totalTokens"))):
+        available = [key for key in components if valid(usage.get(key))]
+        if available:
+            complete = len(available) == len(components)
+            facts["tokens.total"] = field_evidence(
+                "derived" if complete else "partial", basis="pi.disjoint_usage_component_sum",
+                reason=("The normalized total includes disjoint cache counters omitted by the source total."
+                        if valid(usage.get("totalTokens")) else None if complete
+                        else "Only some disjoint token counters were recorded; the normalized total sums those available."),
+                source_refs=source_refs,
+            )
+    for fact in facts.values():
+        if fact["status"] != "unavailable" and not fact["source_refs"]:
+            fact["source_refs"] = source_refs
+    return facts
+
+
+def _pi_ref_all(facts: dict, source_refs: Sequence[dict]) -> dict:
+    """Point every fact without coordinates, recorded or not, at its JSONL event.
+
+    A step's ``raw_index`` stays its converted message position, as released,
+    so the loaded-step fallback in ``attach_source_refs`` would name another
+    record. JSONL offsets live only in these evidence ``source_refs``.
+    """
+    for fact in facts.values():
+        if not fact["source_refs"]:
+            fact["source_refs"] = [dict(ref) for ref in source_refs]
+    return facts
+
+
+def _pi_tool_input_evidence(arguments: Any, *, source_refs: Sequence[dict]) -> dict:
+    fact = capture_tool_fields({"input": arguments}, format_id="pi")["tool_inputs"]
+    if fact["status"] != "unavailable":
+        return field_evidence("derived", basis="pi.normalized_tool_arguments", source_refs=source_refs)
+    return fact
 
 
 def _pi_event_ts_ms(event: dict) -> int | None:
@@ -61,7 +124,8 @@ def _pi_extract_usage(usage: Any) -> dict | None:
     component_total = inp + out + cache_read + cache_write
     vendor_total = _pi_int(usage.get("totalTokens"))
     total = max(component_total, vendor_total)
-    if not any((total, inp, out, reasoning, cache_read, cache_write)):
+    if not any(type(usage.get(key)) in (int, float) and math.isfinite(usage[key])
+               for key in _PI_USAGE_ALIASES):
         return None
     return {
         "total": total,
@@ -140,7 +204,7 @@ def _pi_normalize_tool(name: str, arguments: Any) -> tuple[str, dict]:
     return canonical, args
 
 
-def _pi_nested_tool_parts(nested: Any, parent_id: str) -> list[dict]:
+def _pi_nested_tool_parts(nested: Any, parent_id: str, *, source_refs: Sequence[dict] = ()) -> list[dict]:
     """Expose recorded nested calls without inventing result text or windows."""
     if not isinstance(nested, dict) or not isinstance(nested.get("calls"), list):
         return []
@@ -158,6 +222,16 @@ def _pi_nested_tool_parts(nested: Any, parent_id: str) -> list[dict]:
         duration = call.get("durationMs")
         if isinstance(duration, (int, float)) and not isinstance(duration, bool) and math.isfinite(duration) and duration >= 0:
             metadata["totalDurationMs"] = duration
+        given = {}
+        if "arguments" in call:
+            given["input"] = call["arguments"]
+        if recorded_status in {"ok", "error"}:
+            given["status"] = status
+        if "totalDurationMs" in metadata:
+            given["duration_ms"] = metadata["totalDurationMs"]
+        facts = capture_tool_fields(given, format_id="pi")
+        facts["tool_inputs"] = _pi_tool_input_evidence(call.get("arguments"), source_refs=source_refs)
+        metadata["field_evidence"] = _pi_ref_all(facts, source_refs)
         parts.append({"type": "tool_call", "tool_name": name, "tool_id": call.get("id") or "",
                       "state": {"status": status, "input": arguments, "output": "",
                                 "error": call.get("error"), "metadata": metadata}})
@@ -198,13 +272,48 @@ def _convert_pi_to_internal(events: list[dict]) -> dict:
             info["tokens"] = tokens
         if extra:
             info.update(extra)
+        # No rawIndex: step raw_index stays the message position that label
+        # sidecars and pattern lookups use. JSONL offsets live in source_refs.
+        source_message = event.get("message") if isinstance(event.get("message"), dict) else event
+        source_ref = _pi_source_ref(event, raw_index, session)
+        facts = capture_step_fields({"parts": parts}, format_id="pi")
+        facts.update(_pi_usage_evidence(source_message.get("usage"), source_refs=[source_ref]))
+        content = source_message.get("content")
+        source_text = isinstance(content, str) or any(
+            isinstance(item.get("thinking") if item.get("type") == "thinking" else item.get("text"), str)
+            for item in _pi_iter_content(content) if item.get("type") in {"text", "thinking"}
+        )
+        summary = event.get("summary") if event.get("type") in {"compaction", "branch_summary"} else None
+        if source_text or isinstance(summary, str):
+            facts["text"] = field_evidence("observed", basis="pi.message_content", source_refs=[source_ref])
+        elif parts and any(part.get("type") in {"text", "reasoning"} for part in parts):
+            facts["text"] = field_evidence(
+                "derived" if isinstance(source_message.get("sections"), dict) or content is not None else "unavailable",
+                basis="pi.rendered_context", source_refs=[source_ref],
+                reason="This display text is rendered from context, attachment, or control metadata rather than recorded response text.",
+            )
+        _pi_ref_all(facts, [source_ref])
+        info["field_evidence"] = facts
+        charges = event.get("_charge_evidence")
+        if not is_converter_charge_evidence(charges):
+            charges = capture_pi_event(event, raw_index=raw_index, session_id=session.get("id") or "")
+        if charges["facts"] and (source_message.get("role") != "toolResult" or role == "tool"):
+            # Keep the ownership tag until the generic parser has verified it.
+            info["_charge_evidence"] = charges
+        if role == "assistant" and is_converter_pricing_identity(event.get("_pricing_identity")):
+            info["_pricing_identity"] = event["_pricing_identity"]
         messages.append({"info": info, "parts": parts})
 
-    for event in events:
+    for raw_index, event in enumerate(events):
         if not isinstance(event, dict):
             continue
         etype = event.get("type")
         ts = _pi_event_ts_ms(event)
+        source_ref = _pi_source_ref(event, raw_index, session)
+        owned_charges = event.get("_charge_evidence")
+        if not is_converter_charge_evidence(owned_charges):
+            owned_charges = capture_pi_event(event, raw_index=raw_index, session_id=session.get("id") or "")
+        has_charge = bool(owned_charges["facts"])
 
         if etype == "session":
             session = event
@@ -247,7 +356,7 @@ def _convert_pi_to_internal(events: list[dict]) -> dict:
             elif etype == "branch_summary":
                 _append("assistant", ts, [{"type": "text", "text": event.get("summary") or "", "synthetic": True}],
                         tokens=tokens, extra=extra)
-            elif tokens:
+            elif tokens or has_charge:
                 _append("assistant", ts, [{"type": "step_finish", "name": "usage", "reason": event.get("kind") or ""}],
                         tokens=tokens, extra=extra)
             continue
@@ -294,6 +403,17 @@ def _convert_pi_to_internal(events: list[dict]) -> dict:
                         "truncated": msg.get("truncated") is True, "fullOutputPath": msg.get("fullOutputPath"),
                         "excludeFromContext": msg.get("excludeFromContext") is True,
                         "_outcome_observed": cancelled or has_exit, "pi_user_command": True}
+            given = {}
+            if "command" in msg:
+                given["input"] = {"command": msg["command"]}
+            if "output" in msg:
+                given["output"] = msg["output"]
+            facts = capture_tool_fields(given, format_id="pi")
+            if has_exit or cancelled:
+                facts["tool_outcomes"] = field_evidence(
+                    "derived", basis="pi.recorded_exit_or_cancellation", source_refs=[source_ref],
+                )
+            metadata["field_evidence"] = _pi_ref_all(facts, [source_ref])
             _append("system", created if created is not None else ts,
                     [{"type": "tool", "tool_name": "Bash", "tool_id": event.get("id") or "",
                       "state": {"status": "error" if failed else "success" if has_exit else "unknown",
@@ -321,6 +441,10 @@ def _convert_pi_to_internal(events: list[dict]) -> dict:
                         item.get("arguments"),
                     )
                     call_id = item.get("id") or ""
+                    call_ref = _pi_source_ref(event, raw_index, session, call_id)
+                    facts = capture_tool_fields({}, format_id="pi")
+                    facts["tool_inputs"] = _pi_tool_input_evidence(item.get("arguments"), source_refs=[call_ref])
+                    _pi_ref_all(facts, [call_ref])
                     part = {
                         "type": "tool_call",
                         "tool_name": tool_name,
@@ -328,6 +452,7 @@ def _convert_pi_to_internal(events: list[dict]) -> dict:
                         "status": "pending",
                         "input": tool_input,
                         "output": "",
+                        "state": {"metadata": {"field_evidence": facts}},
                     }
                     parts.append(part)
                     tool_owner_parts[id(part)] = parts
@@ -352,7 +477,7 @@ def _convert_pi_to_internal(events: list[dict]) -> dict:
                 extra["finish"] = stop
             if not parts and stop in {"error", "aborted", "deferred", "pending"}:
                 parts = [{"type": "text", "text": f"[Response {stop}]"}]
-            if parts or tokens:
+            if parts or tokens or has_charge:
                 _append("assistant", created if created is not None else ts, parts, tokens=tokens, extra=extra)
                 # The outer timestamp is stamped by SessionManager when the
                 # settled message is persisted; nested timestamp starts it.
@@ -361,10 +486,17 @@ def _convert_pi_to_internal(events: list[dict]) -> dict:
                 if (created is not None and isinstance(duration, (int, float)) and not isinstance(duration, bool)
                         and math.isfinite(duration) and duration >= 0):
                     messages[-1]["info"]["time"]["completed"] = created + duration
+                    messages[-1]["info"]["field_evidence"]["duration"] = field_evidence(
+                        "observed", basis="pi.reported_message_duration", source_refs=[source_ref],
+                    )
                 else:
                     persisted = _iso_to_epoch_ms(event.get("timestamp") if isinstance(event.get("timestamp"), str) else None)
                     if created is not None and persisted is not None and persisted >= created:
                         messages[-1]["info"]["time"]["completed"] = persisted
+                        messages[-1]["info"]["field_evidence"]["duration"] = field_evidence(
+                            "derived", basis="pi.message_persistence_interval", source_refs=[source_ref],
+                            reason="Elapsed message-start and persistence timestamps may include storage overhead.",
+                        )
 
         elif role == "toolResult":
             call_id = msg.get("toolCallId") or ""
@@ -372,11 +504,18 @@ def _convert_pi_to_internal(events: list[dict]) -> dict:
             is_error = bool(msg.get("isError"))
             status = "error" if is_error else "success"
             result_metadata = {"pi_result": {key: msg[key] for key in ("details", "usage", "nestedCalls") if key in msg}}
+            result_ref = _pi_source_ref(event, raw_index, session, call_id)
+            given = {"output": output} if "content" in msg and msg["content"] is not None else {}
+            if isinstance(msg.get("isError"), bool):
+                given["status"] = status
+            facts = _pi_ref_all(capture_tool_fields(given, format_id="pi"), [result_ref])
+            result_metadata["field_evidence"] = facts
             result_state = {"status": status, "output": output, "metadata": result_metadata}
             duration = msg.get("durationMs")
             if (isinstance(duration, (int, float)) and not isinstance(duration, bool)
                     and math.isfinite(duration) and duration >= 0):
                 result_metadata["totalDurationMs"] = duration
+                facts["duration"] = field_evidence("observed", basis="pi.reported_tool_duration", source_refs=[result_ref])
                 end = created if created is not None else ts
                 if end is not None:
                     result_state["time"] = {"start": end - duration, "end": end}
@@ -394,13 +533,16 @@ def _convert_pi_to_internal(events: list[dict]) -> dict:
             if part is not None and pending_tools.get(call_id) is part:
                 pending_tools.pop(call_id, None)
             if part is not None:
+                input_fact = part.get("state", {}).get("metadata", {}).get("field_evidence", {}).get("tool_inputs")
+                if input_fact is not None:
+                    facts["tool_inputs"] = input_fact
                 part["output"] = output
                 part["status"] = status
                 if is_error:
                     part["error"] = output
                 state = part.setdefault("state", {})
                 state.update(result_state, input=part["input"])
-                tool_owner_parts[id(part)].extend(_pi_nested_tool_parts(msg.get("nestedCalls"), call_id))
+                tool_owner_parts[id(part)].extend(_pi_nested_tool_parts(msg.get("nestedCalls"), call_id, source_refs=[result_ref]))
             else:
                 tool_name, _ = _pi_normalize_tool(msg.get("toolName") or "?", {})
                 _append(
@@ -421,9 +563,9 @@ def _convert_pi_to_internal(events: list[dict]) -> dict:
                     extra={"id": event.get("id") or "", "parentID": event.get("parentId") or "",
                            "type": "tool_result"},
                 )
-                messages[-1]["parts"].extend(_pi_nested_tool_parts(msg.get("nestedCalls"), call_id))
+                messages[-1]["parts"].extend(_pi_nested_tool_parts(msg.get("nestedCalls"), call_id, source_refs=[result_ref]))
             tokens = _pi_extract_usage(msg.get("usage"))
-            if tokens:
+            if tokens or has_charge:
                 _append("tool", created if created is not None else ts,
                         [{"type": "step_finish", "name": "tool_usage", "reason": msg.get("toolName") or ""}],
                         tokens=tokens, extra={"id": f"{event.get('id') or call_id}:usage",

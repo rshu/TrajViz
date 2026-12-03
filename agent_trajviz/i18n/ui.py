@@ -67,19 +67,26 @@ def language_selector():
                     scale=0, min_width=84, elem_id="tv-language-selector")
 
 
-def bind_language(app, selector):
+def bind_language(app, selector, *, fixed_choices=(), client_tab_groups=()):
     """Register presentation props once, then update them per browser session.
 
     Input values, selections, keys, plot data and result bodies are never
-    overwritten. Mutable choice lists are intentionally excluded.
+    overwritten. Choose fixed-choice outputs explicitly when their callbacks
+    update the value without replacing the available choices. Tab groups
+    with client-managed captions keep their Gradio labels stable.
     """
     import gradio as gr
     translations = catalog()
     targets = []
     specs = []
     outputs = {getattr(output, "_id", None) for fn in app.fns.values() for output in fn.outputs}
+    fixed_choice_ids = {component._id for component in fixed_choices}
+    client_tab_ids = {tab._id for group in client_tab_groups for tab in group.children}
+    for group in client_tab_groups:
+        group.elem_classes = [*(group.elem_classes or []), "tv-local-tab-captions"]
     for component in list(app.blocks.values()):
-        if component is selector:
+        if (component is selector or component._id in client_tab_ids
+                or "tv-literal-plugin-copy" in (getattr(component, "elem_classes", None) or ())):
             continue
         if isinstance(component, gr.Textbox) and component.type == "password":
             # A presentation-only Gradio update can still replace a password
@@ -98,7 +105,8 @@ def bind_language(app, selector):
                 props["value"] = value
         if isinstance(component, gr.Dataframe) and component.headers:
             props["headers"] = tuple(component.headers)
-        if isinstance(component, (gr.Dropdown, gr.Radio, gr.CheckboxGroup)) and component._id not in outputs:
+        if (isinstance(component, (gr.Dropdown, gr.Radio, gr.CheckboxGroup))
+                and (component._id not in outputs or component._id in fixed_choice_ids)):
             props["choices"] = tuple(component.choices)
         if isinstance(component, gr.HTML) and isinstance(component.value, str) and component.value:
             parser = _OwnedHTML()
@@ -136,11 +144,14 @@ def bind_language(app, selector):
         language = normalize_language(language)
         return gr.update(value=language), language, *updates(language)
 
-    selector.change(change, inputs=selector, outputs=[locale, preference, *targets],
-                    js="(language) => { window.tvSetLanguage?.(language); return language; }",
-                    queue=False, api_name=False, show_progress="hidden")
-    app.load(restore, inputs=preference, outputs=[selector, locale, *targets],
-             queue=False, api_name=False, show_progress="hidden")
+    selector.input(change, inputs=selector, outputs=[locale, preference, *targets],
+                   js="(language) => { window.tvSetLanguage?.(language); return language; }",
+                   queue=False, api_name=False, show_progress="hidden")
+    startup = app.load(restore, inputs=preference, outputs=[selector, locale, *targets],
+                       queue=False, api_name=False, show_progress="hidden")
+    startup.then(fn=None, inputs=selector,
+                 js="(language) => { window.tvFinishLanguageRestore?.(language); }",
+                 queue=False, api_name=False, show_progress="hidden")
     return locale
 
 

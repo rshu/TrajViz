@@ -13,7 +13,7 @@ import inspect
 import unittest
 
 PUBLIC_MODULES = ["agent_trajviz", "agent_trajviz.figures", "agent_trajviz.dashboard", "agent_trajviz.llm",
-                  "agent_trajviz.attribution"]
+                  "agent_trajviz.attribution", "agent_trajviz.library"]
 
 
 def _undocumented(module_name: str) -> list[str]:

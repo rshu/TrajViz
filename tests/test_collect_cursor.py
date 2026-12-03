@@ -287,6 +287,26 @@ class CursorConsolidatorTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertTrue(self.parent_jsonl.read_text(encoding="utf-8").startswith("{"))
 
+    def test_a_database_found_without_db_is_still_protected(self) -> None:
+        # The collector locates Cursor's global database by itself; passing that
+        # path in the output slot must not replace every Composer chat with JSON.
+        original = self.database.read_bytes()
+        with patch.dict("os.environ", {"CURSOR_STATE_VSCDB": str(self.database)}), \
+                contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            code = consolidator.main([PARENT_ID, str(self.database), "--projects-dir", str(self.projects)])
+        self.assertEqual(code, 1)
+        self.assertEqual(self.database.read_bytes(), original)
+
+    def test_database_sidecars_and_child_transcripts_are_protected(self) -> None:
+        for output in (Path(f"{self.database}-wal"), self.child_jsonl):
+            with self.subTest(output=output.name):
+                before = output.read_bytes() if output.exists() else None
+                with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+                    code = consolidator.main([PARENT_ID, str(output), "--projects-dir", str(self.projects),
+                                              "--db", str(self.database)])
+                self.assertEqual(code, 1)
+                self.assertEqual(output.read_bytes() if output.exists() else None, before)
+
     def test_list_includes_chat_id_and_title(self) -> None:
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):

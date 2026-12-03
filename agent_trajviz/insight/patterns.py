@@ -21,6 +21,7 @@ from agent_trajviz.tool_vocab import (
     WRITE_PATH_KEYS,
     WRITE_TOOL_NAMES as _WRITE_TOOL_NAMES,
     write_target_path,
+    write_target_paths,
 )
 
 
@@ -899,7 +900,10 @@ def detect_tool_selection_antipatterns(steps: list[dict]) -> list[dict]:
             if tc.get("tool_name") not in BASH_TOOL_NAMES:
                 continue
             inp = tc.get("input", {})
-            cmd = inp.get("command", "") if isinstance(inp, dict) else ""
+            cmd = inp.get("command") if isinstance(inp, dict) else None
+            if not isinstance(cmd, str):
+                # Input is kept as recorded: a model may send an argv list or null.
+                continue
             for pattern in _BASH_READ_PATTERNS:
                 if pattern.search(cmd):
                     flagged.append({
@@ -941,11 +945,9 @@ def detect_edit_thrash(steps: list[dict]) -> list[dict]:
             if name not in _WRITE_TOOL_NAMES:
                 continue
             inp = tc.get("input", {})
-            path = write_target_path(inp) if isinstance(inp, dict) else ""
-            if not path:
-                continue
-            path = path.replace("\\", "/")
-            by_path.setdefault(path, []).append((idx, tool_call_failed(tc)))
+            failed = tool_call_failed(tc)
+            for path in write_target_paths(inp) if isinstance(inp, dict) else []:
+                by_path.setdefault(path.replace("\\", "/"), []).append((idx, failed))
 
     thrash: list[dict] = []
     for path, events in by_path.items():
@@ -1261,18 +1263,22 @@ def detect_user_repeats(steps: list[dict]) -> list[dict]:
     list[dict]
         ``{"message", "count", "steps": [int]}``, most repeated first.
     """
-    by_message: dict[str, list[int]] = {}
+    by_message: dict[tuple[str, str], list[int]] = {}
     for s in steps[:_MAX_STEPS]:
         if s.get("role") != "user":
             continue
         text = re.sub(r"\s+", " ", _user_typed_text(s)).strip()
         if not text:
             continue
-        by_message.setdefault(text, []).append(int(s.get("index", 0)))
+        # Embedded ATIF trajectories may reuse a session id. A delegated
+        # request in another document is not a repeat in this conversation.
+        metadata = s.get("_atif")
+        scope = str(metadata.get("document_pointer", "")) if isinstance(metadata, dict) else ""
+        by_message.setdefault((scope, text), []).append(int(s.get("index", 0)))
 
     out = [
         {"message": text, "count": len(idxs), "steps": sorted(idxs)}
-        for text, idxs in by_message.items()
+        for (_scope, text), idxs in by_message.items()
         if len(idxs) >= 2
     ]
     out.sort(key=lambda r: (-r["count"], r["steps"][0]))
@@ -1320,10 +1326,10 @@ def detect_unvalidated_writes(steps: list[dict]) -> list[dict]:
             if name in _WRITE_TOOL_NAMES:
                 if tool_call_failed(tc):
                     continue
-                path = write_target_path(inp if isinstance(inp, dict) else {})
-                if path and path.lower().endswith(_CODE_EXTENSIONS):
-                    write_steps.append(idx)
-                    paths.add(path)
+                for path in write_target_paths(inp if isinstance(inp, dict) else {}):
+                    if path.lower().endswith(_CODE_EXTENSIONS):
+                        write_steps.append(idx)
+                        paths.add(path)
             elif isinstance(inp, dict):
                 command = as_text(inp.get("command"))
                 if _is_validation_command(command) or _smoke_runs_command(command):
@@ -1390,23 +1396,40 @@ def _paths_match_rewrite(tracked: str, rewritten: str) -> bool:
     return a == b or a.endswith("/" + b) or b.endswith("/" + a)
 
 
+def _read_context(step: dict) -> tuple[str, str | None]:
+    """The conversation a read belongs to: its session, and its ATIF document.
+
+    Embedded ATIF documents can share one run-wide session id while each
+    holds its own context.
+    """
+    metadata = step.get("_atif")
+    pointer = metadata.get("document_pointer") if isinstance(metadata, dict) else None
+    return as_text(step.get("session_id")), pointer if isinstance(pointer, str) else None
+
+
 def _invalidate_reads(
-    last_valid: dict[str, dict[str, dict[str, int]]],
-    conv: str,
+    last_valid: dict[tuple[str, str | None], dict[str, dict[str, int]]],
+    conv: tuple[str, str | None],
     path: str | None,
 ) -> None:
-    """Drop live read signatures for *path*, or the whole conversation if None."""
-    if path is None:
-        last_valid.pop(conv, None)
-        return
-    by_path = last_valid.get(conv)
-    if by_path is None:
-        return
-    if path in by_path:
-        by_path.pop(path, None)
-        return
-    for tracked in [p for p in by_path if _paths_match_rewrite(p, path)]:
-        by_path.pop(tracked, None)
+    """Drop live read signatures for *path*, or all of them if None.
+
+    A write reaches the writer's conversation. A write in an ATIF document
+    reaches every document of the import too, since they record one workspace.
+    """
+    contexts = [key for key in last_valid if key[1] is not None] if conv[1] is not None else [conv]
+    for context in contexts:
+        if path is None:
+            last_valid.pop(context, None)
+            continue
+        by_path = last_valid.get(context)
+        if by_path is None:
+            continue
+        if path in by_path:
+            by_path.pop(path, None)
+            continue
+        for tracked in [p for p in by_path if _paths_match_rewrite(p, path)]:
+            by_path.pop(tracked, None)
 
 
 def detect_redundant_re_reads(steps: list[dict]) -> list[dict]:
@@ -1417,7 +1440,9 @@ def detect_redundant_re_reads(steps: list[dict]) -> list[dict]:
     different content) *in the same conversation*, no successful write
     touched the file (write tool *or* shell rewrite like ``sed -i`` /
     redirects) and no compaction dropped it from context. Sub-agents hold
-    separate contexts, so their reads are judged independently. Those events
+    separate contexts, so their reads are judged independently; embedded
+    ATIF documents count as separate conversations even when they share a
+    session id, and a write in any of them reaches all of them. Those events
     are exactly the cases where re-reading is justified, which keeps this
     card the honest opposite of the post-compaction thin-read signal.
 
@@ -1428,10 +1453,10 @@ def detect_redundant_re_reads(steps: list[dict]) -> list[dict]:
     """
     # Nested so invalidation is O(signatures for that path), not O(all).
     # conversation -> path -> params-json -> last still-valid read step.
-    last_valid: dict[str, dict[str, dict[str, int]]] = {}
+    last_valid: dict[tuple[str, str | None], dict[str, dict[str, int]]] = {}
     rows: dict[str, dict] = {}
     for s in steps[:_MAX_STEPS]:
-        conv = as_text(s.get("session_id"))
+        conv = _read_context(s)
         if _is_compaction_step(s):
             last_valid.pop(conv, None)
             continue
@@ -1443,8 +1468,7 @@ def detect_redundant_re_reads(steps: list[dict]) -> list[dict]:
             if name in _WRITE_TOOL_NAMES:
                 if tool_call_failed(tc):
                     continue
-                path = write_target_path(inp)
-                if path:
+                for path in write_target_paths(inp):
                     _invalidate_reads(last_valid, conv, path)
             elif name in BASH_TOOL_NAMES:
                 if tool_call_failed(tc):

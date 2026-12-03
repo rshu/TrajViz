@@ -10,6 +10,8 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any
 
+from .native_evidence import STATES, atif_metadata, get_field_evidence, is_copied_context, is_deterministic_step
+
 TOKEN_FIELDS = ("total", "input", "output", "reasoning", "cache_read", "cache_write")
 QUALITY_FIELDS = tuple(f"tokens.{key}" for key in TOKEN_FIELDS) + (
     "duration", "text", "tool_inputs", "tool_outputs", "tool_outcomes", "context",
@@ -20,8 +22,51 @@ def is_otel_step(step: dict) -> bool:
     return isinstance(step.get("_otel"), dict)
 
 
+def is_atif_step(step: dict) -> bool:
+    """Whether the normalized recording retains ATIF document metadata."""
+    return isinstance(step.get("_atif"), dict)
+
+
+def is_evidence_step(step: dict) -> bool:
+    return is_otel_step(step) or is_atif_step(step)
+
+
+def measurement_step(step: dict) -> bool:
+    """Eligible model-usage population, excluding declared copied context."""
+    if is_otel_step(step):
+        return step["_otel"].get("kind") == "model_request"
+    if is_atif_step(step):
+        return (step.get("role") == "assistant" and not is_deterministic_step(step)
+                and atif_metadata(step).get("is_copied_context") is not True)
+    return True
+
+
+def evidence_quality(quality: dict) -> bool:
+    return quality.get("source") == "otlp" or quality.get("profile") == "atif"
+
+
+def usable_count(quality: dict, field: str) -> int:
+    entry = quality.get("fields", {}).get(field, {})
+    return entry.get("observed", 0) + (entry.get("derived", 0) if quality.get("profile") == "atif" else 0)
+
+
+def complete_field(quality: dict, field: str) -> bool:
+    entry = quality.get("fields", {}).get(field, {})
+    return bool(entry.get("total")) and usable_count(quality, field) == entry["total"]
+
+
 def field_observed(step: dict, field: str) -> bool:
-    """Whether a step supplies evidence; native steps keep existing semantics."""
+    """Numeric guard: ATIF permits observed/derived; legacy natives are unchanged.
+
+    The original six-state sidecar is retained. A derived value becoming usable
+    here does not relabel it as a direct source observation.
+    """
+    if is_atif_step(step):
+        if (field.startswith("tokens.") or field in {"duration", "context"}) and (
+            is_deterministic_step(step) or atif_metadata(step).get("is_copied_context") is True
+        ):
+            return False
+        return get_field_evidence(step, field)["status"] in {"observed", "derived"}
     metadata = step.get("_otel")
     return not isinstance(metadata, dict) or metadata.get("fields", {}).get(field) == "observed"
 
@@ -34,6 +79,10 @@ def tool_field_observed(tool: dict, field: str) -> bool:
         return False
     if field == "tool_outputs" and native_metadata.get("_output_observed") is False:
         return False
+    if isinstance(native_metadata.get("_atif"), dict):
+        if native_metadata["_atif"].get("is_copied_context") is True:
+            return False
+        return get_field_evidence(tool, field, tool=True)["status"] in {"observed", "derived"}
     metadata = native_metadata.get("_otel")
     return not isinstance(metadata, dict) or metadata.get("fields", {}).get(field) == "observed"
 
@@ -49,12 +98,54 @@ def _items(steps: list[dict], field: str) -> list[dict]:
     return [step["_otel"] for step in steps if (step.get("_otel") or {}).get("kind") in {"prompt", "model_request"}]
 
 
+def _native_items(steps: list[dict], field: str) -> list[dict]:
+    if field.startswith("tool_"):
+        key = "duration" if field == "tool_duration" else field
+        return [get_field_evidence(call, key, tool=True)
+                for step in steps if not is_copied_context(step)
+                for call in step.get("tool_calls", []) if isinstance(call, dict)]
+    if field.startswith("tokens.") or field in {"duration", "context"}:
+        # User placeholders are not model requests. Include an unusual row only
+        # when its source sidecar actually records usage, occupancy or timing.
+        items = []
+        for step in steps:
+            if is_deterministic_step(step) or atif_metadata(step).get("is_copied_context") is True:
+                continue
+            entry = get_field_evidence(step, field)
+            if step.get("role") == "assistant" or entry["status"] in {"observed", "derived", "estimated", "partial"}:
+                items.append(entry)
+        return items
+    return [get_field_evidence(step, field) for step in steps
+            if step.get("role") in {"user", "assistant", "compaction"}]
+
+
+def _aggregate(items: list[dict]) -> dict:
+    states = Counter(item["status"] for item in items)
+    if not items:
+        status = "unknown"
+    elif states["observed"] == len(items):
+        status = "observed"
+    elif any(states[state] for state in ("observed", "derived", "estimated", "partial")):
+        status = "partial"
+    elif states["unknown"]:
+        status = "unknown"
+    else:
+        status = "unavailable"
+    reasons = Counter(item["reason"] or item["basis"] for item in items if item["status"] != "observed")
+    return {"status": status, **{state: states[state] for state in STATES}, "total": len(items),
+            "reasons": dict(sorted(reasons.items()))}
+
+
 def data_quality(steps: list[dict], raw: dict | None = None) -> dict[str, Any]:
     """Describe coverage over captured operations, without claiming capture completeness."""
     metadata = (raw or {}).get("_otel")
     otel = isinstance(metadata, dict) or any(is_otel_step(step) for step in steps)
     if not otel:
-        return {"source": "native", "basis": "source_records", "capture_complete": None, "fields": {}}
+        fields = {field: _aggregate(_native_items(steps, field)) for field in (*QUALITY_FIELDS, "tool_duration")}
+        result = {"source": "native", "basis": "source_records", "capture_complete": None, "fields": fields}
+        if (raw or {}).get("_atif_format") or any(is_atif_step(step) for step in steps):
+            result["profile"] = "atif"
+        return result
     metadata = metadata if isinstance(metadata, dict) else {}
     fields: dict[str, dict] = {}
     for field in QUALITY_FIELDS:
@@ -77,6 +168,7 @@ def data_quality(steps: list[dict], raw: dict | None = None) -> dict[str, Any]:
         )
         fields[field] = {
             "status": status, "observed": observed, "partial": states["partial"], "total": len(items),
+            "derived": 0, "estimated": 0, "unavailable": states["unavailable"], "unknown": states["unknown"],
             "reasons": dict(sorted(reasons.items())),
         }
     return {
@@ -91,17 +183,21 @@ def data_quality(steps: list[dict], raw: dict | None = None) -> dict[str, Any]:
 def supports(steps: list[dict], field: str, *, require_complete: bool = True) -> bool:
     """Whether evidence is sufficient for an analysis depending on *field*."""
     if not any(is_otel_step(step) for step in steps):
-        return True
+        if not any(is_atif_step(step) for step in steps):
+            return True
+        items = _native_items(steps, field)
+        usable = sum(item["status"] in {"observed", "derived"} for item in items)
+        return bool(items) and usable == len(items) if require_complete else usable > 0
     items = _items(steps, field)
     observed = sum(item.get("fields", {}).get(field) == "observed" for item in items)
     return bool(items) and observed == len(items) if require_complete else observed > 0
 
 
 def public_token_totals(totals: dict, quality: dict) -> dict:
-    if quality["source"] != "otlp":
+    if not evidence_quality(quality):
         return totals
     return {
-        key: value if quality["fields"][f"tokens.{key}"]["observed"] else None
+        key: value if usable_count(quality, f"tokens.{key}") else None
         for key, value in totals.items()
     }
 
@@ -124,7 +220,22 @@ def view_availability(view_id: str, quality: dict, steps: list[dict] | None = No
         "bottlenecks": ("duration",),
     }.get(view_id, ())
     if quality["source"] != "otlp":
-        return {"status": "unknown", "basis": quality["basis"], "fields": {}}
+        if view_id in {"token_usage", "agent_tokens"}:
+            dependencies = tuple(f"tokens.{key}" for key in TOKEN_FIELDS)
+        elif view_id == "tool_durations":
+            dependencies = ("tool_duration",)
+        fields = {field: quality["fields"][field] for field in dependencies if field in quality["fields"]}
+        if not fields:
+            status = "unknown"
+        elif all(field["status"] == "observed" for field in fields.values()):
+            status = "observed"
+        elif any(field["observed"] or field["derived"] or field["estimated"] or field["partial"] for field in fields.values()):
+            status = "partial"
+        elif any(field["status"] == "unknown" for field in fields.values()):
+            status = "unknown"
+        else:
+            status = "unavailable"
+        return {"status": status, "basis": quality["basis"], "fields": fields}
     if view_id in {"token_usage", "agent_tokens"}:
         fields = {f"tokens.{key}": quality["fields"][f"tokens.{key}"] for key in TOKEN_FIELDS}
         complete = all(field["status"] == "observed" for field in fields.values())
@@ -142,6 +253,8 @@ def view_availability(view_id: str, quality: dict, steps: list[dict] | None = No
                           for item in items if item.get("fields", {}).get("duration") != "observed")
         return {"status": status, "basis": quality["basis"], "fields": {"tool_duration": {
             "status": status, "observed": observed, "partial": partial, "total": len(items),
+            "derived": 0, "estimated": 0, "unavailable": sum(item.get("fields", {}).get("duration") == "unavailable" for item in items),
+            "unknown": sum(item.get("fields", {}).get("duration", "unknown") == "unknown" for item in items),
             "reasons": dict(sorted(reasons.items())),
         }}}
     fields = {field: quality["fields"][field] for field in dependencies}

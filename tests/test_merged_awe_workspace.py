@@ -64,13 +64,15 @@ def test_one_main_awe_tab_defaults_to_inspection_with_optional_reference_attribu
     assert sum(tab.label == "AWE" for tab in main_tabs) == 1
     assert not any(tab.label == "Attribution" for tab in main_tabs)
     workspace = _block(app, "awe-workspace")
-    sources = _block(app, "awe-workspace-tabs")
+    sources = _block(app, "awe-workspace-source")
     native = _block(app, "awe-trajectory-workspace")
     saved = _block(app, "awe-saved-workspace")
-    assert sources in set(_descendants(workspace))
-    assert set(sources.children) == {native, saved}
-    assert {tab.label for tab in sources.children} == {"Trajectory", "Saved runs & evaluation"}
-    assert sources.selected == "inspection"
+    assert {sources, native, saved} <= set(_descendants(workspace))
+    assert isinstance(sources, gr.Radio)
+    assert sources.choices == [("Trajectory", "inspection"), ("Saved runs & evaluation", "saved")]
+    assert sources.value == "inspection"
+    assert isinstance(native, gr.Column) and native.visible is True
+    assert isinstance(saved, gr.Column) and saved.visible is False
     native_labels = {getattr(block, "label", None) for block in _descendants(native)}
     native_values = {getattr(block, "value", None) for block in _descendants(native)
                      if isinstance(getattr(block, "value", None), str)}
@@ -88,56 +90,91 @@ def test_one_main_awe_tab_defaults_to_inspection_with_optional_reference_attribu
             if getattr(block, "label", None) in {"Agent", "Instance id", "Reference data root"}} <= reference_ids
     assert {"Saved AWE run (.zip / .json)", "AWE case", "Graph node", "Saved report or artifact"} <= saved_labels
     assert {"Import saved run", "Prepare run download", "Run AWE operation"} <= saved_values
-    saved_tab_labels = {block.label for block in _descendants(saved) if isinstance(block, gr.Tab)}
-    assert {"Case evidence", "Provenance graph", "Symptoms", "Recommendations", "Reports & discovery", "Provenance", "RSI exchange"} <= saved_tab_labels
+    saved_views = _block(app, "awe-saved-view")
+    assert saved_views in set(_descendants(saved))
+    assert isinstance(saved_views, gr.Radio)
+    assert [label for label, _ in saved_views.choices] == [
+        "Case evidence", "Provenance graph", "Symptoms", "Recommendations", "Reports & discovery", "Provenance", "RSI exchange",
+    ]
+    assert saved_views.value == "Case evidence"
 
 
-@pytest.mark.parametrize("mode,expected", [("inspection", [True, True, True, True]),
-                                           ("saved", [False, False, False, False])])
+def test_saved_evidence_views_only_change_the_requested_panel(app):
+    selector = _block(app, "awe-saved-view")
+    event = _function(app, "select_saved_awe_view")
+    assert event.inputs == [selector]
+    assert [view.visible for view in event.outputs] == [True, False, False, False, False, False, False]
+    for index, (_, value) in enumerate(selector.choices):
+        assert [update["visible"] for update in event.fn(value)] == [
+            position == index for position in range(len(selector.choices))
+        ]
+    for (_, value), pane in zip(selector.choices, event.outputs, strict=True):
+        assert "awe-saved-pane" in pane.elem_classes
+        selector_rule = f'input[value={json.dumps(value)}]:checked) #{pane.elem_id}'
+        assert selector_rule in insight.LAUNCH_PRESENTATION["css"]
+
+
+@pytest.mark.parametrize("mode,expected", [("inspection", True), ("saved", False)])
 def test_source_selection_only_changes_workspace_visibility(app, monkeypatch, mode, expected):
     calls = Mock(side_effect=AssertionError("Switching evidence sources must not run a model or operation"))
     monkeypatch.setattr(sidebar, "analyze_loaded_trajectory", calls)
     from agent_trajviz.awe import runtime
     monkeypatch.setattr(runtime, "run_operation", calls)
-    fn = _function(app, "on_awe_workspace_select", mode=mode)
-    result = fn.fn(SimpleNamespace(steps=[{"index": 0}]))
+    fn = _function(app, "on_awe_workspace_select")
+    result = fn.fn(SimpleNamespace(steps=[{"index": 0}]), mode)
     assert result[0] == mode
-    assert [update["visible"] for update in result[1:]] == expected
+    assert [result[i]["visible"] for i in (1, 3, 4)] == [expected] * 3
+    assert ("awe-sidebar-hidden" in result[2]["elem_classes"]) == (mode == "saved")
+    assert "visible" not in result[2]
+    assert [update["visible"] for update in result[5:]] == [mode == "inspection", mode == "saved"]
     assert isinstance(fn.outputs[0], gr.State) and fn.outputs[0].value == "inspection"
-    assert len(fn.inputs) == 1 and isinstance(fn.inputs[0], gr.State)
+    assert len(fn.inputs) == 2 and isinstance(fn.inputs[0], gr.State)
+    assert fn.inputs[1] is _block(app, "awe-workspace-source")
     calls.assert_not_called()
 
 
 @pytest.mark.parametrize("mode", ["inspection", "saved"])
 def test_returning_to_awe_restores_the_selected_source(app, mode):
     result = _function(app, "on_main_tab_select", tab_label="AWE").fn(SimpleNamespace(steps=[{}]), mode)
-    assert result[-1]["selected"] == mode
+    assert result[-1]["value"] == mode
     expected = mode != "saved"
-    assert [value["visible"] for value in result[:4]] == [expected] * 4
+    assert [result[i]["visible"] for i in (0, 2, 3)] == [expected] * 3
+    assert ("awe-sidebar-hidden" in result[1]["elem_classes"]) == (mode == "saved")
     other = _function(app, "on_main_tab_select", tab_label="Overview").fn(SimpleNamespace(steps=[{}]), mode)
-    assert [value["visible"] for value in other[:4]] == [True] * 4
-    assert "selected" not in other[-1]
+    assert [other[i]["visible"] for i in (0, 2, 3)] == [True] * 3
+    assert "awe-sidebar-hidden" not in other[1]["elem_classes"]
+    assert "value" not in other[-1]
+
+
+def test_awe_reentry_and_source_changes_read_state_in_request_order(app):
+    source = _function(app, "on_awe_workspace_select")
+    awe = _function(app, "on_main_tab_select", tab_label="AWE")
+    workflow = _function(app, "on_main_tab_select", tab_label="Workflow")
+    assert source.concurrency_id == awe.concurrency_id == workflow.concurrency_id
+    assert source.concurrency_limit == awe.concurrency_limit == workflow.concurrency_limit == 1
+    assert source.trigger_mode == "always_last"
 
 
 def test_inspection_without_a_loaded_run_retains_upload_controls(app):
     result = _function(app, "on_main_tab_select", tab_label="AWE").fn(None, "inspection")
-    assert [value["visible"] for value in result[:4]] == [True, True, False, False]
-    assert result[-1]["selected"] == "inspection"
+    assert [result[i]["visible"] for i in (0, 2, 3)] == [True, False, False]
+    assert "awe-sidebar-hidden" not in result[1]["elem_classes"]
+    assert result[-1]["value"] == "inspection"
 
 
 def test_source_selection_is_session_state_not_a_global_mode(app):
-    select_saved = _function(app, "on_awe_workspace_select", mode="saved")
+    select_saved = _function(app, "on_awe_workspace_select")
     show_awe = _function(app, "on_main_tab_select", tab_label="AWE")
     first, second = SessionState(app), SessionState(app)
     run_state, mode_state = select_saved.inputs[0], select_saved.outputs[0]
     for state in (first, second):
         state[run_state._id] = SimpleNamespace(steps=[{}])
-    asyncio.run(app.process_api(select_saved, [None], state=first, session_hash="first"))
+    asyncio.run(app.process_api(select_saved, [None, "saved"], state=first, session_hash="first"))
     assert first[mode_state._id] == "saved"
     assert second[mode_state._id] == "inspection"
     for state, expected in ((first, "saved"), (second, "inspection")):
         result = asyncio.run(app.process_api(show_awe, [None, None], state=state, session_hash=expected))
-        assert result["data"][-1]["selected"] == expected
+        assert result["data"][-1]["value"] == expected
 
 
 def test_embedded_remote_workspace_keeps_server_paths_and_execution_disabled(monkeypatch):

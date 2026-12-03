@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import math
 from typing import Any
 
+from ..native_evidence import capture_step_fields, capture_tool_fields, field_evidence
 from .common import _iso_to_epoch_ms
 from .opencode import _convert_opencode_metadata
 
@@ -36,6 +38,41 @@ _ICODE_KIND_TOOLS = {
     "filesystem.write": "Write",
     "filesystem.edit": "Edit",
 }
+
+
+def _icode_number(value: Any) -> bool:
+    if type(value) not in (int, float):
+        return False
+    try:
+        return math.isfinite(value) and value >= 0
+    except OverflowError:
+        return False
+
+
+def _icode_ref(raw_index: int | None, session_id: str, message_id: str = "", call_id: str = "") -> dict:
+    values = {"raw_index": raw_index, "session_id": session_id or None,
+              "message_id": message_id or None, "call_id": call_id or None}
+    return {key: value for key, value in values.items()
+            if key == "raw_index" and (value is None or type(value) is int and 0 <= value <= 2**53 - 1)
+            or key != "raw_index" and (value is None or isinstance(value, str) and len(value) <= 4096)}
+
+
+def _icode_refs(refs: list[dict]) -> list[dict]:
+    return list({tuple(sorted(ref.items())): ref for ref in refs}.values())
+
+
+def _icode_group_evidence(props: dict, source_ref: dict) -> dict:
+    group = _icode_dict(props.get("_group"))
+    tokens = {"total": group["token_count"]} if "token_count" in group else {}
+    fact = capture_step_fields({"tokens": tokens}, format_id="icode")["tokens.total"]
+    if fact["status"] == "observed":
+        value = group["token_count"]
+        return field_evidence(
+            "derived" if int(value) != value else "observed", basis="icode.recorded_group_contribution",
+            reason="The group counter records a message's context contribution, not separate provider input/output usage.",
+            source_refs=[source_ref],
+        )
+    return fact
 
 
 def _icode_int(value: Any) -> int:
@@ -98,12 +135,19 @@ def _icode_compaction_boundaries(
             for m in messages[start:end]
             if isinstance(m, dict)
         )
-        slot = boundaries.setdefault(end, {"delta": 0, "summaries": []})
+        slot = boundaries.setdefault(end, {"delta": 0, "summaries": [], "estimated": False, "missing": False})
         slot["delta"] += summary_tokens - replaced
+        slot["estimated"] |= bool(summary)
+        slot["missing"] |= not isinstance(entry.get("summary_text"), str) or any(
+            not isinstance(message, dict)
+            or not _icode_number(_icode_dict(_icode_props(message).get("_group")).get("token_count"))
+            for message in messages[start:end]
+        )
         if summary:
             slot["summaries"].append(summary)
     return {
-        idx: {"delta": slot["delta"], "summary": "\n".join(slot["summaries"])}
+        idx: {"delta": slot["delta"], "summary": "\n".join(slot["summaries"]),
+              "estimated": slot["estimated"], "missing": slot["missing"]}
         for idx, slot in boundaries.items()
     }
 
@@ -155,11 +199,18 @@ def _icode_iter_contents(contents: Any):
             yield item
 
 
-def _icode_tool_part(name: Any, arguments: Any, call_id: str, tool_kind: str = "") -> dict:
+def _icode_tool_part(name: Any, arguments: Any, call_id: str, tool_kind: str = "", *,
+                     input_recorded: bool = True, source_refs: list[dict] | None = None) -> dict:
     tool_name, tool_input = _icode_normalize_tool(name, arguments, tool_kind)
     metadata = {}
     if tool_kind:
         metadata["_chrys_tool_kind"] = tool_kind
+    facts = capture_tool_fields({"input": arguments} if input_recorded else {}, format_id="icode")
+    if facts["tool_inputs"]["status"] == "observed":
+        facts["tool_inputs"] = field_evidence(
+            "derived", basis="icode.normalized_tool_arguments", source_refs=source_refs or [],
+        )
+    metadata["field_evidence"] = facts
     return {
         "type": "tool",
         "tool": tool_name,
@@ -257,6 +308,45 @@ def _icode_function_result_fields(item: dict) -> tuple[str, bool, str | None, di
     return output, failed, error_type, props
 
 
+def _icode_capture_result(part: dict, item: dict, source_ref: dict, extra: dict) -> None:
+    """Keep recorded result facts separate from synthetic completion defaults."""
+    state = part["state"]
+    metadata = state["metadata"]
+    facts = metadata["field_evidence"]
+    props = _icode_dict(item.get("additional_properties"))
+    result = item.get("result")
+    if isinstance(result, str) and state["output"] == result:
+        facts["tool_outputs"] = field_evidence("observed", basis="icode.function_result", source_refs=[source_ref])
+    elif result is not None or item.get("exception") or props.get("tool_error_message"):
+        facts["tool_outputs"] = field_evidence(
+            "partial" if result is not None and not result and not state["output"] else "derived",
+            basis="icode.rendered_result_or_diagnostic",
+            reason="Non-text results or exception diagnostics are rendered into the normalized output.",
+            source_refs=[source_ref],
+        )
+    outcome_known = (isinstance(props.get("failed"), bool) or bool(item.get("exception"))
+                     or isinstance(props.get("tool_error_kind"), str) and bool(props["tool_error_kind"]))
+    facts["tool_outcomes"] = field_evidence(
+        "derived" if outcome_known else "estimated", basis="icode.result_failure_fields",
+        reason=None if outcome_known else "The legacy completed status assumes success when no failure flag or exception was recorded.",
+        source_refs=[source_ref],
+    )
+    if "totalDurationMs" in extra:
+        facts["duration"] = field_evidence(
+            "derived", basis="icode.child_session_endpoints",
+            source_refs=[_icode_ref(None, _icode_str(extra.get("sessionId")))],
+        )
+    elif facts["duration"]["status"] == "unavailable":
+        time_info = _icode_dict(state.get("time"))
+        start, end = time_info.get("start"), time_info.get("end")
+        if _icode_number(start) and _icode_number(end) and end >= start:
+            facts["duration"] = field_evidence(
+                "estimated", basis="icode.message_result_interval",
+                reason="A message timestamp or result-delivery timestamp fills a missing call endpoint.",
+                source_refs=[source_ref],
+            )
+
+
 def _convert_icode_messages(
     messages: list,
     *,
@@ -273,6 +363,7 @@ def _convert_icode_messages(
     converted_children: dict[str, list[dict]] | None = None,
     compressed_contexts: list | None = None,
     system_overhead_tokens: int = 0,
+    system_overhead_observed: bool = False,
 ) -> list[dict]:
     """Convert one ICode session's messages into OpenCode-shaped records."""
     children_by_invocation = children_by_invocation or {}
@@ -287,6 +378,50 @@ def _convert_icode_messages(
     window_tokens = system_overhead_tokens
     part_owner: dict[int, dict] = {}
     boundaries = _icode_compaction_boundaries(messages, compressed_contexts or [])
+    credited_groups: dict[int, set[int]] = {}
+    window_refs: list[dict] = [_icode_ref(None, session_id)] if system_overhead_observed else []
+    window_missing = not system_overhead_observed
+    window_known = system_overhead_observed
+    window_estimated = False
+    window_credited: set[int] = set()
+    previous_group: tuple[int, Any] | None = None
+
+    def _context_evidence() -> dict:
+        refs = _icode_refs(window_refs)
+        status = ("estimated" if window_estimated else "partial" if window_known and (window_missing or len(refs) > 256)
+                  else "derived" if window_known else "unavailable")
+        reasons = ["Context is reconstructed from credited group contributions and supplied system overhead."]
+        if window_estimated:
+            reasons.append("Compaction summary tokens use approximately four characters per token.")
+        if window_missing:
+            reasons.append("Some group counters or system overhead were not recorded.")
+        if len(refs) > 256:
+            reasons.append("Source references are limited to the first 256 native messages.")
+        return field_evidence(status, basis="icode.reconstructed_context_window", reason=" ".join(reasons),
+                              source_refs=refs[:256])
+
+    def _credit_evidence(record: dict | None) -> None:
+        if record is None:
+            return
+        seen = credited_groups.setdefault(id(record), set())
+        if raw_idx in seen:
+            return
+        current = _icode_group_evidence(props, source_ref)
+        facts = record["info"]["field_evidence"]
+        previous = facts["tokens.total"]
+        refs = _icode_refs([*previous["source_refs"], *current["source_refs"]])
+        known = {"observed", "derived"}
+        status = ("derived" if previous["status"] in known and current["status"] in known
+                  else "unavailable" if previous["status"] == current["status"] == "unavailable" else "partial")
+        if len(refs) > 256:
+            status = "partial"
+        facts["tokens.total"] = field_evidence(
+            status, basis="icode.group_contribution_sum",
+            reason=("Summed call/result context contributions are not separate provider input/output usage."
+                    if status == "derived" else "Some contributing group counters or their source references are unavailable."),
+            source_refs=refs[:256],
+        )
+        seen.add(raw_idx)
 
     def _append(
         role: str,
@@ -295,6 +430,7 @@ def _convert_icode_messages(
         *,
         message_id: str = "",
         finish: str = "",
+        native_message: bool = True,
     ) -> dict:
         info: dict[str, Any] = {
             "role": role,
@@ -314,23 +450,50 @@ def _convert_icode_messages(
             info["sessionTitle"] = session_title
         if finish:
             info["finish"] = finish
+        facts = capture_step_fields({}, format_id="icode")
+        if native_message:
+            facts["tokens.total"] = _icode_group_evidence(props, source_ref)
+            contents = message.get("contents")
+            visible = isinstance(contents, str) or any(
+                isinstance(item.get("text"), str) or isinstance(item.get("thinking"), str)
+                for item in _icode_iter_contents(contents)
+                if item.get("type") in {"text", "reasoning", "thinking", "text_reasoning"}
+            )
+            if visible:
+                facts["text"] = field_evidence("observed", basis="icode.message_contents", source_refs=[source_ref])
+        else:
+            facts["text"] = field_evidence(
+                "partial" if boundary["missing"] and boundary["summary"] else "unavailable" if boundary["missing"] else "derived",
+                basis="icode.compressed_context_summaries",
+                reason="This checkpoint combines summaries from compressed-context metadata.",
+                source_refs=[_icode_ref(None, session_id)],
+            )
+        info["field_evidence"] = facts
         record = {"info": info, "parts": parts, "message_id": message_id}
         out.append(record)
+        credited_groups[id(record)] = {raw_idx}
         for part in parts:
             if isinstance(part, dict) and part.get("type") == "tool":
                 part_owner[id(part)] = record
         return record
 
-    def _credit_tokens(delta: int, record: dict | None = None) -> None:
+    def _credit_tokens(delta: int, record: dict | None = None, *, source_group: bool = True) -> None:
         nonlocal window_tokens
         if delta:
             window_tokens += delta
+            window_credited.add(raw_idx)
+        if source_group and _icode_number(_icode_dict(props.get("_group")).get("token_count")):
+            if len(window_refs) <= 256 and source_ref not in window_refs:
+                window_refs.append(source_ref)
         if record is None:
             return
         tokens = record["info"].setdefault("tokens", {})
         if delta:
             tokens["total"] = int(tokens.get("total", 0) or 0) + delta
         tokens["context_window"] = window_tokens
+        if source_group:
+            _credit_evidence(record)
+        record["info"]["field_evidence"]["context"] = _context_evidence()
 
     def _track(part: dict, call_id: str) -> None:
         if call_id:
@@ -347,19 +510,31 @@ def _convert_icode_messages(
     for raw_idx, message in enumerate(messages):
         if not isinstance(message, dict):
             continue
+        if previous_group is not None:
+            prior_index, prior_count = previous_group
+            if _icode_number(prior_count) and prior_count > 0 and prior_index not in window_credited:
+                window_missing = True
         props = _icode_props(message)
+        source_ref = _icode_ref(raw_idx, session_id, _icode_str(message.get("message_id")))
         boundary = boundaries.get(raw_idx)
         if boundary is not None:
             window_tokens += boundary["delta"]
+            window_estimated |= boundary["estimated"]
+            window_missing |= boundary["missing"]
             record = _append(
                 "compaction",
                 _iso_to_epoch_ms(props.get("_chrys_created_at")),
                 [{"type": "compaction", "summary": boundary["summary"]}],
+                native_message=False,
             )
             record["info"]["type"] = "compaction"
-            _credit_tokens(0, record)
+            _credit_tokens(0, record, source_group=False)
         if props.get("_chrys_kind") == "turn":
             continue
+        count = _icode_dict(props.get("_group")).get("token_count")
+        previous_group = (raw_idx, count)
+        window_known |= _icode_number(count)
+        window_missing |= not _icode_number(count)
         role = _icode_str(message.get("role"))
         ts = _iso_to_epoch_ms(props.get("_chrys_created_at"))
         token_delta = _icode_group_token_count(props)
@@ -402,7 +577,9 @@ def _convert_icode_messages(
                     stub_part = None
                     if not name_s and not empty_args and pending_stubs:
                         name, tool_kind, stub_part = pending_stubs.pop(0)
-                    part = _icode_tool_part(name, args, call_id, tool_kind)
+                    part = _icode_tool_part(name, args, call_id, tool_kind,
+                                            input_recorded="arguments" in item,
+                                            source_refs=[_icode_ref(raw_idx, session_id, message_id, call_id)])
                     if stub_part is not None:
                         for key in ("command", "file_path", "path", "pattern", "description", "prompt"):
                             hint = part["state"]["input"].get(key)
@@ -421,6 +598,10 @@ def _convert_icode_messages(
                         window = {"start": call_start}
                         if call_end is not None and call_end >= call_start:
                             window["end"] = call_end
+                            part["state"]["metadata"]["field_evidence"]["duration"] = field_evidence(
+                                "derived", basis="icode.recorded_call_endpoints",
+                                source_refs=[_icode_ref(raw_idx, session_id, message_id, call_id)],
+                            )
                         part["state"]["time"] = window
                     elif ts:
                         time_info = part["state"].setdefault("time", {})
@@ -452,7 +633,7 @@ def _convert_icode_messages(
             extra = _icode_spawn_metadata(result_props, call_id, children_by_invocation, children_by_call)
             part = _take(call_id)
             if part is None:
-                part = _icode_tool_part("?", {}, call_id)
+                part = _icode_tool_part("?", {}, call_id, input_recorded=False)
                 record = _append(
                     "assistant",
                     ts,
@@ -470,6 +651,8 @@ def _convert_icode_messages(
                 ts=ts,
                 extra_metadata=extra,
             )
+            _icode_capture_result(part, item, _icode_ref(raw_idx, session_id, message_id, call_id), extra)
+            _credit_evidence(part_owner.get(id(part)))
             if token_delta:
                 _credit_tokens(token_delta, part_owner.get(id(part)))
                 token_delta = 0
@@ -550,6 +733,7 @@ def _convert_icode_session(
         converted_children=converted_children,
         compressed_contexts=_icode_list(export.get("compressed_contexts")),
         system_overhead_tokens=_icode_int(_icode_dict(state.get("last_usage")).get("system_overhead_tokens")),
+        system_overhead_observed=_icode_number(_icode_dict(state.get("last_usage")).get("system_overhead_tokens")),
     )
 
 
@@ -565,6 +749,10 @@ def _fill_completed_times(messages: list[dict]) -> None:
             and isinstance(nxt_t, (int, float)) and nxt_t >= cur_t
         ):
             messages[i]["info"]["time"]["completed"] = nxt_t
+            messages[i]["info"]["field_evidence"]["duration"] = field_evidence(
+                "estimated", basis="icode.next_message_boundary",
+                reason="The next flattened message timestamp approximates completion and may include idle time or a child session.",
+            )
 
 
 def _convert_icode_to_internal(raw: dict) -> dict:
@@ -596,6 +784,10 @@ def _convert_icode_to_internal(raw: dict) -> dict:
             last_created = last_time.get("created")
             if isinstance(last_created, (int, float)) and last_created > 0 and updated_ms >= last_created:
                 last_time["completed"] = updated_ms
+                messages[-1]["info"]["field_evidence"]["duration"] = field_evidence(
+                    "estimated", basis="icode.session_updated_boundary",
+                    reason="The session update timestamp approximates the final message completion.",
+                )
 
     converted = {
         "info": {
@@ -680,7 +872,10 @@ def _convert_icode_to_internal(raw: dict) -> dict:
     converted["_capabilities"] = {
         "has_timing": bool(created_ms),
         "has_tool_calls": bool(stats.get("total_tool_calls")),
-        "has_runtime_token_usage": bool(token_usage.get("total_tokens")),
+        "has_runtime_token_usage": any(_icode_number(state.get(key)) for key in (
+            "total_session_tokens", "total_session_input_tokens", "total_session_output_tokens",
+        )) or any(message["info"]["field_evidence"]["tokens.total"]["status"] in {"observed", "derived", "partial"}
+                  for message in messages),
         "has_reasoning_content": bool(reasoning_parts),
         "has_session_hierarchy": bool(metadata["sub_agent_count"]),
     }

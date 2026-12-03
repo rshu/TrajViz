@@ -25,6 +25,9 @@ def _fn(app, name):
     matches = [block for block in app.fns.values() if getattr(block.fn, "__name__", "") == name]
     if len(matches) > 1 and name == "on_inspect_trajectory":
         matches = [block for block in matches if any(event == "click" for _, event in block.targets)]
+    if name == "on_diagnose_autoload":
+        matches = [block for block in matches
+                   if app.fns[app.fns[block.trigger_after].trigger_after].fn.__name__ == "_do_load"]
     assert len(matches) == 1, (name, len(matches))
     return matches[0]
 
@@ -135,26 +138,48 @@ def test_inspection_failure_clears_the_result_without_exposing_exception_text(ap
     assert "PRIVATE-INSPECTION-DETAIL" not in html + status
 
 
-def test_workflow_navigation_is_bounded_to_rendered_steps_without_mutating_result(app, monkeypatch):
+def test_workflow_navigation_keeps_full_snapshot_positions_without_mutating_result(app, monkeypatch):
     from agent_trajviz import awe
     from agent_trajviz.awe import inspection_render
-    from agent_trajviz.insight.ui import trajectory_inspection
 
-    original = {"mode": "trajectory_only", "workflow_indices": [0, 2, 5]}
+    original = {"mode": "trajectory_only", "workflow_indices": [0, 2, 5], "workflow_positions": [0, 1, 2]}
     rendered = []
     monkeypatch.setattr(awe, "inspect_trajectory", lambda run: original)
-    monkeypatch.setattr(trajectory_inspection, "MAX_STEPS", 2)
 
-    def render(result, *, workflow_links):
-        rendered.append((result, workflow_links))
+    def render(result, *, workflow_links, default_source_name):
+        rendered.append((result, workflow_links, default_source_name))
         return "BOUNDED-INSPECTION"
 
     monkeypatch.setattr(inspection_render, "inspection_html", render)
     run = SimpleNamespace(steps=[{"index": 0}, {"index": 2}, {"index": 5}])
     html, _, result = _fn(app, "on_inspect_trajectory").fn(run)
     assert html == "BOUNDED-INSPECTION" and result is original
-    assert rendered[0][0]["workflow_indices"] == [0, 2] and rendered[0][1] is True
+    assert rendered[0][0]["workflow_indices"] == [0, 2, 5] and rendered[0][1] is True
+    assert rendered[0][0]["workflow_positions"] == [0, 1, 2]
+    assert rendered[0][2] is True
     assert original["workflow_indices"] == [0, 2, 5]
+
+
+def test_superseded_inspection_cannot_emit_another_snapshot_position_links(app, monkeypatch):
+    from agent_trajviz import awe
+    from agent_trajviz.insight.ui.shared import drop_latest_run, record_latest_run
+
+    current = tv.load(_FIXTURE)
+    replacement = tv.Trajectory.from_steps([{"role": "user", "text_preview": "replacement"}])
+    request = gr.Request(session_hash="superseded-awe-position-test")
+    original = awe.inspect_trajectory
+
+    def replace_during_inspection(run):
+        report = original(run)
+        record_latest_run(request.session_hash, replacement)
+        return report
+
+    record_latest_run(request.session_hash, current)
+    monkeypatch.setattr(awe, "inspect_trajectory", replace_during_inspection)
+    try:
+        assert _fn(app, "on_inspect_trajectory").fn(current, request=request) == (gr.skip(), gr.skip(), gr.skip())
+    finally:
+        drop_latest_run(request.session_hash)
 
 
 def test_optional_reference_identity_refresh_never_diagnoses_on_load(app, monkeypatch):

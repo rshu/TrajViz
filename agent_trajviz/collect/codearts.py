@@ -701,8 +701,7 @@ def consolidate_database_session(
 def write_output(data: dict[str, Any], output_path: str | Path) -> None:
     """Write JSON atomically so an interrupted export cannot leave a partial file."""
     if str(output_path) == "-":
-        json.dump(data, sys.stdout, indent=2, ensure_ascii=False)
-        sys.stdout.write("\n")
+        sys.stdout.write(_common.json_text(data) + "\n")
         return
 
     path = Path(output_path).expanduser().resolve()

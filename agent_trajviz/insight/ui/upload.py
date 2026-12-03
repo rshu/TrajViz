@@ -7,6 +7,7 @@ import os
 import shutil
 import logging
 import tempfile
+from contextlib import nullcontext
 from dataclasses import dataclass
 from threading import Lock
 from typing import Any
@@ -41,20 +42,11 @@ class UploadRefs:
     label_badge_html: gr.HTML
     session_selector: gr.Dropdown
     language: gr.Radio
+    library: Any = None
 
 
-def layout() -> UploadRefs:
-    with gr.Row(elem_id="tv-app-header", equal_height=False):
-        gr.HTML(
-            "<div class='tv-header'>"
-            "<span class='tv-brand'>TrajViz</span>"
-            "<span class='tv-subtitle'>Coding Agent Trajectory Analysis Dashboard</span>"
-            "</div>",
-            elem_classes=["app-title"],
-        )
-        language = language_selector()
-
-    with gr.Column(elem_classes=["upload-row"]) as upload_accordion, gr.Row(equal_height=False):
+def _input_fields() -> dict[str, Any]:
+    with gr.Row(equal_height=False):
         format_selector = gr.Dropdown(
             label="Format",
             choices=format_choices(),
@@ -97,25 +89,44 @@ def layout() -> UploadRefs:
             )
             label_load_btn = gr.Button("Load Labels", variant="secondary", size="sm", min_width=120, scale=0)
 
-    with gr.Column(visible=False) as summary_area:
+    return dict(format_selector=format_selector, file_upload=file_upload, load_btn=load_btn,
+                export_btn=export_btn, label_file_upload=label_file_upload, label_load_btn=label_load_btn,
+                session_selector=session_selector)
+
+
+def layout(*, library_path: str | None = None) -> UploadRefs:
+    with gr.Row(elem_id="tv-app-header", equal_height=False):
+        gr.HTML(
+            "<div class='tv-header'>"
+            "<span class='tv-brand'>TrajViz</span>"
+            "<span class='tv-subtitle'>Coding Agent Trajectory Analysis Dashboard</span>"
+            "</div>",
+            elem_classes=["app-title"],
+        )
+        language = language_selector()
+
+    library_refs = None
+    with gr.Column(elem_classes=["upload-row"]) as upload_accordion:
+        with gr.Tabs(elem_id="trajectory-source-tabs") if library_path else nullcontext():
+            with gr.Tab("Upload file") if library_path else nullcontext():
+                fields = _input_fields()
+            if library_path:
+                from . import library
+                with gr.Tab("Session library"):
+                    library_refs = library.layout()
+        label_badge_html = gr.HTML("", elem_classes=["label-status-badge"])
+
+    with gr.Column(visible=False, elem_id="trajectory-warning-summary") as summary_area:
         summary_banner = gr.HTML("", container=False, padding=False)
-        # Hidden until Load Labels fills it — an empty gr.HTML still paints a
-        # padded block (~20px) between the upload row and the KPI strip.
-        label_badge_html = gr.HTML("", visible=False, elem_classes=["label-status-badge"])
 
     return UploadRefs(
         upload_accordion=upload_accordion,
-        format_selector=format_selector,
-        file_upload=file_upload,
-        load_btn=load_btn,
-        export_btn=export_btn,
-        label_file_upload=label_file_upload,
-        label_load_btn=label_load_btn,
         summary_area=summary_area,
         summary_banner=summary_banner,
         label_badge_html=label_badge_html,
-        session_selector=session_selector,
         language=language,
+        library=library_refs,
+        **fields,
     )
 
 
@@ -131,10 +142,28 @@ def load_slots(refs: UploadRefs) -> dict:
 
 _TEMP_EXPORT_PREFIX = "trajviz-report-"
 _TEMP_ISSUES_EXPORT_PREFIX = "trajviz-issues-"
-_TEMP_EXPORT_PREFIXES = (_TEMP_EXPORT_PREFIX, _TEMP_ISSUES_EXPORT_PREFIX)
+_TEMP_TASKS_EXPORT_PREFIX = "trajviz-tasks-"
+_TEMP_TRAJECTORY_EXPORT_PREFIX = "trajviz-trajectory-"
+_TEMP_IMPORT_REPORT_PREFIX = "trajviz-import-report-"
+_TEMP_WAIT_EXPORT_PREFIX = "trajviz-wait-capture-"
+_TEMP_ANALYSIS_BUNDLE_PREFIX = "trajviz-analysis-bundle-"
+_TEMP_REVIEW_EXTRACT_PREFIX = "trajviz-review-extract-"
+_TEMP_BOOKMARKS_PREFIX = "trajviz-workflow-bookmarks-"
+_TEMP_TASK_INTENTS_PREFIX = "trajviz-task-intents-"
+_TEMP_EXPORT_PREFIXES = (_TEMP_EXPORT_PREFIX, _TEMP_ISSUES_EXPORT_PREFIX, _TEMP_TASKS_EXPORT_PREFIX,
+                         _TEMP_TRAJECTORY_EXPORT_PREFIX, _TEMP_IMPORT_REPORT_PREFIX, _TEMP_WAIT_EXPORT_PREFIX, _TEMP_ANALYSIS_BUNDLE_PREFIX,
+                         _TEMP_REVIEW_EXTRACT_PREFIX, _TEMP_BOOKMARKS_PREFIX, _TEMP_TASK_INTENTS_PREFIX)
 _EXPORT_KIND_BY_PREFIX = {
     _TEMP_EXPORT_PREFIX: "report",
     _TEMP_ISSUES_EXPORT_PREFIX: "issues",
+    _TEMP_TASKS_EXPORT_PREFIX: "tasks",
+    _TEMP_TRAJECTORY_EXPORT_PREFIX: "trajectory",
+    _TEMP_IMPORT_REPORT_PREFIX: "import_report",
+    _TEMP_WAIT_EXPORT_PREFIX: "wait_capture",
+    _TEMP_ANALYSIS_BUNDLE_PREFIX: "analysis_bundle",
+    _TEMP_REVIEW_EXTRACT_PREFIX: "review_extract",
+    _TEMP_BOOKMARKS_PREFIX: "workflow_bookmarks",
+    _TEMP_TASK_INTENTS_PREFIX: "task_intents",
 }
 # Keyed by (Gradio session hash, export kind). One process serves every viewer;
 # replacing an export of the same kind deletes only that kind's previous dir so
@@ -205,12 +234,14 @@ def stage_gradio_download(
     *,
     prefix: str = _TEMP_EXPORT_PREFIX,
     request: gr.Request | None = None,
+    publish_guard=None,
 ):
     """Write a DownloadButton file under Gradio's upload cache; return ``gr.update``.
 
     *writer* receives the temporary directory path and must return the absolute
     file path to serve. On failure the temp dir is removed and the button is
-    disarmed.
+    disarmed. An optional publish context can revoke the replacement after the
+    write but before the new path is registered.
     """
     kind = _EXPORT_KIND_BY_PREFIX.get(prefix)
     if kind is None:
@@ -227,10 +258,22 @@ def stage_gradio_download(
     finally:
         if path is None:
             _remove_temp_export_dir(directory)
-    _replace_temp_export_dir(
-        path, getattr(request, "session_hash", None), kind=kind,
-    )
-    return gr.update(value=path, interactive=True)
+    with publish_guard() if publish_guard is not None else nullcontext(True) as allowed:
+        if allowed:
+            _replace_temp_export_dir(path, getattr(request, "session_hash", None), kind=kind)
+            return gr.update(value=path, interactive=True)
+    _remove_temp_export_dir(directory)
+    return gr.skip()
+
+
+def clear_staged_download(*, prefix: str, request: gr.Request | None = None) -> None:
+    """Discard one kind of private download for the requesting browser session."""
+    kind = _EXPORT_KIND_BY_PREFIX.get(prefix)
+    if kind is None:
+        raise ValueError(f"unknown export temp prefix: {prefix!r}")
+    key = (getattr(request, "session_hash", None), kind)
+    with _temp_export_lock:
+        _remove_temp_export_dir(_last_temp_export_dirs.pop(key, None))
 
 
 def prepare_html_export(

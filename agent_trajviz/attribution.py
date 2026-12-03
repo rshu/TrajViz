@@ -47,6 +47,13 @@ def diagnose(
     if src:
         instance_id = instance_id or os.path.splitext(os.path.basename(src))[0]
         agent = agent or os.path.basename(os.path.dirname(src))
+    if not run.sha256:
+        # Nothing was recorded about the content when this run was built, so
+        # there is nothing to check against the reference: refuse, as promised.
+        return _jsonable(asdict(_attr.AttributionResult(
+            False, agent=agent or None, instance_id=instance_id or None,
+            reason="this trajectory has no recorded content identity (sha256), so it cannot be checked "
+                   "against the reference; load it from its native session file to diagnose it")))
     result = _attr.diagnose(
         agent=agent or None,
         instance_id=instance_id or None,

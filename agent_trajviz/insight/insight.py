@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import gradio as gr
 
 from ..i18n.ui import bind_language, presentation
@@ -14,41 +16,57 @@ from .charts.activity import (
 )
 from .styles import APP_CSS
 from .ui import (
+    analysis_bundle_panel,
     attribution_tab,
     awe_tab,
+    charges_panel,
     comparison_tab,
+    execution_panel,
+    live,
     overview_tab,
     patterns_tab,
+    prompt_tab,
     raw_tab,
     sidebar,
     settings,
+    tasks_tab,
     trajectory_inspection,
     upload,
+    usage_latency_panel,
     views_tab,
     workflow_tab,
 )
 from .ui.load import bind_load, merge_load_slots
 from .ui.shared import SharedState
 
+if TYPE_CHECKING:
+    from .live_source import LiveSource
+
 # Gradio 6 moved `css`/`head` from the Blocks constructor to `launch()` (passing
 # them to gr.Blocks is warned about and silently dropped), so `build_ui()` is
 # deliberately unstyled and every embedder must spread this at launch — without
 # it the page is served bare, including the light-mode pinning below.
 LAUNCH_PRESENTATION = presentation({
-    "css": APP_CSS,
+    "css": APP_CSS + overview_tab.CSS + awe_tab.CSS + prompt_tab.CSS + live.CSS,
     "head": '<meta name="color-scheme" content="light">',
     # The application has its own Settings panel; avoid a second settings menu.
     "footer_links": ["gradio"],
 })
 
 
-def build_ui(*, allow_server_paths: bool = True) -> gr.Blocks:
+def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None,
+             live_source: LiveSource | None = None) -> gr.Blocks:
     """Build the full Gradio Blocks UI.
 
     ``allow_server_paths=False`` removes every input that names a path on the
     serving machine (the AWE attribution view's reference-data root), and the
     callbacks ignore such a value even if a client sends one. Launch with it
     whenever the app is reachable from other machines.
+    ``library_path`` is an operator-supplied existing local catalog, never a
+    browser-provided path. It is disabled when server paths are disallowed.
+    ``live_source`` is an optional fixed local read capability. Its manual
+    refresh controls are omitted without inspecting it when server paths are
+    disallowed.
     """
     load_env_files()
 
@@ -72,7 +90,14 @@ def build_ui(*, allow_server_paths: bool = True) -> gr.Blocks:
 
         sidebar_refs = sidebar.layout()
         settings_refs = sidebar_refs.settings
-        upload_refs = upload.layout()
+        configured_library = library_path if allow_server_paths else None
+        upload_refs = upload.layout(library_path=configured_library) if configured_library else upload.layout()
+        with upload_refs.upload_accordion:
+            bundle_refs = analysis_bundle_panel.layout()
+        live_refs = None
+        if live_source is not None and allow_server_paths:
+            with upload_refs.upload_accordion:
+                live_refs = live.layout()
         state_awe_mode = gr.State("inspection")
         # Global health strip stays above the main navigation.
         overview_kpi_html = gr.HTML(
@@ -80,59 +105,79 @@ def build_ui(*, allow_server_paths: bool = True) -> gr.Blocks:
             visible=False,
             elem_classes=["overview-kpi-strip"],
         )
+        # Always mounted: the Workflow tab renders lazily and would miss earlier loads.
+        workflow_load_record = workflow_tab.new_load_record()
         with gr.Tabs(visible=True, elem_id="main-tabs") as main_tabs:
             overview = overview_tab.layout(overview_kpi_html)
+            tasks = tasks_tab.layout()
             patterns = patterns_tab.layout()
             with gr.Tab("AWE", elem_id="awe-workspace"):
                 gr.Markdown("Inspect the loaded trajectory or explore saved evaluation results.")
-                with gr.Tabs(selected="inspection", elem_id="awe-workspace-tabs") as awe_source_tabs:
-                    with gr.Tab("Trajectory", id="inspection",
-                                elem_id="awe-trajectory-workspace") as trajectory_workspace:
-                        inspection = trajectory_inspection.layout()
-                        with (
-                            inspection.optional_controls,
-                            gr.Accordion("Reference-based attribution (optional)", open=False,
-                                         elem_id="awe-reference-attribution"),
-                        ):
-                            attribution = attribution_tab.layout(allow_server_paths=allow_server_paths, embedded=True)
-                    with gr.Tab("Saved runs & evaluation", id="saved",
-                                elem_id="awe-saved-workspace") as saved_workspace:
-                        awe = awe_tab.layout(allow_server_paths=allow_server_paths, embedded=True)
+                # Gradio 6.14 can loop while measuring nested tab buttons.
+                # The native radio keeps both evidence sources accessible by keyboard.
+                awe_source = gr.Radio(
+                    [("Trajectory", "inspection"), ("Saved runs & evaluation", "saved")],
+                    value="inspection", label="AWE source", show_label=False,
+                    container=False, elem_id="awe-workspace-source",
+                )
+                with gr.Column(elem_id="awe-trajectory-workspace") as trajectory_workspace:
+                    inspection = trajectory_inspection.layout()
+                    with (
+                        inspection.optional_controls,
+                        gr.Accordion("Reference-based attribution (optional)", open=False,
+                                     elem_id="awe-reference-attribution"),
+                    ):
+                        attribution = attribution_tab.layout(allow_server_paths=allow_server_paths, embedded=True)
+                with gr.Column(visible=False, elem_id="awe-saved-workspace") as saved_workspace:
+                    awe = awe_tab.layout(allow_server_paths=allow_server_paths, embedded=True)
             comparison = comparison_tab.layout()
-            workflow = workflow_tab.layout()
+            workflow = workflow_tab.layout(workflow_load_record)
+            prompt = prompt_tab.layout()
             raw = raw_tab.layout()
             # Only when views were registered (by the application or a plugin).
             views = views_tab.layout()
 
+        sidebar_classes = sidebar_refs.analysis_sidebar.elem_classes
+
         def _workspace_visibility(run, mode="inspection", is_awe=False):
             native = not (is_awe and mode == "saved")
             loaded = bool(run is not None and run.steps)
-            return (gr.update(visible=native), gr.update(visible=native),
+            # Keep the chat mounted while saved evaluation hides the sidebar.
+            # Remounting an empty Gradio 6.14 chat can lose its message list.
+            classes = sidebar_classes if native else [*sidebar_classes, "awe-sidebar-hidden"]
+            return (gr.update(visible=native), gr.update(elem_classes=classes),
                     gr.update(visible=native and loaded), gr.update(visible=native and loaded))
 
         def on_main_tab_select(run, awe_mode, *, tab_label):
             mode = "saved" if awe_mode == "saved" else "inspection"
             visibility = _workspace_visibility(run, mode, is_awe=tab_label == "AWE")
-            selection = gr.update(selected=mode) if tab_label == "AWE" else gr.skip()
+            selection = gr.update(value=mode) if tab_label == "AWE" else gr.skip()
             return (*visibility, selection)
 
-        def on_awe_workspace_select(run, *, mode):
-            return (mode, *_workspace_visibility(run, mode, is_awe=True))
+        def on_awe_workspace_select(run, mode):
+            mode = "saved" if mode == "saved" else "inspection"
+            return (
+                mode, *_workspace_visibility(run, mode, is_awe=True),
+                gr.update(visible=mode == "inspection"), gr.update(visible=mode == "saved"),
+            )
 
         # The two AWE views retain their own data. Only the saved-run view hides
         # native-session controls; returning to AWE restores the selected view.
         from functools import partial
         workspace_outputs = [upload_refs.upload_accordion, sidebar_refs.analysis_sidebar,
                              overview_kpi_html, upload_refs.summary_area]
+        # Re-entry must read the AWE mode after any queued source change.
+        workspace_events = {"concurrency_id": "insight-workspace", "concurrency_limit": 1}
         for tab in main_tabs.children:
             if isinstance(tab, gr.Tab):
                 tab.select(fn=partial(on_main_tab_select, tab_label=tab.label),
                            inputs=[shared.state_run, state_awe_mode],
-                           outputs=[*workspace_outputs, awe_source_tabs], api_name=False)
-        for workspace, mode in ((trajectory_workspace, "inspection"), (saved_workspace, "saved")):
-            workspace.select(fn=partial(on_awe_workspace_select, mode=mode),
-                             inputs=shared.state_run,
-                             outputs=[state_awe_mode, *workspace_outputs], api_name=False)
+                           outputs=[*workspace_outputs, awe_source], api_name=False, **workspace_events)
+        awe_source.input(
+            fn=on_awe_workspace_select, inputs=[shared.state_run, awe_source],
+            outputs=[state_awe_mode, *workspace_outputs, trajectory_workspace, saved_workspace], api_name=False,
+            trigger_mode="always_last", **workspace_events,
+        )
 
         slots = merge_load_slots(
             main_tabs=main_tabs,
@@ -140,6 +185,7 @@ def build_ui(*, allow_server_paths: bool = True) -> gr.Blocks:
             refs={
                 upload: upload_refs,
                 overview_tab: overview,
+                tasks_tab: tasks,
                 patterns_tab: patterns,
                 workflow_tab: workflow,
                 raw_tab: raw,
@@ -156,6 +202,18 @@ def build_ui(*, allow_server_paths: bool = True) -> gr.Blocks:
             state_dark=shared.state_dark,
             slots=slots,
         )
+        if upload_refs.library is not None and configured_library is not None:
+            from .ui import library
+            load_events += library.bind(upload_refs.library, db_path=configured_library,
+                                        slots=slots, state_dark=shared.state_dark)
+        if live_refs is not None and live_source is not None:
+            load_events += live.bind(live_refs, source=live_source, shared=shared,
+                                     slots=slots, load_events=load_events)
+        bundle_opened = analysis_bundle_panel.bind(bundle_refs, shared, workflow, slots=slots,
+                                                   language=upload_refs.language, prior_load_events=load_events)
+        if live_refs is not None:
+            live.bind_other_loads(live_refs, shared, (bundle_opened,))
+        load_events += (bundle_opened,)
         upload.bind_export(upload_refs, shared, load_events)
 
         sidebar_events = sidebar.bind(sidebar_refs, shared, load_events, language=upload_refs.language,
@@ -168,10 +226,23 @@ def build_ui(*, allow_server_paths: bool = True) -> gr.Blocks:
                              allow_server_paths=allow_server_paths, auto_diagnose=False)
         trajectory_inspection.bind(inspection, shared, load_events)
         awe_tab.bind(awe, app, allow_server_paths=allow_server_paths, language=upload_refs.language)
-        comparison_tab.bind(comparison, shared, upload_refs)
-        workflow_tab.bind(workflow, shared)
+        comparison_tab.bind(comparison, shared, upload_refs, load_events=load_events)
+        workflow_tab.bind(workflow, shared, language=upload_refs.language, load_events=load_events)
+        execution_panel.bind(workflow.execution, shared, workflow.navigation_state, load_events)
+        usage_latency_panel.bind(overview.usage_latency, shared, workflow.navigation_state, load_events)
+        charges_panel.bind(overview.usage_latency.charges, shared, workflow.navigation_state, overview.usage_latency.group_by)
+        tasks_tab.bind(tasks, shared, load_events, language=upload_refs.language, navigation=workflow.navigation_state)
+        raw_tab.bind(raw, shared, load_events)
         views_tab.bind(views, shared, load_events)
-        bind_language(app, upload_refs.language)
+        prompt_tab.bind(prompt, shared, load_events, language=upload_refs.language)
+        # Gradio 6.14 can enter a render loop when changed tab labels
+        # invalidate its measuring buttons. Localize the rendered text.
+        tab_groups = tuple(group for group in app.blocks.values() if isinstance(group, gr.Tabs))
+        bind_language(
+            app, upload_refs.language,
+            fixed_choices=(overview.gantt_axis_mode, workflow.wf_view_mode, awe_source),
+            client_tab_groups=tab_groups,
+        )
 
         app.load(
             fn=lambda _dark=False: False,
@@ -323,15 +394,50 @@ def build_ui(*, allow_server_paths: bool = True) -> gr.Blocks:
                     window.tvPushTabReturnPoint = function (tabLabel) {
                         if (!tabLabel || tabLabel === 'Workflow') return;
                         const cur = history.state || {};
-                        if (cur.tvTab === tabLabel && !window.location.hash.startsWith('#step-')) {
+                        if (cur.tvTab === tabLabel && window.tvWorkflowLocation() === null) {
                             return;
                         }
                         history.pushState(
                             { tvTab: tabLabel },
                             '',
                             window.location.pathname + window.location.search
-                                + (window.location.hash.startsWith('#step-') ? '' : window.location.hash)
+                                + (window.tvWorkflowLocation() !== null ? '' : window.location.hash)
                         );
+                    };
+                    if (!window.__wfFocusEventsAttached) {
+                        window.__wfFocusEventsAttached = true;
+                        // __wfSilentFocus marks the Workflow bridge returning focus that Gradio left on
+                        // a reused node: a repair, not a new intent, so pending restorations stay valid.
+                        const changedFocus = () => {
+                            if (!window.__wfSilentFocus) window.__wfFocusRevision = (window.__wfFocusRevision || 0) + 1;
+                        };
+                        document.addEventListener('focusin', changedFocus);
+                        document.addEventListener('pointerdown', changedFocus);
+                    }
+                    window.tvWorkflowFocusIntent = function (focusTarget) {
+                        return {focusTarget, focusRevision: window.__wfFocusRevision || 0};
+                    };
+                    window.tvRestoreWorkflowFocus = function (options, card) {
+                        if (options.focusRevision !== (window.__wfFocusRevision || 0)) return;
+                        let control;
+                        if (options.focusTarget === 'detail') {
+                            control = document.getElementById('wf-selected-step-heading');
+                        } else if (options.focusTarget === 'toc' && card) {
+                            control = document.querySelector('#wf-toc-container .toc-entry[data-step-position="' +
+                                card.dataset.stepPosition + '"]');
+                        } else if (options.focusTarget === 'card') {
+                            control = card?.querySelector('.wf-select-step');
+                        }
+                        if (!control) return;
+                        control.focus({preventScroll: true});
+                        // tvFocusWorkflowCard already scrolled to the card holding a card
+                        // control; an instant scroll here would cut its smooth scroll short.
+                        if (options.focusTarget !== 'card') {
+                            control.scrollIntoView({behavior: 'auto', block: 'nearest'});
+                        }
+                        // Gradio may have reused the focused node for this control, and
+                        // focusing it again fires no focusin: the caller records its step.
+                        return control;
                     };
                     window.tvFocusWorkflowCard = function (card, opts) {
                         if (!card) return;
@@ -340,15 +446,33 @@ def build_ui(*, allow_server_paths: bool = True) -> gr.Blocks:
                         document.querySelectorAll('.wf-card.wf-flash').forEach((el) => {
                             el.classList.remove('wf-flash');
                         });
-                        card.scrollIntoView({behavior: 'smooth', block: 'center'});
-                        if (typeof window.tvSelectWorkflowCard === 'function') {
+                        const narrow = window.matchMedia?.('(max-width: 768px)').matches;
+                        const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+                        // Narrow layouts stack the details above the steps; only selections
+                        // without a focus target (pointer, toolbar) scroll there. A keyboard
+                        // selection scrolls to the control it will focus: a card control's
+                        // card here, or a TOC entry or the heading in tvRestoreWorkflowFocus.
+                        let target = card;
+                        if (narrow && opts.select === false && opts.focusTarget !== 'card') {
+                            target = opts.focusTarget ? null : document.getElementById('wf-detail-panel') || card;
+                        }
+                        // A focused card control sits in the card's header, which centring
+                        // a card taller than its list would scroll out of view.
+                        const list = card.closest('.wf-scroll');
+                        const tall = opts.focusTarget === 'card' && list && card.offsetHeight > list.clientHeight;
+                        target?.scrollIntoView({
+                            behavior: reducedMotion ? 'auto' : 'smooth', block: tall ? 'start' : 'center',
+                        });
+                        if (opts.select === false) {
+                            // The server already committed the selection.
+                        } else if (typeof window.tvSelectWorkflowCard === 'function') {
                             window.tvSelectWorkflowCard(card, {
                                 pushHistory: opts.pushHistory !== false,
                             });
                         } else {
                             card.click();
                         }
-                        if (!flash) return;
+                        if (!flash || reducedMotion) return;
                         card.classList.add('wf-flash');
                         if (card.__tvFlashTimer) clearTimeout(card.__tvFlashTimer);
                         card.__tvFlashTimer = setTimeout(() => {
@@ -356,30 +480,15 @@ def build_ui(*, allow_server_paths: bool = True) -> gr.Blocks:
                             card.__tvFlashTimer = null;
                         }, 2000);
                     };
-                    window.tvGotoWorkflowStep = function (idx, opts) {
-                        opts = opts || {};
-                        const restore = !!opts.restore;
+                    window.tvWorkflowLocation = function () {
+                        const match = /^#(step|position)-(\\d+)$/.exec(window.location.hash);
+                        if (!match) return null;
+                        const value = Number(match[2]);
+                        return Number.isSafeInteger(value)
+                            ? { kind: match[1] === 'step' ? 'index' : 'position', value } : null;
+                    };
+                    window.tvOpenWorkflowTab = function () {
                         const priorTab = window.tvActiveMainTab();
-                        if (!restore && priorTab !== 'Workflow') {
-                            window.tvPushTabReturnPoint(priorTab);
-                        }
-                        const targetHash = '#step-' + idx;
-                        /* Set the hash first so Workflow js_on_load auto-select
-                           does not steal the target, and so a late card mount
-                           can still deep-link. Use pathname+search so a <base>
-                           href or reverse-proxy prefix cannot drop the app path. */
-                        if (!restore) {
-                            const url = window.tvWorkflowStepUrl(idx);
-                            const histState = { tvTab: 'Workflow' };
-                            if (window.location.hash !== targetHash) {
-                                history.pushState(histState, '', url);
-                            } else {
-                                history.replaceState(histState, '', url);
-                            }
-                        }
-                        /* The prior tab precedes the step entry. Suppress the
-                           manual-click capture hook during this synchronous tab
-                           switch, including Back/Forward restoration. */
                         if (priorTab !== 'Workflow') {
                             const previous = window.__tvProgrammaticWorkflowTab;
                             window.__tvProgrammaticWorkflowTab = true;
@@ -389,69 +498,103 @@ def build_ui(*, allow_server_paths: bool = True) -> gr.Blocks:
                                 window.__tvProgrammaticWorkflowTab = previous;
                             }
                         }
-                        window.__tvGotoGen = (window.__tvGotoGen || 0) + 1;
-                        const gen = window.__tvGotoGen;
-                        const started = Date.now();
-                        let askedReset = false;
-                        const tryFocus = function () {
-                            if (gen !== window.__tvGotoGen) return;
-                            const c = document.getElementById('wf-card-' + idx);
-                            if (c) {
-                                window.tvFocusWorkflowCard(c, {
-                                    flash: !restore,
-                                    pushHistory: false,
-                                });
-                                return;
-                            }
-                            const elapsed = Date.now() - started;
-                            /* Cards are on screen but this step is not: filters
-                               (or search) hid it. Reset chips once, then keep
-                               waiting for the Gradio re-render. */
-                            if (!askedReset && !restore
-                                    && document.querySelector('.wf-card')
-                                    && elapsed > 400) {
-                                askedReset = true;
-                                const reset = document.querySelector(
-                                    '[data-wf-action="reset-filters"]'
-                                );
-                                if (reset) reset.click();
-                            }
-                            if (elapsed < 8000) {
-                                setTimeout(tryFocus, 50);
-                                return;
-                            }
-                            if (restore && document.querySelector('.wf-card')) {
-                                /* Stale hash from an earlier session or another
-                                   trajectory: drop it rather than guess. */
-                                history.replaceState(
-                                    null, '',
-                                    window.location.pathname + window.location.search
-                                );
-                            }
-                        };
-                        setTimeout(tryFocus, 0);
+                        return priorTab;
+                    };
+                    window.tvRecordWorkflowLocation = function (kind, value, opts) {
+                        opts = opts || {};
+                        if (opts.restore || !Number.isSafeInteger(value) || value < 0) return;
+                        if (opts.generation != null && opts.generation !== window.__tvWorkflowRequest) return;
+                        if (opts.priorTab) window.tvPushTabReturnPoint(opts.priorTab);
+                        const hash = (kind === 'position' ? '#position-' : '#step-') + value;
+                        const url = window.location.pathname + window.location.search + hash;
+                        const state = { tvTab: 'Workflow', tvWorkflowEpoch: opts.epoch ?? window.__wfNavigation?.epoch };
+                        if (opts.replace || window.location.hash === hash) {
+                            history.replaceState(state, '', url);
+                        } else {
+                            history.pushState(state, '', url);
+                        }
+                    };
+                    window.tvRequestWorkflowNavigation = function (kind, value, options) {
+                        if ((kind !== 'position' && kind !== 'index') || !Number.isSafeInteger(value) || value < 0) return;
+                        const sourceEpoch = options?.sourceEpoch;
+                        if (sourceEpoch != null && (!sourceEpoch || window.__wfRetiredEpochs?.includes(sourceEpoch))) return;
+                        const priorTab = window.tvOpenWorkflowTab();
+                        const generation = (window.__tvWorkflowRequest || 0) + 1;
+                        window.__tvWorkflowRequest = generation;
+                        const opts = { priorTab, ...options, generation };
+                        let attempts = 0;
+                        function dispatch() {
+                            if (generation !== window.__tvWorkflowRequest) return;
+                            if (window.tvActiveMainTab() === 'Workflow'
+                                    && typeof window.tvNavigateWorkflow === 'function'
+                                    && (sourceEpoch == null || sourceEpoch === window.__wfNavigation?.epoch)
+                                    && window.tvNavigateWorkflow(kind, value, opts) !== false) return;
+                            if (sourceEpoch != null && window.__wfRetiredEpochs?.includes(sourceEpoch)) return;
+                            if (++attempts < 60) setTimeout(dispatch, 50);
+                        }
+                        dispatch();
+                    };
+                    window.tvGotoWorkflowStep = function (idx, opts) {
+                        window.tvRequestWorkflowNavigation('index', idx, opts);
+                    };
+                    window.tvRestoreWorkflowLocation = function () {
+                        const target = window.tvWorkflowLocation();
+                        if (!target) return false;
+                        const state = history.state || {};
+                        const current = window.__wfNavigation;
+                        /* A page's opening link belongs to the first recording loaded in that
+                           page, even if that recording never restored it; the Workflow load
+                           record keeps its epoch. A link another page marked is stale. */
+                        const ownLink = state.tvDeepLink === window.__tvPageId;
+                        const epoch = state.tvWorkflowEpoch
+                            || (ownLink ? window.__wfFirstEpoch : null);
+                        if ((epoch && current?.epoch !== epoch) || (state.tvDeepLink && !ownLink)) {
+                            history.replaceState(null, '', window.location.pathname + window.location.search);
+                            return false;
+                        }
+                        if (!epoch && !state.tvDeepLink && current?.epoch && current.total_steps > 0) {
+                            /* A typed hash belongs to the recording it opens in,
+                               so Back after another load cannot move that recording. */
+                            history.replaceState(
+                                { ...state, tvTab: 'Workflow', tvWorkflowEpoch: current.epoch }, '',
+                                window.location.pathname + window.location.search + window.location.hash
+                            );
+                        }
+                        window.tvRequestWorkflowNavigation(target.kind, target.value, { restore: true });
+                        return true;
                     };
                     if (!window.__tvHistoryBound) {
                         window.__tvHistoryBound = true;
+                        /* Names this page, so a link marked before a reload elsewhere is stale here. */
+                        window.__tvPageId = Date.now().toString(36) + Math.random().toString(36).slice(2);
+                        if (window.tvWorkflowLocation() && !history.state?.tvWorkflowEpoch) {
+                            /* Opened (or reloaded) at a #position/#step link, so mark it as this page's now:
+                               opening Workflow by hand drops the hash before a recording restores it. */
+                            history.replaceState(
+                                { ...history.state, tvDeepLink: window.__tvPageId }, '',
+                                window.location.pathname + window.location.search + window.location.hash
+                            );
+                        }
                         window.addEventListener('popstate', function () {
                             const state = history.state || {};
                             if (state.tvTab && state.tvTab !== 'Workflow') {
+                                window.__tvWorkflowRequest = (window.__tvWorkflowRequest || 0) + 1;
                                 window.tvClickMainTab(state.tvTab);
                                 return;
                             }
-                            const m = window.location.hash.match(/^#step-(\\d+)$/);
-                            if (m) {
-                                window.tvGotoWorkflowStep(Number(m[1]), { restore: true });
-                            }
+                            window.tvRestoreWorkflowLocation();
                         });
                         /* Capture phase: read the prior tab before Gradio switches. */
                         document.addEventListener('click', function (e) {
                             const tab = e.target && e.target.closest && e.target.closest('button');
                             const canonical = tab && (window.tvCanonicalText?.(tab.textContent.trim())
                                 || tab.textContent.trim());
-                            if (!tab || canonical !== 'Workflow'
-                                    || !window.tvMainTabButtons().includes(tab)
+                            if (!tab || !window.tvMainTabButtons().includes(tab)
                                     || window.__tvProgrammaticWorkflowTab) return;
+                            if (canonical !== 'Workflow') {
+                                window.__tvWorkflowRequest = (window.__tvWorkflowRequest || 0) + 1;
+                                return;
+                            }
                             window.tvPushTabReturnPoint(window.tvActiveMainTab());
                         }, true);
                     };
@@ -466,7 +609,7 @@ def build_ui(*, allow_server_paths: bool = True) -> gr.Blocks:
                         /* Rebind on every schedule: Gradio Plotly.react / newPlot
                            reuses the graph div and drops .on() listeners, which
                            a one-shot bind flag would miss. */
-                        ['duration-chart', 'tool-outcome-chart', 'tool-duration-chart', 'agent-swimlane-chart'].forEach((id) => {
+                        ['duration-chart', 'tool-outcome-chart', 'tool-duration-chart', 'agent-swimlane-chart', 'gantt-chart'].forEach((id) => {
                             const root = document.getElementById(id);
                             if (!root) return;
                             const gd = root.querySelector('.js-plotly-plot')
@@ -478,18 +621,44 @@ def build_ui(*, allow_server_paths: bool = True) -> gr.Blocks:
                             const handler = function (data) {
                                 const pt = data && data.points && data.points[0];
                                 if (!pt) return;
+                                const position = pt.customdata?.step_position;
+                                if (Number.isSafeInteger(position) && position >= 0) {
+                                    window.tvRequestWorkflowNavigation('position', position);
+                                    return;
+                                }
                                 let idx = pt.customdata;
                                 if (Array.isArray(idx)) idx = idx[0];
+                                if (typeof idx !== 'number' && (typeof idx !== 'string' || !idx.trim())) return;
                                 const n = Number(idx);
                                 if (!Number.isFinite(n)) return;
                                 window.tvGotoWorkflowStep(Math.trunc(n));
                             };
                             gd.__tvJumpHandler = handler;
                             gd.on('plotly_click', handler);
-                            gd.style.cursor = 'pointer';
+                            if (gd.style.cursor !== 'pointer') gd.style.cursor = 'pointer';
                         });
                     };
                     /* __TV_BIND_JUMPS_END__ */
+                    window.tvBindPromptEvolution = function () {
+                        const root = document.getElementById('prompt-evolution-chart');
+                        const gd = root && root.querySelector('.js-plotly-plot');
+                        if (!gd || typeof gd.on !== 'function') return;
+                        if (gd.__tvPromptHandler && typeof gd.removeListener === 'function') {
+                            gd.removeListener('plotly_click', gd.__tvPromptHandler);
+                        }
+                        const handler = function (data) {
+                            const point = data && data.points && data.points[0];
+                            const id = point && Array.isArray(point.customdata) && point.customdata[0];
+                            if (typeof id !== 'string' || !id) return;
+                            const button = document.querySelector('#pc-select-request button, button#pc-select-request');
+                            if (button && window.tvSetGradioText('#pc-request-bridge', id)) {
+                                queueMicrotask(() => button.click());
+                            }
+                        };
+                        gd.__tvPromptHandler = handler;
+                        gd.on('plotly_click', handler);
+                        if (gd.style.cursor !== 'pointer') gd.style.cursor = 'pointer';
+                    };
                     /* Click a Token Usage bar -> reveal that step's pre-rendered
                        token decomposition (one hidden div per step). */
                     window.tvBindTokenStepExplain = function () {
@@ -523,36 +692,114 @@ def build_ui(*, allow_server_paths: bool = True) -> gr.Blocks:
                         };
                         gd.__tvTokenExplainHandler = handler;
                         gd.on('plotly_click', handler);
-                        gd.style.cursor = 'pointer';
+                        if (gd.style.cursor !== 'pointer') gd.style.cursor = 'pointer';
                     };
-                    // Markdown tables (Deep Dive hotspots) link steps as
-                    // #tv-step-N anchors: the client-side markdown sanitizer
-                    // (DOMPurify) strips onclick attributes, so the jump goes
-                    // through this document-level delegation instead. Bound
-                    // once; delegation survives every markdown re-render.
+                    // Evidence links survive Markdown sanitization. Exact positions
+                    // and legacy Workflow indexes use distinct URL namespaces.
                     if (!window.__tvStepLinkHandler) {
                         window.__tvStepLinkHandler = function (e) {
                             const a = e.target && e.target.closest
-                                ? e.target.closest("a[href^='#tv-step-']") : null;
+                                ? e.target.closest("a[href^='#tv-step-'],a[href^='#tv-position-']") : null;
                             if (!a) return;
-                            const m = /^#tv-step-(\\d+)$/.exec(
-                                a.getAttribute('href') || ''
-                            );
-                            if (!m) return;
+                            const match = /^#tv-(step|position)-(\\d+)$/.exec(a.getAttribute('href') || '');
+                            if (!match) return;
                             e.preventDefault();
-                            if (typeof window.tvGotoWorkflowStep === 'function') {
-                                window.tvGotoWorkflowStep(Number(m[1]));
-                            }
+                            const sourceEpoch = a.getAttribute('data-execution-epoch') ??
+                                a.getAttribute('data-usage-latency-epoch') ?? a.getAttribute('data-charges-epoch') ??
+                                a.getAttribute('data-wait-accounting-epoch') ?? a.getAttribute('data-review-notes-epoch') ??
+                                a.getAttribute('data-artifact-epoch') ?? a.getAttribute('data-workflow-bookmark-epoch') ?? a.getAttribute('data-task-intent-epoch');
+                            const focus = e.detail === 0 ? window.tvWorkflowFocusIntent('detail') : undefined;
+                            window.tvRequestWorkflowNavigation(
+                                match[1] === 'step' ? 'index' : 'position', Number(match[2]), {...focus, sourceEpoch}
+                            );
                         };
                         document.addEventListener('click', window.__tvStepLinkHandler);
                     }
+                    /* __TV_MAIN_TAB_KEYS_BEGIN__ */
+                    (function bindMainTabKeys() {
+                        const tabs = document.querySelector('#main-tabs > .tab-wrapper');
+                        if (!tabs || tabs.__tvKeysBound) return;
+                        tabs.__tvKeysBound = true;
+                        const visible = (element) => !!element?.getClientRects().length;
+                        const tabButtons = () => window.tvMainTabButtons().filter(
+                            (button) => button.getAttribute('role') === 'tab' && !button.disabled && visible(button)
+                        );
+                        const selected = (buttons) => buttons.find((button) => button.getAttribute('aria-selected') === 'true');
+                        const overflow = () => tabs.querySelector(':scope > .overflow-menu');
+                        const trigger = () => overflow()?.querySelector(':scope > button');
+                        const popup = () => overflow()?.querySelector(':scope > .overflow-dropdown');
+                        function sync() {
+                            const buttons = tabButtons();
+                            const current = buttons.includes(document.activeElement) ? document.activeElement
+                                : selected(buttons) || buttons[0];
+                            for (const button of buttons) {
+                                const index = button === current ? 0 : -1;
+                                if (button.tabIndex !== index) button.tabIndex = index;
+                            }
+                            const toggle = trigger(), list = popup();
+                            if (toggle && list) {
+                                if (!list.id) list.id = 'tv-more-dashboard-tabs';
+                                toggle.setAttribute('aria-controls', list.id);
+                                toggle.setAttribute('aria-expanded', String(visible(list)));
+                            }
+                        }
+                        tabs.addEventListener('keydown', (event) => {
+                            if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+                            const button = event.target.closest?.('button');
+                            if (!button) return;
+                            const toggle = trigger(), list = popup();
+                            if (event.key === 'Escape' && toggle && visible(list)
+                                    && (button === toggle || list.contains(button))) {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                toggle.click();
+                                toggle.focus();
+                                return;
+                            }
+                            const buttons = tabButtons();
+                            const index = buttons.indexOf(button), length = buttons.length;
+                            if (index < 0) return;
+                            let next;
+                            if (event.key === 'ArrowRight') next = (index + 1) % length;
+                            else if (event.key === 'ArrowLeft') next = (index + length - 1) % length;
+                            else if (event.key === 'Home') next = 0;
+                            else if (event.key === 'End') next = length - 1;
+                            else return;
+                            event.preventDefault();
+                            buttons[next].focus();
+                        });
+                        // After keyboard activation, Gradio hides the focused overflow item.
+                        tabs.addEventListener('click', (event) => {
+                            const item = event.target.closest?.('.overflow-dropdown button');
+                            if (event.detail !== 0 || !item || item !== document.activeElement) return;
+                            requestAnimationFrame(() => {
+                                const active = document.activeElement;
+                                if (active !== item && active !== document.body && active !== document.documentElement) return;
+                                const toggle = trigger(), buttons = tabButtons();
+                                const target = visible(toggle) ? toggle : selected(buttons) || buttons[0];
+                                target?.focus({preventScroll: true});
+                            });
+                        }, true);
+                        tabs.addEventListener('focusin', sync);
+                        tabs.addEventListener('focusout', () => queueMicrotask(sync));
+                        new MutationObserver(sync).observe(tabs, {
+                            subtree: true, childList: true, attributes: true,
+                            attributeFilter: ['class', 'hidden', 'style', 'aria-selected'],
+                        });
+                        sync();
+                    })();
+                    /* __TV_MAIN_TAB_KEYS_END__ */
                     let timer = null;
                     const schedule = () => {
-                        if (timer) clearTimeout(timer);
+                        // Loading indicators can mutate continuously. Keep the
+                        // first scheduled pass so they cannot starve bindings.
+                        if (timer) return;
                         timer = setTimeout(() => {
+                            timer = null;
                             window.tvExpandFileTimeline();
                             window.tvResizeVisibleCharts();
                             window.tvBindChartWorkflowJumps();
+                            window.tvBindPromptEvolution();
                             window.tvBindTokenStepExplain();
                         }, 60);
                     };

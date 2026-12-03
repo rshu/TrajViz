@@ -91,7 +91,7 @@ def test_custom_steps_complete_malformed_parts_without_crashing(parts):
     run = tv.Trajectory.from_steps([original])
     assert run.steps[0]["parts"] == []
     assert original == {"role": "assistant", "parts": parts}
-    assert len(run.views()) == 36
+    assert len(run.views()) == len(tv.VIEW_CATALOG)
 
 
 def test_incomplete_custom_tool_call_gets_its_name_before_preview_rendering():
@@ -99,7 +99,7 @@ def test_incomplete_custom_tool_call_gets_its_name_before_preview_rendering():
     run = tv.Trajectory.from_steps([original])
     assert original == {"role": "assistant", "tool_calls": [{}]}
     assert run.steps[0]["tool_calls"][0]["tool_name"] == "?"
-    assert len(run.views()) == 36
+    assert len(run.views()) == len(tv.VIEW_CATALOG)
     restored = tv.Trajectory.from_dict(run.to_dict(include_raw=True))
     assert restored.steps == run.steps
 
@@ -125,7 +125,7 @@ def test_custom_steps_handle_unrepresentable_counts_without_an_overflow(field):
     tokens[field] = 10 ** 400
     run = tv.Trajectory.from_steps([{"role": "assistant", "tokens": tokens}])
     assert tokens[field] == 10 ** 400
-    assert len(run.views()) == 36
+    assert len(run.views()) == len(tv.VIEW_CATALOG)
     json.dumps({name: view.to_dict() for name, view in run.views().items()}, allow_nan=False)
     if field == "total":
         # A valid total can still be derived from the four observed components.
@@ -140,7 +140,7 @@ def test_custom_steps_handle_unrepresentable_counts_without_an_overflow(field):
 def test_custom_steps_drop_unrepresentable_clocks(field):
     run = tv.Trajectory.from_steps([{"role": "assistant", field: 10 ** 400}])
     assert run.steps[0][field] is None
-    assert len(run.views()) == 36
+    assert len(run.views()) == len(tv.VIEW_CATALOG)
 
 
 @pytest.mark.parametrize(("field", "value"), [("type", []), ("text", None)])
@@ -165,4 +165,34 @@ def test_absent_optional_source_index_stays_absent_on_roundtrip():
     restored = tv.Trajectory.from_dict(document)
     assert restored.to_dict(include_raw=True) == document
     assert all("raw_index" not in step for step in restored.steps)
-    assert len(restored.views()) == 36
+    assert len(restored.views()) == len(tv.VIEW_CATALOG)
+
+
+# A model can send a tool argument of the wrong type (an argv list, null); the
+# harness rejects the call but still records it, and loaders keep input as found.
+_ODD_ARGUMENTS = [
+    {"tool_name": "Bash", "input": {"command": ["pytest", "-q"]}, "status": "error", "error": "InputValidationError"},
+    {"tool_name": "Bash", "input": {"command": None}, "status": "error", "error": "InputValidationError"},
+    {"tool_name": "Read", "input": {"file_path": ["a.py", "b.py"]}, "status": "error", "error": "InputValidationError"},
+    {"tool_name": "Grep", "input": {"pattern": 7, "path": {"dir": "src"}}, "status": "error", "error": "bad"},
+]
+
+
+def _run_with_odd_arguments():
+    return tv.Trajectory.from_steps([
+        {"role": "user", "text_preview": "run the tests"},
+        *({"role": "assistant", "tool_calls": [dict(call)]} for call in _ODD_ARGUMENTS),
+        {"role": "assistant", "tool_calls": [{"tool_name": "Bash", "input": {"command": "pytest -q"},
+                                              "output": "1 passed", "status": "success"}]},
+    ])
+
+
+def test_non_text_tool_arguments_do_not_break_single_run_views():
+    run = _run_with_odd_arguments()
+    assert len(run.views()) == len(tv.VIEW_CATALOG)
+
+
+def test_non_text_tool_arguments_do_not_break_comparisons():
+    run = _run_with_odd_arguments()
+    report = tv.compare(run, run)
+    assert report["alignment"]["alignment_f1"] == 1.0

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import html
+import json
 import logging
 import os
 from dataclasses import dataclass
@@ -10,6 +10,7 @@ from dataclasses import dataclass
 import gradio as gr
 import plotly.graph_objects as go
 
+from ...i18n import text
 from ..charts import build_context_pressure_chart, build_execution_gantt_chart
 from ..charts.gantt import GANTT_AXIS_SKIP_IDLE, GANTT_AXIS_WALLCLOCK
 from ..context_usage import (
@@ -35,13 +36,13 @@ from ..presenters.overview import (
     build_overview_outputs,
     build_token_summary_html,
     empty_plotly_fig,
-    load_warnings_html,
     render_section_guide,
 )
 from ..token_explain import build_token_step_panel_html
 from ..issue_judge import JUDGE_ISSUE_CAP, iter_judge_overview_issues
 from ..llm_config import request_reply_language, resolve_session_settings
 from ..session import LoadedSession, session_from_run
+from . import charges_panel, recommendation_panel, usage_latency_panel, workflow_diagnostics_panel
 from .shared import SharedState, is_latest_run, safe_callback
 from .upload import (
     UploadRefs,
@@ -60,10 +61,13 @@ class OverviewRefs:
     overview_kpi_html: gr.HTML
     overview_section: gr.Radio
     performance_section: gr.Column
+    usage_latency: usage_latency_panel.UsageLatencyRefs
     context_section: gr.Column
     tools_section: gr.Column
     agents_section: gr.Column
     diagnostics_section: gr.Column
+    workflow_observations: workflow_diagnostics_panel.WorkflowDiagnosticsRefs
+    recommendations: recommendation_panel.RecommendationRefs
     deep_dive_section: gr.Column
     labels_section: gr.Column
     issues_html: gr.HTML
@@ -123,6 +127,35 @@ OVERVIEW_SECTIONS: tuple[tuple[str, str], ...] = (
 OVERVIEW_SECTION_NAMES = [name for name, _ in OVERVIEW_SECTIONS]
 
 
+def _panel_id(field: str) -> str:
+    return "overview-" + field.replace("_", "-")
+
+
+# Gradio 6.14 can mount the selected Column but leave its wrapper hidden.
+# Keep Gradio's on-demand mount, and follow the native radio for display.
+CSS = (
+    ".overview-content-layout:has(.overview-section-radio input:checked) "
+    ".overview-section-content > .overview-section-pane { display: none !important; }\n"
+) + "\n".join(
+    f'.overview-content-layout:has(.overview-section-radio input[value={json.dumps(name)}]:checked) '
+    f'#{_panel_id(field)} {{ display: flex !important; }}'
+    for name, field in OVERVIEW_SECTIONS
+) + """
+#overview-labels-section:has(.overview-labels-ready) .overview-label-chart-row {
+    display: flex !important;
+}
+#overview-labels-section:not(:has(.overview-labels-ready)) .overview-label-chart-row {
+    display: none !important;
+}
+"""
+
+_LABEL_UPLOAD_HINT = (
+    "<div style='padding:1em;color:var(--ov-muted);text-align:center;'>"
+    + text("Upload a {filename} file to view label distributions and timeline.", filename="*_labeled.json")
+    + "</div>"
+)
+
+
 def _resolve_overview_sections(refs: OverviewRefs) -> tuple[gr.Column, ...]:
     """The Columns named by `OVERVIEW_SECTIONS`, in nav order.
 
@@ -137,6 +170,10 @@ def _resolve_overview_sections(refs: OverviewRefs) -> tuple[gr.Column, ...]:
     if len({id(section) for section in sections}) != len(OVERVIEW_SECTIONS):
         raise ValueError("OVERVIEW_SECTIONS maps two nav names onto the same Column")
     return sections
+
+
+def _section_column(field: str, *, visible: bool = False) -> gr.Column:
+    return gr.Column(visible=visible, elem_id=_panel_id(field), elem_classes=["overview-section-pane"])
 
 
 def layout(overview_kpi_html: gr.HTML) -> OverviewRefs:
@@ -167,6 +204,7 @@ def layout(overview_kpi_html: gr.HTML) -> OverviewRefs:
             with gr.Column(scale=0, min_width=160, elem_classes=["overview-section-nav"]):
                 gr.HTML("<div class='overview-nav-title'>Contents</div>")
                 overview_section = gr.Radio(
+                    label="Overview sections",
                     choices=overview_section_names,
                     value="Summary",
                     show_label=False,
@@ -175,8 +213,9 @@ def layout(overview_kpi_html: gr.HTML) -> OverviewRefs:
                 )
 
             with gr.Column(scale=1, min_width=0, elem_classes=["overview-section-content"]):
-                with gr.Column(visible=True) as performance_section:
+                with _section_column("performance_section", visible=True) as performance_section:
                     gr.HTML(render_section_guide("performance_section"))
+                    usage_latency = usage_latency_panel.layout()
                     token_summary_html = gr.HTML(
                         "",
                         elem_classes=["token-summary-wrap"],
@@ -212,7 +251,7 @@ def layout(overview_kpi_html: gr.HTML) -> OverviewRefs:
                         interactive=True,
                     )
 
-                with gr.Column(visible=False) as context_section:
+                with _section_column("context_section") as context_section:
                     gr.HTML(render_section_guide("context_section"))
                     with gr.Row():
                         diag_pressure_agent = gr.Dropdown(
@@ -247,7 +286,7 @@ def layout(overview_kpi_html: gr.HTML) -> OverviewRefs:
                         label="Context Window Pressure",
                     )
 
-                with gr.Column(visible=False) as tools_section:
+                with _section_column("tools_section") as tools_section:
                     gr.HTML(render_section_guide("tools_section"))
                     behavior_md = gr.Markdown("", elem_classes=["tv-owned-markdown"])
                     with gr.Row(equal_height=True):
@@ -267,7 +306,7 @@ def layout(overview_kpi_html: gr.HTML) -> OverviewRefs:
                         skill_chart = gr.Plot(show_label=False, label="Skill Calls by Agent")
                         gr.Column(scale=1)
 
-                with gr.Column(visible=False) as agents_section:
+                with _section_column("agents_section") as agents_section:
                     gr.HTML(render_section_guide("agents_section"))
                     agent_summary_html = gr.HTML("")
                     with gr.Row(equal_height=True):
@@ -280,8 +319,10 @@ def layout(overview_kpi_html: gr.HTML) -> OverviewRefs:
                         agent_token_chart = gr.Plot(show_label=False, label="Token Breakdown by Agent")
                         gr.Column(scale=1)
 
-                with gr.Column(visible=False) as diagnostics_section:
+                with _section_column("diagnostics_section") as diagnostics_section:
                     gr.HTML(render_section_guide("diagnostics_section"))
+                    workflow_observations = workflow_diagnostics_panel.layout()
+                    recommendations = recommendation_panel.layout()
                     diag_summary_html = gr.HTML("")
                     diag_file_chart = gr.Plot(
                         show_label=False,
@@ -292,25 +333,34 @@ def layout(overview_kpi_html: gr.HTML) -> OverviewRefs:
                     diag_rootcause_html = gr.HTML("")
                     plan_timeline_chart = gr.Plot(show_label=False, label="Plan Progress Timeline", visible=False)
 
-                with gr.Column(visible=False) as deep_dive_section:
+                with _section_column("deep_dive_section") as deep_dive_section:
                     gr.HTML(render_section_guide("deep_dive_section"))
                     metrics_md = gr.Markdown("", elem_classes=["tv-owned-markdown"])
-                    hotspots_md = gr.Markdown("", elem_classes=["diagnostics-data-table"])
+                    hotspots_md = gr.Markdown("", elem_classes=["diagnostics-data-table", "tv-hotspot-prose"])
                     per_message_md = gr.Markdown("", elem_classes=["diagnostics-data-table"])
 
-                with gr.Column(visible=False) as labels_section:
+                with _section_column("labels_section") as labels_section:
                     gr.HTML(render_section_guide("labels_section"))
-                    label_status_html = gr.HTML(
-                        "<div style='padding:1em;color:var(--ov-muted);text-align:center;'>"
-                        "Upload a <code>*_labeled.json</code> file to view label distributions and timeline.</div>"
-                    )
-                    with gr.Row(equal_height=True, visible=False) as label_charts_row1:
+                    label_status_html = gr.HTML(_LABEL_UPLOAD_HINT)
+                    with gr.Row(
+                        equal_height=True,
+                        visible=False,
+                        elem_classes=["overview-label-chart-row"],
+                    ) as label_charts_row1:
                         label_phase_count_chart = gr.Plot(show_label=False, label="Phase Count Distribution")
                         label_action_count_chart = gr.Plot(show_label=False, label="Action Count Distribution")
-                    with gr.Row(equal_height=True, visible=False) as label_charts_row2:
+                    with gr.Row(
+                        equal_height=True,
+                        visible=False,
+                        elem_classes=["overview-label-chart-row"],
+                    ) as label_charts_row2:
                         label_phase_dur_chart = gr.Plot(show_label=False, label="Phase Duration Distribution")
                         label_action_dur_chart = gr.Plot(show_label=False, label="Action Duration Distribution")
-                    with gr.Row(equal_height=True, visible=False) as label_timeline_row:
+                    with gr.Row(
+                        equal_height=True,
+                        visible=False,
+                        elem_classes=["overview-label-chart-row"],
+                    ) as label_timeline_row:
                         label_timeline_chart = gr.Plot(show_label=False, label="Step Timeline")
 
     return OverviewRefs(
@@ -318,10 +368,13 @@ def layout(overview_kpi_html: gr.HTML) -> OverviewRefs:
         overview_kpi_html=overview_kpi_html,
         overview_section=overview_section,
         performance_section=performance_section,
+        usage_latency=usage_latency,
         context_section=context_section,
         tools_section=tools_section,
         agents_section=agents_section,
         diagnostics_section=diagnostics_section,
+        workflow_observations=workflow_observations,
+        recommendations=recommendations,
         deep_dive_section=deep_dive_section,
         labels_section=labels_section,
         issues_html=issues_html,
@@ -368,6 +421,10 @@ def layout(overview_kpi_html: gr.HTML) -> OverviewRefs:
 def load_slots(refs: OverviewRefs) -> dict:
     """Named Gradio components filled by the load packer."""
     return {
+        **usage_latency_panel.load_slots(refs.usage_latency),
+        **charges_panel.load_slots(refs.usage_latency.charges),
+        **workflow_diagnostics_panel.load_slots(refs.workflow_observations),
+        **recommendation_panel.load_slots(refs.recommendations),
         "overview_kpi_html": refs.overview_kpi_html,
         "session_detail_html": refs.session_detail_html,
         "issues_html": refs.issues_html,
@@ -406,8 +463,13 @@ def pack_load(session: LoadedSession | None = None, *, dark: bool = False, banne
     del banner
     fig = empty_plotly_fig()
     export_off = _export_off()
+    evidence_enabled = bool(session and session.run and session.run.steps)
+    view_resets = {**usage_latency_panel.pack_load(session), **charges_panel.pack_load(),
+                   **workflow_diagnostics_panel.pack_load(enabled=evidence_enabled),
+                   **recommendation_panel.pack_load(enabled=evidence_enabled)}
     if session is None:
         return {
+            **view_resets,
             "overview_kpi_html": gr.update(value="", visible=False),
             "session_detail_html": "",
             "issues_html": "",
@@ -453,6 +515,7 @@ def pack_load(session: LoadedSession | None = None, *, dark: bool = False, banne
     ch = build_chart_outputs(session, dark=dark)
     dg = build_diagnostics_outputs(session, dark=dark)
     return {
+        **view_resets,
         "overview_kpi_html": gr.update(value=ov["kpi_html"], visible=True),
         "session_detail_html": ov["session_detail"],
         "issues_html": ov["issues_html"],
@@ -673,6 +736,8 @@ def bind(
     language: gr.Radio | None = None,
     reply_language: gr.Dropdown | None = None,
 ) -> tuple:
+    workflow_diagnostics_panel.bind(refs.workflow_observations, shared)
+    recommendation_panel.bind(refs.recommendations, shared, language=language)
     overview_section_names = OVERVIEW_SECTION_NAMES
     overview_sections = _resolve_overview_sections(refs)
 
@@ -683,9 +748,8 @@ def bind(
         fn=show_overview_section,
         inputs=[refs.overview_section],
         outputs=list(overview_sections),
-    ).then(
-        fn=None,
-        js="() => { if (window.tvExpandFileTimeline) { window.tvExpandFileTimeline(); setTimeout(window.tvExpandFileTimeline, 200); } }",
+        queue=False,
+        show_progress="hidden",
     )
 
     @safe_callback("Execution Timeline")
@@ -806,35 +870,30 @@ def bind(
     _empty_label_fig.update_layout(
         template="plotly_white", height=380, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)"
     )
-    _badge_off = gr.update(value="", visible=False)
 
-    def do_load_labels(upload_obj, dark=False, run=None, warning_html=None):
-        """Load labels and reveal the summary parent only when it has content."""
+    def do_load_labels(upload_obj, dark=False, run=None):
+        """Load a validated sidecar and update its status and charts."""
         file_path = (upload_obj if isinstance(upload_obj, str) else upload_obj.name) if upload_obj is not None else None
         empty = _empty_label_fig
-        has_warnings = (bool(isinstance(warning_html, str) and warning_html.strip())
-                        or bool(run is not None and load_warnings_html(session_from_run(run, "")).strip()))
 
-        def no_charts(badge, message, visible):
-            return (gr.update(value=badge, visible=bool(badge)), message, gr.update(visible=False), empty, empty,
-                    gr.update(visible=False), empty, empty, gr.update(visible=False), empty,
-                    gr.update(visible=visible))
+        def no_charts(badge, message):
+            return (badge, message, gr.update(visible=False), empty, empty, gr.update(visible=False), empty, empty,
+                    gr.update(visible=False), empty)
 
         if not file_path or not os.path.isfile(file_path):
-            return no_charts("", "<div style='padding:1em;color:var(--ov-muted);text-align:center;'>"
-                             "Upload a <code>*_labeled.json</code> file to view label distributions and timeline.</div>",
-                             has_warnings)
+            return no_charts("", _LABEL_UPLOAD_HINT)
         try:
             payload = build_label_ui_payload(file_path, dark=bool(dark), run=run)
         except Exception as exc:
             error = ("<div role='alert' style='padding:0.5em;color:#dc2626;'>"
-                     f"Labels could not be loaded: {html.escape(str(exc))}</div>")
-            return no_charts(error, error, True)
+                     + text("Labels could not be loaded: {detail}", detail=str(exc)) + "</div>")
+            return no_charts(error, error)
 
-        return (gr.update(value=payload["badge_html"], visible=True), payload["status_html"], gr.update(visible=True),
+        status = f'<div class="overview-labels-ready">{payload["status_html"]}</div>'
+        return (payload["badge_html"], status, gr.update(visible=True),
                 payload["phase_count_fig"], payload["action_count_fig"], gr.update(visible=True),
                 payload["phase_duration_fig"], payload["action_duration_fig"], gr.update(visible=True),
-                payload["timeline_fig"], gr.update(visible=True))
+                payload["timeline_fig"])
 
     label_outputs = [
         upload.label_badge_html,
@@ -848,26 +907,23 @@ def bind(
         refs.label_timeline_row,
         refs.label_timeline_chart,
     ]
-    label_inputs = [upload.label_file_upload, shared.state_dark, shared.state_run, upload.summary_banner]
+    label_inputs = [upload.label_file_upload, shared.state_dark, shared.state_run]
     upload.label_load_btn.click(
         fn=do_load_labels,
         inputs=label_inputs,
-        outputs=[*label_outputs, upload.summary_area],
+        outputs=label_outputs,
     )
     upload.label_file_upload.change(
         fn=do_load_labels,
         inputs=label_inputs,
-        outputs=[*label_outputs, upload.summary_area],
+        outputs=label_outputs,
     )
 
     def _reset_labels():
         empty = _empty_label_fig
         return (
-            _badge_off,
-            (
-                "<div style='padding:1em;color:var(--ov-muted);text-align:center;'>"
-                "Upload a <code>*_labeled.json</code> file to view label distributions and timeline.</div>"
-            ),
+            "",
+            _LABEL_UPLOAD_HINT,
             gr.update(visible=False),
             empty,
             empty,
@@ -883,8 +939,6 @@ def bind(
     # rather than running a second load (see `load.bind_load`).
     _reset_outputs = label_outputs + [upload.label_file_upload]
     if load_events:
-        # Clear after the new run is stored, so the file-clear callback cannot
-        # restore the previous run's warning visibility over the new load.
         for event in load_events:
             event.then(fn=_reset_labels, inputs=None, outputs=_reset_outputs)
     else:

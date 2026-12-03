@@ -1,0 +1,26 @@
+"""Recorded Workflow playback controls and chapter labels."""
+
+ZH_CN = {
+    "Recorded playback": "记录回放",
+    "Scrub through recorded steps or play them at up to the selected pace.": "拖动滑块查看已记录的步骤，也可以按不超过所选速度的节奏回放。",
+    "Play": "播放",
+    "Pause": "暂停",
+    "Playback order": "回放顺序",
+    "Source order": "记录顺序",
+    "Recorded timestamp order": "记录时间顺序",
+    "Target steps per second": "目标每秒步骤数",
+    "Playback position": "回放位置",
+    "Recorded user turns": "已记录的用户回合",
+    "Turn {turn} · Workflow position {position}": "第 {turn} 回合 · 工作流位置 {position}",
+    "Previous turns": "上一组回合",
+    "Next turns": "下一组回合",
+    "Comparable recorded timestamps are unavailable for this selection.": "当前所选步骤的记录时间戳无法相互比较。",
+    "Recorded timestamp order is not supported for this recording format.": "此记录格式不支持“记录时间顺序”。",
+    "Recorded timestamp order is unavailable for this recording.": "此记录无法使用“记录时间顺序”。",
+    "Playback could not continue.": "无法继续回放。",
+    "Playing": "正在播放",
+    "Pausing…": "正在暂停…",
+    "Playback reached the end.": "回放已到末尾。",
+    "Paused": "已暂停",
+    "Waiting for a recording": "等待加载记录",
+}

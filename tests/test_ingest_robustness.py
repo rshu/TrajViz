@@ -28,6 +28,7 @@ import tempfile
 import unittest
 import zipfile
 
+import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
@@ -743,7 +744,7 @@ class StepSchemaContract(unittest.TestCase):
         "mode", "message_id", "id", "parent_id", "session_id", "cwd", "root",
         "is_sub_agent", "parent_session_id", "session_depth", "session_title",
         "summary", "message_type", "is_compaction_checkpoint", "compaction_reason",
-        "_metrics_unavailable_fields",
+        "_metrics_unavailable_fields", "field_evidence",
     })
 
     def setUp(self):
@@ -807,3 +808,65 @@ class StepSchemaContract(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# --- Lone UTF-16 surrogates: what JavaScript tools write for a string cut mid-emoji ---
+
+def _claude_session_with(*, final_text: str, tool_output: str) -> str:
+    sid = "cut-emoji"
+    records = [
+        {"type": "user", "sessionId": sid, "uuid": "u1", "timestamp": "2026-10-26T10:00:00.000Z",
+         "message": {"role": "user", "content": "Run the tests."}},
+        {"type": "assistant", "sessionId": sid, "uuid": "a1", "parentUuid": "u1", "timestamp": "2026-10-26T10:00:02.000Z",
+         "message": {"role": "assistant", "id": "m1", "model": "claude-x", "stop_reason": "tool_use",
+                     "content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "pytest -q"}}],
+                     "usage": {"input_tokens": 10, "output_tokens": 20}}},
+        {"type": "user", "sessionId": sid, "uuid": "u2", "parentUuid": "a1", "timestamp": "2026-10-26T10:00:03.000Z",
+         "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": tool_output}]}},
+        {"type": "assistant", "sessionId": sid, "uuid": "a2", "parentUuid": "u2", "timestamp": "2026-10-26T10:00:05.000Z",
+         "message": {"role": "assistant", "id": "m2", "model": "claude-x", "stop_reason": "end_turn",
+                     "content": [{"type": "text", "text": final_text}], "usage": {"input_tokens": 30, "output_tokens": 5}}},
+    ]
+    # json.dumps writes the lone surrogate as the six-character escape, as Node does.
+    return "".join(json.dumps(record) + "\n" for record in records)
+
+
+@pytest.mark.parametrize("where", ["final_text", "tool_output"])
+def test_a_string_cut_through_an_emoji_still_analyses_exports_and_reports(tmp_path, where):
+    import agent_trajviz as tv
+
+    cut = "All tests pass \ud83d"
+    source = tmp_path / "session.jsonl"
+    source.write_text(_claude_session_with(final_text=cut if where == "final_text" else "Done.",
+                                           tool_output=cut if where == "tool_output" else "ok"), encoding="utf-8")
+    assert "\\ud83d" in source.read_text(encoding="utf-8")
+    run = tv.load(source)
+    assert run.views()
+    tv.export_json(run, tmp_path / "out")
+    exported = (tmp_path / "out" / "trajectory.json").read_text(encoding="utf-8")
+    assert "All tests pass �" in json.loads(exported)["raw"].__repr__()
+    assert tv.write_report(run, tmp_path / "report.html").is_file()
+
+
+def test_json_writers_keep_a_lone_surrogate_and_readable_text(tmp_path):
+    from agent_trajviz import _fileio
+
+    data = {"text": "cut \ud83d", "note": "中文"}
+    path = tmp_path / "export.json"
+    _fileio.write_json_atomic(path, data)
+    assert json.loads(path.read_text(encoding="utf-8")) == data
+
+
+@pytest.mark.parametrize("module", ["cursor", "codearts"])
+def test_collector_stdout_keeps_a_lone_surrogate(module, monkeypatch):
+    import importlib
+    import io
+    import sys
+
+    collector = importlib.import_module(f"agent_trajviz.collect.{module}")
+    buffer = io.BytesIO()
+    stdout = io.TextIOWrapper(buffer, encoding="utf-8")
+    monkeypatch.setattr(sys, "stdout", stdout)
+    collector.write_output({"text": "cut \ud83d", "note": "中文"}, "-")
+    stdout.flush()
+    assert json.loads(buffer.getvalue().decode("utf-8")) == {"text": "cut \ud83d", "note": "中文"}

@@ -1,0 +1,694 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:agent-trajviz:monotonic-wait-capture:1",
+  "title": "Explicit recorded monotonic timing capture",
+  "description": "Opt-in recording in one monotonic origin, pinned to an exact canonical trajectory snapshot. Source data describes recorded claims and does not authenticate a runtime. No referenced resources are fetched.",
+  "$comment": "The stdlib decoder additionally enforces exact Python integer wire values, source snapshot/step-count equality, in-range canonical positions, IDs unique within each array (each array is its own ID namespace), alias and owner consistency, exact event/segment bounds, valid actual joins and closure. Limits:8MiB/500000 JSON nodes/depth24. Source complete does not imply every field is measured. Copied canonical positions are reapplied from the loaded trajectory. No string may contain an unpaired UTF-16 surrogate; the decoder rejects one anywhere. Patterns use Unicode code points (the ECMA-262 u flag, as JSON Schema recommends), so paired characters such as emoji are valid in IDs.",
+  "type": "object",
+  "required": [
+    "type",
+    "schema_version",
+    "profile",
+    "capture_id",
+    "source",
+    "clock",
+    "scope",
+    "intervals",
+    "events",
+    "segments",
+    "prerequisites",
+    "joins"
+  ],
+  "properties": {
+    "type": {
+      "const": "trajviz-monotonic-wait-capture"
+    },
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "profile": {
+      "const": "trajviz_monotonic_v1"
+    },
+    "capture_id": {
+      "$ref": "#/$defs/identity"
+    },
+    "source": {
+      "type": "object",
+      "required": [
+        "snapshot_sha256",
+        "step_count",
+        "complete",
+        "omitted_intervals",
+        "omitted_events",
+        "omitted_dependencies"
+      ],
+      "properties": {
+        "snapshot_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+        },
+        "step_count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "complete": {
+          "type": "boolean",
+          "description": "The producer asserts closed records for this selected source scope, without omitted required records. This does not assert whole-session completion, task success or cryptographic authenticity."
+        },
+        "omitted_intervals": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        },
+        "omitted_events": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        },
+        "omitted_dependencies": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "complete": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "omitted_intervals": {
+                "const": 0
+              },
+              "omitted_events": {
+                "const": 0
+              },
+              "omitted_dependencies": {
+                "const": 0
+              }
+            }
+          }
+        }
+      ]
+    },
+    "clock": {
+      "type": "object",
+      "required": [
+        "domain_id",
+        "origin_id",
+        "kind",
+        "unit"
+      ],
+      "properties": {
+        "domain_id": {
+          "$ref": "#/$defs/identity"
+        },
+        "origin_id": {
+          "$ref": "#/$defs/identity",
+          "description": "Recorded identity of this monotonic origin/capture epoch; never inferred from service, trace, host or process labels."
+        },
+        "kind": {
+          "const": "monotonic"
+        },
+        "unit": {
+          "const": "ns"
+        }
+      },
+      "additionalProperties": false,
+      "description": "The producer recorded all offsets using one monotonic clock origin. This does not assert common clocks for any other native or OTLP data."
+    },
+    "scope": {
+      "type": "object",
+      "required": [
+        "id",
+        "kind",
+        "start_ns",
+        "end_ns",
+        "source_event_id",
+        "sink_event_id",
+        "source_refs"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/identity"
+        },
+        "kind": {
+          "enum": [
+            "response",
+            "joined_workflow",
+            "tool_operation"
+          ]
+        },
+        "start_ns": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        },
+        "end_ns": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        },
+        "source_event_id": {
+          "$ref": "#/$defs/identity"
+        },
+        "sink_event_id": {
+          "$ref": "#/$defs/identity"
+        },
+        "source_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/source_ref"
+          },
+          "minItems": 1,
+          "maxItems": 4
+        }
+      },
+      "additionalProperties": false
+    },
+    "intervals": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/interval"
+      },
+      "minItems": 0,
+      "maxItems": 10000
+    },
+    "events": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/event"
+      },
+      "minItems": 1,
+      "maxItems": 20000
+    },
+    "segments": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/segment"
+      },
+      "minItems": 0,
+      "maxItems": 20000
+    },
+    "prerequisites": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/prerequisite"
+      },
+      "minItems": 0,
+      "maxItems": 20000
+    },
+    "joins": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/join"
+      },
+      "minItems": 0,
+      "maxItems": 10000
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "identity": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "pattern": "^[^\\s\\u0000-\\u001f\\u007f\\ud800-\\udfff](?:[^\\u0000-\\u001f\\u007f\\ud800-\\udfff]*[^\\s\\u0000-\\u001f\\u007f\\ud800-\\udfff])?(?![\\s\\S])"
+    },
+    "source_ref": {
+      "type": "object",
+      "required": [
+        "step_position"
+      ],
+      "properties": {
+        "step_position": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "workflow_index": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "raw_index": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "part_index": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tool_call_index": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "member_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 4096
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 4096
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "message_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 4096
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "call_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 4096
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "trajectory_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 4096
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "thread_id": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "json_pointer": {
+          "type": "string",
+          "maxLength": 4096,
+          "pattern": "^(?:/(?:[^~]|~[01])*)*(?![\\s\\S])"
+        }
+      },
+      "additionalProperties": false
+    },
+    "interval": {
+      "type": "object",
+      "required": [
+        "id",
+        "operation_id",
+        "owner_id",
+        "kind",
+        "start_ns",
+        "end_ns",
+        "evidence",
+        "exclusive",
+        "copied",
+        "envelope",
+        "alias_of",
+        "source_refs"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/identity"
+        },
+        "operation_id": {
+          "$ref": "#/$defs/identity"
+        },
+        "owner_id": {
+          "$ref": "#/$defs/identity"
+        },
+        "kind": {
+          "enum": [
+            "execution",
+            "permission_wait"
+          ]
+        },
+        "start_ns": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 18446744073709551615
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "end_ns": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 18446744073709551615
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "evidence": {
+          "enum": [
+            "observed",
+            "derived",
+            "estimated",
+            "partial",
+            "unavailable",
+            "unknown"
+          ]
+        },
+        "exclusive": {
+          "type": "boolean",
+          "description": "Recorded logical operation state, excluding inclusive parent/child aliases. Operation occupancy is not CPU utilization."
+        },
+        "copied": {
+          "type": "boolean"
+        },
+        "envelope": {
+          "type": "boolean"
+        },
+        "alias_of": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/identity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/source_ref"
+          },
+          "minItems": 1,
+          "maxItems": 4
+        }
+      },
+      "additionalProperties": false
+    },
+    "event": {
+      "type": "object",
+      "required": [
+        "id",
+        "at_ns",
+        "source_refs"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/identity"
+        },
+        "at_ns": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 18446744073709551615
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/source_ref"
+          },
+          "minItems": 1,
+          "maxItems": 4
+        }
+      },
+      "additionalProperties": false
+    },
+    "segment": {
+      "type": "object",
+      "required": [
+        "id",
+        "interval_id",
+        "from_event_id",
+        "to_event_id",
+        "source_refs"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/identity"
+        },
+        "interval_id": {
+          "$ref": "#/$defs/identity"
+        },
+        "from_event_id": {
+          "$ref": "#/$defs/identity"
+        },
+        "to_event_id": {
+          "$ref": "#/$defs/identity"
+        },
+        "source_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/source_ref"
+          },
+          "minItems": 1,
+          "maxItems": 4
+        }
+      },
+      "additionalProperties": false
+    },
+    "prerequisite": {
+      "type": "object",
+      "required": [
+        "id",
+        "from_event_id",
+        "to_event_id",
+        "semantics",
+        "source_refs"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/identity"
+        },
+        "from_event_id": {
+          "$ref": "#/$defs/identity"
+        },
+        "to_event_id": {
+          "$ref": "#/$defs/identity"
+        },
+        "semantics": {
+          "const": "specific"
+        },
+        "source_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/source_ref"
+          },
+          "minItems": 1,
+          "maxItems": 4
+        }
+      },
+      "additionalProperties": false,
+      "description": "Explicit recorded blocking precedence, not source order or a structural parent. Join-mode selection is encoded by joins instead."
+    },
+    "join": {
+      "type": "object",
+      "required": [
+        "id",
+        "owner_id",
+        "request_event_id",
+        "wait_start_event_id",
+        "resume_event_id",
+        "wait_mode",
+        "targets",
+        "satisfied_by",
+        "outcome",
+        "blocking_continuation",
+        "source_refs"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/identity"
+        },
+        "owner_id": {
+          "$ref": "#/$defs/identity"
+        },
+        "request_event_id": {
+          "$ref": "#/$defs/identity"
+        },
+        "wait_start_event_id": {
+          "$ref": "#/$defs/identity"
+        },
+        "resume_event_id": {
+          "$ref": "#/$defs/identity"
+        },
+        "wait_mode": {
+          "enum": [
+            "all",
+            "any",
+            "specific"
+          ]
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/identity"
+          },
+          "minItems": 1,
+          "maxItems": 128,
+          "uniqueItems": true
+        },
+        "satisfied_by": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/identity"
+          },
+          "minItems": 0,
+          "maxItems": 128,
+          "uniqueItems": true
+        },
+        "outcome": {
+          "enum": [
+            "satisfied",
+            "timed_out",
+            "cancelled",
+            "unknown"
+          ]
+        },
+        "blocking_continuation": {
+          "type": "boolean",
+          "description": "The producer recorded that this owner could not continue during the wait-start/resume window. Complete compatible capture and absence of conflicting owner activity are additionally required for exclusive blocked-time accounting."
+        },
+        "source_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/source_ref"
+          },
+          "minItems": 1,
+          "maxItems": 4
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "wait_mode": {
+                "const": "specific"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "targets": {
+                "maxItems": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "outcome": {
+                "const": "satisfied"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "satisfied_by": {
+                "minItems": 1
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "satisfied_by": {
+                "maxItems": 0
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "outcome": {
+                "const": "satisfied"
+              },
+              "wait_mode": {
+                "enum": [
+                  "any",
+                  "specific"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "satisfied_by": {
+                "maxItems": 1
+              }
+            }
+          }
+        }
+      ],
+      "description": "The recorded request selects targets by mode. The concrete continuation depends on caller arrival and actual satisfier events together. The decoder generates their conjunction; unsatisfied targets never become terminal prerequisites."
+    }
+  }
+}

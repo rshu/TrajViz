@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-_OBJECT_FORMATS = frozenset({"codeagent", "codearts", "cursor", "icode", "opencode", "otlp"})
+_OBJECT_FORMATS = frozenset({"atif", "codeagent", "codearts", "cursor", "icode", "opencode", "otlp"})
 _EVENT_FORMATS = frozenset({"claude_code", "cursor", "codex", "pi", "dsh"})
 _FORMAT_STAMPS = {
+    "atif": "_atif_format",
     "otlp": "_otlp_format",
     "claude_code": "_claude_code_format",
     "codeagent": "_codeagent_format",
@@ -16,6 +17,17 @@ _FORMAT_STAMPS = {
     "dsh": "_dsh_format",
 }
 _CHRYS_EXPANDED_FORMAT = "chrys-expanded-session-v1"
+
+
+def _looks_like_atif_object(raw: dict) -> bool:
+    """Recognize the explicit ATIF namespace, including versions to reject.
+
+    The converter validates layout and supported versions. Marked malformed
+    documents must produce an ATIF diagnostic rather than silently falling
+    through to an unrelated object format.
+    """
+    version = raw.get("schema_version")
+    return isinstance(version, str) and version.startswith("ATIF-v")
 
 
 def _looks_like_claude_code_events(events: list) -> bool:
@@ -155,6 +167,8 @@ def _detect_object_format(raw: dict) -> str:
     """Detect format of a parsed JSON object (raw export or already-converted)."""
     from .otlp import looks_like_otlp_payload
 
+    if _looks_like_atif_object(raw) or raw.get("_atif_format") is True:
+        return "atif"
     if raw.get("_otlp_format") is True or looks_like_otlp_payload(raw):
         return "otlp"
     # Post-conversion markers: converters build/stamp a dict so a second pass

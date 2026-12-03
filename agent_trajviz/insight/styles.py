@@ -23,6 +23,7 @@ _LIGHT_TOKENS = """
     --ov-accent: #1d4ed8;
     --ov-ai-accent: #ea580c;
     --ov-success: #059669;
+    --ov-success-text: #047857;
     --ov-warn: #b45309;
     --ov-risk: #ea580c;
     --ov-bad: #dc2626;
@@ -100,6 +101,7 @@ _DARK_TOKENS = """
         --ov-accent: #60a5fa;
         --ov-ai-accent: #fb923c;
         --ov-success: #34d399;
+        --ov-success-text: #6ee7b7;
         --ov-warn: #fbbf24;
         --ov-risk: #fb923c;
         --ov-bad: #f87171;
@@ -740,7 +742,7 @@ body, p, td, li { font-size: 13px; font-weight: 400; }
 
 /* ===== TOC sidebar ===== */
 .wf-toc-sidebar {
-    width: 140px; max-height: 70vh; overflow-y: auto;
+    width: 166px; max-width: 100%; max-height: 70vh; overflow-y: auto;
     position: sticky; top: 12px;
     background: var(--ov-nav-bg); border: 1px solid var(--ov-border);
     border-radius: 10px; padding: 8px 6px;
@@ -757,7 +759,31 @@ body, p, td, li { font-size: 13px; font-weight: 400; }
     font-size: 11px; transition: background 0.1s;
 }
 .toc-entry:hover { background: var(--ov-link-hover-bg); }
-.toc-num { font-weight: 700; color: var(--ov-text); min-width: 28px; }
+.toc-num { font-weight: 700; color: var(--ov-text); flex-shrink: 0; min-width: 4ch; }
+#wf-toc-container .toc-entry { padding-inline: 3px; }
+#wf-toc-container .toc-entry .wf-badge {
+    min-width: 0; font-size: 9px !important; padding-inline: 4px !important;
+    white-space: normal; overflow-wrap: anywhere;
+}
+.wf-navigation-controls > button { font-size: 13px; min-height: 40px; }
+#wf-window .wf-select-step {
+    font: inherit; font-size: 11px; font-weight: 700; border: 1px solid transparent;
+    cursor: pointer; min-width: 32px; min-height: 24px;
+}
+/* Read by assistive technology, never shown: names a step control's exact position. */
+.wf-sr-only {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0, 0, 0, 0); clip-path: inset(50%);
+    white-space: nowrap; border: 0; text-transform: none;
+}
+#wf-window .wf-select-step:focus-visible,
+#wf-toc-container .toc-entry:focus-visible,
+#wf-selected-step-heading:focus-visible {
+    outline: 2px solid var(--ov-accent); outline-offset: 2px;
+}
+#wf-selected-step-heading {
+    margin: 0 0 8px; font-size: 14px;
+}
 
 /* ===== Upload row compact styling ===== */
 .upload-row {
@@ -1101,6 +1127,10 @@ body, p, td, li { font-size: 13px; font-weight: 400; }
 
 /* ===== Filter summary bar ===== */
 #wf-filter-hidden {
+    display: none !important;
+}
+/* Workflow load record: always mounted for its script, never shown. */
+#wf-load-record {
     display: none !important;
 }
 /* Overview → AI sidebar bridge (Gradio must mount these; hide visually). */
@@ -2142,6 +2172,7 @@ html.tv-theme-dark {
     width: var(--analysis-panel-width) !important;
     right: calc(-1 * var(--analysis-panel-width)) !important;
 }
+#analysis-sidebar.awe-sidebar-hidden { display: none !important; }
 #analysis-sidebar .analysis-panel-title {
     font-size: 15px;
     font-weight: 700;
@@ -2228,10 +2259,12 @@ html.tv-theme-dark {
     --button-small-radius: 8px;
     --button-large-radius: 8px;
 }
+.gradio-container .info-text,
+.gradio-container button[aria-dropeffect="copy"] .wrap .or { color: var(--ov-muted); }
 .gradio-container button.primary,
 .gradio-container button.secondary { min-height: 34px; }
 .gradio-container button.secondary { border: 1px solid var(--ov-border); }
-.label-status-badge:has(.prose:empty) { display: none; }
+.label-status-badge:not(:has(.label-coverage, [role="alert"])) { display: none !important; }
 .gradio-container button[role="tab"][aria-selected="true"] {
     color: var(--ov-accent);
     border-bottom-color: var(--ov-accent);
@@ -2293,6 +2326,15 @@ html.tv-theme-dark {
         width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box;
     }
     .wf-toolbar > button { align-self: flex-start; }
+    .wf-navigation-controls { align-items: center !important; }
+    #wf-window-layout { flex-direction: column !important; }
+    #wf-window-layout > .column { width: 100%; min-width: 0 !important; }
+    #wf-window-layout > .detail-panel { order: -1; }
+    #wf-toc-container .wf-toc-sidebar:not(.toc-hidden) {
+        width: 100%; max-height: 9rem; display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+    }
+    #wf-toc-container .toc-title { grid-column: 1 / -1; }
 }
 """
 
@@ -2322,6 +2364,10 @@ WORKFLOW_CSS = """
     background-color: color-mix(in srgb, var(--ov-accent) 22%, transparent);
     box-shadow: 0 0 0 4px color-mix(in srgb, var(--ov-accent) 45%, transparent),
                 0 8px 28px rgba(29, 78, 216, 0.4);
+}
+@media (prefers-reduced-motion: reduce) {
+    .wf-card, .wf-card.wf-flash { animation: none; transition: none; }
+    .wf-card:hover { transform: none; }
 }
 @keyframes wf-flash-pulse {
     0% {

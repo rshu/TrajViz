@@ -1,0 +1,1314 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "baseline": {
+      "maxLength": 512,
+      "minLength": 1,
+      "type": "string"
+    },
+    "candidate": {
+      "maxLength": 512,
+      "minLength": 1,
+      "type": "string"
+    },
+    "cohort_id": {
+      "pattern": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+      "type": "string"
+    },
+    "cohort_name": {
+      "maxLength": 512,
+      "minLength": 1,
+      "type": "string"
+    },
+    "coverage": {
+      "additionalProperties": false,
+      "properties": {
+        "eligible_pairs": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "excluded_members": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "missing_fields": {
+                "items": {
+                  "enum": [
+                    "dataset",
+                    "experiment_id",
+                    "repo_revision",
+                    "task_id",
+                    "trial_id",
+                    "variant_id"
+                  ]
+                },
+                "maxItems": 6,
+                "type": "array"
+              },
+              "pin": {
+                "additionalProperties": false,
+                "properties": {
+                  "entry_id": {
+                    "pattern": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "type": "string"
+                  },
+                  "include_family": {
+                    "type": "boolean"
+                  },
+                  "locator": {
+                    "maxLength": 4096,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "revision": {
+                    "pattern": "[0-9a-f]{64}",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "entry_id",
+                  "include_family",
+                  "locator",
+                  "revision"
+                ],
+                "type": "object"
+              },
+              "reason": {
+                "enum": [
+                  "missing_metadata",
+                  "other_variant",
+                  "ambiguous_slot",
+                  "missing_peer",
+                  "possible_duplicate",
+                  "mismatched_family_scope"
+                ]
+              }
+            },
+            "required": [
+              "missing_fields",
+              "pin",
+              "reason"
+            ],
+            "type": "object"
+          },
+          "maxItems": 500,
+          "type": "array"
+        },
+        "pinned_members": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "eligible_pairs",
+        "excluded_members",
+        "pinned_members"
+      ],
+      "type": "object"
+    },
+    "distribution_scope": {
+      "const": "current_window_complete_recorded_pairs"
+    },
+    "distributions": {
+      "additionalProperties": false,
+      "properties": {
+        "cached_input": {
+          "additionalProperties": false,
+          "properties": {
+            "direction_counts": {
+              "additionalProperties": false,
+              "properties": {
+                "higher": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "lower": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "same": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "higher",
+                "lower",
+                "same"
+              ],
+              "type": "object"
+            },
+            "eligible": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "excluded": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "included": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maximum": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "median": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "median_without_one_pair": {
+              "additionalProperties": false,
+              "properties": {
+                "maximum": {
+                  "type": "number"
+                },
+                "minimum": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "maximum",
+                "minimum"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "minimum": {
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "eligible",
+            "excluded",
+            "included",
+            "maximum",
+            "median",
+            "minimum"
+          ],
+          "type": "object"
+        },
+        "session_duration_ns": {
+          "additionalProperties": false,
+          "properties": {
+            "direction_counts": {
+              "additionalProperties": false,
+              "properties": {
+                "higher": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "lower": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "same": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "higher",
+                "lower",
+                "same"
+              ],
+              "type": "object"
+            },
+            "eligible": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "excluded": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "included": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maximum": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "median": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "median_without_one_pair": {
+              "additionalProperties": false,
+              "properties": {
+                "maximum": {
+                  "type": "number"
+                },
+                "minimum": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "maximum",
+                "minimum"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "minimum": {
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "eligible",
+            "excluded",
+            "included",
+            "maximum",
+            "median",
+            "minimum"
+          ],
+          "type": "object"
+        },
+        "tokens": {
+          "additionalProperties": false,
+          "properties": {
+            "direction_counts": {
+              "additionalProperties": false,
+              "properties": {
+                "higher": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "lower": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "same": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "higher",
+                "lower",
+                "same"
+              ],
+              "type": "object"
+            },
+            "eligible": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "excluded": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "included": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maximum": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "median": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "median_without_one_pair": {
+              "additionalProperties": false,
+              "properties": {
+                "maximum": {
+                  "type": "number"
+                },
+                "minimum": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "maximum",
+                "minimum"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "minimum": {
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "eligible",
+            "excluded",
+            "included",
+            "maximum",
+            "median",
+            "minimum"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "cached_input",
+        "session_duration_ns",
+        "tokens"
+      ],
+      "type": "object"
+    },
+    "limits": {
+      "additionalProperties": false,
+      "properties": {
+        "causal_effect": {
+          "const": "not_established"
+        },
+        "official_outcome": {
+          "const": "not_established"
+        },
+        "statistical_independence": {
+          "const": "not_established"
+        }
+      },
+      "required": [
+        "causal_effect",
+        "official_outcome",
+        "statistical_independence"
+      ],
+      "type": "object"
+    },
+    "match_fields": {
+      "const": [
+        "dataset",
+        "task_id",
+        "repo_revision",
+        "experiment_id",
+        "trial_id"
+      ]
+    },
+    "rows": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "baseline": {
+            "additionalProperties": false,
+            "properties": {
+              "pin": {
+                "additionalProperties": false,
+                "properties": {
+                  "entry_id": {
+                    "pattern": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "type": "string"
+                  },
+                  "include_family": {
+                    "type": "boolean"
+                  },
+                  "locator": {
+                    "maxLength": 4096,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "revision": {
+                    "pattern": "[0-9a-f]{64}",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "entry_id",
+                  "include_family",
+                  "locator",
+                  "revision"
+                ],
+                "type": "object"
+              },
+              "recorded": {
+                "additionalProperties": false,
+                "properties": {
+                  "copied_steps_excluded": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "format": {
+                    "type": "string"
+                  },
+                  "measurements": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "cached_input": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "basis": {
+                            "type": "string"
+                          },
+                          "complete": {
+                            "type": "boolean"
+                          },
+                          "eligible": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "known": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "partial": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "status": {
+                            "type": "string"
+                          },
+                          "value": {
+                            "minimum": 0,
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "basis",
+                          "complete",
+                          "eligible",
+                          "known",
+                          "partial",
+                          "status",
+                          "value"
+                        ],
+                        "type": "object"
+                      },
+                      "session_duration_ns": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "basis": {
+                            "type": "string"
+                          },
+                          "complete": {
+                            "type": "boolean"
+                          },
+                          "eligible": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "known": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "partial": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "status": {
+                            "type": "string"
+                          },
+                          "value": {
+                            "minimum": 0,
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "basis",
+                          "complete",
+                          "eligible",
+                          "known",
+                          "partial",
+                          "status",
+                          "value"
+                        ],
+                        "type": "object"
+                      },
+                      "tokens": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "basis": {
+                            "type": "string"
+                          },
+                          "complete": {
+                            "type": "boolean"
+                          },
+                          "eligible": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "known": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "partial": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "status": {
+                            "type": "string"
+                          },
+                          "value": {
+                            "minimum": 0,
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "basis",
+                          "complete",
+                          "eligible",
+                          "known",
+                          "partial",
+                          "status",
+                          "value"
+                        ],
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "cached_input",
+                      "session_duration_ns",
+                      "tokens"
+                    ],
+                    "type": "object"
+                  },
+                  "missing_child_captures": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "official_outcome": {
+                    "const": "not_established"
+                  },
+                  "repository": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "change_attempts": {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "fragment_pairs": {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "hunks": {
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "change_attempts",
+                      "fragment_pairs",
+                      "hunks"
+                    ],
+                    "type": "object"
+                  },
+                  "steps": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "verification": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "matched_results": {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "revision_bound_runs": {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "test_runs": {
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "matched_results",
+                      "revision_bound_runs",
+                      "test_runs"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "copied_steps_excluded",
+                  "format",
+                  "measurements",
+                  "missing_child_captures",
+                  "official_outcome",
+                  "repository",
+                  "steps",
+                  "verification"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "status": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "pin",
+              "recorded",
+              "status"
+            ],
+            "type": "object"
+          },
+          "candidate": {
+            "additionalProperties": false,
+            "properties": {
+              "pin": {
+                "additionalProperties": false,
+                "properties": {
+                  "entry_id": {
+                    "pattern": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                    "type": "string"
+                  },
+                  "include_family": {
+                    "type": "boolean"
+                  },
+                  "locator": {
+                    "maxLength": 4096,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "revision": {
+                    "pattern": "[0-9a-f]{64}",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "entry_id",
+                  "include_family",
+                  "locator",
+                  "revision"
+                ],
+                "type": "object"
+              },
+              "recorded": {
+                "additionalProperties": false,
+                "properties": {
+                  "copied_steps_excluded": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "format": {
+                    "type": "string"
+                  },
+                  "measurements": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "cached_input": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "basis": {
+                            "type": "string"
+                          },
+                          "complete": {
+                            "type": "boolean"
+                          },
+                          "eligible": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "known": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "partial": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "status": {
+                            "type": "string"
+                          },
+                          "value": {
+                            "minimum": 0,
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "basis",
+                          "complete",
+                          "eligible",
+                          "known",
+                          "partial",
+                          "status",
+                          "value"
+                        ],
+                        "type": "object"
+                      },
+                      "session_duration_ns": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "basis": {
+                            "type": "string"
+                          },
+                          "complete": {
+                            "type": "boolean"
+                          },
+                          "eligible": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "known": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "partial": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "status": {
+                            "type": "string"
+                          },
+                          "value": {
+                            "minimum": 0,
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "basis",
+                          "complete",
+                          "eligible",
+                          "known",
+                          "partial",
+                          "status",
+                          "value"
+                        ],
+                        "type": "object"
+                      },
+                      "tokens": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "basis": {
+                            "type": "string"
+                          },
+                          "complete": {
+                            "type": "boolean"
+                          },
+                          "eligible": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "known": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "partial": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "status": {
+                            "type": "string"
+                          },
+                          "value": {
+                            "minimum": 0,
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "basis",
+                          "complete",
+                          "eligible",
+                          "known",
+                          "partial",
+                          "status",
+                          "value"
+                        ],
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "cached_input",
+                      "session_duration_ns",
+                      "tokens"
+                    ],
+                    "type": "object"
+                  },
+                  "missing_child_captures": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "official_outcome": {
+                    "const": "not_established"
+                  },
+                  "repository": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "change_attempts": {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "fragment_pairs": {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "hunks": {
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "change_attempts",
+                      "fragment_pairs",
+                      "hunks"
+                    ],
+                    "type": "object"
+                  },
+                  "steps": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "verification": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "matched_results": {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "revision_bound_runs": {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "test_runs": {
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "matched_results",
+                      "revision_bound_runs",
+                      "test_runs"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "copied_steps_excluded",
+                  "format",
+                  "measurements",
+                  "missing_child_captures",
+                  "official_outcome",
+                  "repository",
+                  "steps",
+                  "verification"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "status": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "pin",
+              "recorded",
+              "status"
+            ],
+            "type": "object"
+          },
+          "deltas": {
+            "additionalProperties": false,
+            "properties": {
+              "cached_input": {
+                "additionalProperties": false,
+                "properties": {
+                  "known_subtotal_delta": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "status": {
+                    "enum": [
+                      "complete_recorded_pair",
+                      "source_unavailable",
+                      "unavailable",
+                      "mismatched_timing_basis",
+                      "non_elapsed_timing_basis",
+                      "incomplete_coverage"
+                    ]
+                  },
+                  "value": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "known_subtotal_delta",
+                  "status",
+                  "value"
+                ],
+                "type": "object"
+              },
+              "session_duration_ns": {
+                "additionalProperties": false,
+                "properties": {
+                  "known_subtotal_delta": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "status": {
+                    "enum": [
+                      "complete_recorded_pair",
+                      "source_unavailable",
+                      "unavailable",
+                      "mismatched_timing_basis",
+                      "non_elapsed_timing_basis",
+                      "incomplete_coverage"
+                    ]
+                  },
+                  "value": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "known_subtotal_delta",
+                  "status",
+                  "value"
+                ],
+                "type": "object"
+              },
+              "tokens": {
+                "additionalProperties": false,
+                "properties": {
+                  "known_subtotal_delta": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "status": {
+                    "enum": [
+                      "complete_recorded_pair",
+                      "source_unavailable",
+                      "unavailable",
+                      "mismatched_timing_basis",
+                      "non_elapsed_timing_basis",
+                      "incomplete_coverage"
+                    ]
+                  },
+                  "value": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "known_subtotal_delta",
+                  "status",
+                  "value"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "cached_input",
+              "session_duration_ns",
+              "tokens"
+            ],
+            "type": "object"
+          },
+          "keys": {
+            "additionalProperties": false,
+            "properties": {
+              "dataset": {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              "experiment_id": {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              "repo_revision": {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              "task_id": {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              "trial_id": {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "dataset",
+              "experiment_id",
+              "repo_revision",
+              "task_id",
+              "trial_id"
+            ],
+            "type": "object"
+          },
+          "recorded_work_changes": {
+            "additionalProperties": false,
+            "properties": {
+              "repository": {
+                "additionalProperties": false,
+                "properties": {
+                  "change_attempts": {
+                    "type": "integer"
+                  },
+                  "fragment_pairs": {
+                    "type": "integer"
+                  },
+                  "hunks": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "change_attempts",
+                  "fragment_pairs",
+                  "hunks"
+                ],
+                "type": "object"
+              },
+              "verification": {
+                "additionalProperties": false,
+                "properties": {
+                  "matched_results": {
+                    "type": "integer"
+                  },
+                  "revision_bound_runs": {
+                    "type": "integer"
+                  },
+                  "test_runs": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "matched_results",
+                  "revision_bound_runs",
+                  "test_runs"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "repository",
+              "verification"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "request_comparison": {
+            "additionalProperties": false,
+            "properties": {
+              "baseline_count": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "candidate_count": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "counts": {
+                "additionalProperties": false,
+                "properties": {
+                  "baseline_only": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "candidate_only": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "changed_text": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "same_text": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "text_unavailable": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "baseline_only",
+                  "candidate_only",
+                  "changed_text",
+                  "same_text",
+                  "text_unavailable"
+                ],
+                "type": "object"
+              },
+              "omitted_rows": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "rows": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "baseline_position": {
+                      "minimum": 0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "candidate_position": {
+                      "minimum": 0,
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "status": {
+                      "enum": [
+                        "same_text",
+                        "changed_text",
+                        "text_unavailable",
+                        "baseline_only",
+                        "candidate_only"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "baseline_position",
+                    "candidate_position",
+                    "status"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 64,
+                "type": "array"
+              }
+            },
+            "required": [
+              "baseline_count",
+              "candidate_count",
+              "counts",
+              "omitted_rows",
+              "rows"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "baseline",
+          "candidate",
+          "deltas",
+          "keys"
+        ],
+        "type": "object"
+      },
+      "maxItems": 20,
+      "type": "array"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "window": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "maximum": 20,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "next_offset": {
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "offset": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "returned": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "total_pairs": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "limit",
+        "next_offset",
+        "offset",
+        "returned",
+        "total_pairs"
+      ],
+      "type": "object"
+    }
+  },
+  "required": [
+    "baseline",
+    "candidate",
+    "cohort_id",
+    "cohort_name",
+    "coverage",
+    "distribution_scope",
+    "distributions",
+    "limits",
+    "match_fields",
+    "rows",
+    "schema_version",
+    "window"
+  ],
+  "title": "Library matched trial comparison",
+  "type": "object"
+}

@@ -520,7 +520,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if result.get("messages"):
             result["messages"].sort(key=lambda m: m.get("info", m).get("time", {}).get("created", 0))
 
-        output = json.dumps(result, indent=2, ensure_ascii=False)
+        output = _common.json_text(result)
 
         if output_file == "-":
             print(output)

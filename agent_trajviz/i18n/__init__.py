@@ -25,7 +25,14 @@ def catalog() -> dict[str, str]:
     translations: dict[str, str] = {}
     for name in ("catalog_common", "catalog_insight", "catalog_awe", "catalog_converge", "catalog_settings",
                  "catalog_comparison", "catalog_comparison_ui", "catalog_comparison_charts",
-                 "catalog_comparison_outcomes", "catalog_labels", "catalog_labels_charts"):
+                 "catalog_comparison_outcomes", "catalog_labels", "catalog_labels_charts", "catalog_prompt",
+                 "catalog_execution", "catalog_usage_latency", "catalog_charges", "catalog_wait_accounting",
+                 "catalog_request_capture", "catalog_context_lifetime", "catalog_context_diagnostics",
+                 "catalog_live", "catalog_task_review", "catalog_library_trials",
+                 "catalog_repository_evidence", "catalog_evaluator_report", "catalog_workflow_diagnostics",
+                 "catalog_recommendations", "catalog_review_notes",
+                 "catalog_analysis_bundle", "catalog_artifact_inventory", "catalog_review_extract",
+                 "catalog_workflow_playback", "catalog_workflow_bookmarks", "catalog_task_intents"):
         try:
             module = importlib.import_module(f"{__name__}.{name}")
         except ModuleNotFoundError as exc:

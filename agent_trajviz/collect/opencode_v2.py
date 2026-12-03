@@ -29,9 +29,9 @@ def _session_parts(conn: sqlite3.Connection, session_id: str, warnings: list[str
     grouped: dict[str, list] = {}
     rows = conn.execute(
         "SELECT message_id, data FROM session_part WHERE session_id = ? "
-        "ORDER BY ordinal, time_created, rowid",
+        "ORDER BY message_id, ordinal",
         (session_id,),
-    ).fetchall()
+    )
     for message_id, data in rows:
         try:
             part = json.loads(data) if isinstance(data, str) else data
@@ -49,8 +49,8 @@ def export_v2_session(conn: sqlite3.Connection, session_id: str, max_depth: int 
 
     The authentication, account and credential tables are never queried.
     Session_message.data is the native v2 record minus its id and type.
-    OpenCode 2.4 stores tool, text, and reasoning parts in session_part and
-    leaves message content empty; those parts are attached in ordinal order.
+    OpenCode 2.4 stores tool, text, and reasoning parts in session_part.
+    Projected parts precede any content an older writer appended inline.
     """
     messages: list[dict] = []
     manifest: list[dict] = []
@@ -97,9 +97,8 @@ def export_v2_session(conn: sqlite3.Connection, session_id: str, max_depth: int 
                 record["time"] = time
             time.setdefault("created", created)
             content = record.get("content")
-            parts = parts_by_message.get(str(message_id))
-            if parts and not (isinstance(content, list) and content):
-                record["content"] = parts
+            if kind == "assistant" and (parts := parts_by_message.get(str(message_id))):
+                record["content"] = [*parts, *content] if isinstance(content, list) else parts
             record.update({"isSubAgent": depth > 0, "parentSessionID": fields.get("parent_id") or "",
                            "sessionDepth": depth, "sessionTitle": fields.get("title") or ""})
             messages.append(record)
@@ -108,7 +107,13 @@ def export_v2_session(conn: sqlite3.Connection, session_id: str, max_depth: int 
             collect(child, depth + 1)
         return info
 
-    info = collect(session_id, 0)
+    # A live writer can commit new messages and parts between our queries.
+    # A savepoint keeps one read snapshot without committing a caller's work.
+    conn.execute("SAVEPOINT trajviz_opencode_export")
+    try:
+        info = collect(session_id, 0)
+    finally:
+        conn.execute("RELEASE SAVEPOINT trajviz_opencode_export")
     messages.sort(key=lambda item: (item.get("time", {}).get("created", 0), str(item.get("id", ""))))
     result: dict[str, Any] = {"info": info, "messages": messages, "session_manifest": manifest,
                               "statistics": {"subagent_sessions": max(0, len(manifest) - 1)},

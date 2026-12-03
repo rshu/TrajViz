@@ -11,8 +11,8 @@ import requests
 from urllib3.exceptions import ReadTimeoutError
 
 from .._endpoints import anthropic_messages_url
-from .._llm_http import merge_llm_headers, raise_for_llm_status
-from .._redact import redact
+from .._llm_http import keep_explicit_auth, merge_llm_headers, raise_for_llm_status
+from .._redact import redact, redact_prefix
 from .analytics import compute_step_analytics
 from .diagnostics import (
     compute_failure_chain_metrics,
@@ -20,7 +20,6 @@ from .diagnostics import (
     detect_performance_bottlenecks,
     extract_file_interactions,
 )
-from .formatting import wall_clock_fmt
 from .llm_config import (
     AnalysisLLMConfig,
     DEFAULT_ANALYSIS_LANGUAGE,
@@ -37,6 +36,7 @@ from .metrics import (
     compute_metrics,
     extract_agent_info,
     generate_agent_insights,
+    recorded_wall_clock,
 )
 from .patterns import (
     detect_failure_patterns,
@@ -180,7 +180,8 @@ def _clip(text: str, limit: int) -> str:
     text = text.replace("\r\n", "\n").strip()
     if len(text) <= limit:
         return text
-    return text[: max(0, limit - 1)] + "…"
+    # A cut through a key leaves a fragment the request-wide pass cannot see.
+    return redact_prefix(text, limit - 1) + "…"
 
 
 def _tool_arg_preview(tool_call: dict) -> str:
@@ -451,8 +452,13 @@ def _bottleneck_lines(bottlenecks: list[dict]) -> list[str]:
         return ["(none)"]
     lines = []
     for item in bottlenecks:
+        # A row that attributes no time to the step itself shows only the gap
+        # before it; that step's duration is unsupported, so it is not stated.
+        parts = item.get("decomposition")
+        gap_only = isinstance(parts, dict) and parts.get("tool_s") == parts.get("inference_s") == 0
+        elapsed = "" if gap_only else f"{item.get('duration')}s — "
         lines.append(
-            f"- step {item.get('step_idx')}: {item.get('duration')}s — "
+            f"- step {item.get('step_idx')}: {elapsed}"
             f"{_clip(str(item.get('title') or ''), 120)}"
         )
         detail = item.get("detail")
@@ -654,7 +660,7 @@ def build_analysis_brief(steps: list[dict], raw: dict | None = None) -> str:
         return build_analysis_brief_from_session(session_from_run(Trajectory(format="otlp", steps=steps, raw=raw)))
     message_rows = build_message_metrics(steps)
     metrics = compute_metrics(steps, raw, message_rows=message_rows)
-    _, wall_fmt = wall_clock_fmt(metrics)
+    _, wall_fmt = recorded_wall_clock(steps, raw)
     analytics = compute_step_analytics(steps)
     verdicts = compute_health_verdict(metrics, analytics)
     agents = compute_agent_summary(steps, raw)
@@ -790,7 +796,8 @@ def _call_openai(
     }
     if config.temperature is not None:
         body["temperature"] = config.temperature
-    response = requests.post(url, json=body, headers=headers, timeout=config.timeout, allow_redirects=False)
+    response = requests.post(url, json=body, headers=headers, timeout=config.timeout, allow_redirects=False,
+                             auth=keep_explicit_auth)
     raise_for_llm_status(response)
     data = response.json()
     choice = data["choices"][0]
@@ -820,7 +827,8 @@ def _call_anthropic(
     }
     if config.temperature is not None:
         body["temperature"] = config.temperature
-    response = requests.post(url, json=body, headers=headers, timeout=config.timeout, allow_redirects=False)
+    response = requests.post(url, json=body, headers=headers, timeout=config.timeout, allow_redirects=False,
+                             auth=keep_explicit_auth)
     raise_for_llm_status(response)
     data = response.json()
     blocks = data.get("content", [])

@@ -7,6 +7,7 @@ import math
 import os
 import re
 import zipfile
+import zlib
 from dataclasses import dataclass
 from datetime import datetime, UTC
 from typing import Any
@@ -14,6 +15,8 @@ from typing import Any
 from ...errors import LoadError
 from .common import as_text, decode_session_text
 from .parse import _JSONL_LINE_RE, _normalize_payload, _parse_trajectory_text
+from ..import_report import manifest_member
+from ..native_evidence import capture_step_fields, capture_tool_fields, field_evidence
 
 # DeepSeek Harness tools are lowercase with JSON-string arguments. Map them
 # onto the Claude Code / OpenCode vocabulary so file-interaction charts,
@@ -165,6 +168,17 @@ def _dsh_tool_part(name: Any, arguments: Any, call_id: str) -> dict:
         name if isinstance(name, str) and name else "?",
         arguments,
     )
+    recorded_args = arguments
+    if isinstance(arguments, str):
+        try:
+            recorded_args = json.loads(arguments)
+        except (ValueError, RecursionError):
+            recorded_args = None
+    fields = capture_tool_fields({"input": tool_input} if isinstance(recorded_args, dict) else {}, format_id="dsh")
+    if arguments is not None and not isinstance(recorded_args, dict):
+        fields["tool_inputs"] = field_evidence(
+            "unavailable", basis="dsh_tool_arguments", reason="tool_arguments_invalid_or_unsupported",
+        )
     return {
         "type": "tool_call",
         "tool_name": tool_name,
@@ -176,7 +190,7 @@ def _dsh_tool_part(name: Any, arguments: Any, call_id: str) -> dict:
             "status": "pending",
             "input": tool_input,
             "output": "",
-            "metadata": {},
+            "metadata": {"field_evidence": fields},
         },
         "metadata": {},
     }
@@ -200,6 +214,7 @@ def _dsh_apply_tool_result(
     ts: int | None,
     *,
     session_id: str,
+    source_result: dict | None = None,
 ) -> None:
     status = "error" if is_error else "success"
     part["output"] = output
@@ -217,6 +232,7 @@ def _dsh_apply_tool_result(
                 start = time_info.get("start")
                 if isinstance(start, (int, float)) and not isinstance(start, bool) and start <= ts:
                     state.setdefault("metadata", {})["totalDurationMs"] = ts - start
+        _dsh_capture_tool_result(state, output, source_result)
     child_id = _dsh_child_session_id_from_output(output)
     if not child_id:
         return
@@ -228,6 +244,34 @@ def _dsh_apply_tool_result(
             meta["sessionId"] = child_id
             if session_id:
                 meta["parentSessionId"] = session_id
+
+
+def _dsh_capture_tool_result(state: dict, output: str, source_result: dict | None) -> None:
+    """Capture result presence without inventing invocation clocks or ancestry."""
+    metadata = state.setdefault("metadata", {})
+    fields = metadata.setdefault("field_evidence", capture_tool_fields({}, format_id="dsh"))
+    result = source_result if isinstance(source_result, dict) else {}
+    message = result.get("message") if isinstance(result.get("message"), dict) else {}
+    content = message.get("content")
+    if _dsh_has_recorded_text(content):
+        fields["tool_outputs"] = capture_tool_fields({"output": output}, format_id="dsh")["tool_outputs"]
+    elif isinstance(result.get("error"), dict) and output:
+        fields["tool_outputs"] = field_evidence("derived", basis="dsh_recorded_error_summary")
+    else:
+        fields["tool_outputs"] = field_evidence(
+            "unavailable", basis="dsh_tool_result", reason="tool_output_not_recorded_or_unsupported",
+        )
+    explicit = type(message.get("isError")) is bool or bool(result.get("error"))
+    explicit = explicit or any(type(item.get("isError")) is bool for item in _dsh_iter_content(content)
+                               if item.get("type") in {"tool-result", "tool_result"})
+    fields["tool_outcomes"] = field_evidence(
+        "observed" if explicit else "derived", basis="dsh_recorded_error_flag" if explicit else "dsh_result_envelope",
+        reason=None if explicit else "legacy_outcome_inferred_from_result_without_error_flag",
+    )
+    clock = state.get("time") if isinstance(state.get("time"), dict) else {}
+    fields["duration"] = capture_tool_fields(
+        {f"time_{key}": clock[key] for key in ("start", "end") if key in clock}, format_id="dsh",
+    )["duration"]
 
 
 def _dsh_extract_usage(usage: Any) -> dict | None:
@@ -254,6 +298,55 @@ def _dsh_extract_usage(usage: Any) -> dict | None:
            and not isinstance(reasoning_raw, bool) and math.isfinite(reasoning_raw) else {}),
         "cache": {"read": cache_read, "write": cache_write},
     }
+
+
+def _dsh_has_recorded_text(value: Any) -> bool:
+    """Whether a result records text, including a deliberately empty result."""
+    if isinstance(value, str):
+        return True
+    if isinstance(value, list):
+        return not value or any(_dsh_has_recorded_text(item) for item in value)
+    if isinstance(value, dict):
+        if value.get("type") in {"text", "reasoning"}:
+            return isinstance(value.get("text"), str)
+        if value.get("type") in {"tool-result", "tool_result"} and "content" in value:
+            return _dsh_has_recorded_text(value["content"])
+    return False
+
+
+def _dsh_message_fields(usage: Any, content: Any, created: int | None, completed: int | None = None) -> dict:
+    """Capture source usage before absent components become numeric zeroes."""
+    usage = usage if isinstance(usage, dict) else {}
+    aliases = {
+        "total": ("totalTokens", "total"), "input": ("inputTokens", "input"),
+        "output": ("outputTokens", "output"), "reasoning": ("reasoningTokens", "reasoning"),
+        "cache_read": ("cacheReadTokens", "cacheRead"), "cache_write": ("cacheWriteTokens", "cacheWrite"),
+    }
+    flat = {}
+    for key, choices in aliases.items():
+        present = next((alias for alias in choices if alias in usage), None)
+        if present is not None:
+            flat[key] = usage[present]
+    given = {"tokens": flat, "parts": list(_dsh_iter_content(content))}
+    if created is not None:
+        given["time_created_ms"] = created
+    if completed is not None:
+        given["time_completed_ms"] = completed
+    fields = capture_step_fields(given, format_id="dsh")
+    required = ("input", "output", "cache_read", "cache_write")
+    valid = [key for key in required if isinstance(flat.get(key), (int, float))
+             and not isinstance(flat[key], bool) and math.isfinite(flat[key]) and flat[key] >= 0]
+    normalized_total = (_dsh_extract_usage(usage) or {}).get("total", 0)
+    raw_total = flat.get("total")
+    total_observed = (isinstance(raw_total, (int, float)) and not isinstance(raw_total, bool)
+                      and math.isfinite(raw_total) and raw_total >= 0 and _dsh_int(raw_total) == normalized_total)
+    if not total_observed and valid:
+        complete = len(valid) == len(required)
+        fields["tokens.total"] = field_evidence(
+            "derived" if complete else "partial", basis="dsh_disjoint_usage_components",
+            reason=None if complete else "usage_components_missing_or_invalid",
+        )
+    return fields
 
 
 def _dsh_child_session_id_from_output(output: str) -> str:
@@ -404,13 +497,17 @@ def _dsh_session_to_messages(
     request_starts: dict[tuple[Any, Any], int | None] = {}
     failed_turns: set[int | None] = set()
 
-    def _append(role: str, ts: int | None, parts: list, tokens: dict | None = None, extra: dict | None = None) -> None:
+    def _append(role: str, ts: int | None, parts: list, tokens: dict | None = None, extra: dict | None = None,
+                *, usage: Any = None, source_content: Any = None) -> None:
+        clock = extra.get("time") if isinstance(extra, dict) and isinstance(extra.get("time"), dict) else {}
+        fields = _dsh_message_fields(usage, source_content, clock.get("created", ts), clock.get("completed"))
         info: dict[str, Any] = {
             "role": role,
             "time": {"created": ts or 0},
             "sessionID": session_id,
             "isSubAgent": is_sub_agent,
             "agent": agent,
+            "field_evidence": fields,
         }
         if modern:
             info["eventTime"] = ts
@@ -425,11 +522,14 @@ def _dsh_session_to_messages(
         messages.append({"info": info, "parts": parts})
 
     def _append_failure(ts: int | None, turn: int | None, code: str,
-                        tokens: dict | None = None) -> None:
+                        tokens: dict | None = None, *, usage: Any = None) -> None:
         text, warning = _dsh_failure_texts(turn, code)
         _append("assistant", ts, [{"type": "text", "text": text}], tokens=tokens, extra={
             "modelID": current_model, "providerID": current_provider, "finish": "error",
-        })
+        }, usage=usage)
+        messages[-1]["info"]["field_evidence"]["text"] = field_evidence(
+            "derived", basis="dsh_recorded_failure_summary",
+        )
         # One warning per failure, even when two read the same: the text names
         # no session, so a parent and a sub-agent failing alike stay two lines.
         if warnings is not None:
@@ -491,6 +591,7 @@ def _dsh_session_to_messages(
                         is_error,
                         ts,
                         session_id=session_id,
+                        source_result=data,
                     )
                     _append("assistant", ts, [part])
                     continue
@@ -501,22 +602,21 @@ def _dsh_session_to_messages(
                     is_error,
                     ts,
                     session_id=session_id,
+                    source_result=data,
                 )
             else:
+                unmatched = {
+                    "type": "tool", "tool_name": "?", "tool_id": call_id,
+                    "status": "error" if is_error else "success", "input": {}, "output": output,
+                    **({"error": output} if is_error else {}),
+                    "state": {"status": "error" if is_error else "success", "output": output,
+                              "metadata": {"field_evidence": capture_tool_fields({}, format_id="dsh")}},
+                }
+                _dsh_capture_tool_result(unmatched["state"], output, data)
                 _append(
                     "assistant",
                     ts,
-                    [
-                        {
-                            "type": "tool",
-                            "tool_name": "?",
-                            "tool_id": call_id,
-                            "status": "error" if is_error else "success",
-                            "input": {},
-                            "output": output,
-                            **({"error": output} if is_error else {}),
-                        }
-                    ],
+                    [unmatched],
                 )
             continue
         if etype == "user/message":
@@ -530,7 +630,7 @@ def _dsh_session_to_messages(
                     parts.append({"type": "text", "text": item.get("text", "")})
             if parts:
                 extra = {"id": data.get("id") or ""}
-                _append("user", ts, parts, extra=extra)
+                _append("user", ts, parts, extra=extra, source_content=data.get("content"))
             continue
         if etype == "assistant/attempt":
             # A request that succeeded is persisted as ``assistant/message``;
@@ -539,7 +639,7 @@ def _dsh_session_to_messages(
             if code:
                 turn = _dsh_turn(data)
                 failed_turns.add(turn)
-                _append_failure(ts, turn, code, _dsh_extract_usage(data.get("usage")))
+                _append_failure(ts, turn, code, _dsh_extract_usage(data.get("usage")), usage=data.get("usage"))
             continue
         if etype == "turn/end":
             code = _dsh_failure_code(data.get("reason"))
@@ -587,7 +687,8 @@ def _dsh_session_to_messages(
                 extra["time"] = {"created": start, "completed": ts}
                 extra["timing_source"] = "model_request"
         if parts or tokens:
-            _append("assistant", ts, parts, tokens=tokens, extra=extra)
+            _append("assistant", ts, parts, tokens=tokens, extra=extra,
+                    usage=data.get("usage"), source_content=message.get("content"))
 
     for part in pending_tools.values():
         if part.get("status") == "pending":
@@ -595,6 +696,9 @@ def _dsh_session_to_messages(
             state = part.get("state")
             if isinstance(state, dict):
                 state["status"] = "error"
+                state.setdefault("metadata", {}).setdefault("field_evidence", {})["tool_outcomes"] = field_evidence(
+                    "unavailable", basis="dsh_unfinished_tool", reason="tool_result_not_recorded",
+                )
 
     return session, messages, current_model, current_provider, title
 
@@ -613,11 +717,14 @@ def _dsh_child_paths_in_subagents_dir(
     ``_DSH_CHILD_WALK_MAX_DEPTH`` so a parent export that stores deeper
     delegations still merges.
     """
+    from ..._fileio import allow_family_directory, source_directory_entries, source_read_scope
+    if not allow_family_directory(sub_root):
+        return []
     if _depth > _DSH_CHILD_WALK_MAX_DEPTH or not os.path.isdir(sub_root):
         return []
     paths: list[str] = []
     try:
-        names = sorted(os.listdir(sub_root))
+        names = sorted(name for name, _ in source_directory_entries(sub_root, max_entries=1024)) if source_read_scope() is not None else sorted(os.listdir(sub_root))
     except OSError:
         return []
     seen: set[str] = set()
@@ -681,7 +788,8 @@ def _dsh_export_dir_names(session_id: str) -> list[str]:
 def _dsh_jsonl_session_id(path: str) -> str:
     """Session id from the first JSONL line, or empty if it is not a DSH header."""
     try:
-        with open(path, "rb") as handle:
+        from ..._fileio import open_source
+        with open_source(path) as handle:
             encoding = "utf-16" if handle.peek(2).startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
             with io.TextIOWrapper(handle, encoding=encoding) as text:
                 line = text.readline(65536)
@@ -732,12 +840,39 @@ def _dsh_discover_child_log_paths(
     sibling ``subagents/`` tree, from zip members, or from an explicit
     ``TRAJVIZ_DSH_EXPORT_ROOT`` on this host (parent logs only).
     """
+    from ..._fileio import source_read_scope
+    if source_read_scope() is not None:
+        allow_export_root = False
     paths = _dsh_sibling_child_paths(source_path)
     if paths:
         return paths
     if allow_export_root:
         return _dsh_export_root_child_paths(session_id)
     return []
+
+
+def _dsh_member_name(path: str, source_path: str | None) -> str | None:
+    """A discovered child log's import-member name, without a host path.
+
+    The name is relative to the loaded log's directory, else to
+    ``TRAJVIZ_DSH_EXPORT_ROOT``, each made absolute exactly as discovery makes
+    it. A relative load then names nested logs as an absolute load does, and
+    same-named grandchildren in different subtrees stay distinct. None for a
+    path under neither root. Computes names only; never touches the filesystem.
+    """
+    from pathlib import PurePath
+
+    roots = [os.path.dirname(os.path.abspath(source_path))] if source_path else []
+    export_root = os.environ.get("TRAJVIZ_DSH_EXPORT_ROOT")
+    if export_root:
+        roots.append(os.path.abspath(os.path.expanduser(export_root)))
+    target = PurePath(os.path.abspath(path))
+    for root in roots:
+        try:
+            return target.relative_to(root).as_posix()
+        except ValueError:
+            continue
+    return None
 
 
 def _dsh_child_label(path: str) -> str:
@@ -784,19 +919,34 @@ def _dsh_child_events_from_text(text: str, label: str) -> tuple[list[dict], str 
     return events, f"Sub-agent log {label}: {dropped} malformed {noun} skipped."
 
 
-def _dsh_read_event_list(path: str, *, source_hashes: dict[str, str] | None = None) -> tuple[list[dict], str | None]:
+def _dsh_read_event_list(path: str, *, source_hashes: dict[str, str] | None = None,
+                         source_members: dict[str, dict] | None = None,
+                         member_name: str | None = None) -> tuple[list[dict], str | None]:
     label = _dsh_child_label(path)
+    data = None
     try:
         from .dsh_native import decode_dsh_native_bytes
 
-        with open(path, "rb") as handle:
+        from ..._fileio import open_source
+        with open_source(path) as handle:
             data = handle.read()
         text = decode_session_text(decode_dsh_native_bytes(data, path))
         if source_hashes is not None:
             source_hashes[path] = hashlib.sha256(data).hexdigest()
     except (OSError, UnicodeDecodeError, LoadError) as exc:
+        if source_members is not None:
+            source_members[path] = manifest_member(member_name or label, "child", data=data,
+                                                   status="skipped", reason="unreadable")
         return [], f"Sub-agent log {label} could not be read ({type(exc).__name__}); it is missing from this view."
-    return _dsh_child_events_from_text(text, label)
+    events, warning = _dsh_child_events_from_text(text, label)
+    if source_members is not None:
+        header = _dsh_session_header(events)
+        source_members[path] = manifest_member(
+            member_name or label, "child", data=data, payload=events if not warning else None,
+            session_id=header.get("id"), parent_id=header.get("parentSession"),
+            status="included" if events else "skipped", reason="malformed_records" if warning else None,
+        )
+    return events, warning
 
 
 def _fill_message_completion_times(messages: list[dict]) -> None:
@@ -832,6 +982,12 @@ def _fill_message_completion_times(messages: list[dict]) -> None:
                 and nxt_t >= cur_t
             ):
                 cur_time["completed"] = nxt_t
+                cur_info.setdefault("field_evidence", {})["duration"] = field_evidence(
+                    "estimated" if cur_t > 0 and nxt_t > 0 else "unavailable",
+                    basis="dsh_next_message_interval",
+                    reason="legacy_duration_uses_next_message_not_model_request_clock"
+                    if cur_t > 0 and nxt_t > 0 else "message_clock_not_recorded",
+                )
 
 
 def _dsh_ms_to_iso(ms: int | None) -> str:
@@ -936,6 +1092,7 @@ def _convert_dsh_to_internal(
     child_logs: list[tuple[str | None, list[dict]]]
     child_hashes: dict[str, str] = {}
     hashes_by_path: dict[str, str] = {}
+    source_members: dict[str, dict] = {}
     if child_event_lists is None:
         origin = session.get("origin")
         parent_session = session.get("parentSession")
@@ -945,7 +1102,9 @@ def _convert_dsh_to_internal(
 
         if (isinstance(version, int) and not isinstance(version, bool) and version >= 4
                 and source_path and looks_like_native_dsh_source(source_path, b"")):
-            discovered, child_hashes, warnings = discover_native_dsh_children(events, source_path)
+            discovered, child_hashes, warnings = discover_native_dsh_children(
+                events, source_path, source_members=source_members,
+            )
             child_logs = list(discovered)
             load_warnings.extend(warnings)
         else:
@@ -955,7 +1114,10 @@ def _convert_dsh_to_internal(
                 source_path,
                 allow_export_root=not is_child_log,
             ):
-                child_events, warning = _dsh_read_event_list(path, source_hashes=hashes_by_path)
+                child_events, warning = _dsh_read_event_list(
+                    path, source_hashes=hashes_by_path, source_members=source_members,
+                    member_name=_dsh_member_name(path, source_path),
+                )
                 if warning:
                     load_warnings.append(warning)
                 child_logs.append((path, child_events))
@@ -966,6 +1128,8 @@ def _convert_dsh_to_internal(
     child_logs = _dsh_keep_descendant_children(session_id, child_logs)
     sub_agent_ids: set[str] = set()
     merged_sources: list[tuple[str, str]] = []
+    source_positions = {id(child): position for position, child in enumerate(child_event_lists or [])}
+    merged_positions = []
     for child_path, child_events in child_logs:
         if not child_events:
             continue
@@ -980,6 +1144,8 @@ def _convert_dsh_to_internal(
             sub_agent_ids.add(child_id)
         # Only a child whose messages are merged reports its failed requests.
         load_warnings.extend(child_failures)
+        if id(child_events) in source_positions:
+            merged_positions.append(source_positions[id(child_events)])
         if child_path:
             # Recorded only AFTER the dedupe above, so the list names the files
             # whose events actually reach `messages` — nothing else.
@@ -997,6 +1163,11 @@ def _convert_dsh_to_internal(
                 if info is not None and not info.get("sessionTitle"):
                     info["sessionTitle"] = child_title
         messages.extend(child_messages)
+
+    merged_paths = {path for _, path in merged_sources}
+    for path, member in source_members.items():
+        if member["status"] == "included" and path not in merged_paths:
+            member.update(status="skipped", reason="unrelated_or_duplicate_session")
 
     messages.sort(key=_dsh_message_sort_key)
     if not (isinstance(session.get("version"), int) and session["version"] >= 4):
@@ -1077,6 +1248,8 @@ def _convert_dsh_to_internal(
             str(_dsh_session_header(child).get("id", "")): child for _, child in child_logs
         }}} if isinstance(session.get("version"), int) and session["version"] >= 4 else {}),
         "_dsh_child_hashes": child_hashes,
+        "_import_members": list(source_members.values()),
+        "_import_child_positions": merged_positions,
         # Files merged into the trajectory above, besides the one the loader
         # read. The loader pops this and folds it into the content identity
         # (`_source_sha256`); nothing downstream of that sees the key.
@@ -1205,38 +1378,80 @@ def resolve_dsh_session_path(file_path: str) -> tuple[str, str | None]:
     return file_path, None
 
 
-def _parse_zip_member_events(archive: zipfile.ZipFile, member: str) -> list[dict]:
+def _read_zip_member(archive: zipfile.ZipFile, member: str) -> bytes:
+    """A member's bytes, inflating no more than its declared size.
+
+    ``ZipFile.read`` decompresses a deflate stream in one unbounded call and
+    only then trims it to the declared size, so a member declaring 1 KB could
+    allocate gigabytes before the budget, which reads that declared size,
+    applies. A sized read bounds every decompression call to it instead.
+    """
+    info = archive.getinfo(member)
+    with archive.open(info) as handle:
+        return handle.read(info.file_size)
+
+
+# A damaged member fails with any of these: zipfile raises a BARE RuntimeError
+# for an encrypted member, BadZipFile for a bad CRC, and the deflate stream
+# itself raises zlib.error.
+_ZIP_MEMBER_ERRORS = (KeyError, RuntimeError, zipfile.BadZipFile, OSError, EOFError, zlib.error)
+
+
+def _parse_zip_member_events(archive: zipfile.ZipFile, member: str,
+                              source_members: list[dict] | None = None) -> list[dict]:
     # Every failure mode of a single member degrades to "no events" here, which
-    # the callers turn into a clean `_error` for the parent and a skipped child:
-    # zipfile raises a BARE RuntimeError for an encrypted member and BadZipFile
-    # for a bad CRC, and either one escaping would break the never-raise ingest
-    # contract over one damaged member of an otherwise readable export.
+    # the callers turn into a clean `_error` for the parent and a skipped child;
+    # one escaping would break the never-raise ingest contract over one damaged
+    # member of an otherwise readable export.
     try:
-        raw = archive.read(member)
-    except (KeyError, RuntimeError, zipfile.BadZipFile, OSError, EOFError):
+        raw = _read_zip_member(archive, member)
+    except _ZIP_MEMBER_ERRORS:
+        if source_members is not None:
+            source_members.append(manifest_member(member, "parent", status="skipped", reason="unreadable"))
         return []
     try:
         text = decode_session_text(raw)
     except UnicodeDecodeError:
+        if source_members is not None:
+            source_members.append(manifest_member(member, "parent", data=raw, status="skipped", reason="invalid_encoding"))
         return []
     payload, err = _parse_trajectory_text(text, member)
     if err:
+        if source_members is not None:
+            source_members.append(manifest_member(member, "parent", data=raw, status="skipped", reason="invalid_json"))
         return []
+    source_records = len(payload) if isinstance(payload, list) else None
     payload = _normalize_payload(payload, member)
     if isinstance(payload, list):
-        return [event for event in payload if isinstance(event, dict)]
+        events = [event for event in payload if isinstance(event, dict)]
+        if source_members is not None:
+            header = _dsh_session_header(events)
+            source_members.append(manifest_member(member, "parent", data=raw, records=source_records,
+                                                  session_id=header.get("id"), parent_id=header.get("parentSession")))
+        return events
     return []
 
 
-def _parse_zip_child_events(archive: zipfile.ZipFile, member: str) -> tuple[list[dict], str | None]:
+def _parse_zip_child_events(archive: zipfile.ZipFile, member: str,
+                             source_members: list[dict] | None = None) -> tuple[list[dict], str | None]:
     """A child member's events plus a warning, with the same tolerance as on disk."""
     label = _dsh_child_label(member)
+    raw = None
     try:
-        raw = archive.read(member)
+        raw = _read_zip_member(archive, member)
         text = decode_session_text(raw)
-    except (KeyError, RuntimeError, zipfile.BadZipFile, OSError, EOFError, UnicodeDecodeError) as exc:
+    except (*_ZIP_MEMBER_ERRORS, UnicodeDecodeError) as exc:
+        if source_members is not None:
+            source_members.append(manifest_member(member, "child", data=raw, status="skipped", reason="unreadable"))
         return [], f"Sub-agent log {label} could not be read ({type(exc).__name__}); it is missing from this view."
-    return _dsh_child_events_from_text(text, label)
+    events, warning = _dsh_child_events_from_text(text, label)
+    if source_members is not None:
+        header = _dsh_session_header(events)
+        source_members.append(manifest_member(member, "child", data=raw, payload=events if not warning else None,
+                                              session_id=header.get("id"), parent_id=header.get("parentSession"),
+                                              status="included" if events else "skipped",
+                                              reason="malformed_records" if warning else None))
+    return events, warning
 
 
 @dataclass(frozen=True)
@@ -1246,6 +1461,8 @@ class DshZipContents:
     parent_events: list[dict]
     child_event_lists: list[list[dict]] | None
     child_warnings: tuple[str, ...] = ()
+    parent_members: tuple[dict, ...] = ()
+    child_members: tuple[dict, ...] = ()
 
 
 def parse_dsh_zip(file_path: str, *, data: bytes | None = None) -> DshZipContents | dict:
@@ -1265,11 +1482,13 @@ def parse_dsh_zip(file_path: str, *, data: bytes | None = None) -> DshZipContent
         budget = [0]
         if _zip_member_over_budget(archive, parent_member, budget):
             return {"_error": f"Zip member too large: {parent_member}"}
-        events = _parse_zip_member_events(archive, parent_member)
+        parent_sources = []
+        events = _parse_zip_member_events(archive, parent_member, parent_sources)
         if not events:
             return {"_error": f"Could not parse {parent_member} from zip."}
         child_lists: list[list[dict]] | None
         warnings: list[str] = []
+        child_sources = []
         if child_members:
             child_lists = []
             if len(child_members) > _DSH_ZIP_MAX_CHILD_MEMBERS:
@@ -1280,11 +1499,17 @@ def parse_dsh_zip(file_path: str, *, data: bytes | None = None) -> DshZipContent
             for _child_id, member in child_members[:_DSH_ZIP_MAX_CHILD_MEMBERS]:
                 if _zip_member_over_budget(archive, member, budget):
                     warnings.append(f"Sub-agent log {_dsh_child_label(member)} exceeds the zip size limit; skipped.")
+                    child_sources.append(manifest_member(member, "child", status="skipped", reason="size_limit"))
                     continue
-                child_events, warning = _parse_zip_child_events(archive, member)
+                member_sources = []
+                child_events, warning = _parse_zip_child_events(archive, member, member_sources)
                 if warning:
                     warnings.append(warning)
                 child_lists.append(child_events)
+                entry = member_sources[0]
+                entry["_child_position"] = len(child_lists) - 1
+                child_sources.append(entry)
         else:
             child_lists = None
-    return DshZipContents(parent_events=events, child_event_lists=child_lists, child_warnings=tuple(warnings))
+    return DshZipContents(parent_events=events, child_event_lists=child_lists, child_warnings=tuple(warnings),
+                          parent_members=tuple(parent_sources), child_members=tuple(child_sources))

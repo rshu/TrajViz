@@ -218,6 +218,59 @@ def test_native_compaction_uses_reported_pre_compaction_occupancy(tmp_path):
     assert compact["occupancy_after"] == 32
 
 
+def linked(event, uuid, parent):
+    return {**event, "uuid": uuid, "parentUuid": parent}
+
+
+def bookkeeping(kind, uuid, parent, second, **fields):
+    return {"type": kind, "sessionId": "session-1", "uuid": uuid, "parentUuid": parent,
+            "timestamp": f"2026-01-01T00:00:{second:02d}Z", **fields}
+
+
+def test_parent_step_id_walks_tool_result_and_attachment_records(tmp_path):
+    # Native ancestry passes through records that never become steps.
+    read = {"type": "tool_use", "id": "read", "name": "Read", "input": {"file_path": "/workspace/parser.py"}}
+    run = tv.load(write_log(tmp_path / "session-1.jsonl", [
+        bookkeeping("attachment", "context", None, 0, attachment={"type": "recorded_context"}),
+        linked(record("user", "Investigate the parser", 1), "prompt", "context"),
+        linked(record("assistant", [{"type": "thinking", "thinking": "Read it"}], 2, mid="msg-read"), "think", "prompt"),
+        linked(record("assistant", [read], 3, mid="msg-read"), "call", "think"),
+        linked(record("user", [{"type": "tool_result", "tool_use_id": "read", "content": "def parse(): pass"}], 4),
+               "result", "call"),
+        bookkeeping("progress", "hook", "result", 5, data={"type": "hook_progress"}),
+        bookkeeping("system", "notice", "hook", 5, subtype="informational", content="Recorded notice"),
+        bookkeeping("attachment", "reminder", "notice", 5, attachment={"type": "recorded_reminder"}),
+        linked(record("assistant", [{"type": "text", "text": "Found it"}], 6), "answer", "reminder"),
+        linked(record("user", "[Request interrupted by user]", 7), "interrupted", "answer"),
+        linked(record("user", "Continue", 8), "followup", "interrupted"),
+        linked(record("assistant", [{"type": "text", "text": "Orphan"}], 9), "orphan", "absent"),
+    ]))
+    steps = {step["id"]: step for step in run.steps}
+    assert {uuid: step["parent_id"] for uuid, step in steps.items()} == {
+        "prompt": "context", "think": "prompt", "answer": "reminder", "followup": "interrupted", "orphan": "absent"}
+    # The nearest emitted step, or "" for a recorded root. A raw parent that is
+    # already a step, or a chain naming an absent record, is not stamped.
+    assert {uuid: step.get("_parent_step_id", "unset") for uuid, step in steps.items()} == {
+        "prompt": "", "think": "unset", "answer": "think", "followup": "answer", "orphan": "unset"}
+
+
+def test_parent_step_id_stays_within_each_agent_stream(tmp_path):
+    parent = write_log(tmp_path / "session-1.jsonl", [
+        linked(record("user", "Investigate", 0), "prompt", None),
+        linked(record("assistant", [{"type": "text", "text": "Waiting"}], 6), "waiting", "child-result"),
+    ])
+    write_log(tmp_path / "session-1/subagents/agent-a.jsonl", [
+        linked(record("assistant", [{"type": "tool_use", "id": "read-a", "name": "Read", "input": {}}], 2, agent="a"),
+               "child-call", None),
+        linked(record("user", [{"type": "tool_result", "tool_use_id": "read-a", "content": "ok"}], 3, agent="a"),
+               "child-result", "child-call"),
+        linked(record("assistant", [{"type": "text", "text": "Done"}], 4, agent="a"), "child-answer", "child-result"),
+    ])
+    steps = {step["id"]: step for step in tv.load(parent).steps}
+    assert steps["child-answer"]["_parent_step_id"] == "child-call"
+    assert "_parent_step_id" not in steps["waiting"]
+
+
 @pytest.mark.parametrize("bad", ['{"type": [], "sessionId": "session-1"}\n',
                                  '{"type":"user","sessionId":"session-1","message":' + '[' * 2000 + ']}\n'])
 def test_wrong_typed_or_deep_child_keeps_parent(tmp_path, bad):
@@ -241,9 +294,28 @@ def test_zip_merges_children_without_host_filesystem_access(tmp_path, prefix):
     parent, _ = make_tree(tmp_path / "tree")
     archive = zip_tree(parent.parent, tmp_path / "session.zip", prefix)
     loaded = tv.load(archive)
+    native = tv.load(parent)
+
+    def normalize_refs(value):
+        if isinstance(value, dict):
+            return {key: [{k: v for k, v in ref.items() if k != "member_id"} for ref in item]
+                    if key == "source_refs" else normalize_refs(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [normalize_refs(item) for item in value]
+        return value
+
     def semantic_steps(run):
-        return [{k: v for k, v in step.items() if k != "source_path"} for step in run.steps]
-    assert semantic_steps(loaded) == semantic_steps(tv.load(parent))
+        return normalize_refs([{k: v for k, v in step.items() if k != "source_path"}
+                               for step in run.steps])
+
+    assert semantic_steps(loaded) == semantic_steps(native)
+    for run in (loaded, native):
+        included = {member["id"] for member in run.import_report["members"] if member["status"] == "included"}
+        fields = [fact for step in run.steps for fact in step["field_evidence"].values()]
+        fields.extend(fact for step in run.steps for call in step["tool_calls"]
+                      for fact in call["metadata"]["field_evidence"].values())
+        assert all(ref.get("member_id") is None or ref["member_id"] in included
+                   for fact in fields for ref in fact["source_refs"])
     assert loaded.sha256 == hashlib.sha256(archive.read_bytes()).hexdigest()
     assert isinstance(load_session(str(archive)), LoadedSession)
     with pytest.raises(tv.LoadError) as caught:

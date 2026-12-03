@@ -1,0 +1,531 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:agent-trajviz:view:context-lifetime:2",
+  "title": "Recorded context lifetime",
+  "description": "Exact content presence and predecessor changes in saved client request snapshots, with recorded compaction checkpoints where attributable.",
+  "$comment": "Counts cover explicit saved request ancestry only. Unknown/redacted fields break consecutive observations and cannot establish removal. Component content equality does not prove stable source identity, provider context, semantic retention/loss, model attention or cache effectiveness. All records are bounded and inert. Conditional guards intentionally allow unrelated properties; their containing data/record schemas remain closed, including under strict schema review.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "id",
+    "title",
+    "kind",
+    "description",
+    "data"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 2
+    },
+    "id": {
+      "const": "context_lifetime"
+    },
+    "title": {
+      "const": "Recorded context lifetime"
+    },
+    "kind": {
+      "const": "table"
+    },
+    "description": {
+      "const": "Exact content presence and predecessor changes in saved client request snapshots, with recorded compaction checkpoints where attributable."
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "available",
+        "reason",
+        "selected_request",
+        "previous_request",
+        "history_boundaries",
+        "earlier_history_omitted",
+        "components",
+        "total_components",
+        "comparison",
+        "checkpoints",
+        "total_checkpoints",
+        "checkpoint_status"
+      ],
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "reason": {
+          "enum": [
+            null,
+            "no_saved_client_requests"
+          ]
+        },
+        "selected_request": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/request_ref"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "previous_request": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/request_ref"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "history_boundaries": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 200
+        },
+        "earlier_history_omitted": {
+          "type": "boolean"
+        },
+        "components": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "$ref": "#/$defs/component"
+          }
+        },
+        "total_components": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Unique exact values in the selected recorded fields before the200-row display cap, not summed occurrences."
+        },
+        "comparison": {
+          "type": "array",
+          "maxItems": 3,
+          "items": {
+            "$ref": "#/$defs/comparison"
+          }
+        },
+        "checkpoints": {
+          "type": "array",
+          "maxItems": 40,
+          "items": {
+            "type": "object",
+            "required": [
+              "step_position"
+            ],
+            "properties": {
+              "step_position": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 99999
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "total_checkpoints": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Number of attributable recorded checkpoints before the 40-row display cap. A zero must be interpreted with checkpoint_status: ambiguous_owner, no_predecessor and unmapped do not prove absence. unmapped means the recording format can contain compaction records that are not mapped to checkpoints."
+        },
+        "checkpoint_status": {
+          "enum": [
+            "recorded",
+            "none_observed",
+            "ambiguous_owner",
+            "no_predecessor",
+            "unmapped"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "available": {
+                "const": false
+              }
+            },
+            "additionalProperties": true
+          },
+          "then": {
+            "properties": {
+              "reason": {
+                "const": "no_saved_client_requests"
+              },
+              "selected_request": {
+                "type": "null"
+              },
+              "previous_request": {
+                "type": "null"
+              },
+              "history_boundaries": {
+                "const": 0
+              },
+              "earlier_history_omitted": {
+                "const": false
+              },
+              "components": {
+                "maxItems": 0
+              },
+              "total_components": {
+                "const": 0
+              },
+              "comparison": {
+                "maxItems": 0
+              },
+              "checkpoints": {
+                "maxItems": 0
+              },
+              "total_checkpoints": {
+                "const": 0
+              },
+              "checkpoint_status": {
+                "const": "no_predecessor"
+              }
+            },
+            "additionalProperties": true
+          },
+          "else": {
+            "properties": {
+              "reason": {
+                "type": "null"
+              },
+              "selected_request": {
+                "$ref": "#/$defs/request_ref"
+              },
+              "history_boundaries": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 200
+              },
+              "comparison": {
+                "minItems": 3
+              }
+            },
+            "additionalProperties": true
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "checkpoint_status": {
+                "const": "recorded"
+              }
+            },
+            "additionalProperties": true
+          },
+          "then": {
+            "properties": {
+              "total_checkpoints": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "checkpoints": {
+                "minItems": 1
+              },
+              "previous_request": {
+                "$ref": "#/$defs/request_ref"
+              }
+            },
+            "additionalProperties": true
+          },
+          "else": {
+            "properties": {
+              "total_checkpoints": {
+                "const": 0
+              },
+              "checkpoints": {
+                "maxItems": 0
+              }
+            },
+            "additionalProperties": true
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "checkpoint_status": {
+                "const": "no_predecessor"
+              }
+            },
+            "additionalProperties": true
+          },
+          "then": {
+            "properties": {
+              "previous_request": {
+                "type": "null"
+              }
+            },
+            "additionalProperties": true
+          },
+          "else": {
+            "properties": {
+              "previous_request": {
+                "$ref": "#/$defs/request_ref"
+              }
+            },
+            "additionalProperties": true
+          }
+        }
+      ]
+    },
+    "availability": {
+      "type": "object",
+      "required": [
+        "status",
+        "basis",
+        "fields"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "observed",
+            "partial",
+            "unavailable",
+            "unknown"
+          ]
+        },
+        "basis": {
+          "const": "exact_saved_client_content"
+        },
+        "fields": {
+          "type": "object",
+          "maxProperties": 0
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "request_ref": {
+      "type": "object",
+      "required": [
+        "request_id",
+        "step_position"
+      ],
+      "properties": {
+        "request_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "step_position": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 99999
+        }
+      },
+      "additionalProperties": false
+    },
+    "component": {
+      "type": "object",
+      "required": [
+        "field",
+        "content_hash",
+        "copies",
+        "field_index",
+        "first_observed",
+        "present_boundaries",
+        "absent_boundaries",
+        "unknown_boundaries",
+        "consecutive_observed_boundaries"
+      ],
+      "properties": {
+        "field": {
+          "enum": [
+            "system",
+            "tools",
+            "messages"
+          ]
+        },
+        "content_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+        },
+        "copies": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "field_index": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "first_observed": {
+          "$ref": "#/$defs/request_ref"
+        },
+        "present_boundaries": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "absent_boundaries": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 200
+        },
+        "unknown_boundaries": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 200
+        },
+        "consecutive_observed_boundaries": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        }
+      },
+      "additionalProperties": false,
+      "description": "One exact current recorded value, grouped by field and full JSON hash. Copies is its multiplicity in the selected request; boundary counts describe value presence, not persistence of an identified instance, runtime residency or billed tokens. First observed is only within the inspected ancestry scope."
+    },
+    "comparison": {
+      "type": "object",
+      "required": [
+        "field",
+        "comparable",
+        "before",
+        "after",
+        "retained",
+        "removed",
+        "added"
+      ],
+      "properties": {
+        "field": {
+          "enum": [
+            "system",
+            "tools",
+            "messages"
+          ]
+        },
+        "comparable": {
+          "type": "boolean"
+        },
+        "before": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "after": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "retained": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "removed": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "added": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "description": "Multiplicity-aware exact before/after values. Removed means not present in the recorded later field; it does not establish semantic information loss.",
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "comparable": {
+                "const": true
+              }
+            },
+            "additionalProperties": true
+          },
+          "then": {
+            "properties": {
+              "before": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "after": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "retained": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "removed": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "added": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "additionalProperties": true
+          },
+          "else": {
+            "properties": {
+              "retained": {
+                "type": "null"
+              },
+              "removed": {
+                "type": "null"
+              },
+              "added": {
+                "type": "null"
+              }
+            },
+            "anyOf": [
+              {
+                "properties": {
+                  "before": {
+                    "type": "null"
+                  }
+                },
+                "additionalProperties": true
+              },
+              {
+                "properties": {
+                  "after": {
+                    "type": "null"
+                  }
+                },
+                "additionalProperties": true
+              }
+            ],
+            "additionalProperties": true
+          }
+        }
+      ]
+    }
+  }
+}

@@ -27,7 +27,12 @@ def workflow_role(step: dict) -> str:
         part for part in parts
         if isinstance(part, dict) and part.get("type") == "text"
     ]
-    if text_parts and all(part.get("synthetic") for part in text_parts):
+    has_user_attachment = any(
+        isinstance(part, dict) and part.get("type") in ("file", "image", "document")
+        and not part.get("synthetic")
+        for part in parts
+    )
+    if text_parts and all(part.get("synthetic") for part in text_parts) and not has_user_attachment:
         return "system"
     if step.get("is_sub_agent"):
         return "task"

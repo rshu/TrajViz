@@ -139,6 +139,37 @@ class DetectRedundantReReadsTests(unittest.TestCase):
         ]
         self.assertEqual(detect_redundant_re_reads(steps), [])
 
+    def test_atif_documents_sharing_a_session_keep_separate_read_contexts(self):
+        # Embedded ATIF documents can share one run-wide session id, yet each
+        # holds its own context. A delegated reviewer's reads neither make the
+        # parent's later read redundant nor depend on the parent's reads.
+        child = "/subagent_trajectories/0"
+        steps = [
+            _step(1, [_read()], session_id="shared", _atif={"document_pointer": ""}),
+            _step(2, [_write()], session_id="shared", _atif={"document_pointer": ""}),
+            _step(3, [_read()], session_id="shared", _atif={"document_pointer": child}),
+            _step(4, [_read()], session_id="shared", _atif={"document_pointer": child}),
+            _step(5, [_read()], session_id="shared", _atif={"document_pointer": ""}),
+            _step(6, [_read()], session_id="shared", _atif={"document_pointer": child + "/subagent_trajectories/0"}),
+        ]
+        self.assertEqual(
+            detect_redundant_re_reads(steps),
+            [{"path": "src/app.py", "count": 1, "steps": [4]}],
+        )
+
+    def test_a_write_in_any_atif_document_justifies_re_reads_in_the_others(self):
+        # All documents of one ATIF import act on one recorded workspace, so a
+        # child's write stales the parent's read whatever their session ids.
+        rewrite = {"tool_name": "bash", "status": "completed", "input": {"command": "git apply"}, "output": ""}
+        for session, call in (("shared", _write()), ("child-session", _write()), ("child-session", rewrite)):
+            steps = [
+                _step(1, [_read()], session_id="shared", _atif={"document_pointer": ""}),
+                _step(2, [call], session_id=session, _atif={"document_pointer": "/subagent_trajectories/0"}),
+                _step(3, [_read()], session_id="shared", _atif={"document_pointer": ""}),
+            ]
+            with self.subTest(session=session, tool=call["tool_name"]):
+                self.assertEqual(detect_redundant_re_reads(steps), [])
+
     def test_single_read_is_never_flagged(self):
         steps = [_step(1, [_read()])]
         self.assertEqual(detect_redundant_re_reads(steps), [])
@@ -186,3 +217,20 @@ class RedundantReReadCardTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LongPathLocalizationTests(unittest.TestCase):
+    def test_a_long_read_path_localizes_in_linear_time(self):
+        import time
+
+        from agent_trajviz.insight.issues import OverviewIssue
+        from agent_trajviz.insight.presenters.issues import _localize_issue_text
+
+        path = "/r/" + "a" * 50000 + " b.py"
+        issue = OverviewIssue(kind="antipattern", title="Re-read an unchanged file (2×)",
+                              detail=f"{path} re-read 2× with no write or compaction in between (steps 1, 3)",
+                              why="w", steps=(1, 3), source_id="antipattern:redundant_reread:0")
+        start = time.perf_counter()
+        _title, detail, _why = _localize_issue_text(issue)
+        self.assertLess(time.perf_counter() - start, 1.0)
+        self.assertEqual(detail, f"{path} 重复读取 2 次——两次读取之间既没有写入也没有压缩（第 1、3 步）")

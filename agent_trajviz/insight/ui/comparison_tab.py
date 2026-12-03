@@ -203,7 +203,7 @@ def layout() -> ComparisonRefs:
     )
 
 
-def bind(refs: ComparisonRefs, shared: SharedState, upload: UploadRefs) -> None:
+def bind(refs: ComparisonRefs, shared: SharedState, upload: UploadRefs, *, load_events: tuple) -> None:
     @safe_callback("Run group scorecard")
     def on_run_group_scorecard(files, format_hint, dark, overview_run):
         """Build an N-run scorecard; Overview trajectory is the baseline."""
@@ -297,6 +297,10 @@ def bind(refs: ComparisonRefs, shared: SharedState, upload: UploadRefs) -> None:
             cmp_steps=compared.steps,
             ref_path=reference.path,
             cmp_path=compared.path,
+            ref_format=reference.format,
+            cmp_format=compared.format,
+            ref_tokens_estimated=reference.tokens_estimated,
+            cmp_tokens_estimated=compared.tokens_estimated,
         )
 
         phase_count_fig = empty_fig
@@ -326,8 +330,10 @@ def bind(refs: ComparisonRefs, shared: SharedState, upload: UploadRefs) -> None:
                 cmp_labels = load_labeled_json(cmp_labels_path)
                 validate_labels_for_run(ref_labels, reference)
                 validate_labels_for_run(cmp_labels, compared)
-                ref_agg = aggregate_labels(ref_labels)
-                cmp_agg = aggregate_labels(cmp_labels)
+                # Uploaded sidecars: use the runs already loaded here, never a
+                # ``trajectory_file`` path a sidecar names on this server.
+                ref_agg = aggregate_labels(ref_labels, trajectory=reference)
+                cmp_agg = aggregate_labels(cmp_labels, trajectory=compared)
                 ref_label_name = os.path.basename(ref_path) if ref_path else "reference"
                 cmp_label_name = os.path.basename(compared.path) or "compared"
                 phase_count_fig = build_phase_count_comparison_chart(
@@ -381,17 +387,7 @@ def bind(refs: ComparisonRefs, shared: SharedState, upload: UploadRefs) -> None:
         outputs=[refs.cmp_report_html, refs.cmp_phase_count_chart, refs.cmp_phase_duration_chart, refs.cmp_status_html],
     )
 
-    # One trigger only: choosing a file re-clicks Load in the browser rather
-    # than running a second load (see `load.bind_load`).
-    upload.load_btn.click(
-        fn=_reset_comparison,
-        outputs=[
-            refs.cmp_status_html,
-            refs.rg_scorecard_html,
-            refs.rg_agent_timeline_chart,
-            refs.rg_behavior_html,
-            refs.cmp_report_html,
-            refs.cmp_phase_count_chart,
-            refs.cmp_phase_duration_chart,
-        ],
-    )
+    for event in load_events:
+        event.success(fn=_reset_comparison, outputs=[refs.cmp_status_html, refs.rg_scorecard_html,
+            refs.rg_agent_timeline_chart, refs.rg_behavior_html, refs.cmp_report_html,
+            refs.cmp_phase_count_chart, refs.cmp_phase_duration_chart], api_name=False)

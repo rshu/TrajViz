@@ -6,6 +6,8 @@ to be translated at runtime. These entries describe the surrounding interface.
 
 ZH_CN = {
     "Inspect the loaded trajectory or explore saved evaluation results.": "检查已加载的轨迹，或查看已保存的评估结果。",
+    "AWE source": "AWE 证据来源",
+    "Saved evaluation view": "已保存的评估视图",
     "Trajectory": "轨迹检查",
     "Saved runs & evaluation": "已保存的评估",
     "Reference-based attribution (optional)": "基于参考数据的归因（可选）",
@@ -173,6 +175,14 @@ ZH_CN = {
     "Incoming and outgoing relations": "入向与出向关系",
     "Unscored observations across solved, failed and unknown outcomes. Prevalence is not detector precision or causal effect.": "汇总已解决、失败和结果未知案例中的未评分观察。出现比例不代表检测精确率或因果效果。",
     "Outcome summary": "结果摘要",
+    "Loaded session": "已加载会话",
+    "Tool inputs": "工具输入",
+    "Tool outputs": "工具输出",
+    "Tool outcomes": "工具结果",
+    "Step timing": "步骤耗时",
+    "Test summaries": "测试摘要",
+    "Capture complete": "记录完整性",
+    "{observed} of {total} recorded": "已记录 {observed} / {total}",
     "Selected dossier symptom analysis": "所选案例档案的症状分析",
     "No symptom export was included in this run.": "本次运行未包含症状导出文件。",
     "No recommendation plan was included. Case-level remedy fields remain available in the evidence panel.": "未包含建议方案。仍可在证据面板查看案例级修复字段。",

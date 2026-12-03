@@ -69,15 +69,23 @@ def _parts(step: dict) -> list[dict]:
 
 def _projection(run, steps: list[dict], allowed: set[int]):
     """Keep result pairing local to each canonical tool part, across all threads."""
+    from agent_trajviz.insight.native_evidence import is_copied_context
     from agent_trajviz.insight.telemetry_quality import tool_field_observed
     snapshot = []
     originals, tools = {}, {}
-    session_ids = {s.get("session_id") for s in steps if isinstance(s.get("session_id"), str) and s["session_id"]}
+    session_ids = {s.get("session_id") for s in steps if not is_copied_context(s)
+                   and isinstance(s.get("session_id"), str) and s["session_id"]}
     thread_keys = {}
     for position, source in enumerate(steps):
+        if is_copied_context(source):
+            continue
         sid = source.get("session_id") if isinstance(source.get("session_id"), str) else ""
         agent = source.get("agent") if isinstance(source.get("agent"), str) else ""
-        if getattr(run, "format", "") == "claude_code" and source.get("is_sub_agent"):
+        atif = source.get("_atif")
+        if getattr(run, "format", "") == "atif" and isinstance(atif, dict) and isinstance(atif.get("document_pointer"), str):
+            thread = source.get("thread_id")
+            thread_keys[position] = thread if isinstance(thread, str) and thread else "atif:" + atif["document_pointer"]
+        elif getattr(run, "format", "") == "claude_code" and source.get("is_sub_agent"):
             thread_keys[position] = f"{sid or 'session'}::child:{agent}" if agent else f"unknown-child:{position}"
         elif sid:
             thread_keys[position] = sid if len(session_ids) > 1 else None
@@ -86,6 +94,8 @@ def _projection(run, steps: list[dict], allowed: set[int]):
         else:
             thread_keys[position] = None
     for position, source in enumerate(steps):
+        if is_copied_context(source):
+            continue
         step = copy.deepcopy(source)
         # Projection positions are internal; only an unambiguous source index
         # earns a link back to Workflow. Never manufacture one for custom data.
@@ -112,6 +122,7 @@ def _projection(run, steps: list[dict], allowed: set[int]):
         source = event.source_ref
         position, part = source.get("workflow_step"), source.get("part")
         source["projection_row"] = position
+        source["step_position"] = position
         source["workflow_step"] = originals.get(position)
         source["workflow_index"] = originals.get(position)
         tool = tools.get((position, part), {})
@@ -137,7 +148,8 @@ def _source_ref(trajectory, ref: dict | None) -> dict:
         return {}
     event = trajectory.steps[position]
     source = event.source_ref
-    return {"workflow_index": source.get("workflow_index"), "part_index": source.get("part_index"),
+    return {"workflow_index": source.get("workflow_index"), "step_position": source.get("step_position"),
+            "part_index": source.get("part_index"),
             "tool_call_index": source.get("tool_call_index"),
             "thread_id": source.get("thread_id", "main"), "call_id": source.get("native_call_id"),
             "awe_step_id": event.step_id}
@@ -164,15 +176,26 @@ def inspect_trajectory(run) -> dict[str, Any]:
     """Inspect the loaded session without reference files, execution, or a model.
 
     ``run`` is a trajectory returned by :func:`agent_trajviz.load`. The result is
-    a JSON-serializable observation report. Workflow references are supplied only
-    for unique canonical step indices; local AWE event IDs are kept separate.
+    a JSON-serializable observation report. Exact zero-based ``step_position``
+    references identify full-snapshot rows. Legacy Workflow indices are supplied
+    only when unique; local AWE event IDs are kept separate.
     No step or source artifact is modified.
+    """
+    return _inspect(run)
+
+
+def _inspect(run, projected=None) -> dict[str, Any]:
+    """:func:`inspect_trajectory`, reusing ``projected`` when a caller has it.
+
+    A caller that already projected this same snapshot passes that projection
+    instead of projecting the steps again; it is only read below.
     """
     from ._engine.eventledger import event_ledger
     from ._engine.symptoms import analyze
     from ._engine.trajectory import EDIT, HIDDEN, READ, RUN_COMMAND, SEARCH, WRITE
     from ._engine.verification import test_summary, tool_observations
     from agent_trajviz.insight.telemetry_quality import field_observed, tool_field_observed
+    from agent_trajviz.insight.native_evidence import is_copied_context
     from agent_trajviz.insight.tool_failure import tool_call_failed
 
     steps = _records(getattr(run, "steps", None))
@@ -184,6 +207,7 @@ def inspect_trajectory(run) -> dict[str, Any]:
                    "name": str(getattr(run, "source", "") or "Loaded session").replace("\\", "/").rsplit("/", 1)[-1],
                    "sha256": getattr(run, "sha256", None), "identity_basis": "loaded_snapshot"},
         "workflow_indices": [step["index"] for step in steps if type(step.get("index")) is int and step["index"] in allowed],
+        "workflow_positions": list(range(len(steps))),
         "summary": {}, "counts": {}, "findings": [], "files": [], "tests": [], "failures": [],
         "recovery": [], "timing": [], "ledger": {}, "symptoms": {}, "coverage": {},
         "outcome": {"status": "unknown", "basis": "No independent task/evaluator evidence was supplied."},
@@ -192,8 +216,12 @@ def inspect_trajectory(run) -> dict[str, Any]:
     if not steps:
         report["reason"] = "Load a trajectory to inspect its recorded workflow."
         return report
+    if any(is_copied_context(step) for step in steps):
+        report["limitations"].append(
+            "Inherited context remains in Workflow; its recorded prior actions are excluded from this runtime inspection."
+        )
 
-    trajectory, tools = _projection(run, steps, allowed)
+    trajectory, tools = projected if projected is not None else _projection(run, steps, allowed)
     # Outcome coverage is authoritative. Missing outcomes cannot be promoted to
     # a failure or a successful recovery merely because a numeric placeholder
     # or quoted output happens to resemble a result.
@@ -245,6 +273,7 @@ def inspect_trajectory(run) -> dict[str, Any]:
                 "status": str(tool.get("status") or "unknown"),
                 "output_excerpt": str(result.output_excerpt if result else tool.get("error") or "")[:700],
                 "result_workflow_index": _source_ref(trajectory, {"position": rp}).get("workflow_index"),
+                "result_step_position": _source_ref(trajectory, {"position": rp}).get("step_position"),
             }
     for episode in ledger.get("events", []):
         origin = episode.get("origin") or {}
@@ -259,16 +288,20 @@ def inspect_trajectory(run) -> dict[str, Any]:
                     "command": str(c.args.get("command") or ""), "exit_code": occurrence.get("exit_code"),
                     "status": str(t.get("status") or "unknown"), "output_excerpt": occurrence.get("excerpt") or "",
                     "result_workflow_index": _source_ref(trajectory, occurrence.get("result")).get("workflow_index"),
+                    "result_step_position": _source_ref(trajectory, occurrence.get("result")).get("step_position"),
                 }
         recovery = episode.get("recovery") or {}
         recovery_ref = recovery.get("call") or {}
         failure_steps = [o.get("call", {}).get("workflow_index") for o in episode.get("failures", [])]
+        failure_positions = [o.get("call", {}).get("step_position") for o in episode.get("failures", [])]
         report["recovery"].append({
             **_source_ref(trajectory, origin), "command": episode.get("command") or "",
             "tool_name": call.native_tool if call else "", "files": list(episode.get("files") or []),
             "failures": len(episode.get("failures", [])), "lifecycle": episode.get("lifecycle"),
             "recovery_workflow_index": recovery_ref.get("workflow_index"),
+            "recovery_step_position": recovery_ref.get("step_position"),
             "step_indices": _indices(failure_steps, recovery_ref.get("workflow_index")),
+            "step_positions": _indices(failure_positions, recovery_ref.get("step_position")),
             "output_excerpt": recovery.get("excerpt") or episode.get("latest_failure", {}).get("excerpt") or "",
         })
     report["failures"] = [failures[key] for key in sorted(failures)]
@@ -298,6 +331,7 @@ def inspect_trajectory(run) -> dict[str, Any]:
             "process_status": process_status, "output_summary": output_summary,
             "output_excerpt": str(event.output_excerpt if event else "")[-700:],
             "result_workflow_index": (result or {}).get("workflow_index"),
+            "result_step_position": (result or {}).get("step_position"),
             "reason": summary.get("reason"),
         })
 
@@ -313,25 +347,29 @@ def inspect_trajectory(run) -> dict[str, Any]:
         for path in call.files:
             if not isinstance(path, str) or not path:
                 continue
-            row = files.setdefault(path, {"path": path, "actions": [], "step_indices": [], "threads": []})
+            row = files.setdefault(path, {"path": path, "actions": [], "step_indices": [], "step_positions": [], "threads": []})
             if action not in row["actions"]:
                 row["actions"].append(action)
             row["step_indices"] = _indices(row["step_indices"], source.get("workflow_index"))
+            row["step_positions"] = _indices(row["step_positions"], source.get("step_position"))
             if source["thread_id"] not in row["threads"]:
                 row["threads"].append(source["thread_id"])
     for row in files.values():
         row["first_step"] = row["step_indices"][0] if row["step_indices"] else None
         row["last_step"] = row["step_indices"][-1] if row["step_indices"] else None
+        row["first_step_position"] = row["step_positions"][0] if row["step_positions"] else None
+        row["last_step_position"] = row["step_positions"][-1] if row["step_positions"] else None
     report["files"] = list(files.values())
 
     timed = 0
-    for step in steps:
+    for position, step in enumerate(steps):
         duration = _number(step.get("duration"))
         if duration is None or not field_observed(step, "duration"):
             continue
         timed += 1
         if duration >= 15:
             report["timing"].append({"workflow_index": step.get("index") if type(step.get("index")) is int and step["index"] in allowed else None,
+                                     "step_position": position,
                                      "duration_seconds": duration, "timing_source": str(step.get("timing_source") or "unknown"),
                                      "incomplete": not bool(step.get("time_completed_ms"))})
     report["timing"].sort(key=lambda row: row["duration_seconds"], reverse=True)
@@ -365,12 +403,14 @@ def inspect_trajectory(run) -> dict[str, Any]:
                           "capture_complete": None}
 
     def add(kind, title, observation, next_check, rows):
-        evidence = [{key: row.get(key) for key in ("workflow_index", "part_index", "thread_id", "call_id", "output_excerpt")}
+        evidence = [{key: row.get(key) for key in ("workflow_index", "step_position", "part_index", "thread_id", "call_id", "output_excerpt")}
                     for row in rows]
         report["findings"].append({"id": f"inspection:{kind}", "kind": kind, "severity": "warning" if kind in
                                    {"tool_failures", "reported_test_failures", "zero_tests_executed"} else "info",
                                    "title": title, "observation": observation, "next_check": next_check,
                                    "step_indices": _indices([row.get("workflow_index") for row in rows]),
+                                   "step_positions": _indices([row.get("step_position") for row in rows],
+                                                              *(row.get("step_positions") or [] for row in rows)),
                                    "evidence": evidence, "status": "observed"})
     if failures:
         add("tool_failures", f"{len(failures)} tool calls recorded failures",
@@ -382,6 +422,7 @@ def inspect_trajectory(run) -> dict[str, Any]:
             "The same command or file action later completed successfully in the same thread; task recovery remains unknown.",
             "Compare the failure and later result to check which observed changes were relevant.", recovered)
         report["findings"][-1]["step_indices"] = _indices(*(r["step_indices"] for r in recovered))
+        report["findings"][-1]["step_positions"] = _indices(*(r["step_positions"] for r in recovered))
     if summary["missing_results"]:
         missing = [_source_ref(trajectory, {"position": cp}) for cp, _, _, result, _ in observations if result is None]
         add("missing_results", f"{summary['missing_results']} tool calls have no linked observed result",

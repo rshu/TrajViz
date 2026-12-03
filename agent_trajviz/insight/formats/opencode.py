@@ -4,7 +4,9 @@ import math
 from datetime import datetime, UTC
 
 from .common import as_text
-from .opencode_v2 import normalize_opencode_v2
+from .opencode_v2 import _uses_native_opencode_records, normalize_opencode_v2
+from ..pricing_capture import capture_opencode_message, is_converter_charge_evidence
+from ..pricing_identity import capture_opencode_pricing, is_converter_pricing_identity
 
 
 def _opencode_ms_to_iso(ms: object) -> str:
@@ -75,6 +77,35 @@ def _with_opencode_token_total(tokens: dict) -> dict:
     return copied
 
 
+def _opencode_field_evidence(tokens: dict, *, include_reasoning: bool = False) -> dict:
+    """Capture original usage presence before derived totals fill the layout."""
+    from ..native_evidence import capture_step_fields, field_evidence
+
+    flat = {key: tokens[key] for key in ("total", "input", "output", "reasoning", "context_window") if key in tokens}
+    cache = tokens.get("cache") if isinstance(tokens.get("cache"), dict) else {}
+    flat.update({f"cache_{key}": cache[key] for key in ("read", "write") if key in cache})
+    fields = capture_step_fields({"tokens": flat}, format_id="opencode")
+    required = ("input", "output", "cache_read", "cache_write") + (("reasoning",) if include_reasoning else ())
+    def finite(key):
+        value = flat.get(key)
+        try:
+            return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+        except OverflowError:
+            return False
+
+    valid = [key for key in required if finite(key) and flat[key] >= 0]
+    # Native v2 recomputes total from all five components. Desktop v1 only
+    # fills an absent total and omits reasoning from its disjoint sum.
+    recomputed = include_reasoning and all(finite(key) for key in required)
+    if recomputed or not include_reasoning and "total" not in tokens and valid:
+        fields["tokens.total"] = field_evidence(
+            "derived" if len(valid) == len(required) else "unavailable" if recomputed else "partial",
+            basis="opencode_disjoint_usage_components",
+            reason=None if len(valid) == len(required) else "usage_components_missing_or_invalid",
+        )
+    return {key: value for key, value in fields.items() if key.startswith("tokens.") or key == "context"}
+
+
 def _parts_from_flat_message(message: dict) -> list:
     """Body of a desktop turn. Content parts are already OpenCode part objects."""
     content = message.get("content")
@@ -90,7 +121,7 @@ def _parts_from_flat_message(message: dict) -> list:
     return []
 
 
-def _flat_message_to_internal(message: dict, session_id: str) -> dict:
+def _flat_message_to_internal(message: dict, session_id: str, *, raw_index: int = 0, capture_charges: bool = False) -> dict:
     metadata = message.get("metadata") if isinstance(message.get("metadata"), dict) else {}
     kind = message["type"]
     model_id, provider_id = _flat_model_ids(message, metadata)
@@ -114,6 +145,7 @@ def _flat_message_to_internal(message: dict, session_id: str) -> dict:
         info["model"] = {"modelID": model_id, "providerID": provider_id}
     tokens = message.get("tokens")
     if isinstance(tokens, dict):
+        info["field_evidence"] = _opencode_field_evidence(tokens)
         info["tokens"] = _with_opencode_token_total(tokens)
     finish = message.get("finish")
     if isinstance(finish, str) and finish:
@@ -121,10 +153,17 @@ def _flat_message_to_internal(message: dict, session_id: str) -> dict:
     cost = message.get("cost")
     if isinstance(cost, (int, float)) and not isinstance(cost, bool):
         info["cost"] = cost
+    if capture_charges:
+        evidence = capture_opencode_message(message, raw_index=raw_index, session_id=session_id, flat=True)
+        if evidence["facts"] or evidence["truncated_facts"]:
+            info["_charge_evidence"] = evidence
+        identity = capture_opencode_pricing(message, raw_index=raw_index, basis="opencode.desktop_model")
+        if identity is not None:
+            info["_pricing_identity"] = identity
     return {"info": info, "parts": _parts_from_flat_message(message)}
 
 
-def _normalize_flat_opencode_messages(raw: dict) -> None:
+def _normalize_flat_opencode_messages(raw: dict, *, capture_charges: bool = False) -> None:
     """Rewrite a desktop session export into the consolidator's message shape.
 
     No-op for exports that already use ``info`` + ``parts``. ``idle`` rows are
@@ -138,7 +177,7 @@ def _normalize_flat_opencode_messages(raw: dict) -> None:
     session = raw.get("info") if isinstance(raw.get("info"), dict) else {}
     session_id = as_text(session.get("id"))
     normalized: list = []
-    for message in messages:
+    for raw_index, message in enumerate(messages):
         if not isinstance(message, dict):
             continue
         if not _is_flat_opencode_message(message):
@@ -146,7 +185,7 @@ def _normalize_flat_opencode_messages(raw: dict) -> None:
             continue
         if message.get("type") == "idle":
             continue
-        normalized.append(_flat_message_to_internal(message, session_id))
+        normalized.append(_flat_message_to_internal(message, session_id, raw_index=raw_index, capture_charges=capture_charges))
     raw["messages"] = normalized
 
 
@@ -188,23 +227,51 @@ def _opencode_token_value(value: object) -> int | float:
     """
     if value is None or isinstance(value, bool) or not isinstance(value, (int, float)):
         return 0
-    if not math.isfinite(value):
+    try:
+        finite = math.isfinite(value)
+    except OverflowError:
+        finite = False
+    if not finite:
         return 0
     return value
 
 
-def _convert_opencode_metadata(raw: dict) -> dict:
+def _convert_opencode_metadata(raw: dict, *, capture_charges: bool = False) -> dict:
     """Populate metadata, timing, and output keys from OpenCode info structure.
 
     Mutates *raw* in place so that compute_metrics() and the session-detail
     renderer can read the standard fields.  Returns the same dict for convenience.
     """
-    normalize_opencode_v2(raw)
+    original_messages = raw.get("messages")
+    native_v2 = isinstance(original_messages, list) and any(
+        isinstance(message, dict) and "info" not in message and isinstance(message.get("type"), str)
+        for message in original_messages
+    ) and _uses_native_opencode_records(
+        original_messages, raw.get("info") if isinstance(raw.get("info"), dict) else {},
+    )
+    if isinstance(original_messages, list) and not native_v2:
+        for index, message in enumerate(original_messages):
+            if isinstance(message, dict) and isinstance(message.get("info"), dict):
+                if not capture_charges:
+                    message["info"].pop("_charge_evidence", None)
+                elif not is_converter_charge_evidence(message["info"].get("_charge_evidence")):
+                    evidence = capture_opencode_message(message, raw_index=index)
+                    message["info"].pop("_charge_evidence", None)
+                    if evidence["facts"] or evidence["truncated_facts"]:
+                        message["info"]["_charge_evidence"] = evidence
+                if not capture_charges:
+                    message["info"].pop("_pricing_identity", None)
+                elif not is_converter_pricing_identity(message["info"].get("_pricing_identity")):
+                    source_identity = capture_opencode_pricing(message["info"], raw_index=index, basis="opencode.message_model")
+                    message["info"].pop("_pricing_identity", None)
+                    if source_identity is not None:
+                        message["info"]["_pricing_identity"] = source_identity
+    normalize_opencode_v2(raw, capture_charges=capture_charges)
     info = raw.get("info", {})
     if not isinstance(info, dict):
         return raw
 
-    _normalize_flat_opencode_messages(raw)
+    _normalize_flat_opencode_messages(raw, capture_charges=capture_charges)
 
     time_info = info.get("time", {}) if isinstance(info.get("time"), dict) else {}
     created_ms = time_info.get("created")

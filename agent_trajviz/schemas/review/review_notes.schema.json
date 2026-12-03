@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Source-bound offline review notes",
+  "description": "Local reviewer assertions with retained revision text; withdrawal is not erasure.",
+  "type": "object",
+  "required": ["type", "schema_version", "source", "review_id", "notes"],
+  "additionalProperties": false,
+  "properties": {
+    "type": {"const": "agent-trajviz-review-notes"},
+    "schema_version": {"type": "integer", "const": 1},
+    "source": {
+      "type": "object", "required": ["snapshot_sha256", "step_count"], "additionalProperties": false,
+      "properties": {"snapshot_sha256": {"$ref": "#/$defs/sha"}, "step_count": {"type": "integer", "minimum": 0, "maximum": 100000}}
+    },
+    "review_id": {"$ref": "#/$defs/id"},
+    "notes": {"type": "array", "maxItems": 500, "items": {"$ref": "#/$defs/note"}}
+  },
+  "$defs": {
+    "sha": {"type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[0-9a-f]{64}$"},
+    "id": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$", "not": {"pattern": "[^A-Za-z0-9_.-]"}},
+    "reviewer": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^(?!.*[\\u0000-\\u001F\\u007F\\uD800-\\uDFFF])\\S(?:.*\\S)?$"},
+    "tag": {"type": "string", "minLength": 1, "maxLength": 48, "pattern": "^(?!.*[\\u0000-\\u001F\\u007F\\uD800-\\uDFFF])\\S(?:.*\\S)?$"},
+    "timestamp": {"type": "string", "maxLength": 32, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]{1,6})?(?:Z|[+-](?:0[0-9]|1[0-9]|2[0-3]):[0-5][0-9])$", "not": {"anyOf": [{"pattern": "-00:00$"}, {"pattern": "[\\u0000-\\u001F\\u007F]"}]}, "format": "date-time"},
+    "anchor": {
+      "oneOf": [
+        {"type": "object", "required": ["kind"], "additionalProperties": false, "properties": {"kind": {"const": "recording"}}},
+        {"type": "object", "required": ["kind", "step_position", "step_sha256"], "additionalProperties": false,
+         "properties": {"kind": {"const": "step"}, "step_position": {"type": "integer", "minimum": 0, "maximum": 99999}, "step_sha256": {"$ref": "#/$defs/sha"}}}
+      ]
+    },
+    "note": {
+      "type": "object", "required": ["id", "anchor", "revisions"], "additionalProperties": false,
+      "properties": {"id": {"$ref": "#/$defs/id"}, "anchor": {"$ref": "#/$defs/anchor"},
+        "revisions": {"type": "array", "minItems": 1, "maxItems": 100, "items": {"$ref": "#/$defs/revision"}}}
+    },
+    "revision": {
+      "type": "object", "required": ["revision", "parent_sha256", "state", "reviewer", "timestamp"],
+      "properties": {
+        "revision": {"type": "integer", "minimum": 1, "maximum": 100},
+        "parent_sha256": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/sha"}]},
+        "state": {"enum": ["current", "withdrawn"]},
+        "reviewer": {"$ref": "#/$defs/reviewer"}, "timestamp": {"$ref": "#/$defs/timestamp"},
+        "body": {"type": "string", "minLength": 1, "maxLength": 4096, "pattern": "^(?![\\s]*$)(?![\\s\\S]*[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F\\uD800-\\uDFFF])[\\s\\S]*$"},
+        "tags": {"type": "array", "maxItems": 10, "uniqueItems": true, "items": {"$ref": "#/$defs/tag"}}
+      },
+      "additionalProperties": false,
+      "allOf": [{"if": {"properties": {"state": {"const": "current"}}}, "then": {"required": ["body", "tags"]},
+                 "else": {"not": {"anyOf": [{"required": ["body"]}, {"required": ["tags"]}]}}}]
+    }
+  }
+}

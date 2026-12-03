@@ -1,4 +1,4 @@
-"""Trajectory format detection and conversion (Claude Code, Cursor, OpenCode, CodeArts, ICode, Codex, Pi, DSH).
+"""Native and ATIF trajectory format detection and conversion.
 
 Converters live in ``agent_trajviz.insight.formats``. This module is the public
 facade: ``detect_format``, ``load_trajectory``, and the names callers already
@@ -8,8 +8,13 @@ import.
 from __future__ import annotations
 
 import logging
+import os
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
+from .._fileio import open_source
+
+from .import_report import builtin_adapter, manifest_member, portable_name, record_count, stamp_file_import
 
 from .formats.claude_code import convert_claude_code_events
 from .formats.claude_files import (
@@ -28,6 +33,7 @@ from .formats.common import (  # noqa: F401  (re-exported public / test API)
     _classify_tool_error,
     _iso_to_epoch_ms,
     decode_session_text,
+    replace_lone_surrogates,
     safe_get,
 )
 from .formats.dsh import (
@@ -46,14 +52,66 @@ from .formats.sniff import (
     _OBJECT_FORMATS,
     _detect_event_stream_format,
     _detect_object_format,
+    _looks_like_atif_object,
 )
 
 logger = logging.getLogger(__name__)
+
+SOURCE_LIMIT_ENV = "TRAJVIZ_MAX_SOURCE_BYTES"
+DEFAULT_SELECTED_SOURCE_BYTES = 256 * 1024 * 1024
+
+
+def _configured_source_limit(environ: Mapping[str, str]) -> int:
+    value = environ.get(SOURCE_LIMIT_ENV, "").strip()
+    if not value:
+        return DEFAULT_SELECTED_SOURCE_BYTES
+    try:
+        limit = int(value) if value.isascii() and value.isdigit() else 0
+    except ValueError:
+        limit = 0
+    if limit > 0:
+        return limit
+    logger.warning("Ignoring invalid %s. Using the default byte limit of %s.",
+                   SOURCE_LIMIT_ENV, f"{DEFAULT_SELECTED_SOURCE_BYTES:,}")
+    return DEFAULT_SELECTED_SOURCE_BYTES
+
+
+# Cap the selected native/export container before decoding or hashing it.
+# Individual archive members and adapter data structures keep stricter limits.
+MAX_SELECTED_SOURCE_BYTES = _configured_source_limit(os.environ)
+
+
+def _selected_source_size_error(limit: int | None = None) -> str:
+    limit = MAX_SELECTED_SOURCE_BYTES if limit is None else limit
+    return (f"Selected trajectory source exceeds the {limit:,}-byte limit. "
+            f"To raise it, set {SOURCE_LIMIT_ENV} before starting TrajViz.")
+
+
+def read_selected_bytes(handle: Any, *, limit: int | None = None) -> bytes:
+    """Read one selected binary stream with bounded allocation and lookahead.
+
+    Read at most *limit* + 1 bytes, so callers can reject oversized inputs.
+    Small chunks avoid allocating a full-sized buffer for a tiny selected file.
+    The default is resolved at call time to share the selected-source limit.
+    """
+    limit = MAX_SELECTED_SOURCE_BYTES if limit is None else limit
+    if type(limit) is not int or limit < 0:
+        raise ValueError("selected-source byte limit must be a nonnegative integer")
+    remaining = limit + 1
+    chunks = []
+    while remaining:
+        chunk = handle.read(min(64 * 1024, remaining))
+        if not chunk:
+            break
+        chunks.append(chunk)
+        remaining -= len(chunk)
+    return chunks[0] if len(chunks) == 1 else b"".join(chunks)
 
 # Canonical display names for the detected trajectory formats.  Defined here,
 # next to detect_format, as the single source of truth — UI/report modules
 # import this mapping instead of maintaining their own drifting copies.
 FORMAT_LABELS = {
+    "atif": "ATIF",
     "otlp": "OpenTelemetry",
     "claude_code": "Claude Code",
     "cursor": "Cursor",
@@ -82,6 +140,7 @@ def _convert_codex_events(payload: list, *, source_path: str | None = None) -> d
         payload, source_path=source_path or "", child_event_lists=bundle.children, child_warnings=bundle.warnings,
     )
     result["_codex_child_hashes"] = bundle.child_hashes
+    result["_import_members"] = bundle.members
     result["_input_files"] = [source_path, *(child["source_path"] for child in bundle.children.values()
                                             if isinstance(child, dict) and child.get("source_path"))]
     return result
@@ -98,19 +157,26 @@ def _convert_dsh_events(payload: list, *, source_path: str | None = None) -> dic
 
 
 def _convert_pi_events(payload: list, *, source_path: str | None = None) -> dict:
-    del source_path
     from .formats.pi_files import normalize_pi_stream, pi_session_usage, select_pi_branch
+    from .pricing_capture import pi_all_branches_charges
 
     events, streamed, warnings = normalize_pi_stream(payload)
+    charge_summary = None
     if streamed:
         if not any(event.get("type") == "message" for event in events):
             return {"_error": "Pi JSON stream has no completed messages; load the native session JSONL or wait for message_end."}
         selected = events
         context = {"history_scope": "event_stream", "pi_session_usage": pi_session_usage(events)}
     else:
+        charge_summary = pi_all_branches_charges(events)
         selected, context, warnings = select_pi_branch(events)
     result = _convert_pi_to_internal(selected)
+    if charge_summary and (charge_summary["facts"] or charge_summary["truncated_facts"]):
+        result["_charge_evidence"] = charge_summary
     result["_pi_entries"] = payload
+    if source_path:
+        result["_input_files"] = [source_path]
+        result["_pi_prompt_source"] = source_path
     result.setdefault("metadata", {}).update(context)
     if warnings:
         result.setdefault("_load_warnings", []).extend(warnings)
@@ -121,8 +187,10 @@ def _convert_claude_events(payload: list, *, source_path: str | None = None) -> 
     bundle = discover_claude_children(payload, source_path) if source_path else ClaudeSessionFiles(payload)
     result = convert_claude_code_events(
         payload, source_path=source_path, child_event_lists=bundle.children, child_warnings=bundle.warnings,
+        selected_file_only=bundle.selected_file_only,
     )
     result["_claude_code_child_hashes"] = bundle.child_hashes
+    result["_import_members"] = bundle.members
     result["_input_files"] = [source_path, *(child["source_path"] for child in bundle.children.values()
                                             if isinstance(child, dict) and child.get("source_path"))]
     return result
@@ -152,11 +220,13 @@ def detect_format(raw: Any) -> str:
 
     Accepts a JSON object or an event array. Returns ``claude_code``,
     ``opencode``, ``codeagent``, ``codearts``, ``cursor``, ``icode``, ``codex``,
-    ``pi``, ``dsh``, or ``unknown``.
+    ``pi``, ``dsh``, ``atif``, or ``unknown``.
     """
     if isinstance(raw, list):
         return _detect_event_stream_format(raw)
     if isinstance(raw, dict):
+        if _looks_like_atif_object(raw):
+            return "atif"
         resolved = raw.get("_source_format")
         if isinstance(resolved, str) and resolved in FORMAT_LABELS:
             return resolved
@@ -241,6 +311,16 @@ def _apply_format(payload: Any, fmt: str, *, source_path: str | None = None) -> 
             return payload
         return {"_error": _UNSUPPORTED_EVENT_STREAM, "_error_code": "unknown_format"}
 
+    if fmt == "atif":
+        from .formats.atif import convert_atif
+
+        # Unlike legacy recorder-specific collector envelopes, an ATIF file
+        # never bypasses validation by supplying private converter markers.
+        if not isinstance(payload, dict):
+            return {"_error": "ATIF requires one complete JSON object, not an event stream or array.",
+                    "_error_code": "invalid_atif", "_detected": "atif"}
+        return convert_atif(payload, source_path=source_path or "")
+
     if isinstance(payload, dict) and _already_converted(payload, fmt):
         return payload
 
@@ -283,8 +363,42 @@ def _apply_format(payload: Any, fmt: str, *, source_path: str | None = None) -> 
     if fmt == "cursor":
         return _convert_cursor_to_internal(payload)
     if fmt == "opencode":
-        return _convert_opencode_metadata(payload)
+        return _convert_opencode_metadata(payload, capture_charges=True)
     return {"_error": f"Unknown trajectory format: {fmt}"}
+
+
+def _discard_native_evidence_claims(payload: object) -> None:
+    """Keep source-authored sidecars from replacing adapter-owned observations.
+
+    Only reserved provenance slots in native message records are affected.
+    Tool arguments, outputs, text and arbitrary user metadata remain inert
+    source content. Portable TrajViz exports bypass this native boundary.
+    """
+    if not isinstance(payload, dict):
+        return
+    for key in ("messages", "trajectory"):
+        messages = payload.get(key)
+        for message in messages if isinstance(messages, list) else []:
+            if not isinstance(message, dict):
+                continue
+            message.pop("_execution_evidence", None)
+            message.pop("_charge_evidence", None)
+            message.pop("_pricing_identity", None)
+            info = message.get("info")
+            if isinstance(info, dict):
+                info.pop("field_evidence", None)
+                info.pop("_execution_evidence", None)
+                info.pop("_charge_evidence", None)
+                info.pop("_pricing_identity", None)
+            for part_key in ("parts", "content"):
+                parts = message.get(part_key)
+                for part in parts if isinstance(parts, list) else []:
+                    if not isinstance(part, dict) or part.get("type") not in {"tool", "tool_call"}:
+                        continue
+                    state = part.get("state")
+                    if isinstance(state, dict) and isinstance(state.get("metadata"), dict):
+                        state["metadata"].pop("field_evidence", None)
+                        state["metadata"].pop("_execution_evidence", None)
 
 
 def _load_zip_trajectory(file_path: str, format_hint: str | None, source_sha: str,
@@ -307,11 +421,40 @@ def _load_zip_trajectory(file_path: str, format_hint: str | None, source_sha: st
         result["_source_path"] = file_path
         result["_input_files"] = [str(Path(file_path).resolve())]
         result["_source_sha256"] = source_sha
+        stamp_file_import(result, format_id="claude_code", source_path=file_path, source_sha=source_sha,
+                          adapter=builtin_adapter("claude_code"), container="archive", members=[
+                              manifest_member(portable_name(file_path), "container", sha256=source_sha,
+                                              byte_size=len(source_data) if source_data is not None else None),
+                              *claude.members,
+                          ])
         return result
     if not is_dsh:
+        from .formats.codex_files import parse_codex_zip
+
+        codex = parse_codex_zip(file_path, data=source_data)
+        if isinstance(codex, dict):
+            return codex
+        if codex is not None:
+            if format_hint in FORMAT_LABELS and format_hint != "codex":
+                return _format_mismatch_error(format_hint, "codex")
+            result = _convert_codex_to_internal(
+                codex.events, source_path=f"{file_path}!/{codex.parent_member}",
+                child_event_lists=codex.children, child_warnings=codex.warnings,
+            )
+            result["_source_path"] = file_path
+            result["_input_files"] = [str(Path(file_path).resolve())]
+            result["_source_sha256"] = source_sha
+            stamp_file_import(result, format_id="codex", source_path=file_path, source_sha=source_sha,
+                              adapter=builtin_adapter("codex"), container="archive", members=[
+                                  manifest_member(portable_name(file_path), "container", sha256=source_sha,
+                                                  byte_size=len(source_data) if source_data is not None else None),
+                                  *codex.members,
+                              ])
+            return result
         from .formats.pi_files import parse_pi_zip
 
-        pi = parse_pi_zip(file_path, data=source_data)
+        pi_members = []
+        pi = parse_pi_zip(file_path, data=source_data, source_members=pi_members)
         if isinstance(pi, dict):
             return pi
         if isinstance(pi, list):
@@ -321,6 +464,12 @@ def _load_zip_trajectory(file_path: str, format_hint: str | None, source_sha: st
             result["_source_path"] = file_path
             result["_input_files"] = [str(Path(file_path).resolve())]
             result["_source_sha256"] = source_sha
+            stamp_file_import(result, format_id="pi", source_path=file_path, source_sha=source_sha,
+                              adapter=builtin_adapter("pi"), container="archive", members=[
+                                  manifest_member(portable_name(file_path), "container", sha256=source_sha,
+                                                  byte_size=len(source_data) if source_data is not None else None),
+                                  *pi_members,
+                              ])
             return result
     if not isinstance(parsed, DshZipContents):
         return parsed
@@ -331,29 +480,50 @@ def _load_zip_trajectory(file_path: str, format_hint: str | None, source_sha: st
     if reason == "mismatch":
         return _format_mismatch_error(hint or "", detected)
     if fmt != "dsh":
-        result = _apply_format(events, fmt, source_path=file_path)
+        # An archive's fallback decoder must never discover filesystem siblings
+        # using the outer ZIP filename as a native-session path.
+        result = _apply_format(events, fmt)
     else:
         result = _convert_dsh_to_internal(
             events,
             source_path=file_path,
-            child_event_lists=parsed.child_event_lists,
+            child_event_lists=parsed.child_event_lists or [],
             child_warnings=list(parsed.child_warnings),
         )
     # Zip members carry no path, so this is always empty here; drop it so the
     # internal-only key never reaches the raw dict. The archive's own bytes
     # already cover every merged member.
     result.pop("_dsh_merged_sources", None)
+    result.pop("_import_members", None)
+    merged_positions = set(result.pop("_import_child_positions", [])) if fmt == "dsh" else set()
     if "_error" in result:
         return result
     result["_source_path"] = file_path
     result["_input_files"] = [str(Path(file_path).resolve())]
     result["_source_sha256"] = source_sha
+    member_sources = list(parsed.parent_members)
+    for original in parsed.child_members:
+        member = dict(original)
+        position = member.pop("_child_position", None)
+        if member["status"] == "included" and position not in merged_positions:
+            member.update(status="skipped", reason="not_merged_by_adapter")
+        member_sources.append(member)
+    stamp_file_import(result, format_id=fmt, source_path=file_path, source_sha=source_sha,
+                      adapter=builtin_adapter(fmt), container="archive", members=[
+                          manifest_member(portable_name(file_path), "container", sha256=source_sha,
+                                          byte_size=len(source_data) if source_data is not None else None),
+                          *member_sources,
+                      ])
     return result
 
 
 def tokens_are_estimates(raw: dict | None) -> bool:
     """True when the export recorded no runtime token usage, so token counts are
     the converter's estimates (Cursor derives them from logged text)."""
+    if isinstance(raw, dict) and raw.get("_atif_format") is True:
+        # ATIF imports only recorded usage. Missing counters stay unavailable;
+        # a missing capability never means the adapter estimated those values.
+        return False
     caps = raw.get("_capabilities") if isinstance(raw, dict) else None
     return isinstance(caps, dict) and caps.get("has_runtime_token_usage") is False
 
@@ -364,19 +534,69 @@ def read_payload(file_path: str) -> tuple[Any, str | None, str | None]:
     The parsed JSON is the document, or for JSON Lines the list of records:
     what a format registered by an application (``agent_trajviz.Format``)
     parses. On failure the first element is ``None`` and the error is set.
+    Selected sources are bounded before decoding, hashing, or parsing.
     """
     try:
-        with open(file_path, "rb") as f:
-            data = f.read()
+        with open_source(file_path, max_bytes=MAX_SELECTED_SOURCE_BYTES) as f:
+            data = read_selected_bytes(f)
     except OSError as exc:
         return None, None, str(exc)
+    if len(data) > MAX_SELECTED_SOURCE_BYTES:
+        return None, None, _selected_source_size_error()
     sha = _sha256_bytes(data)
     try:
         text = decode_session_text(data)
     except UnicodeDecodeError as exc:
         return None, sha, str(exc)
     payload, error = _parse_trajectory_text(text, file_path)
-    return payload, sha, error
+    return replace_lone_surrogates(payload), sha, error
+
+
+# Keys only the loader may set. Native session-tree converters report the
+# sibling logs they merged under the first four, and the loader derives the
+# composite identity from them. Object converters (CodeArts, Cursor) return the
+# parsed document itself, so these keys must never come from a file's own
+# content: `_dsh_merged_sources` would make the loader open, read and hash any
+# path the file names, and the others would rewrite its content identity.
+_LOADER_STAMPED_KEYS = (
+    "_dsh_merged_sources", "_dsh_child_hashes", "_claude_code_child_hashes", "_codex_child_hashes",
+    "_source_file_sha256", "_source_merged_count",
+    "_import_manifest", "_import_members", "_saved_import_report", "_adapter_declarations",
+    "_import_child_positions",
+    "_execution_evidence", "_charge_evidence", "_pricing_identity",
+)
+
+
+def _stamp_atif_member_refs(raw: dict, member_id: str) -> None:
+    """Link embedded documents to the actual buffer the loader consumed.
+
+    Embedded objects have JSON-pointer coordinates, not independent byte
+    streams or files. The selected-file digest covers the complete tree.
+    """
+    def stamp_charges(record: dict) -> None:
+        evidence = record.get("_charge_evidence")
+        if isinstance(evidence, dict):
+            for fact in evidence["facts"]:
+                fact["source_refs"] = [{**ref, "member_id": member_id} for ref in fact["source_refs"]]
+
+    stamp_charges(raw)
+    for step in raw.get("_atif_parsed_steps", []):
+        if not isinstance(step, dict):
+            continue
+        stamp_charges(step)
+        owners = [step]
+        for call in step.get("tool_calls") or []:
+            if isinstance(call, dict) and isinstance(call.get("metadata"), dict):
+                owners.append(call["metadata"])
+        for owner in owners:
+            fields = owner.get("field_evidence")
+            if not isinstance(fields, dict):
+                continue
+            for fact in fields.values():
+                if not isinstance(fact, dict):
+                    continue
+                refs = fact.get("source_refs")
+                fact["source_refs"] = [{**ref, "member_id": member_id} for ref in refs] if refs else [{"member_id": member_id}]
 
 
 def load_trajectory(file_path: str, format_hint: str | None = None) -> dict:
@@ -388,11 +608,15 @@ def load_trajectory(file_path: str, format_hint: str | None = None) -> dict:
     enough to exhaust the recursion limit, used to raise out of whichever line
     touched it first. The traceback goes to the log; the caller
     gets a message. See :func:`_load_trajectory_unguarded` for the dispatch.
+    The selected native file or ZIP container is bounded before decoding.
+    Adapter-specific and archive-member limits may be stricter.
     """
     from ..errors import LoadError
 
     try:
-        return _load_trajectory_unguarded(file_path, format_hint)
+        # Every converter's output, children included, passes through here: one
+        # pass keeps half-surrogates out of every view, hash, chart and export.
+        return replace_lone_surrogates(_load_trajectory_unguarded(file_path, format_hint))
     except LoadError as exc:
         return {"_error": str(exc), "_error_code": exc.code or "load_failed", "_detected": exc.detected}
     except RecursionError:
@@ -436,9 +660,12 @@ def _load_trajectory_unguarded(file_path: str, format_hint: str | None = None) -
         return {"_error": path_error}
 
     try:
-        with open(file_path, "rb") as f:
-            data = f.read()
+        with open_source(file_path, max_bytes=MAX_SELECTED_SOURCE_BYTES) as f:
+            data = read_selected_bytes(f)
+        if len(data) > MAX_SELECTED_SOURCE_BYTES:
+            return {"_error": _selected_source_size_error(), "_error_code": "size_limit"}
         source_sha = _sha256_bytes(data)
+        file_sha = source_sha
     except OSError as exc:
         return {"_error": str(exc)}
 
@@ -459,18 +686,35 @@ def _load_trajectory_unguarded(file_path: str, format_hint: str | None = None) -
     if parse_error:
         return {"_error": parse_error}
 
+    source_records = record_count(payload)
+    if isinstance(payload, list) and any(isinstance(item, dict) and _looks_like_atif_object(item) for item in payload):
+        return {"_error": "ATIF requires one complete JSON object, not an event stream or array.",
+                "_error_code": "invalid_atif", "_detected": "atif"}
     payload = _normalize_payload(payload, file_path)
+    if isinstance(payload, dict):
+        for key in _LOADER_STAMPED_KEYS:
+            payload.pop(key, None)
+        if payload.get("type") == "agent-trajviz-trajectory":
+            # Sorted snapshots can place the discriminator beyond the API's
+            # cheap prefix probe. Return the parsed document for its existing
+            # schema validation and explicit-format mismatch gate, instead of
+            # treating a selected source format as a native-converter request.
+            return payload
     detected = detect_format(payload)
     hint = format_hint if format_hint in FORMAT_LABELS else None
     fmt, reason = _resolve_format(detected, hint)
     if reason == "mismatch":
         return _format_mismatch_error(hint or "", detected)
 
+    if fmt in {"opencode", "codearts", "icode"}:
+        _discard_native_evidence_claims(payload)
     result = _apply_format(payload, fmt, source_path=file_path)
     merged_sources = result.pop("_dsh_merged_sources", None)
     dsh_child_hashes = result.pop("_dsh_child_hashes", None)
     claude_children = result.pop("_claude_code_child_hashes", None)
     codex_children = result.pop("_codex_child_hashes", None)
+    import_members = result.pop("_import_members", [])
+    result.pop("_import_child_positions", None)
     if "_error" in result:
         return result
     # The resolved selection is authoritative even when the input lacked the
@@ -509,6 +753,18 @@ def _load_trajectory_unguarded(file_path: str, format_hint: str | None = None) -
     # canonical real export to still have these bytes at diagnosis time
     # (TOCTOU guard — never diagnose bytes the UI isn't showing).
     result["_source_sha256"] = source_sha
+    info = result.get("info") if isinstance(result.get("info"), dict) else {}
+    metadata = result.get("metadata") if isinstance(result.get("metadata"), dict) else {}
+    parent_id = info.get("id") or metadata.get("session_id")
+    stamp_file_import(result, format_id=fmt, source_path=file_path, source_sha=file_sha,
+                      adapter=builtin_adapter(fmt, dialect=payload.get("schema_version") if fmt == "atif" else None), members=[
+                          manifest_member(portable_name(file_path), "parent", sha256=file_sha,
+                                          byte_size=len(data), records=source_records, session_id=parent_id,
+                                          parent_id=_recorded_parent_identity(payload, fmt)),
+                          *import_members,
+                      ])
+    if fmt == "atif":
+        _stamp_atif_member_refs(result, f"parent:{portable_name(file_path)}")
     return result
 
 
@@ -537,6 +793,21 @@ def _sha256_bytes(data: bytes) -> str:
     import hashlib
 
     return hashlib.sha256(data).hexdigest()
+
+
+def _recorded_parent_identity(payload: Any, fmt: str) -> str | None:
+    """A declared parent reference, never a source path to discover or open."""
+    if not isinstance(payload, list):
+        return None
+    if fmt == "codex":
+        from .formats.codex_files import parent_thread_id, session_meta
+
+        return parent_thread_id(session_meta(payload)) or None
+    if fmt in {"pi", "dsh"}:
+        header = next((event for event in payload if isinstance(event, dict) and event.get("type") == "session"), {})
+        value = header.get("parentSession")
+        return value if isinstance(value, str) and value else None
+    return None
 
 
 def _stamp_otlp_identity(raw: dict) -> None:
@@ -579,7 +850,7 @@ def _dsh_tree_sha256(
             h.update(key.encode() + b"\x00" + child_sha.encode() + b"\n")
             continue
         try:
-            with open(path, "rb") as f:
+            with open_source(path, max_bytes=MAX_SELECTED_SOURCE_BYTES) as f:
                 child_sha = _sha256_bytes(f.read())
         except OSError:
             # It parsed moments ago; if it has since vanished the identity must

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import html
+
 from ...i18n import localize_figure
 
 from ._layout import _add_dummy_marker_legend, _add_legend_hint, _apply_chart_layout, _apply_dark, _empty_figure
@@ -498,6 +500,7 @@ def build_context_pressure_chart(
         return fig
 
     fig = go.Figure()
+    occupancy_hover_labels = {}
     single = len(agents) == 1
     color_map = _pressure_series_colors(agents)
     y_max = 0
@@ -512,26 +515,27 @@ def build_context_pressure_chart(
         color = _OCCUPANCY_LINE_COLOR
         points = agent.get("points") or []
         xs = [p["step"] for p in points]
-        fresh = [p["fresh"] for p in points]
-        cache = [p["cache_read"] for p in points]
+        drawn_fresh, drawn_cache = _drawn_components(agent, points)
+        # Plotly stackgroup fills missing values as zero. Use independent
+        # gapped component lines when the recording lacks any decomposition.
+        complete_components = all(
+            f is not None and c is not None for f, c in zip(drawn_fresh, drawn_cache, strict=False)
+        )
         occ = [p["occupancy"] for p in points]
         turns = [p["local_turn"] for p in points]
-        pct_suffix = []
-        for occupancy in occ:
-            if isinstance(window_limit, (int, float)) and window_limit > 0:
-                pct_suffix.append(f"<br>Pressure: {100.0 * occupancy / window_limit:.1f}%")
-            else:
-                pct_suffix.append("")
         fig.add_trace(
             go.Scatter(
                 x=xs,
-                y=fresh,
+                y=drawn_fresh,
                 name="Fresh input",
-                mode="lines",
+                showlegend=any(value is not None for value in drawn_fresh),
+                mode="lines" if complete_components else "lines+markers",
                 line=dict(width=0.5, color=TOKEN_COLORS["fresh_input"]),
-                stackgroup="occ",
-                fillcolor="rgba(59,130,246,0.35)",
+                stackgroup="occ" if complete_components else None,
+                fillcolor="rgba(59,130,246,0.35)" if complete_components else None,
+                connectgaps=False,
                 hovertemplate=("Step %{x}<br>Turn %{customdata}<br>Fresh: %{y:,}<extra></extra>"),
+                xhoverformat=_STEP_HOVER_FORMAT,
                 customdata=turns,
                 legendgroup="tokens",
             )
@@ -539,21 +543,21 @@ def build_context_pressure_chart(
         fig.add_trace(
             go.Scatter(
                 x=xs,
-                y=cache,
+                y=drawn_cache,
                 name="Cache read",
-                mode="lines",
+                showlegend=any(value is not None for value in drawn_cache),
+                mode="lines" if complete_components else "lines+markers",
                 line=dict(width=0.5, color=TOKEN_COLORS["cache_read"]),
-                stackgroup="occ",
-                fillcolor="rgba(52,211,153,0.35)",
+                stackgroup="occ" if complete_components else None,
+                fillcolor="rgba(52,211,153,0.35)" if complete_components else None,
+                connectgaps=False,
                 hovertemplate=("Step %{x}<br>Turn %{customdata}<br>Cache read: %{y:,}<extra></extra>"),
+                xhoverformat=_STEP_HOVER_FORMAT,
                 customdata=turns,
                 legendgroup="tokens",
             )
         )
-        hover = [
-            f"{agent['label']}<br>Step {x}<br>Turn {turn}<br>Occupancy: {o:,}{pct}"
-            for x, turn, o, pct in zip(xs, turns, occ, pct_suffix, strict=False)
-        ]
+        meta, customdata, hover_labels = _occupancy_hover(agent["label"], points, window_limit)
         fig.add_trace(
             go.Scatter(
                 x=xs,
@@ -562,11 +566,14 @@ def build_context_pressure_chart(
                 mode="lines+markers",
                 line=dict(color=color, width=2.5),
                 marker=dict(size=6, color=color),
-                hovertext=hover,
-                hoverinfo="text",
+                meta=meta,
+                customdata=customdata,
+                hovertemplate=hover_labels["hovertemplate"],
+                xhoverformat=_STEP_HOVER_FORMAT,
                 legendgroup=agent.get("agent_id", ""),
             )
         )
+        occupancy_hover_labels[len(fig.data) - 1] = hover_labels
     else:
         for agent in agents:
             points = agent.get("points") or []
@@ -574,38 +581,23 @@ def build_context_pressure_chart(
                 continue
             agent_id = agent.get("agent_id", "")
             color = color_map.get(agent_id, SESSION_COLORS[0])
-            xs = [p["step"] for p in points]
-            occ = [p["occupancy"] for p in points]
-            turns = [p["local_turn"] for p in points]
-            hover = []
-            for x, turn, o, p in zip(
-                xs,
-                turns,
-                occ,
-                points,
-                strict=False,
-            ):
-                pct = ""
-                if isinstance(window_limit, (int, float)) and window_limit > 0:
-                    pct = f"<br>Pressure: {100.0 * o / window_limit:.1f}%"
-                hover.append(
-                    f"{agent['label']}<br>Step {x}<br>Turn {turn}"
-                    f"<br>Occupancy: {o:,}<br>Fresh: {p['fresh']:,}"
-                    f"<br>Cache: {p['cache_read']:,}{pct}"
-                )
+            meta, customdata, hover_labels = _occupancy_hover(agent["label"], points, window_limit)
             fig.add_trace(
                 go.Scatter(
-                    x=xs,
-                    y=occ,
+                    x=[p["step"] for p in points],
+                    y=[p["occupancy"] for p in points],
                     name=agent["label"],
                     mode="lines+markers",
                     line=dict(color=color, width=2.5),
                     marker=dict(size=6, color=color),
-                    hovertext=hover,
-                    hoverinfo="text",
+                    meta=meta,
+                    customdata=customdata,
+                    hovertemplate=hover_labels["hovertemplate"],
+                    xhoverformat=_STEP_HOVER_FORMAT,
                     legendgroup=agent_id,
                 )
             )
+            occupancy_hover_labels[len(fig.data) - 1] = hover_labels
 
     _add_compaction_markers(
         fig,
@@ -661,7 +653,74 @@ def build_context_pressure_chart(
         localize_figure(fig, layout_text={
             "title.text": ("Context Window Pressure — {agent}", {"agent": agents[0]["label"]})
         })
+    localize_figure(fig, trace_labels=occupancy_hover_labels)
     return fig
+
+
+def _drawn_components(agent: dict, points: list[dict]) -> tuple[list[int | None], list[int | None]]:
+    """Fresh input and cache read that the single-window stack draws per point.
+
+    The series splices two points into each compaction cliff. They have no
+    split of their own and copy the turn of the recorded request beside
+    them, so they draw that request's split: the stack keeps its fill and
+    follows the cliff. Recorded points draw their own split, known or not.
+    """
+    cliffs: set[tuple[int, int]] = set()
+    for event in agent.get("compactions") or []:
+        before, after = event.get("occupancy_before"), event.get("occupancy_after")
+        if isinstance(before, (int, float)) and isinstance(after, (int, float)) and 0 < after < before:
+            step = int(event.get("step") or 0)
+            cliffs.update({(step, int(before)), (step, int(after))})
+    # Recorded turns are unique within a window; only the cliff copies repeat them.
+    recorded = {p["local_turn"]: (p["fresh"], p["cache_read"]) for p in points
+                if p["fresh"] is not None and p["cache_read"] is not None}
+    drawn: list[tuple[int | None, int | None]] = []
+    for p in points:
+        split = (p["fresh"], p["cache_read"])
+        if split == (None, None) and (p["step"], p["occupancy"]) in cliffs:
+            split = recorded.get(p["local_turn"], split)
+        drawn.append(split)
+    return [f for f, _c in drawn], [c for _f, c in drawn]
+
+
+# Plotly fills an unformatted %{x} with the axis hover label, which abbreviates
+# steps from 9,773 up (9.773k, 1.234567M). Step hovers pin whole numbers.
+_STEP_HOVER_FORMAT = "d"
+
+# Occupancy hover is one catalog template per trace, so localization adds no
+# per-point template. Plotly fills it from the trace meta (the escaped agent
+# label, stored once), customdata [turn, pressure %], text (fresh input) and
+# hovertext (cache read).
+_OCCUPANCY_HOVER = (
+    "%{meta[0]}<br>Step %{x}<br>Turn %{customdata[0]}<br>Occupancy: %{y:,}"
+    "<br>Fresh: %{text}<br>Cache read: %{hovertext}<extra></extra>"
+)
+_OCCUPANCY_HOVER_WITH_PRESSURE = (
+    "%{meta[0]}<br>Step %{x}<br>Turn %{customdata[0]}<br>Occupancy: %{y:,}"
+    "<br>Fresh: %{text}<br>Cache read: %{hovertext}<br>Pressure: %{customdata[1]:.1f}%<extra></extra>"
+)
+
+
+def _occupancy_hover(
+    label: str, points: list[dict], window_limit: int | float | None,
+) -> tuple[list[str], list[list], dict]:
+    """Trace meta, per-point customdata and localized hover labels of one occupancy trace."""
+    if isinstance(window_limit, (int, float)) and window_limit > 0:
+        template = _OCCUPANCY_HOVER_WITH_PRESSURE
+        customdata = [[p["local_turn"], round(100.0 * p["occupancy"] / window_limit, 1)] for p in points]
+    else:
+        template = _OCCUPANCY_HOVER
+        customdata = [[p["local_turn"]] for p in points]
+    return [html.escape(label)], customdata, {
+        "hovertemplate": template,
+        "text": [_context_component_label(p["fresh"]) for p in points],
+        "hovertext": [_context_component_label(p["cache_read"]) for p in points],
+    }
+
+
+def _context_component_label(value: int | None) -> str | dict:
+    """A recorded component count, or the owned phrase for one the run lacks."""
+    return "Not recorded" if value is None else {"literal": f"{value:,}"}
 
 
 def _add_snapshot_marker(

@@ -497,9 +497,44 @@ def _report_table(headers: list[str], rows: list[list[Any]], *, localize_headers
     return body
 
 
+# A link label holds no bracket and a link URL no parenthesis. Allowing them let
+# every `[` (or `](`) rescan the rest of an unclosed line: quadratic per line.
+_REPORT_INLINE = re.compile(r"(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\[\]\n]+\]\([^()\n]+\))")
+_TABLE_SEPARATOR = re.compile(r"\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?")
+
+
+def _is_table_separator(line: str) -> bool:
+    """Whether *line* is a Markdown table separator such as ``|---|:--:|``.
+
+    Only pipes, colons, dashes and spaces can form one, so other text is
+    rejected before the pattern runs; on the stripped line no two whitespace
+    runs compete, which keeps the match linear.
+    """
+    cells = line.strip()
+    return bool(cells) and not set(cells) - set("|:- \t") and _TABLE_SEPARATOR.fullmatch(cells) is not None
+
+
+def _heading(line: str) -> tuple[int, str] | None:
+    """``(level, text)`` of an ATX heading line, or ``None``.
+
+    Parsed by hand: the equivalent ``^\\s{0,3}(#{1,6})\\s+(.+?)\\s*#*\\s*$`` is cubic
+    in a run of spaces inside the heading, so a few kilobytes of imported text
+    could stall the whole dashboard.
+    """
+    body = line.lstrip()
+    level = len(body) - len(body.lstrip("#"))
+    rest = body[level:]
+    if len(line) - len(body) > 3 or not 1 <= level <= 6 or not rest[:1].isspace():
+        return None
+    text = rest.strip()
+    if not text:
+        return None
+    return level, text.rstrip("#").rstrip() or text[:1]
+
+
 def _report_inline(value: str) -> str:
     """A small escaped inline subset; no raw HTML, images or executable URLs."""
-    pattern = re.compile(r"(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\([^\)\n]+\))")
+    pattern = _REPORT_INLINE
     parts, start = [], 0
     for match in pattern.finditer(value):
         parts.append(_escape(value[start:match.start()]))
@@ -540,7 +575,7 @@ def _markdown_report(text: str) -> str:
                 code.append(lines[index])
                 index += 1
             output.append(_pre("\n".join(code)))
-        elif index + 1 < len(lines) and "|" in line and re.fullmatch(r"\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*", lines[index + 1]):
+        elif index + 1 < len(lines) and "|" in line and _is_table_separator(lines[index + 1]):
             headers, rows = _markdown_cells(line), []
             index += 2
             while index < len(lines) and "|" in lines[index] and lines[index].strip():
@@ -549,11 +584,11 @@ def _markdown_report(text: str) -> str:
             output.append(_report_table(headers, rows))
             continue
         else:
-            heading = re.match(r"^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$", line)
+            heading = _heading(line)
             bullet = re.match(r"^\s*(?:[-*+]\s+|\d+[.)]\s+)(.+)$", line)
             if heading:
-                level = min(6, len(heading[1]) + 3)
-                output.append(f"<h{level}>" + _report_inline(heading[2]) + f"</h{level}>")
+                level = min(6, heading[0] + 3)
+                output.append(f"<h{level}>" + _report_inline(heading[1]) + f"</h{level}>")
             elif bullet:
                 items = [bullet[1]]
                 while index + 1 < len(lines):

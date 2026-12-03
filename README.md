@@ -24,10 +24,13 @@ Requires Python 3.11+.
 pip install "agent-trajviz[app]"   # dashboards, figures, reports and LLM features
 ```
 
+To upgrade an existing Python installation, run `pip install --upgrade "agent-trajviz[app]"`.
+
 For the library and collection tools alone: `pip install agent-trajviz`.
 
 [Homebrew](https://github.com/rshu/homebrew-trajviz) installs the dashboards,
 CLI, and Python runtime. Tap once and trust the formula on Homebrew 6 or later.
+On older Homebrew versions, skip the `brew trust` command.
 
 ```sh
 brew tap rshu/trajviz
@@ -70,7 +73,10 @@ Reload `out/trajectory.json` with `tv.load()` to continue an analysis.
 
 View exports use **schema version 2**: unavailable measurements can be `null`,
 health checks can be `unavailable`, and `availability` describes their evidence.
-The `data_quality` view explains missing or partial observations. Normalized
+The `data_quality` view counts observed, derived, estimated and missing fields.
+Inspect individual fields in **Raw Data → Field evidence**, or with
+`run.view("field_evidence", step_position=1).data`. Source coordinates describe
+the saved recording; normalized placeholder zeros do not prove observations. Normalized
 trajectory exports remain schema version 1 and existing exports stay readable.
 
 Use `tv.compare()` or `tv.compare_runs()` for run comparisons. Optional Plotly
@@ -87,11 +93,267 @@ agent-trajviz --json trajectory.json -o out/
 agent-trajviz --report trajectory.json -o report.html --inline-plotly
 ```
 
+For a persistent local session library, register selected recordings and opt in
+to storing visible message text for search:
+
+```bash
+agent-trajviz-library --db catalog.sqlite init
+agent-trajviz-library --db catalog.sqlite add-files trajectory.json --index-text
+agent-trajviz-library --db catalog.sqlite refresh
+agent-trajviz --library catalog.sqlite
+```
+
+The **Session library** source panel offers search, filters and pinned run groups.
+Opening an entry verifies its recorded revision. Registration without
+`--index-text` stores metadata only; forgetting an entry keeps its source files.
+The panel is available on local launches. Scripts can use
+`agent_trajviz.library.SessionLibrary` and its standalone JSON schemas.
+In **Session library → Matched trials**, choose a pinned group and two variants.
+Compare recorded user text by request order and inspect changes in recorded
+edit and verification counts. The measured page shows how the median changes
+when each complete pair is left out in turn.
+Pairs require declared dataset, task, repository revision, experiment, and trial
+metadata. Set these fields with `agent-trajviz-library tag`. Both recordings in a
+pair must share the same session-family setting. The report separates complete
+recorded deltas from partial usage subtotals, including when a launched sub-agent's
+transcript was not loaded. The same report is available through
+`agent-trajviz-library cohort compare`. Use `cohort measure`
+to summarize all eligible pairs and see how the median changes when each
+task's trials are omitted together.
+Add `--resample-tasks` for an empirical median interval that samples whole
+task groups with their matched trials. It uses the recorded pairs for each
+metric and reports when too few distinct tasks contribute.
+
+**Raw Data** shows a bounded JSON preview. Select **Prepare complete
+trajectory JSON** to enable the download of every normalized step and retained
+source field.
+
 Open `http://127.0.0.1:7860`, upload a `.json`, `.jsonl`, `.zstd` or `.zip` file,
 and select **Load Trajectory**. Compressed DeepSeek Harness logs need the
 `zstd` extra on Python 3.11–3.13. **Export HTML** saves an Overview, charts and
 Patterns snapshot that loads Plotly from a CDN. Use `--inline-plotly` with
 `--report` to embed the chart runtime for offline viewing.
+
+**Tasks** groups recorded user requests with their assistant, tool, and
+subagent work. Review token totals and cached input alongside file targets,
+test results, completion claims, and visible follow-ups. Step links open the
+supporting Workflow evidence. Download task evidence as JSON, or use
+`run.view("session_tasks").data` in Python. Missing usage and official task
+outcomes remain explicit; overnight guidance is advisory. In Claude Code
+sessions, background-task notifications and slash or `!` shell commands that do
+not prompt the model, such as `/model`, stay with the surrounding task. Commands
+that prompt the model, such as `/review` or a `!` command whose output the model
+answers, start one.
+
+Open **Review task definitions** in Tasks to group related recorded requests.
+Each request keeps its own evidence and usage. Reviewed groups total their
+members' usage, and individual requests remain available for inspection.
+Download the applied definitions as JSON and upload them to the same session
+to restore the grouping. Python accepts a pinned definition document through
+`run.view("session_tasks", definitions=definitions)`. Use
+`tv.task_definitions_schema()` and `run.task_definitions_snapshot_sha256` to
+prepare a definition file for the same recorded ownership. Export with
+`include_raw=True` when native launch links are needed to recover ownership.
+
+Open **Repository and verification** in Tasks to inspect recorded edits,
+patch fragments, and tests at their original Workflow positions. Compatible
+recorded clean-workspace state can link a test to a revision. The report keeps
+process exits, test records, and independent outcomes distinct. Use
+`run.view("repository_evidence")` for the paged JSON data.
+
+In **Overview → Diagnostics → Workflow observations**, inspect structural
+phases, repeated empty searches and repeated failed calls. Rows link back to
+Workflow and describe recorded evidence and possible explanations. The paged
+Python view is `run.view("workflow_diagnostics")`.
+
+Open **Suggested checks** in Diagnostics for proposed observations and
+acceptance criteria. A reviewer can link a finding to a verification attempt
+recorded after it. Use
+`run.view("diagnostic_recommendations", validation_links=links)` to inspect
+proposals and associations through Python.
+
+In **Overview → Summary → Usage and latency**, inspect captured token subtotals
+and coverage by task, context or operation. The view keeps estimates and
+overlapping timing categories separate and links each measurement to its
+recorded source. Python exposes the same data through `run.view("usage_latency")`.
+
+Expand **Charges** to review recorded amounts and their source. Load a local
+pricing JSON file, review matching rules or select response positions, and apply
+it to estimate token charges. A pricing receipt preserves the rate revision and
+selections for replay. Python supports `run.view("charges", terms=tv.load_pricing_terms(path))`
+or `run.view("charges", receipt=tv.load_pricing_input(receipt_path))`.
+Use `tv.pricing_schemas()` for the input formats.
+
+**Workflow** lets you search the complete recording, page through matching
+steps, and open the selected step's details. Evidence links and the execution
+timeline can jump directly to a step. Use the arrow keys, Home, and End to
+move between step controls. Press Enter or Space to open the focused step.
+
+Open **Recorded playback** in Workflow to scrub or step through the current
+filter at a chosen cadence. Recorded user turns provide chapter jumps. Sessions
+with comparable recorded timestamps also support timestamp order.
+
+Use **Workflow → Bookmarks** to save exact steps, rename them, and jump back.
+Download bookmark JSON to reopen the list with the same recording. Python
+supports `create_workflow_bookmarks()` and `read_workflow_bookmarks()`.
+
+In **Workflow → Artifacts**, find recorded image, audio, video, and file
+references at their original steps. Select a local PNG, JPEG, or UTF-8 text
+file to preview it alongside a reference. Python exposes the recorded inventory
+through `run.view("artifact_inventory")`. Except for ATIF observation content,
+media returned inside tool outputs is not indexed.
+
+In **Workflow → Review notes**, attach a note to the selected step, inspect its
+history, and download or reopen the review JSON for the exact recording.
+Reviewer aliases are locally declared. Withdrawal keeps prior note revisions.
+Python can inspect a review using `run.view("review_notes", notes=document)`.
+
+In **Tasks → Review intent segments**, label exact steps within a recorded
+request. Segment usage and unreviewed usage reconcile to the original task
+totals. Save an intent review JSON to reopen the labels on the same session.
+
+Open **Tasks → Repository and verification → Evaluator report** to inspect a
+saved SWE-bench `report.json`. A matched result links to the recorded request,
+verification attempt, benchmark base revision, and patch hash. TrajViz matches
+the exact report bytes against a receipt in the recorded result. Python supports
+`inspect_swebench_report()` and `link_swebench_report()`.
+
+In **Workflow → Review extract**, stage selected user or assistant text
+from one or more steps, preview the result, and download a text-only JSON
+extract. Common credential patterns are masked. Review the remaining text for
+private content before sharing. Python supports `prepare_review_extract()`
+with explicit step and part coordinates. Only recorded text parts are offered,
+so custom formats should return message text as `text` parts rather than only
+as `text_preview`. Prompts sent into a sub-agent thread, which Workflow labels
+Task, are exported with the role `task` rather than `user`. An extract holds up
+to 250 text fields and 250,000 characters. Text fields over 50,000 characters
+are not offered, and the panel says how many a step has.
+
+**Analysis bundles** let you preview and download a verified ZIP for offline
+replay, with optional review notes and saved captures. The preview shows which
+components and data classes are present. Message text, tool data, and paths may
+remain in a canonical bundle. To include a local artifact preview, choose its
+recorded reference and file in **Workflow → Artifacts**, then enable it in the
+bundle export. Bundle previews use PNG with image metadata removed or literal
+UTF-8 text with common credential patterns masked. Open an included preview
+from the same reference after offline import. Python supports
+`prepare_analysis_bundle()` and `read_analysis_bundle()`.
+
+To inspect a growing native JSONL session, launch
+`agent-trajviz --live-session /path/to/session.jsonl` locally and select
+**Refresh live source**. Each refresh opens a complete snapshot. A partial
+record leaves the previous snapshot visible, and a rewritten or replaced
+file requires explicit acceptance.
+Only the selected file is read, so sub-agent transcripts stored in separate
+files are not included.
+Analysis treats each snapshot as a finished recording. The status of the
+displayed snapshot counts tool calls still waiting for a result and says how
+the Tool Success and Issues cards count them until their results arrive. It
+also notes a failed call with no successful call in a later step yet. The
+brief that **AI Trajectory Analysis** sends to the model names the same calls.
+
+Open **Execution and delegation** in Workflow to trace tool calls, results,
+spans and available child-agent relationships back to their recorded steps.
+The `execution_evidence` view exposes the same bounded graph and its coverage
+through Python. Timestamp overlap and critical-path eligibility are reported
+separately. Overlap candidates leave out pairs where one record contains the
+other, such as a step and its own tool call.
+
+**Wait observations** shows saved wait requests, returns, and measured intervals.
+Attach a local `trajviz_monotonic_v1` capture to inspect qualified timing for
+its recorded scope. In Python, use `run.with_wait_capture(capture)` and
+`run.view("wait_accounting")`. The schema is available from
+`tv.wait_capture_schema()`. Full and lightweight trajectory exports carry the
+attachment; the dashboard's **Export trajectory with timing capture** saves the
+full form.
+
+**Prompt Evolution** follows request evidence and transcript candidates across
+the workflow.
+
+1. Load a trajectory, open **Prompt Evolution**, and select a boundary
+   in the chart or request selector.
+2. Inspect additions, removals, proven rewrites, repeated text, and recorded
+   context-change events. Open **Prompt snapshot** for the component explorer.
+3. Expand a category and component to inspect its recorded text, request location,
+   identity, content version, and source references. **Evidence JSON** contains
+   the recovered selected snapshot and missing-reference details; visible text
+   previews are bounded.
+
+To compare saved client requests, attach a redacted `trajviz_client_json_v1`
+file pinned to the loaded trajectory. The capture view shows the recorded
+instructions, tool definitions, messages, and settings when present. Use
+**Trajectory evidence** to switch back to the original view. Provider receipt
+and per-request token usage remain unverified.
+
+In Python, read the format with `tv.request_capture_schema()` and attach validated
+JSON with `run.with_request_capture(capture)`. Use
+`run.request_capture_snapshot_sha256` when preparing the file. Detach the capture
+with `run.with_request_capture(None)` before sharing an export without captured
+request content.
+
+Remove credentials before saving. Attaching fails with code
+`transport_metadata_not_allowed` when `parameters`, at any depth, has a name
+ending like a header, cookie, credential, API key, access token, secret,
+password, authorization, base URL or endpoint field, or a string shaped like a
+provider key, private key or URL credential. Field names inside a JSON Schema,
+such as a response format's `properties`, are exempt. Tools and messages are
+kept exactly as recorded and are not checked.
+
+A capture can hold up to 10,000 requests, 500,000 JSON values and 32 nesting
+levels. Both the file and the capture serialized with `json.dumps(capture)`
+must fit within 8 MiB. The serialized form uses `\uXXXX` escapes for non-ASCII
+characters. An oversized capture raises `tv.RequestCaptureError` with code
+`size_limit`.
+
+Open **Context and cache diagnostics** under **Changes** to compare recorded
+prompt and cache-read counters at compatible boundaries. With saved client
+requests attached, **Context diagnostics** reports exact content retained,
+removed, or added and any recorded compaction checkpoints between requests.
+The Python views are `context_diagnostics` and `context_lifetime`. The latter
+reports where visible components occur along the saved request chain. Omitted
+fields break continuity, and counts cover exact recorded content.
+When compaction records may be missing from the checkpoints, as with Codex
+compactions, Claude Code microcompaction or OpenCode tool-output pruning, the
+view reports `unmapped` instead of claiming that no compaction occurred.
+
+Categories describe content independently of message roles: system prompt, tool
+definitions, rules, skills, MCP, subagent definitions, summarized conversation,
+conversation, tool outputs, and unattributed content. Classification inferred from
+recorded names or markers is labeled separately from native evidence. A component's
+`logical_id` identifies it within its context when supported by the recording;
+`content_hash` identifies its content version and `occurrence_id` its appearance in
+one request. An unavailable logical identity stays `null`.
+
+Composition history shows estimated category sizes separately from recorded prompt
+occupancy. Claude Code request captures and Pi prompt-state records support native
+reconstruction; other inputs expose transcript candidates whose prompt membership
+and request lineage remain unverified. Missing references, unsupported request
+settings, and unknown measurements stay explicit. Recovering recorded content does
+not verify provider-side prompt conversion or exact tokenization.
+
+Boundaries merge by recorded time when every timestamp is present and agrees with
+the order within each agent context and its recorded predecessor. Otherwise the
+chart preserves source order and explains why. History includes up to 200 request
+summaries. A 20,000-component budget limits additional history work; the selected
+and comparable previous snapshots are retained even if they exceed that budget.
+Uncomputed compositions stay `null`, rather than becoming zero-sized prompts.
+
+Python exposes the same inspection data:
+
+<!-- trajviz:run -->
+```python
+prompt = run.view("prompt_construction").data
+if prompt["requests"]:
+    request_id = prompt["requests"][0]["id"]
+    selected = run.view("prompt_construction", request_id=request_id).data
+    print(selected["selected_request"]["composition"])
+    print(selected["composition_history"])
+```
+
+`tv.export_json(run, "out/")` retains native prompt evidence in `trajectory.json`. For an
+in-memory round trip, use `tv.Trajectory.from_dict(run.to_dict(include_raw=True))`;
+the default lightweight `to_dict()` omits raw request/state records and may reload
+as transcript candidates instead.
 
 Use **EN | 中** in the header to switch between English and Simplified Chinese. The
 browser remembers the choice and sets the default AI reply language. In
@@ -122,9 +384,10 @@ use `agent-trajviz-converge --help`. Every command provides `--help`.
 | Claude Code | Native session JSONL under `~/.claude/projects/`, including associated subagent logs |
 | Cursor | CLI `stream-json`, or a consolidated Agent transcript family with Composer metadata |
 | OpenCode | Native v1/v2, desktop and Windows session JSON, including parent/child families from the collector |
-| Codex CLI | Persisted `rollout-*.jsonl` under `~/.codex/sessions/`, or a collected session family |
+| Codex CLI | Persisted `rollout-*.jsonl` under `~/.codex/sessions/`, a session-family ZIP, or a collected session family |
 | Pi | Native session JSONL, single-session ZIP, or JSON progress stream; session files use the active history branch |
 | DeepSeek Harness | Native session directories, `session.jsonl`, `session.vN.jsonl[.zstd]`, or legacy session exports |
+| ATIF | ATIF-v1.0 through v1.8 JSON, including embedded subagent trajectories and saved media references |
 | CodeArts | AgentKernel session exports from its `opencode.db` store |
 | CodeAgent | Session JSON exports with `session` + `child_sessions` (data-wrapped messages/parts) |
 | ICode | Chrys expanded-session JSON with nested subagent sessions |
@@ -136,6 +399,23 @@ JSON progress imports use completed `message_end` records to avoid counting stre
 
 Session files with a UTF-16 byte order mark are supported. For OpenTelemetry
 files, see [Saved OTLP captures](https://github.com/rshu/TrajViz#saved-otlp-captures).
+
+Selected session files and ZIP containers have a 256 MiB default limit. Set
+`TRAJVIZ_MAX_SOURCE_BYTES` to a byte count before starting TrajViz to load a
+larger file. Dashboard uploads also observe `--max-file-size`.
+
+**Raw Data → Import details** pages through the loaded source members and
+shows the adapter revision, known omissions, and retained fingerprints. Select
+**Prepare full import report JSON** to enable the complete report download. The
+same report is available as
+`run.import_report` or `run.view("import_report").data` and survives portable
+exports. Missing facts remain unknown; the report does not certify complete
+capture or mapping. Custom parsers can use `tv.ParseResult` and the versioned
+`tv.Format` contract while existing iterable callbacks continue to work.
+A very large import lists every included source member, up to 5,000, and at
+most 1,000 skipped members, and counts any rows it leaves out in
+`members_omitted`. The report keeps at most 1,000 import warnings;
+`run.warnings` keeps them all.
 
 ### Collect sessions and subagents
 
@@ -331,7 +611,7 @@ Workflow steps. Optional failure attribution uses the bundled evaluation engine
 and canonical reference data. **Saved runs & evaluation** provides provenance
 graphs, symptoms, recommendations and reports. Evaluation settings configure
 explicit operations and optional model connections. See the
-[AWE API reference](https://rshu.github.io/TrajViz/dev/api/agent_trajviz/awe.html)
+[AWE API reference](https://rshu.github.io/TrajViz/stable/api/agent_trajviz/awe.html)
 for Python interfaces and `agent-trajviz-awe --help` for the CLI.
 
 ## Development

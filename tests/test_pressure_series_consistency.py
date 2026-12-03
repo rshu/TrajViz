@@ -16,8 +16,12 @@ did not, and are fixed here:
 
 from __future__ import annotations
 
+import copy
+import json
 import unittest
 
+import agent_trajviz as tv
+from agent_trajviz.figures import figure
 from agent_trajviz.insight.charts.activity import build_context_pressure_chart
 from agent_trajviz.insight.context_usage import (
     context_pressure_series,
@@ -179,8 +183,94 @@ class SeriesTests(unittest.TestCase):
             _step(5, session_id="s", summary=True, tokens=_tokens(total=15_000, inp=15_000)),
         ]
         points = context_pressure_series(steps)["agents"][0]["points"]
-        for p in points:
+        first = [p for p in points if p["step"] == 1]
+        second = [p for p in points if p["step"] == 4]
+        self.assertEqual([(p["occupancy"], p["local_turn"]) for p in first], [(100_000, 1), (20_000, 2)])
+        self.assertEqual([(p["occupancy"], p["local_turn"]) for p in second], [(90_000, 3), (15_000, 4)])
+        for p in first + second:
+            self.assertIsNone(p["fresh"], p)
+            self.assertIsNone(p["cache_read"], p)
+        for p in (row for row in points if row["step"] not in {1, 4}):
             self.assertEqual(p["fresh"] + p["cache_read"], p["occupancy"], p)
+
+
+def _cached(occupancy, cache_read):
+    return _tokens(total=occupancy, inp=occupancy - cache_read, cache_read=cache_read)
+
+
+class StackedComponentTests(unittest.TestCase):
+    """A compaction cliff must not switch off a fully recorded fresh/cache stack."""
+
+    STEPS = [
+        _step(0, session_id="s", tokens=_cached(100_000, 90_000)),
+        _step(1, session_id="s", tokens=_cached(120_000, 110_000)),
+        _step(2, role="user", session_id="s", parts=[{"type": "compaction"}]),
+        _step(3, session_id="s", summary=True, tokens=_cached(20_000, 5_000)),
+        _step(4, session_id="s", tokens=_cached(25_000, 20_000)),
+    ]
+
+    def _stacked(self, fig):
+        traces = {trace.name: trace for trace in fig.data}
+        occupancy = traces["Occupancy"]
+        for name in ("Fresh input", "Cache read"):
+            trace = traces[name]
+            self.assertEqual((trace.stackgroup, trace.mode), ("occ", "lines"), name)
+            self.assertIsNotNone(trace.fillcolor, name)
+            self.assertEqual(list(trace.x), list(occupancy.x), name)
+            self.assertNotIn(None, list(trace.y), name)
+        return [list(traces[name].y) for name in ("Fresh input", "Cache read", "Occupancy")]
+
+    def test_cliff_compaction_keeps_stacked_components(self):
+        series = context_pressure_series(self.STEPS)
+        points = series["agents"][0]["points"]
+        # The spliced cliff values are not a request's own split.
+        self.assertEqual([(p["occupancy"], p["fresh"], p["cache_read"]) for p in points if p["step"] == 2],
+                         [(120_000, None, None), (20_000, None, None)])
+        run = tv.Trajectory.from_steps(self.STEPS)
+        view = run.view("context_pressure", agent=series["agents"][0]["key"])
+        saved = tv.View(view.id, view.title, view.kind, view.description, json.loads(view.to_json())["data"])
+        for fig in (build_context_pressure_chart([], series=series), figure(saved)):
+            fresh, cache, occupancy = self._stacked(fig)
+            # Each cliff end draws the recorded split of the request whose turn it copies.
+            self.assertEqual(fresh, [10_000, 10_000, 10_000, 15_000, 15_000, 5_000])
+            self.assertEqual(cache, [90_000, 110_000, 110_000, 5_000, 5_000, 20_000])
+            self.assertEqual(occupancy, [100_000, 120_000, 120_000, 20_000, 20_000, 25_000])
+            self.assertEqual([f + c for f, c in zip(fresh, cache, strict=True)], occupancy)
+            # Hover still reports each point's own recorded split (text is fresh input).
+            hover = next(trace for trace in fig.data if trace.name == "Occupancy").text
+            self.assertEqual(hover[2], "Not recorded")
+            self.assertEqual(hover[1], "10,000")
+
+    def test_native_checkpoint_cliff_keeps_the_recorded_split_under_reported_tokens(self):
+        checkpoint = _bare_step(2, role="user", is_compaction_checkpoint=True)
+        checkpoint["compaction_metadata"] = {"preTokens": 125_000}
+        steps = [_bare_step(0, tokens=_cached(100_000, 90_000)), _bare_step(1, tokens=_cached(120_000, 110_000)),
+                 checkpoint, _bare_step(3, tokens=_cached(20_000, 5_000))]
+        fresh, cache, occupancy = self._stacked(build_context_pressure_chart(steps))
+        self.assertEqual(occupancy, [100_000, 120_000, 125_000, 20_000, 20_000])
+        # The reported pre-compaction size has no split; none is invented for it.
+        self.assertEqual(fresh, [10_000, 10_000, 10_000, 15_000, 15_000])
+        self.assertEqual(cache, [90_000, 110_000, 110_000, 5_000, 5_000])
+
+    def test_an_unrecorded_request_split_still_disables_the_stack_beside_a_cliff(self):
+        def unrecorded(total):
+            return {key: value for key, value in _tokens(total=total, inp=total).items() if key != "cache_read"}
+
+        later = copy.deepcopy(self.STEPS)
+        later[4]["tokens"] = unrecorded(25_000)
+        # This summary turn is itself the cliff's lower end and is not a copy.
+        on_cliff = [*copy.deepcopy(self.STEPS[:2]), _step(2, session_id="s", summary=True, tokens=unrecorded(20_000)),
+                    _step(3, session_id="s", tokens=_cached(25_000, 20_000))]
+        for steps, occupancy, cache in (
+            (later, [100_000, 120_000, 120_000, 20_000, 20_000, 25_000], [90_000, 110_000, 110_000, 5_000, 5_000, None]),
+            (on_cliff, [100_000, 120_000, 120_000, 20_000, 25_000], [90_000, 110_000, 110_000, None, 20_000]),
+        ):
+            with self.subTest(cache=cache):
+                traces = {trace.name: trace for trace in build_context_pressure_chart(steps).data}
+                self.assertEqual(list(traces["Occupancy"].y), occupancy)
+                for name in ("Fresh input", "Cache read"):
+                    self.assertIsNone(traces[name].stackgroup, name)
+                self.assertEqual(list(traces["Cache read"].y), cache)
 
 
 if __name__ == "__main__":

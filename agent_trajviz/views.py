@@ -45,6 +45,10 @@ from .insight.context_usage import (
 if TYPE_CHECKING:
     from .api import Trajectory
     from .insight.analysis import Analysis
+    from .insight.pricing_bindings import PricingBindings
+    from .insight.pricing_receipts import PricingReceipt
+    from .insight.pricing_terms import PricingTerms
+    from .insight.review_notes import ReviewNotes
 
 #: Version of the layout of :meth:`View.to_dict` and the files :func:`export_json` writes.
 VIEWS_SCHEMA_VERSION = 2
@@ -146,7 +150,7 @@ def _summary(run: Trajectory, a: Analysis) -> dict[str, Any]:
         "steps": m.get("total_steps"),
         "assistant_steps": m.get("assistant_steps"),
         "agents": len(a.agent_summaries),
-        "wall_clock_s": m.get("wall_clock"),
+        "wall_clock_s": a.wall_clock_seconds,
         "tokens": m.get("tokens"),
         "tool_calls": m.get("tool_call_count"),
         "tool_success_rate": m.get("tool_success_rate"),
@@ -223,6 +227,145 @@ def _plan(run: Trajectory, a: Analysis) -> dict[str, Any]:
     return {"metrics": a.plan_metrics, "history": a.plan_history}
 
 
+def _prompt_construction(run: Trajectory, a: Analysis, *, request_id: str | None = None,
+                         evidence_source: str = "auto") -> dict[str, Any]:
+    from .insight.prompt_construction import inspect_prompt_construction
+
+    capture = run._bound_request_capture() if evidence_source in ("auto", "captured") else None
+    return inspect_prompt_construction(run.raw, _steps(run), request_id, format_name=run.format,
+                                       capture=capture, evidence_source=evidence_source)
+
+
+def _context_lifetime(run: Trajectory, a: Analysis, *, request_id: str | None = None) -> dict[str, Any]:
+    from .insight.context_lifetime import build_context_lifetime
+
+    return build_context_lifetime(run, request_id=request_id)
+
+
+def _context_diagnostic_view(run: Trajectory, a: Analysis, *, request_id: str | None = None,
+                             evidence_source: str = "auto") -> dict[str, Any]:
+    from .insight.context_diagnostics import _diagnostics
+
+    return _diagnostics(run, _prompt_construction(run, a, request_id=request_id, evidence_source=evidence_source))
+
+
+def _session_tasks(run: Trajectory, a: Analysis, *, definitions: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    from .insight.tasks import analyze_session_tasks
+
+    return analyze_session_tasks(run, definitions=definitions)
+
+
+def _repository_evidence(run: Trajectory, a: Analysis, *, offset: int = 0, limit: int = 100) -> dict[str, Any]:
+    from .insight.repository_evidence import build_repository_evidence
+
+    return build_repository_evidence(run, offset=offset, limit=limit)
+
+
+def _workflow_diagnostics(run: Trajectory, a: Analysis, *, offset: int = 0, limit: int = 100) -> dict[str, Any]:
+    from .insight.workflow_diagnostics import build_workflow_diagnostics
+
+    return build_workflow_diagnostics(run, offset=offset, limit=limit)
+
+
+def _diagnostic_recommendations(
+    run: Trajectory, a: Analysis, *, offset: int = 0, limit: int = 100,
+    validation_links: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    from .insight.recommendations import build_diagnostic_recommendations
+
+    return build_diagnostic_recommendations(run, offset=offset, limit=limit, validation_links=validation_links)
+
+
+def _artifact_inventory(
+    run: Trajectory, a: Analysis, *, step_position: int | None = None,
+    reference_id: str | None = None, offset: int = 0, limit: int = 100,
+) -> dict[str, Any]:
+    from .insight.artifact_inventory import build_artifact_inventory
+
+    return build_artifact_inventory(run, step_position=step_position, reference_id=reference_id,
+                                    offset=offset, limit=limit)
+
+
+def _review_notes(
+    run: Trajectory, a: Analysis, *, notes: ReviewNotes | Mapping[str, Any] | None = None,
+    offset: int = 0, limit: int = 100, include_withdrawn: bool = False, selected_position: int | None = None,
+    history_note_id: str | None = None, history_offset: int = 0,
+) -> dict[str, Any]:
+    from .insight.review_notes import build_review_notes
+
+    return build_review_notes(run, notes, offset=offset, limit=limit, include_withdrawn=include_withdrawn,
+                              selected_position=selected_position, history_note_id=history_note_id,
+                              history_offset=history_offset)
+
+
+def _field_evidence(run: Trajectory, a: Analysis, step_position: int = 0) -> dict[str, Any]:
+    from .insight.evidence import field_evidence_view
+
+    return field_evidence_view(_steps(run), step_position=step_position)
+
+
+def _execution_evidence(
+    run: Trajectory,
+    a: Analysis,
+    *,
+    focus_position: int | None = None,
+    offset: int = 0,
+    limit: int = 200,
+) -> dict[str, Any]:
+    from .insight.execution_evidence import build_execution_evidence
+
+    return dict(build_execution_evidence(
+        run, focus_position=focus_position, offset=offset, limit=limit, index=run._execution_index,
+    ))
+
+
+def _usage_latency(
+    run: Trajectory,
+    a: Analysis,
+    *,
+    group_by: str = "task",
+    offset: int = 0,
+    limit: int = 100,
+) -> dict[str, Any]:
+    from .insight.usage_latency import build_usage_latency
+
+    return dict(build_usage_latency(
+        run, group_by=group_by, offset=offset, limit=limit, index=run._usage_latency_index,
+    ))
+
+
+def _charges(
+    run: Trajectory,
+    a: Analysis,
+    *,
+    group_by: str = "task",
+    offset: int = 0,
+    limit: int = 100,
+    terms: PricingTerms | Mapping[str, Any] | None = None,
+    bindings: PricingBindings | Mapping[str, Any] | None = None,
+    receipt: PricingReceipt | Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    from .insight.charges import build_charges
+    from .insight.pricing_bindings import PricingBindingsError
+    from .insight.pricing_receipts import PricingReceipt
+
+    if receipt is not None:
+        if terms is not None or bindings is not None:
+            raise PricingBindingsError("conflicting_pricing_inputs")
+        selected = receipt if isinstance(receipt, PricingReceipt) else PricingReceipt.from_dict(receipt)
+        if selected.usage_snapshot_sha256 != run._charges_index.usage_snapshot_sha256:
+            raise PricingBindingsError("stale_usage_snapshot")
+        terms, bindings = selected.terms, selected.bindings
+    return dict(build_charges(run, group_by=group_by, offset=offset, limit=limit, terms=terms, bindings=bindings))
+
+
+def _wait_accounting(run: Trajectory, a: Analysis, *, focus_position: int | None = None,
+                     offset: int = 0, limit: int = 100) -> dict[str, Any]:
+    from .insight.wait_accounting import build_wait_accounting
+
+    return dict(build_wait_accounting(run, focus_position=focus_position, offset=offset, limit=limit))
+
+
 def _failure_chains(run: Trajectory, a: Analysis) -> dict[str, Any]:
     return {"metrics": a.chain_metrics, "chains": a.failure_chains}
 
@@ -242,11 +385,101 @@ _SPECS: dict[str, _Spec] = {
         "summary", "Data quality",
         "Evidence coverage and missing-data reasons over captured operations; capture completeness is unknown.",
         lambda run, a: a.data_quality),
+    "field_evidence": _Spec(
+        "table", "Field evidence",
+        "One loaded step's observed, derived, estimated, partial, unavailable or unknown fields and source coordinates.",
+        _field_evidence, {"step_position": "Zero-based position in the loaded trajectory (default 0)."}),
+    "execution_evidence": _Spec(
+        "table", "Execution evidence",
+        "Recorded operations, timing and delegation relations with exact source references and critical path coverage.",
+        _execution_evidence, {
+            "focus_position": "Optional zero-based step position for a focused window of operations.",
+            "offset": "Zero-based operation offset for paging without a focused step (default 0).",
+            "limit": "Maximum operations to return, from 1 to 200 (default 200).",
+        }),
+    "wait_accounting": _Spec(
+        "table", "Wait observations",
+        "Recorded wait requests, returned observations and separate timing measures with source and qualification evidence.",
+        _wait_accounting, {
+            "focus_position": "Optional zero-based step position for wait requests or results linked to a recorded step.",
+            "offset": "Zero-based offset in the selected wait observations (default 0).",
+            "limit": "Maximum rows to return, from 1 to 200 (default 100).",
+        }),
+    "usage_latency": _Spec(
+        "table", "Usage and latency",
+        "Reconciled captured token usage and separate timing measurements with coverage and exact source references.",
+        _usage_latency, {
+            "group_by": "Group by task, context or operation (default task).",
+            "offset": "Zero-based row offset in the selected group (default 0).",
+            "limit": "Maximum rows to return, from 1 to 200 (default 100).",
+        }),
+    "charges": _Spec(
+        "table", "Charges",
+        "Recorded monetary observations and separate local estimates from explicit, versioned pricing terms.",
+        _charges, {
+            "group_by": "Group by task, context or operation (default task).",
+            "offset": "Zero-based row offset in the selected group (default 0).",
+            "limit": "Maximum rows to return, from 1 to 200 (default 100).",
+            "terms": "Validated PricingTerms or an in-memory pricing terms mapping.",
+            "bindings": "Optional explicit rule selections pinned to the usage snapshot and terms digest.",
+            "receipt": "A saved pricing receipt for this snapshot, supplied instead of terms and bindings.",
+        }),
+    "import_report": _Spec(
+        "summary", "Import report",
+        "Adapter version, loaded source members, known omissions and inert declarations; source and mapping completeness remain unknown.",
+        lambda run, a: dict(run.import_report)),
     "session": _Spec(
         "summary", "Session details",
         "Where and how the run happened: model, provider, agent, start and end, session id, title, "
         "branch, directory, platform and client version, as the export records them (null if absent).",
         _session),
+    "session_tasks": _Spec(
+        "summary", "Session tasks",
+        "Recorded user-turn tasks with reconciled token usage, file and test evidence, outcomes and visible follow-up.",
+        _session_tasks, {"definitions": "optional snapshot-pinned reviewed task group definitions"}),
+    "repository_evidence": _Spec(
+        "summary", "Repository and verification evidence",
+        "Recorded changes and tests with exact Workflow references, request ownership and explicit verification lineage.",
+        _repository_evidence, {
+            "offset": "Zero-based row offset within each evidence table (default 0).",
+            "limit": "Maximum rows per evidence table, from 1 to 200 (default 100).",
+        }),
+    "workflow_diagnostics": _Spec(
+        "table", "Workflow observations",
+        "Structural workflow phases and repeated recorded operations with exact source references and coverage.",
+        _workflow_diagnostics, {
+            "offset": "Zero-based finding offset (default 0).",
+            "limit": "Maximum findings to return, from 1 to 200 (default 100).",
+        }),
+    "diagnostic_recommendations": _Spec(
+        "summary", "Suggested checks",
+        "Source-linked rule proposals with acceptance observations and optional reviewer associations to recorded checks.",
+        _diagnostic_recommendations, {
+            "offset": "Zero-based proposal offset (default 0).",
+            "limit": "Maximum proposals to return, from 1 to 200 (default 100).",
+            "validation_links": "Optional snapshot-bound reviewer links between findings and recorded verification attempts.",
+        }),
+    "artifact_inventory": _Spec(
+        "table", "Artifact references",
+        "Recorded media and file references with exact Workflow positions and availability.",
+        _artifact_inventory, {
+            "step_position": "Restrict the page to this exact loaded Workflow position.",
+            "reference_id": "Look up a reference ID independently of the current page.",
+            "offset": "Zero-based reference offset (default 0).",
+            "limit": "Maximum references to return, from 1 to 100 (default 100).",
+        }),
+    "review_notes": _Spec(
+        "summary", "Review notes",
+        "Optional source-bound reviewer notes, revisions, and exact Workflow positions.",
+        _review_notes, {
+            "notes": "Optional validated review notebook or source-bound JSON document.",
+            "offset": "Zero-based note offset (default 0).",
+            "limit": "Maximum notes and history revisions per page, from 1 to 200 (default 100).",
+            "include_withdrawn": "Include withdrawn note heads (default false).",
+            "selected_position": "Restrict notes to this exact loaded Workflow position.",
+            "history_note_id": "Return the history of this note ID.",
+            "history_offset": "Zero-based revision offset (default 0).",
+        }),
     "metrics": _Spec(
         "summary", "Session metrics",
         "Every session metric: tokens by field, timing and latency, throughput, tool use and failures, "
@@ -336,6 +569,25 @@ _SPECS: dict[str, _Spec] = {
         {"agent": "agent key (default: all agents)",
          "snapshot_step": "a step from `snapshots` (default: the current window)",
          "window_limit": "context window in tokens"}),
+    "prompt_construction": _Spec(
+        "table", "Prompt evolution",
+        "How prompt evidence evolves across recorded boundaries: request sequence, recorded changes, observed "
+        "input sizes where mapped, and selected component evidence or explicitly estimated transcript candidates.",
+        _prompt_construction,
+        {"request_id": "request id from `requests` (default: the latest boundary in request order; "
+                       "recorded time when consistent, otherwise source order)",
+         "evidence_source": "auto uses an attached capture when available; captured and trajectory choose explicitly"}),
+    "context_lifetime": _Spec(
+        "table", "Recorded context lifetime",
+        "Exact content presence and predecessor changes in saved client request snapshots, with recorded compaction checkpoints where attributable.",
+        _context_lifetime,
+        {"request_id": "saved client request ID (default: the last boundary in saved capture order)"}),
+    "context_diagnostics": _Spec(
+        "table", "Context and cache diagnostics",
+        "Source-linked prompt size and cache-read changes, and exact saved-component repetitions and removals across recorded checkpoints.",
+        _context_diagnostic_view,
+        {"request_id": "request ID from prompt_construction (default: the latest selected boundary)",
+         "evidence_source": "auto uses an attached capture when available; captured and trajectory choose explicitly"}),
     "workflow": _Spec(
         "table", "Workflow",
         "One entry per step for a step browser: workflow role, what the step leads with, its agent, "
@@ -543,10 +795,87 @@ def build_view(run: Trajectory, analysis: Analysis, view_id: str, options: Mappi
     if bad:
         raise TypeError(f"view {view_id!r} takes no option(s) {', '.join(bad)}; "
                         f"it takes: {', '.join(spec.options) or 'none'}")
-    return View(
-        view_id, spec.title, spec.kind, spec.description, _jsonable(spec.build(run, analysis, **options)),
-        view_availability(view_id, analysis.data_quality, _steps(run)),
-    )
+    data = _jsonable(spec.build(run, analysis, **options))
+    availability = view_availability(view_id, analysis.data_quality, _steps(run))
+    if view_id == "prompt_construction":
+        selected = data.get("selected_request") or {}
+        quality = selected.get("evidence_quality") or {}
+        availability = {
+            "status": ("unavailable" if not data.get("available") else "observed"
+                       if selected.get("evidence") == "captured" and not selected.get("missing_references")
+                       and quality.get("content_complete") is not False else "partial"),
+            "basis": selected.get("capture_basis") or selected.get("scope") or "prompt_evidence", "fields": {},
+        }
+    elif view_id == "context_lifetime":
+        availability = {"status": "partial" if data["available"] else "unavailable",
+                        "basis": "exact_saved_client_content", "fields": {}}
+    elif view_id == "context_diagnostics":
+        availability = {"status": "partial" if data["available"] else "unavailable",
+                        "basis": "selected_recorded_context_evidence", "fields": {}}
+    elif view_id == "import_report":
+        availability = {"status": "partial", "basis": "loaded_import_provenance", "fields": {}}
+    elif view_id == "field_evidence":
+        states = {item["status"] for item in data.get("fields", {}).values()}
+        availability = {"status": "observed" if states == {"observed"} else "partial"
+                        if states & {"observed", "derived", "estimated", "partial"} else "unavailable",
+                        "basis": "recorded_field_provenance", "fields": {}}
+    elif view_id == "session_tasks":
+        availability = {
+            "status": "partial" if data.get("tasks") else "unavailable",
+            "basis": "recorded_turns_with_derived_task_evidence", "fields": {},
+        }
+    elif view_id == "diagnostic_recommendations":
+        # Zero proposals from an index is a result (coverage.proposals), not missing data.
+        availability = {"status": "partial" if data["scope"]["indexed_steps"] else "unavailable",
+                        "basis": "rule_proposals_and_optional_reviewed_recorded_checks", "fields": {}}
+    elif view_id == "workflow_diagnostics":
+        availability = {"status": "partial" if data["scope"]["indexed_steps"] else "unavailable",
+                        "basis": "recorded_structural_workflow_evidence", "fields": {}}
+    elif view_id == "artifact_inventory":
+        scope = data["scope"]
+        availability = {
+            "status": "partial" if scope["total_references"] or not scope["index_complete"] else "unavailable",
+            "basis": "recorded_artifact_references", "fields": {},
+        }
+    elif view_id == "review_notes":
+        availability = {"status": "partial" if data["scope"]["review_id"] is not None else "unavailable",
+                        "basis": "local_reviewer_assertions", "fields": {}}
+    elif view_id == "repository_evidence":
+        available = data["window"]["total_changes"] or data["window"]["total_tests"]
+        availability = {"status": "partial" if available else "unavailable",
+                        "basis": "recorded_change_and_verification_evidence", "fields": {}}
+    elif view_id == "execution_evidence":
+        availability = {
+            "status": "partial" if data["scope"]["total_nodes"] else "unavailable",
+            "basis": "captured_operations_and_recorded_relations", "fields": {},
+        }
+    elif view_id == "wait_accounting":
+        available = (data["window"]["total"] or data.get("timing_capture") is not None
+                     or any(quantity["value"] is not None for quantity in data["recorded_categories"].values()))
+        availability = {"status": "partial" if available else "unavailable",
+                        "basis": "recorded_wait_evidence_and_timing_qualification", "fields": {}}
+    elif view_id == "usage_latency":
+        quantities = (data["usage"]["known_tokens"], data["usage"]["estimates"], *data["latency"].values())
+        availability = {
+            "status": "partial" if any(quantity["value"] is not None for quantity in quantities) else "unavailable",
+            "basis": "reconciled_usage_and_separate_timing_evidence", "fields": {},
+        }
+    elif view_id == "charges":
+        recorded, modeled = data["recorded"]["status"], data["modeled"]["status"]
+        availability = {
+            "status": "partial" if recorded != "unavailable" or modeled != "unavailable" else "unavailable",
+            "basis": "recorded_charge_observations_and_explicit_local_pricing", "fields": {},
+        }
+    view = View(view_id, spec.title, spec.kind, spec.description, data, availability)
+    sources = run._artifact_input_sources
+    if view_id == "review_notes":
+        from ._fileio import input_sources
+        from .insight.review_notes import review_notes_input_sources
+
+        sources = (*sources, *input_sources(run.source, run.raw), *review_notes_input_sources(options.get("notes")))
+    if sources:
+        object.__setattr__(view, "_input_sources", tuple(dict.fromkeys(sources)))
+    return view
 
 
 def build_views(run: Trajectory, analysis: Analysis, only: Iterable[str] | None = None) -> dict[str, View]:
@@ -558,12 +887,22 @@ def build_views(run: Trajectory, analysis: Analysis, only: Iterable[str] | None 
     return {vid: build_view(run, analysis, vid) for vid in ids}
 
 
+def _comparison_summary(report: dict[str, Any]) -> dict[str, Any]:
+    from .converge.rendering import headline_token_coverage
+
+    summary = {k: report.get(k) for k in ("task_id", "reference_agent", "compared_agent", "outcome",
+                                          "alignment", "confidence", "evidence_level", "anchor_mode", "notes")}
+    # Outcome token counts are known recorded subtotals. Only validated machine
+    # counters qualify them; ``None`` marks a report without valid coverage.
+    summary["headline_usage_coverage"] = headline_token_coverage(report)
+    return summary
+
+
 _COMPARISON_SPECS: dict[str, tuple[ViewKind, str, str, Callable[[dict[str, Any]], Any]]] = {
     "comparison_summary": (
         "summary", "Comparison summary",
         "The two runs, their outcomes, alignment scores, confidence and evidence level.",
-        lambda r: {k: r.get(k) for k in ("task_id", "reference_agent", "compared_agent", "outcome",
-                                          "alignment", "confidence", "evidence_level", "anchor_mode", "notes")}),
+        _comparison_summary),
     "milestone_timeline": (
         "chart", "Milestones",
         "The step each run reached each milestone (first relevant file, first edit, passing validation, "
@@ -624,16 +963,16 @@ def export_json(
     *source* is a loaded trajectory (all of its views, or those in *only*) or
     a mapping of views such as :func:`comparison_views` returns. For a
     trajectory, ``trajectory.json`` holds :meth:`Trajectory.to_dict` with the
-    raw export, so the directory reloads with :func:`load`. The
+    raw export, so ``<directory>/trajectory.json`` reloads with :func:`load`. The
     directory is created if needed; existing files of the same names are
     replaced atomically per file. View ids must be valid export filenames and
     cannot collide with ``index`` or ``trajectory``. Output cannot replace
-    files consumed by the trajectory or label views, including either side of
-    a label comparison. Copying the view mapping preserves these safeguards.
+    files consumed by the trajectory, label or review views. Copying the view
+    mapping preserves these safeguards.
     """
     from . import __version__
     from .api import Trajectory
-    from ._fileio import ensure_output_does_not_overwrite, input_sources
+    from ._fileio import ensure_output_does_not_overwrite, input_sources, json_text
 
     views = _source_views(source, only)
     seen: set[str] = set()
@@ -647,6 +986,8 @@ def export_json(
         seen.add(filename_key)
     out_dir = Path(directory)
     sources = input_sources(source.source, source.raw) if isinstance(source, Trajectory) else []
+    if isinstance(source, Trajectory):
+        sources.extend(source._artifact_input_sources)
     source_values = views.values() if isinstance(source, Trajectory) else source.values()
     sources.extend(path for view in source_values if isinstance(view, View) for path in view._input_sources)
     sources = list(dict.fromkeys(sources))
@@ -660,7 +1001,7 @@ def export_json(
 
     def _write(name: str, payload: Any) -> None:
         path = out_dir / name
-        text = json.dumps(payload, indent=indent, ensure_ascii=False, allow_nan=False) + "\n"
+        text = json_text(payload, indent=indent, allow_nan=False) + "\n"
         tmp: Path | None = None
         try:
             with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=out_dir,

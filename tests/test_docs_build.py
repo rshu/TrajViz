@@ -26,6 +26,16 @@ def test_markdown_links_become_html_without_rewriting_external_urls():
     assert 'href="https://example.test/guide.md"' in output
 
 
+def test_readme_stable_api_links_stay_within_the_generated_version():
+    rendered = ('<a href="https://rshu.github.io/TrajViz/stable/api/agent_trajviz/awe.html?mode=api#SavedRun">AWE</a>'
+                '<a href="https://rshu.github.io/TrajViz/">Documentation</a>'
+                '<a href="https://other.example/stable/api.html">External reference</a>')
+    output = builder.rewrite_markdown_links(rendered)
+    assert 'href="api/agent_trajviz/awe.html?mode=api#SavedRun"' in output
+    assert 'href="https://rshu.github.io/TrajViz/"' in output
+    assert 'href="https://other.example/stable/api.html"' in output
+
+
 def test_nested_api_navigation_stays_relative_to_version_root():
     output = builder.header(Path("api/agent_trajviz/figures.html"), "0.3.1", "stable", "../")
     assert 'href="../../quickstart.html"' in output
@@ -110,6 +120,7 @@ def test_navigation_pages_are_derived_from_readme_only(tmp_path):
 @pytest.mark.skipif(importlib.util.find_spec("pdoc") is None, reason="pdoc is a docs-job tool")
 def test_full_public_site_build_has_all_exports_schemas_and_no_source(tmp_path):
     import agent_trajviz as tv
+    from agent_trajviz.library import library_schemas
 
     output = tmp_path / "site"
     # An absent source docs/ is the clean-checkout layout. Even an explicitly
@@ -126,9 +137,36 @@ def test_full_public_site_build_has_all_exports_schemas_and_no_source(tmp_path):
     assert report["api_modules"] == list(builder.PUBLIC_MODULES)
     assert report["catalog_views"] == len(tv.VIEW_CATALOG)
     assert report["schemas"] == len(tv.view_schemas())
+    assert report["collection_schemas"] == len(library_schemas()) == 8
+    assert report["pricing_schemas"] == len(tv.pricing_schemas()) == 2
+    assert report["timing_schemas"] == 1
+    assert json.loads((output / "schema/timing/wait_capture.json").read_text()) == tv.wait_capture_schema()
+    assert json.loads((output / "schema/capture/request_capture.json").read_text()) == tv.request_capture_schema()
+    assert json.loads((output / "schema/tasks/task_definitions.json").read_text()) == tv.task_definitions_schema()
+    assert report["recommendation_schemas"] == 1
+    links_schema = output / "schema/recommendations/validation_links.json"
+    assert json.loads(links_schema.read_text()) == tv.recommendation_validation_links_schema()
+    assert report["review_schemas"] == 4
+    review_listing = (output / "data/views.html").read_text(encoding="utf-8")
+    for name, schema in (("review_notes", tv.review_notes_schema()), ("review_extract", tv.review_extract_schema()),
+                         ("task_intents", tv.task_intents_schema()),
+                         ("swebench_result_receipt", tv.swebench_result_receipt_schema())):
+        assert json.loads((output / f"schema/review/{name}.json").read_text(encoding="utf-8")) == schema
+        assert f'href="../schema/review/{name}.json"' in review_listing
+    assert report["navigation_schemas"] == 1
+    bookmark_schema = output / "schema/navigation/workflow_bookmarks.json"
+    assert json.loads(bookmark_schema.read_text(encoding="utf-8")) == tv.workflow_bookmarks_schema()
+    assert 'href="../schema/navigation/workflow_bookmarks.json"' in review_listing
+    assert report["bundle_schemas"] == 1
+    manifest_schema = output / "schema/bundles/analysis_bundle_manifest.json"
+    assert json.loads(manifest_schema.read_text()) == tv.analysis_bundle_manifest_schema()
+    for page in ("index.html", "guides.html", "awe.html"):
+        text = (output / page).read_text(encoding="utf-8")
+        assert 'href="api/agent_trajviz/awe.html"' in text
+        assert 'href="https://rshu.github.io/TrajViz/dev/api/agent_trajviz/awe.html"' not in text
     assert sorted(path.relative_to(output / "api").as_posix() for path in (output / "api").rglob("*.html")) == [
         "agent_trajviz.html", "agent_trajviz/attribution.html", "agent_trajviz/awe.html", "agent_trajviz/dashboard.html",
-        "agent_trajviz/figures.html", "agent_trajviz/llm.html", "index.html",
+        "agent_trajviz/figures.html", "agent_trajviz/library.html", "agent_trajviz/llm.html", "index.html",
     ]
     parser = builder._Links()
     api = (output / "api/agent_trajviz.html").read_text()
@@ -142,9 +180,21 @@ def test_full_public_site_build_has_all_exports_schemas_and_no_source(tmp_path):
     assert "view-source-toggle-state" not in parser.classes
     for name, schema in tv.view_schemas().items():
         assert json.loads((output / f"schema/{name}.json").read_text()) == schema
+    for name, schema in library_schemas().items():
+        assert json.loads((output / f"schema/library/{name}.json").read_text()) == schema
+    for name, schema in tv.pricing_schemas().items():
+        assert json.loads((output / f"schema/pricing/{name}.json").read_text()) == schema
     catalog = (output / "data/views.html").read_text()
     assert "Per-step tokens" in catalog
     assert "../schema/token_usage.json" in catalog
+    assert 'id="collection-schemas"' in catalog
+    assert "../schema/library/library_entry.json" in catalog
+    assert "../schema/pricing/pricing_terms.json" in catalog
+    assert "../schema/pricing/pricing_bindings.json" in catalog
+    assert "../schema/timing/wait_capture.json" in catalog
+    assert "../schema/capture/request_capture.json" in catalog
+    assert "../schema/tasks/task_definitions.json" in catalog
+    assert "../api/agent_trajviz/library.html" in catalog
     assert "Search" in (output / "api/search.js").read_text() or (output / "api/search.js").stat().st_size > 100
 
 

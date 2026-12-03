@@ -35,6 +35,24 @@ class ApiSurfaceTests(unittest.TestCase):
             "compare_runs", "label_comparison_views", "label_views", "run_group_views",
             "Format", "PluginError", "load_plugins", "register_format", "register_view",
             "view_schema", "view_schemas", "list_sessions",
+            "ADAPTER_API_VERSION", "AdapterDeclarations", "AdapterInfo", "FieldEvidence", "ImportMember",
+            "ImportRecordCounts", "ImportReport", "ImportSource", "ParseResult", "SourceRef",
+            "PricingPeriod", "PricingReceipt", "PricingRule", "PricingTerms", "PricingTermsError",
+            "load_pricing_input", "load_pricing_terms", "pricing_schemas", "pricing_terms_schema",
+            "wait_capture_schema", "RequestCaptureError", "request_capture_schema",
+            "TaskDefinitionsError", "task_definitions_schema",
+            "RecommendationValidationError", "recommendation_validation_links_schema",
+            "ReviewNotes", "ReviewNotesError", "create_review_notes", "read_review_notes_file",
+            "review_notes_schema", "revise_review_note", "validate_review_notes",
+            "AnalysisBundle", "BundleError", "BundlePlan", "analysis_bundle_manifest_schema",
+            "prepare_analysis_bundle", "read_analysis_bundle",
+            "ReviewExtract", "ReviewExtractError", "prepare_review_extract", "review_extract_fields",
+            "review_extract_schema",
+            "TaskIntents", "TaskIntentsError", "build_task_intent_review", "create_task_intents", "read_task_intents",
+            "remove_task_intent_segment", "save_task_intent_segment", "task_intents_schema", "validate_task_intents",
+            "EvaluatorReportError", "inspect_swebench_report", "link_swebench_report", "swebench_result_receipt_schema",
+            "WorkflowBookmarks", "WorkflowBookmarksError", "create_workflow_bookmarks", "read_workflow_bookmarks",
+            "remove_workflow_bookmark", "save_workflow_bookmark", "validate_workflow_bookmarks", "workflow_bookmarks_schema",
         ]))
         for name in tv.__all__:
             self.assertTrue(hasattr(tv, name), name)
@@ -59,35 +77,69 @@ class ApiSurfaceTests(unittest.TestCase):
             "view_schema": "(view_id: 'str') -> 'dict[str, Any]'",
             "view_schemas": "() -> 'dict[str, dict[str, Any]]'",
             "load_plugins": "() -> 'list[str]'",
+            "request_capture_schema": "() -> 'dict[str, Any]'",
+            "task_definitions_schema": "() -> 'dict[str, Any]'",
+            "create_task_intents": "(run: 'Trajectory') -> 'TaskIntents'",
+            "validate_task_intents": "(run: 'Trajectory', doc: 'TaskIntents | Mapping[str, Any]') -> 'TaskIntents'",
+            "read_task_intents": "(run: 'Trajectory', data: 'bytes') -> 'TaskIntents'",
+            "save_task_intent_segment": "(run: 'Trajectory', doc: 'TaskIntents | Mapping[str, Any]', *, "
+                                        "prompt_position: 'int', step_positions: 'Sequence[int]', title: 'str', "
+                                        "segment_id: 'str | None' = None) -> 'TaskIntents'",
+            "remove_task_intent_segment": "(run: 'Trajectory', doc: 'TaskIntents | Mapping[str, Any]', *, "
+                                           "segment_id: 'str') -> 'TaskIntents'",
+            "build_task_intent_review": "(run: 'Trajectory', doc: 'TaskIntents | Mapping[str, Any]') -> 'dict[str, Any]'",
+            "task_intents_schema": "() -> 'dict[str, Any]'",
+            "inspect_swebench_report": "(data: 'bytes') -> 'dict[str, Any]'",
+            "link_swebench_report": "(run: 'Trajectory', data: 'bytes') -> 'dict[str, Any]'",
+            "swebench_result_receipt_schema": "() -> 'dict[str, Any]'",
+            "recommendation_validation_links_schema": "() -> 'dict[str, Any]'",
+            "review_notes_schema": "() -> 'dict[str, Any]'",
+            "analysis_bundle_manifest_schema": "() -> 'dict[str, Any]'",
+            "create_workflow_bookmarks": "(run: 'Trajectory') -> 'WorkflowBookmarks'",
+            "read_workflow_bookmarks": "(run: 'Trajectory', data: 'bytes') -> 'WorkflowBookmarks'",
+            "remove_workflow_bookmark": "(run: 'Trajectory', doc: 'WorkflowBookmarks | Mapping[str, Any]', *, "
+                                        "bookmark_id: 'str') -> 'WorkflowBookmarks'",
+            "save_workflow_bookmark": "(run: 'Trajectory', doc: 'WorkflowBookmarks | Mapping[str, Any]', *, "
+                                      "step_position: 'int', title: 'str', bookmark_id: 'str | None' = None) -> 'WorkflowBookmarks'",
+            "validate_workflow_bookmarks": "(run: 'Trajectory', value: 'WorkflowBookmarks | Mapping[str, Any]') "
+                                           "-> 'WorkflowBookmarks'",
+            "workflow_bookmarks_schema": "() -> 'dict[str, Any]'",
+            "review_extract_schema": "() -> 'dict[str, Any]'",
+            "prepare_review_extract": "(run: 'Trajectory', *, fields: 'Iterable[tuple[int, int]]') -> 'ReviewExtract'",
+            "review_extract_fields": "(run: 'Trajectory', step_position: 'int', *, offset: 'int' = 0, limit: 'int' = 20) -> 'dict[str, Any]'",
         }
         for name, signature in pinned.items():
             self.assertEqual(str(inspect.signature(getattr(tv, name))), signature, name)
         methods = {
             "to_dict": "(self, *, include_raw: 'bool' = False) -> 'dict[str, Any]'",
             "from_dict": "(data: 'Mapping[str, Any]') -> 'Trajectory'",
+            "with_request_capture": "(self, capture: 'Mapping[str, Any] | None') -> 'Trajectory'",
             "from_steps": "(steps: 'Iterable[Mapping[str, Any]]', *, format: 'str' = 'custom', "
                           "source: 'str | None' = None, sha256: 'str | None' = None, "
                           "warnings: 'Iterable[str]' = (), tokens_estimated: 'bool' = False) -> 'Trajectory'",
         }
         for name, signature in methods.items():
             self.assertEqual(str(inspect.signature(getattr(tv.Trajectory, name))), signature, name)
-        self.assertEqual([f.name for f in dataclasses.fields(tv.Format)], ["key", "label", "parse", "detect"])
+        self.assertEqual([f.name for f in dataclasses.fields(tv.Format)],
+                         ["key", "label", "parse", "detect", "adapter_api_version", "adapter_version", "dialect", "capabilities"])
 
     def test_the_trajectory_fields_are_the_pinned_ones(self):
-        self.assertEqual([f.name for f in dataclasses.fields(tv.Trajectory)],
+        self.assertEqual([f.name for f in dataclasses.fields(tv.Trajectory) if f.init],
                          ["format", "steps", "source", "sha256", "warnings", "tokens_estimated", "raw"])
         for member in ("format_label", "metrics", "health", "agents", "context_pressure", "views", "view",
-                       "to_dict", "from_dict", "from_steps"):
+                       "to_dict", "from_dict", "from_steps", "import_report", "wait_capture",
+                       "wait_capture_snapshot_sha256", "with_wait_capture", "request_capture",
+                       "request_capture_snapshot_sha256", "with_request_capture", "task_definitions_snapshot_sha256"):
             self.assertTrue(hasattr(tv.Trajectory, member), member)
 
     def test_every_error_is_a_trajviz_error(self):
-        for error in (tv.LoadError, tv.ReportError, tv.MissingExtraError, tv.PluginError):
+        for error in (tv.LoadError, tv.ReportError, tv.MissingExtraError, tv.PluginError, tv.RequestCaptureError, tv.TaskDefinitionsError):
             self.assertTrue(issubclass(error, tv.TrajVizError), error)
         self.assertTrue(issubclass(tv.MissingExtraError, ImportError))
         self.assertTrue(issubclass(tv.ReportError, ValueError))
 
     def test_formats_is_a_read_only_mapping_of_every_supported_format(self):
-        self.assertEqual(set(tv.FORMATS), {"claude_code", "cursor", "codeagent", "codearts", "icode", "opencode", "codex", "pi", "dsh", "otlp"})
+        self.assertEqual(set(tv.FORMATS), {"atif", "claude_code", "cursor", "codeagent", "codearts", "icode", "opencode", "codex", "pi", "dsh", "otlp"})
         with self.assertRaises(TypeError):
             tv.FORMATS["new"] = "New"  # type: ignore[index]
 
@@ -124,6 +176,25 @@ class LoadTests(unittest.TestCase):
         self.assertEqual(doc["schema_version"], tv.SCHEMA_VERSION)
         self.assertEqual(doc["format"], "claude_code")
         self.assertTrue(doc["steps"])
+
+    def test_portable_restore_preserves_unrelated_text_part_metadata(self):
+        run = tv.Trajectory.from_steps([{"role": "user", "parts": [{"type": "text", "text": "Inspect this"}]}])
+        document = run.to_dict()
+        metadata = {"_execution_evidence": "Literal recorder annotation"}
+        document["steps"][0]["parts"][0]["metadata"] = metadata
+        restored = tv.Trajectory.from_dict(document)
+        self.assertEqual(restored.steps[0]["parts"][0]["metadata"], metadata)
+
+    def test_lightweight_replay_preserves_the_recorded_session_envelope(self):
+        run = tv.load(FIXTURES / "codex_current" / "root.jsonl")
+        document = json.loads(json.dumps(run.to_dict()))
+        self.assertNotIn("raw", document)
+        self.assertEqual(document["recorded_session_duration_s"], 9)
+        restored = tv.Trajectory.from_dict(document)
+        self.assertEqual(restored.metrics["wall_clock"], run.metrics["wall_clock"])
+        for invalid in (None, True, -1, 0, "9", float("inf")):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "invalid recorded session duration"):
+                tv.Trajectory.from_dict({**document, "recorded_session_duration_s": invalid})
 
     def test_unreadable_and_unknown_files_raise_load_error(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -118,7 +118,8 @@ def dashboard():
         patch.object(insight, "load_env_files"),
     ):
         app = insight.build_ui()
-        app.launch(server_name="127.0.0.1", server_port=_port(), prevent_thread_lock=True, quiet=True, inbrowser=False)
+        app.launch(server_name="127.0.0.1", server_port=_port(), prevent_thread_lock=True,
+                   quiet=True, inbrowser=False, **insight.LAUNCH_PRESENTATION)
         try:
             yield app
         finally:
@@ -152,7 +153,7 @@ def test_loaded_dashboard_populates_charts_raw_data_and_every_overview_section(d
     client = Client(dashboard.local_url, verbose=False)
     result = _loaded(dashboard, client)
     assert "Error loading" not in str(result)
-    assert json.loads(result["Full trajectory JSON"])
+    assert json.loads(result["Trajectory JSON preview"])
     for chart in [
         "Token Usage",
         "Step Duration",
@@ -164,7 +165,14 @@ def test_loaded_dashboard_populates_charts_raw_data_and_every_overview_section(d
     ]:
         figure = _figure(result[chart])
         assert isinstance(figure, dict) and figure.get("data"), chart
-    for section in OVERVIEW_SECTION_NAMES:
+    endpoint = dashboard.local_url.rstrip("/") + "/config"
+    with urllib.request.urlopen(endpoint, timeout=30) as response:  # noqa: S310 - loopback only
+        css = json.load(response)["css"]
+    nav = _function(dashboard, "show_overview_section")
+    assert [panel.visible for panel in nav.outputs] == [name == "Summary" for name in OVERVIEW_SECTION_NAMES]
+    for section, panel in zip(OVERVIEW_SECTION_NAMES, nav.outputs, strict=True):
+        selector = f'input[value={json.dumps(section)}]:checked) #{panel.elem_id}'
+        assert f"{selector} {{ display: flex !important; }}" in css
         shown = _section_updates(dashboard, client, section)
         assert [value["visible"] for value in shown] == [name == section for name in OVERVIEW_SECTION_NAMES]
     assert "wf-card" in str(result) and "wf-toc" in str(result)
@@ -217,6 +225,8 @@ def test_labels_pairwise_and_group_comparison_over_http(dashboard, labels):
     _loaded(dashboard, client)
     rendered = _call(dashboard, client, "do_load_labels", {"Labels (optional)": handle_file(str(labels))})
     assert "Labels loaded" in str(rendered)
+    assert "overview-labels-ready" in str(rendered)
+    assert "href='#overview-labels-section'" in rendered["HTML_0"]
     for chart in [
         "Phase Count Distribution",
         "Action Count Distribution",
@@ -253,6 +263,7 @@ def test_labels_pairwise_and_group_comparison_over_http(dashboard, labels):
     assert _figure(group["Agent timeline (by run)"])["data"]
     cleared = _call(dashboard, client, "do_load_labels", {"Labels (optional)": None})
     assert "Labels loaded" not in str(cleared)
+    assert "overview-labels-ready" not in str(cleared)
     assert not _figure(cleared["Phase Count Distribution"])["data"]
 
 

@@ -1,0 +1,313 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Field evidence",
+  "description": "One loaded step's observed, derived, estimated, partial, unavailable or unknown fields and source coordinates.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "id",
+    "title",
+    "kind",
+    "description",
+    "data"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 2
+    },
+    "id": {
+      "const": "field_evidence"
+    },
+    "title": {
+      "type": "string"
+    },
+    "kind": {
+      "const": "table"
+    },
+    "description": {
+      "type": "string"
+    },
+    "availability": {
+      "type": "object"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "evidence_version",
+        "steps_total",
+        "step_position",
+        "workflow_index",
+        "fields",
+        "values",
+        "tool_calls",
+        "limitations"
+      ],
+      "properties": {
+        "evidence_version": {
+          "const": 1
+        },
+        "steps_total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "step_position": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "workflow_index": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "fields": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "status",
+              "basis",
+              "reason",
+              "source_refs"
+            ],
+            "properties": {
+              "status": {
+                "enum": [
+                  "observed",
+                  "derived",
+                  "estimated",
+                  "partial",
+                  "unavailable",
+                  "unknown"
+                ]
+              },
+              "basis": {
+                "type": "string"
+              },
+              "reason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "source_refs": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "step_position": {
+                      "type": "integer"
+                    },
+                    "workflow_index": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "session_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "thread_id": {
+                      "type": "string"
+                    },
+                    "message_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "raw_index": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "part_index": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "tool_call_index": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "call_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "member_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "trajectory_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "json_pointer": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "values": {
+          "type": "object"
+        },
+        "tool_calls": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "tool_call_index",
+              "call_id",
+              "tool_name",
+              "fields"
+            ],
+            "properties": {
+              "tool_call_index": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "call_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "tool_name": {
+                "type": "string"
+              },
+              "fields": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object",
+                  "required": [
+                    "status",
+                    "basis",
+                    "reason",
+                    "source_refs"
+                  ],
+                  "properties": {
+                    "status": {
+                      "enum": [
+                        "observed",
+                        "derived",
+                        "estimated",
+                        "partial",
+                        "unavailable",
+                        "unknown"
+                      ]
+                    },
+                    "basis": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "source_refs": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "step_position": {
+                            "type": "integer"
+                          },
+                          "workflow_index": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "session_id": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "thread_id": {
+                            "type": "string"
+                          },
+                          "message_id": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "raw_index": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "part_index": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "tool_call_index": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "call_id": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "member_id": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "trajectory_id": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "json_pointer": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "limitations": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

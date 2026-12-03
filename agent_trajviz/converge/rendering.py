@@ -2,16 +2,45 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import html
+from typing import Any
 
 from ..i18n import text as ui_text
 from .milestones import MILESTONE_LABELS
 from .styles import CONVERGE_CSS
 
+_COVERAGE_COUNTERS = ("known", "partial", "missing", "copied_source_rows")
+
 
 def _esc(value: object) -> str:
     """HTML-escape any value converted to string."""
     return html.escape(str(value))
+
+
+def headline_token_coverage(report: Mapping[str, Any]) -> dict[str, dict[str, int]] | None:
+    """Return a report's bounded headline usage counters per side, or ``None``.
+
+    Only explicit machine counters establish coverage; prose never does. Reports
+    saved without them, or with malformed counters, return ``None`` so every
+    consumer keeps the legacy total presentation.
+    """
+    coverage = report.get("headline_usage_coverage")
+    if not isinstance(coverage, dict) or set(coverage) != {"reference", "compared"}:
+        return None
+    for counters in coverage.values():
+        if not isinstance(counters, dict) or set(counters) != set(_COVERAGE_COUNTERS):
+            return None
+        if any(type(counters[key]) is not int or not 0 <= counters[key] <= 2**53 - 1 for key in _COVERAGE_COUNTERS):
+            return None
+    return {side: {key: coverage[side][key] for key in _COVERAGE_COUNTERS} for side in ("reference", "compared")}
+
+
+def headline_token_bound(counters: Mapping[str, int]) -> str:
+    """Whether a known token subtotal is ``complete``, a ``lower_bound``, or ``unrecorded``."""
+    if not counters["known"] and not counters["partial"]:
+        return "unrecorded"
+    return "lower_bound" if counters["partial"] or counters["missing"] else "complete"
 
 
 def build_anchor_analysis_html(anchor_analysis: dict) -> str:
@@ -127,6 +156,7 @@ def build_comparison_report_html(report: dict) -> str:
     ref_agent = _esc(report.get("reference_agent", "reference"))
     cmp_agent = _esc(report.get("compared_agent", "compared"))
     task_id = _esc(report.get("task_id", ""))
+    token_coverage = headline_token_coverage(report)
 
     parts: list[str] = []
 
@@ -171,9 +201,19 @@ def build_comparison_report_html(report: dict) -> str:
     parts.append(f"<tr><td>{ui_text('Steps')}</td>"
                  f"<td>{_esc(outcome.get('reference_steps', 0))}</td>"
                  f"<td>{_esc(outcome.get('compared_steps', 0))}</td></tr>")
-    parts.append(f"<tr><td>{ui_text('Total Tokens')}</td>"
-                 f"<td>{outcome.get('reference_tokens', 0):,}</td>"
-                 f"<td>{outcome.get('compared_tokens', 0):,}</td></tr>")
+    def _tokens(side, key):
+        value = outcome.get(key, 0)
+        bound = headline_token_bound(token_coverage[side]) if token_coverage else "complete"
+        if bound == "unrecorded":
+            return ui_text("N/A")
+        if bound == "lower_bound":
+            return f"≥ {value:,}"
+        return f"{value:,}"
+
+    token_title = "Known token subtotal" if token_coverage else "Total Tokens"
+    parts.append(f"<tr><td>{ui_text(token_title)}</td>"
+                 f"<td>{_tokens('reference', 'reference_tokens')}</td>"
+                 f"<td>{_tokens('compared', 'compared_tokens')}</td></tr>")
     parts.append(f"<tr><td>{ui_text('Total Tool Calls')}</td>"
                  f"<td>{_esc(outcome.get('reference_tool_calls', 0))}</td>"
                  f"<td>{_esc(outcome.get('compared_tool_calls', 0))}</td></tr>")
@@ -181,6 +221,17 @@ def build_comparison_report_html(report: dict) -> str:
                  f"<td>{_esc(_fmt_duration(outcome.get('reference_duration_s')))}</td>"
                  f"<td>{_esc(_fmt_duration(outcome.get('compared_duration_s')))}</td></tr>")
     parts.append("</tbody></table>")
+    if token_coverage:
+        parts.append('<div class="cvg-token-coverage" role="note">')
+        parts.append(f"<p>{ui_text('Headline step counts include all loaded source rows. Copied context is excluded from headline token and tool-call counts.')}</p>")
+        parts.append(f"<p>{ui_text('Token counts are known recorded usage subtotals. Estimates are excluded; partial or missing usage means a subtotal can be incomplete.')}</p>")
+        for side in ("reference", "compared"):
+            counters = token_coverage[side]
+            key = ("Reference token coverage: {known} known, {partial} partial, {missing} missing; {copied} copied source rows excluded."
+                   if side == "reference" else
+                   "Compared token coverage: {known} known, {partial} partial, {missing} missing; {copied} copied source rows excluded.")
+            parts.append(f"<p>{ui_text(key, known=counters['known'], partial=counters['partial'], missing=counters['missing'], copied=counters['copied_source_rows'])}</p>")
+        parts.append("</div>")
 
     # ── Milestones table — per-trajectory step index ─────────
     ref_ms = report.get("ref_milestones", {}) or {}

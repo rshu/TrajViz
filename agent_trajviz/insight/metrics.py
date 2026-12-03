@@ -3,10 +3,13 @@
 import math
 import statistics
 from collections.abc import Callable
+from typing import Literal, TypedDict
 
 from agent_trajviz.tool_vocab import SPAWN_TOOL_NAMES
 
 from .tool_failure import tool_call_failed
+from .native_evidence import get_field_evidence, is_copied_context, is_deterministic_step
+from .telemetry_quality import (complete_field, evidence_quality, is_atif_step, is_evidence_step, measurement_step, usable_count)
 
 
 def effective_agent(s: dict) -> str:
@@ -332,6 +335,8 @@ def step_duration_excluding_spawn(step: dict) -> float | None:
         return None
     from .telemetry_quality import field_observed, is_otel_step
 
+    if is_atif_step(step) and not field_observed(step, "duration"):
+        return None
     if step.get("timing_source") == "model_request":
         return float(raw)
     if is_otel_step(step):
@@ -455,8 +460,13 @@ def format_duration_seconds(seconds: float, *, fractional_under: float | None = 
 
 
 def wall_clock_fmt(metrics: dict) -> tuple[float, str]:
-    """Return (wall_seconds, formatted_string) for wall-clock time."""
-    wall = metrics["wall_clock"] if isinstance(metrics["wall_clock"], (int, float)) else metrics["total_duration"]
+    """Format a finite clock, retaining explicit missing values as unavailable.
+
+    Older callers without a ``wall_clock`` key retain their duration fallback.
+    An explicit ``None`` is evidence of absence, not permission to substitute a
+    numeric cumulative-duration placeholder.
+    """
+    wall = _finite_nonnegative(metrics.get("wall_clock") if "wall_clock" in metrics else metrics.get("total_duration"))
     if wall is None:
         return 0.0, "n/a"
     return wall, format_duration_seconds(wall)
@@ -470,6 +480,9 @@ def generation_seconds(step: dict) -> tuple[float, float] | None:
     stamps cannot drive generation negative. Returns ``None`` without duration.
     """
     from .telemetry_quality import field_observed, is_otel_step
+
+    if is_deterministic_step(step) or is_atif_step(step) and not field_observed(step, "duration"):
+        return None
 
     if step.get("timing_source") == "model_request":
         duration = step.get("duration")
@@ -485,8 +498,22 @@ def generation_seconds(step: dict) -> tuple[float, float] | None:
     remaining = step_duration_excluding_spawn(step)
     if remaining is None:
         return None
+    if step.get("timing_source") == "transcript":
+        # A transcript step starts at its first persisted block, which Claude
+        # Code writes once that block is generated: measure from the request,
+        # or the block's tokens are divided by only the gaps between later ones.
+        remaining += _request_lead_seconds(step)
     tool_s = min(non_spawn_tool_seconds(step), remaining)
     return remaining - tool_s, tool_s
+
+
+def _request_lead_seconds(step: dict) -> float:
+    """Seconds from a step's recorded request to its first persisted block, or 0."""
+    started, created = step.get("request_started_ms"), step.get("time_created_ms")
+    if not all(isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+               for value in (started, created)) or created < started:
+        return 0.0
+    return (created - started) / 1000
 
 
 def _raw_summary(raw: dict) -> tuple[dict, dict | None]:
@@ -565,7 +592,7 @@ def build_message_metrics(steps: list[dict]) -> list[dict]:
     for step, row in zip(steps, rows, strict=True):
         if step.get("timing_source") == "model_request":
             row["tool_time_share"] = None
-        if not is_otel_step(step):
+        if not is_evidence_step(step):
             continue
         for key, field in {
             "tokens_total": "tokens.total", "tokens_input": "tokens.input",
@@ -576,12 +603,14 @@ def build_message_metrics(steps: list[dict]) -> list[dict]:
                 row[key] = None
         if not all(field_observed(step, f"tokens.{key}") for key in ("total", "cache_read")):
             row["cache_ratio"] = None
-        if field_observed(step, "tokens.input"):
-            # Claude telemetry reports fresh input separately from cache
-            # reads/writes, so no total-minus-cache inference is necessary.
-            row["non_cache_tokens"] = tokens_input = (step.get("tokens") or {}).get("input", 0)
-            row["non_cache_per_sec"] = tokens_input / row["duration"] if row["duration"] else None
-        else:
+        if is_otel_step(step):
+            if field_observed(step, "tokens.input"):
+                # Claude telemetry reports fresh input separately from cache.
+                row["non_cache_tokens"] = tokens_input = (step.get("tokens") or {}).get("input", 0)
+                row["non_cache_per_sec"] = tokens_input / row["duration"] if row["duration"] else None
+            else:
+                row["non_cache_tokens"] = row["non_cache_per_sec"] = None
+        elif not all(field_observed(step, f"tokens.{key}") for key in ("total", "cache_read")):
             row["non_cache_tokens"] = row["non_cache_per_sec"] = None
         if not field_observed(step, "tokens.total") or not field_observed(step, "duration"):
             row["tokens_per_sec"] = None
@@ -591,19 +620,25 @@ def build_message_metrics(steps: list[dict]) -> list[dict]:
             row["reasoning_parts"] = row["text_parts"] = row["patch_parts"] = None
         # Claude response events deliberately omit thinking/tool blocks.
         # Ordinary captured text cannot establish that those blocks were absent.
-        row["reasoning_parts"] = row["patch_parts"] = None
+        if is_otel_step(step):
+            row["reasoning_parts"] = row["patch_parts"] = None
         calls = step.get("tool_calls") or []
         if calls and not any(tool_call_stats_duration_ms(call) is not None for call in calls):
             row["tool_time_sum"] = None
         # An explicit request/tool join establishes provenance, not nested
         # timing. A tool's execution may start after this model span ends.
         row["tool_time_share"] = None
-        row["availability"] = dict(step["_otel"].get("fields", {}))
+        sidecar = step.get("field_evidence")
+        row["availability"] = (dict(step["_otel"].get("fields", {})) if is_otel_step(step) else {
+            field: get_field_evidence(step, field)["status"]
+            for field in (sidecar if isinstance(sidecar, dict) else ()) if isinstance(field, str)
+        })
     return rows
 
 
 def _compute_command_metrics(steps: list[dict]) -> dict:
     """Compute command execution success rate from tool calls with exit codes."""
+    steps = [step for step in steps if not is_copied_context(step)]
     cmd_total = 0
     cmd_failures = 0
     for s in steps:
@@ -650,7 +685,7 @@ def output_throughput(steps: list[dict]) -> dict:
     seconds = 0.0
     tool_wait = 0.0
     for s in steps:
-        if s.get("role") != "assistant":
+        if s.get("role") != "assistant" or is_deterministic_step(s) or not measurement_step(s):
             continue
         from .telemetry_quality import field_observed, is_otel_step
         if is_otel_step(s) and s["_otel"].get("kind") != "model_request":
@@ -722,6 +757,7 @@ def _compute_timing_metrics(steps: list[dict]) -> dict:
 
     Output throughput is :func:`output_throughput` over every assistant step.
     """
+    steps = [step for step in steps if not is_copied_context(step)]
     first_user_created = None
     # (created or None, completed) of each assistant step with a completion, in step order.
     asst_spans: list[tuple[int | float | None, int | float]] = []
@@ -774,6 +810,7 @@ def _compute_timing_metrics(steps: list[dict]) -> dict:
 
 def _compute_plan_metrics(steps: list[dict]) -> dict:
     """Compute plan tracking from todo snapshot parts."""
+    steps = [step for step in steps if not is_copied_context(step)]
     snapshots = []
     for s in steps:
         for p in s.get("parts", []):
@@ -813,6 +850,10 @@ def _compute_token_stats(total_tokens, total_duration, steps, message_rows, raw)
     """Token breakdown, throughput, and cache metrics."""
     output, summary = _raw_summary(raw)
 
+    if any(is_atif_step(step) for step in steps):
+        # Counts share the active population used by agent summaries. The
+        # source row count remains total_steps for inspection and export.
+        message_rows = [row for step, row in zip(steps, message_rows, strict=True) if not is_copied_context(step)]
     assistant_rows = [r for r in message_rows if r.get("role") == "assistant"]
     assistant_tokens = [r["tokens_total"] for r in assistant_rows if r["tokens_total"] is not None]
     token_rates = [r["tokens_per_sec"] for r in assistant_rows if r.get("tokens_per_sec") is not None]
@@ -872,6 +913,9 @@ def _compute_tool_stats(steps, total_tokens_total, message_rows, wait_denom: flo
     Timed aggregates omit spawn/delegation tools. ``wait_denom`` should be
     session wall-clock (not summed step durations) when subagents overlap.
     """
+    active_rows = ([row for step, row in zip(steps, message_rows, strict=True) if not is_copied_context(step)]
+                   if any(is_copied_context(step) for step in steps) else message_rows)
+    steps = [step for step in steps if not is_copied_context(step)]
     tool_count = 0
     tool_breakdown: dict[str, int] = {}
     tool_status_breakdown: dict[str, int] = {}
@@ -918,8 +962,8 @@ def _compute_tool_stats(steps, total_tokens_total, message_rows, wait_denom: flo
             if v is not None:
                 tool_durations.append(v / 1000.0)
 
-    assistant_rows = [r for r in message_rows if r.get("role") == "assistant"]
-    tool_time_total = sum(r["tool_time_sum"] or 0 for r in message_rows)
+    assistant_rows = [r for r in active_rows if r.get("role") == "assistant"]
+    tool_time_total = sum(r["tool_time_sum"] or 0 for r in active_rows)
     avg_td = statistics.mean(tool_durations) if tool_durations else 0
     denom = float(wait_denom) if wait_denom > 0 else 0.0
     # No timed non-spawn call means "this export records no per-tool timing",
@@ -966,6 +1010,7 @@ def _compute_tool_stats(steps, total_tokens_total, message_rows, wait_denom: flo
 
 def _compute_efficiency_stats(steps, message_rows, raw):
     """Behavioral, structural, and change-scope metrics."""
+    steps = [step for step in steps if not is_copied_context(step)]
     roles: dict[str, int] = {}
     agent_breakdown: dict[str, int] = {}
     model_breakdown: dict[str, int] = {}
@@ -1025,31 +1070,100 @@ def _compute_efficiency_stats(steps, message_rows, raw):
     }
 
 
-def session_wall_clock_seconds(
-    steps: list[dict],
-    timing: dict | None = None,
-) -> float | None:
-    """Calendar elapsed time for the session in seconds.
+class SessionWallClockEvidence(TypedDict):
+    seconds: float | None
+    evidence: Literal["derived", "estimated", "unavailable"]
+    basis: Literal["loader_total_duration", "recorded_timestamp_range", "reported_step_duration_sum", "timing_unavailable"]
+    clock_comparability: Literal["unknown"]
 
-    Prefers ``timing.total_duration`` from the loader when present. Otherwise
-    derives wall-clock from the span of step ``time_created_ms`` /
-    ``time_completed_ms``. That matters for multi-agent traces where summed
-    step durations double-count overlapping parent wait and child work.
-    """
-    if isinstance(timing, dict):
-        td = timing.get("total_duration")
-        if isinstance(td, (int, float)) and not isinstance(td, bool) and td > 0:
-            return float(td)
-    stamps: list[float] = []
-    for s in steps:
-        for key in ("time_created_ms", "time_completed_ms"):
-            v = s.get(key)
-            if isinstance(v, (int, float)) and not isinstance(v, bool):
-                stamps.append(float(v))
-    if len(stamps) < 2:
+
+def _finite_nonnegative(value: object) -> float | None:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
         return None
-    span = (max(stamps) - min(stamps)) / 1000.0
-    return span if span > 0 else None
+    try:
+        number = float(value)
+    except (ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) and number >= 0 else None
+
+
+def _session_wall_clock_evidence(steps: list[dict], timing: dict | None, *, duration_fallback: bool) -> SessionWallClockEvidence:
+    active = [step for step in steps if not is_copied_context(step)]
+
+    def result(seconds, basis, evidence) -> SessionWallClockEvidence:
+        return {"seconds": seconds, "basis": basis, "evidence": evidence, "clock_comparability": "unknown"}
+
+    # A loader summary has no universal marker proving copied history was
+    # excluded. Prefer only active-row coordinates when history is present.
+    td = _finite_nonnegative(timing.get("total_duration")) if isinstance(timing, dict) else None
+    if len(active) == len(steps) and td is not None and td > 0:
+        return result(td, "loader_total_duration", "derived")
+    stamps: list[float] = []
+    for s in active:
+        for key in ("time_created_ms", "time_completed_ms"):
+            value = _finite_nonnegative(s.get(key))
+            if value is not None:
+                stamps.append(value)
+    if len(stamps) >= 2:
+        span = _finite_nonnegative((max(stamps) - min(stamps)) / 1000)
+        if span is not None:
+            return result(span, "recorded_timestamp_range", "derived")
+    if duration_fallback:
+        durations = []
+        for step in active:
+            if is_deterministic_step(step):
+                continue
+            value = _finite_nonnegative(step.get("duration"))
+            fact = get_field_evidence(step, "duration")
+            # Explicit usable zero is retained. Legacy positive durations may
+            # remain a compatibility estimate, but absent/default zero cannot
+            # become a timing observation merely because a sum starts at0.
+            usable = fact["status"] in {"observed", "derived"} or (
+                fact["status"] == "estimated" and value is not None and value > 0
+            )
+            legacy_positive = fact["basis"] == "unstamped_normalized_snapshot" and value is not None and value > 0
+            if value is not None and (usable or legacy_positive):
+                durations.append(value)
+        if durations:
+            total = _finite_nonnegative(sum(durations))
+            if total is not None:
+                return result(total, "reported_step_duration_sum", "estimated")
+    return result(None, "timing_unavailable", "unavailable")
+
+
+def session_wall_clock_evidence(steps: list[dict], timing: dict | None = None) -> SessionWallClockEvidence:
+    """Describe the finite session-envelope or compatibility-duration basis.
+
+    A timestamp range is source calendar span, not proof that clocks across
+    traces/agents are comparable. The duration-only fallback is an estimated
+    cumulative quantity which can overlap; callers must not label it measured
+    elapsed work. Missing evidence returns ``None``; source-backed zero remains
+    zero. Copied history never expands the current-session range.
+    """
+    return _session_wall_clock_evidence(steps, timing, duration_fallback=True)
+
+
+def session_wall_clock_seconds(steps: list[dict], timing: dict | None = None) -> float | None:
+    """Return the recorded calendar envelope, excluding duration-only sums.
+
+    Prefers a finite positive loader total when copied history is absent;
+    otherwise uses active-row timestamp endpoints, including an observed zero
+    range. No supported source establishes comparable clocks universally.
+    """
+    return _session_wall_clock_evidence(steps, timing, duration_fallback=False)["seconds"]
+
+
+def recorded_wall_clock(steps: list[dict], raw: dict | None) -> tuple[float | None, str]:
+    """Return ``(seconds, formatted)`` of the recorded session clock for display.
+
+    Every wall-clock display reads this, so they agree: the loader total or the
+    step timestamp span (:func:`session_wall_clock_seconds`), else ``None``
+    shown as ``n/a``. Unlike the legacy ``compute_metrics()["wall_clock"]``, it
+    never substitutes the summed step durations or a 0 placeholder.
+    """
+    timing = raw.get("timing") if isinstance(raw, dict) else None
+    seconds = session_wall_clock_seconds(steps, timing if isinstance(timing, dict) else None)
+    return seconds, wall_clock_fmt({"wall_clock": seconds})[1]
 
 
 TOKEN_FIELDS = ("total", "input", "output", "reasoning", "cache_read", "cache_write")
@@ -1111,6 +1225,12 @@ def compute_metrics(steps: list[dict], raw: dict, message_rows: list[dict] | Non
     - *Per session wall clock*, divided by ``wall_clock``: ``tool_wait_share``,
       ``tool_calls_per_min``, ``tool_time_fraction``.
 
+    ``wall_clock`` keeps its 0.7.2 value as a legacy compatibility fallback:
+    the recorded session range (the loader total or the step timestamp span)
+    when one exists, otherwise the summed step durations (0 without timing),
+    and ``None`` for native or evidence-tracked sources without a clock. The
+    fallback is not elapsed time; displays read :func:`recorded_wall_clock`.
+
     The two bases are not interchangeable: summed step durations double-count a
     parent blocked on an overlapping sub-agent, so they differ from wall-clock
     whenever work overlaps, at times by more than 10x. Wall-clock is the only
@@ -1128,7 +1248,8 @@ def compute_metrics(steps: list[dict], raw: dict, message_rows: list[dict] | Non
 
     durations = [
         s["duration"] for s in steps if s.get("duration") is not None
-        and (not is_otel_step(s) or (s["_otel"].get("kind") == "model_request" and field_observed(s, "duration")))
+        and (not is_evidence_step(s) or field_observed(s, "duration")
+             and (not is_otel_step(s) or s["_otel"].get("kind") == "model_request"))
     ]
     total_duration = sum(durations)
     # token_unusable is the per-field count of steps whose value was not a
@@ -1142,7 +1263,10 @@ def compute_metrics(steps: list[dict], raw: dict, message_rows: list[dict] | Non
 
     timing = raw.get("timing", {}) if isinstance(raw.get("timing"), dict) else {}
     wall_clock = session_wall_clock_seconds(steps, timing)
-    if wall_clock is None:
+    if wall_clock is None and _finite_nonnegative(total_duration) is not None:
+        # Keep the released duration-sum compatibility value and its type,
+        # including the int 0 placeholder without timing. Displays read
+        # recorded_wall_clock instead of treating it as a measurement.
         wall_clock = total_duration
 
     result = {
@@ -1157,7 +1281,7 @@ def compute_metrics(steps: list[dict], raw: dict, message_rows: list[dict] | Non
         "token_unusable_steps": token_unusable,
         "input_tokens_unusable_steps": token_unusable.get("input", 0),
         **_compute_token_stats(total_tokens, total_duration, steps, message_rows, raw),
-        **_compute_tool_stats(steps, total_tokens["total"], message_rows, float(wall_clock)),
+        **_compute_tool_stats(steps, total_tokens["total"], message_rows, wall_clock or 0.0),
         **_compute_efficiency_stats(steps, message_rows, raw),
         **_compute_command_metrics(steps),
         **_compute_timing_metrics(steps),
@@ -1175,12 +1299,12 @@ def compute_metrics(steps: list[dict], raw: dict, message_rows: list[dict] | Non
         if session_wall_clock_seconds(steps, timing) is None:
             result["wall_clock"] = None
     quality = data_quality(steps, raw)
-    if quality["source"] == "otlp":
+    if evidence_quality(quality):
         from .telemetry_quality import public_token_totals
 
         result["data_quality"] = quality
         result["metric_coverage"] = {key: value["status"] for key, value in quality["fields"].items()}
-        result["measurement_basis"] = "captured_operations"
+        result["measurement_basis"] = quality["basis"]
         if session_wall_clock_seconds(steps, timing) is None:
             result["wall_clock"] = None
         result["tokens"] = public_token_totals(total_tokens, quality)
@@ -1194,7 +1318,7 @@ def compute_metrics(steps: list[dict], raw: dict, message_rows: list[dict] | Non
             "tokens_per_tool": "tokens.total", "tool_success": "tool_outcomes", "tool_fail": "tool_outcomes",
             "reasoning_parts": "text", "text_parts": "text", "patch_steps": "text", "has_patch": "text",
         }.items():
-            if not quality["fields"][field]["observed"]:
+            if not usable_count(quality, field):
                 result[key] = None
         # Ratios need complete compatible populations, rather than dividing
         # subtotals that happened to be observed on different operations.
@@ -1203,26 +1327,32 @@ def compute_metrics(steps: list[dict], raw: dict, message_rows: list[dict] | Non
             "non_cache_ratio": ("tokens.total", "tokens.input", "tokens.cache_write"),
             "output_input_ratio": ("tokens.output", "tokens.input"),
         }.items():
-            if not all(quality["fields"][field]["status"] == "observed" for field in fields):
+            if not all(complete_field(quality, field) for field in fields):
                 result[key] = None
         if not durations:
             result["tokens_per_second"] = result["median_tokens_per_second"] = None
-        if any(quality["fields"][field]["status"] != "observed" for field in ("tokens.total", "duration")):
+        if not all(complete_field(quality, field) for field in ("tokens.total", "duration")):
             result["tokens_per_second"] = None
         observed_totals = [row["tokens_total"] for row in message_rows
                            if row["role"] == "assistant" and row["tokens_total"] is not None]
         if observed_totals:
             result["avg_tokens_per_assistant_step"] = round(sum(observed_totals) / len(observed_totals))
-        if not quality["fields"]["tool_inputs"]["observed"]:
+        if not usable_count(quality, "tool_inputs"):
             for key in ("command_call_count", "command_failures", "command_success_rate"):
                 result[key] = None
-        if quality["fields"]["tool_outcomes"]["status"] != "observed":
+        if not complete_field(quality, "tool_outcomes"):
             result["command_failures"] = result["command_success_rate"] = None
-        for key in ("plan_items", "plan_update_count", "plan_completion_ratio"):
-            result[key] = None
-        for key in ("reasoning_parts", "patch_steps", "has_patch", "patch_lines"):
-            result[key] = None
-        result["reasoning_tokens_reported"] = quality["fields"]["tokens.reasoning"]["observed"] > 0
+        if quality["source"] == "otlp":
+            for key in ("plan_items", "plan_update_count", "plan_completion_ratio", "reasoning_parts", "patch_steps", "has_patch", "patch_lines"):
+                result[key] = None
+        result["reasoning_tokens_reported"] = usable_count(quality, "tokens.reasoning") > 0
+        if quality.get("profile") == "atif":
+            paired = [row for row, step in zip(message_rows, steps, strict=True)
+                      if field_observed(step, "tokens.total") and field_observed(step, "tokens.cache_read")]
+            result["non_cache_tokens"] = sum(row["non_cache_tokens"] or 0 for row in paired) if paired else None
+            complete = all(complete_field(quality, field) for field in ("tokens.total", "tokens.cache_read"))
+            result["non_cache_ratio"] = (round(result["non_cache_tokens"] / total_tokens["total"] * 100, 1)
+                                         if complete and total_tokens["total"] else None)
     return result
 
 
@@ -1236,6 +1366,7 @@ def compute_diagnostic_metrics(
 
     Pass *tool_fail* from ``compute_metrics`` to avoid a second tool-call scan.
     """
+    steps = [step for step in steps if not is_copied_context(step)]
     from .patterns import (
         extract_subagent_sessions,
         compute_subagent_metrics,
@@ -1278,7 +1409,7 @@ def compute_diagnostic_metrics(
 def compute_health_verdict(metrics: dict, step_analytics: list[dict]) -> list[dict]:
     """Compute a health verdict with color-coded status for key metrics."""
     quality = metrics.get("data_quality", {})
-    if quality.get("source") == "otlp":
+    if evidence_quality(quality):
         # Reuse the established thresholds only where the required evidence
         # is complete. The temporary numeric defaults never escape here.
         safe = dict(metrics)
@@ -1294,13 +1425,13 @@ def compute_health_verdict(metrics: dict, step_analytics: list[dict]) -> list[di
         }
         for verdict in verdicts:
             fields = dependencies[verdict["metric"]]
-            missing = [field for field in fields if quality["fields"][field]["status"] != "observed"]
+            missing = [field for field in fields if not complete_field(quality, field)]
             if missing or (verdict["metric"] == "Throughput" and metrics.get("output_tokens_per_sec") is None):
                 verdict.update(status="unavailable", label="N/A", detail=(
                     "Insufficient captured evidence: " + ", ".join(missing or ["measurable model duration"])
                 ))
             else:
-                verdict["detail"] += "; captured operations only"
+                verdict["detail"] += "; saved ATIF evidence only" if quality.get("profile") == "atif" else "; captured operations only"
         return verdicts
     verdicts = []
 
@@ -1441,6 +1572,7 @@ def compute_agent_summary(steps: list[dict], raw: dict) -> list[dict]:
     agent's generation rate (``output_tokens_per_sec``, from
     :func:`output_throughput` over that agent's assistant steps).
     """
+    steps = [step for step in steps if not is_copied_context(step)]
     from collections import defaultdict
 
     from .parser import cache_read_share
@@ -1564,7 +1696,7 @@ def compute_agent_summary(steps: list[dict], raw: dict) -> list[dict]:
         ):
             row["total_duration_s"] = None
         quality = data_quality(agent_steps[agent_id], raw)
-        if quality["source"] == "otlp":
+        if evidence_quality(quality):
             visible = public_token_totals(tok_totals, quality)
             for field, key in {
                 "total": "total_tokens", "input": "input_tokens", "output": "output_tokens",
@@ -1572,11 +1704,11 @@ def compute_agent_summary(steps: list[dict], raw: dict) -> list[dict]:
             }.items():
                 row[key] = visible[field]
             row["data_quality"] = quality
-            if not all(quality["fields"][f"tokens.{key}"]["status"] == "observed" for key in ("total", "cache_read")):
+            if not all(complete_field(quality, f"tokens.{key}") for key in ("total", "cache_read")):
                 row["cache_efficiency_pct"] = None
-            if not quality["fields"]["duration"]["observed"]:
+            if not usable_count(quality, "duration"):
                 row["total_duration_s"] = None
-            if not quality["fields"]["tool_outcomes"]["observed"]:
+            if not usable_count(quality, "tool_outcomes"):
                 row["error_count"] = None
         result.append(row)
     return result
@@ -1586,7 +1718,7 @@ def generate_agent_insights(agent_summaries: list[dict]) -> list[str]:
     """Generate insight strings for multi-agent patterns."""
     if len(agent_summaries) <= 1:
         return []
-    if any(row.get("data_quality", {}).get("source") == "otlp" for row in agent_summaries):
+    if any(evidence_quality(row.get("data_quality", {})) for row in agent_summaries):
         # These heuristics assume complete transcript token totals and use
         # message count as the error-rate denominator. Imported operations
         # have a different basis; their measured rows remain available.

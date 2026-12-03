@@ -12,6 +12,8 @@ import posixpath
 import re
 import shlex
 
+from agent_trajviz.insight.formats.common import replace_lone_surrogates
+
 from . import config
 from .evidence import norm_line
 from .trajectory import (
@@ -39,6 +41,20 @@ from .trajectory import (
 
 
 _APPLY_PATCH_RE = re.compile(r"\*\*\* (?:Update|Add|Delete) File:\s*(.+)")
+
+UNSUPPORTED_ATIF_FAMILY_REASON = (
+    "Reference attribution does not yet support embedded ATIF subagent trajectories; "
+    "use AWE trajectory-only inspection to inspect the complete loaded family. "
+    "No reference verdict was issued."
+)
+
+
+class UnsupportedAtifFamilyError(ValueError):
+    """Reject a partial reference projection rather than omit embedded work."""
+
+    def __init__(self):
+        super().__init__(UNSUPPORTED_ATIF_FAMILY_REASON)
+
 
 # Keep complete ordered edit text; normalized line keys are overlap features only.
 
@@ -696,6 +712,8 @@ def adapt_atif(raw: dict, agent: str, instance_id: str) -> NormalizedTrajectory:
     reasoning / tool_call / tool_result records used by the native adapters.
     The authoritative edit set still comes from the submitted final patch.
     """
+    if raw.get("subagent_trajectories"):
+        raise UnsupportedAtifFamilyError()
     b = _Builder(agent, instance_id)
 
     # Harbor tasks normally run under /workspace/<repo>.  Prefer the explicit
@@ -707,11 +725,15 @@ def adapt_atif(raw: dict, agent: str, instance_id: str) -> NormalizedTrajectory:
         if isinstance(cwd, str) and cwd.startswith("/"):
             roots.append(cwd.rstrip("/"))
     for step in raw.get("steps", []) or []:
+        if step.get("is_copied_context") is True:
+            continue
         msg = step.get("message")
         if isinstance(msg, str):
             roots.extend(m.group(1).rstrip("/") for m in _WORKSPACE_ROOT_RE.finditer(msg))
     if not roots:
         for step in raw.get("steps", []) or []:
+            if step.get("is_copied_context") is True:
+                continue
             cwd = (step.get("extra") or {}).get("cwd")
             if isinstance(cwd, str) and cwd.startswith("/"):
                 roots.append(cwd.rstrip("/"))
@@ -758,6 +780,10 @@ def adapt_atif(raw: dict, agent: str, instance_id: str) -> NormalizedTrajectory:
         return posixpath.normpath(f"{cwd}/{p}") if cwd else p
 
     for turn, step in enumerate(raw.get("steps", []) or []):
+        # A copied context row describes prior work, not a new action in this
+        # trajectory. Preserve native offsets by filtering after enumerate.
+        if step.get("is_copied_context") is True:
+            continue
         b.at({"pointer": f"/steps/{turn}"}, step)
         source = step.get("source", "")
         actor = "agent" if source in ("agent", "assistant") else source or "system"
@@ -861,6 +887,7 @@ def adapt_atif(raw: dict, agent: str, instance_id: str) -> NormalizedTrajectory:
                 meta = (rextra.get("tool_result_metadata") or {}).get("tool_use_result") or {}
                 exit_code = meta.get("exit_code")
             out = result.get("content", result.get("output", ""))
+            output_present = ("content" in result or "output" in result) and out is not None
             b.add(
                 turn_id=turn,
                 actor="tool",
@@ -870,7 +897,8 @@ def adapt_atif(raw: dict, agent: str, instance_id: str) -> NormalizedTrajectory:
                     **({"exit_code": exit_code} if type(exit_code) is int else {}),
                     **_recorded_verification_state(result, rextra),
                 },
-                output_excerpt=str(out),
+                output_excerpt=str(out) if output_present else "",
+                observability=OBSERVED if output_present else HIDDEN,
                 call_id=result.get("source_call_id") or result.get("tool_call_id"),
             )
     return b.done()
@@ -1086,14 +1114,16 @@ def _parse_normalized(agent: str, instance_id: str) -> NormalizedTrajectory | No
         if not jsonl.exists():
             return None
         body = jsonl.read_bytes()
-        lines = [json.loads(l) for l in body.decode(errors="replace").splitlines() if l.strip()]
+        lines = [replace_lone_surrogates(json.loads(l)) for l in body.decode(errors="replace").splitlines() if l.strip()]
         if lines and lines[0].get("type") == "session":
             return done(adapt_pi(lines, agent, instance_id), jsonl, body)
         return done(adapt_codex(lines, agent, instance_id), jsonl, body)
     if not path.exists():
         return None
     body = path.read_bytes()
-    raw = json.loads(body.decode(errors="replace"))
+    # A string cut through an emoji arrives as a lone surrogate, which every
+    # UTF-8 report and dossier writer downstream would fail on.
+    raw = replace_lone_surrogates(json.loads(body.decode(errors="replace")))
     if str(raw.get("schema_version", "")).startswith("ATIF-"):
         return done(adapt_atif(raw, agent, instance_id), path, body)
     if agent.startswith("opencode"):

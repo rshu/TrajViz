@@ -86,3 +86,21 @@ class TestCacheProvenance(unittest.TestCase):
                 self.assertIs(outcomes.resolved("a", "i"), False)
                 p.write_text('{"i": true}')
                 self.assertIs(outcomes.resolved("a", "i"), True)
+
+
+class LoneSurrogateIngestTests(unittest.TestCase):
+    def test_engine_ingest_replaces_a_string_cut_through_an_emoji(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            raw = root / "trajectory/a/i.json"
+            raw.parent.mkdir(parents=True)
+            raw.write_text(json.dumps({"trajectory": [{"role": "assistant", "content": [
+                {"type": "tool_call", "id": "r", "name": "Read", "input": {"file_path": "cut\ud83d.py"}}]}]}),
+                encoding="utf-8")
+            with (
+                patch.object(config, "TRAJECTORY_DIR", root / "trajectory"),
+                patch.object(adapters, "_NORMTRAJ_CACHE", root / "cache"),
+            ):
+                trajectory = adapters.load_normalized("a", "i")
+        self.assertEqual(trajectory.steps[0].files, ["cut�.py"])
+        json.dumps(trajectory.to_dict(), ensure_ascii=False).encode("utf-8")

@@ -12,6 +12,8 @@ import shlex
 from pathlib import Path
 from typing import Any
 
+from agent_trajviz.tool_vocab import write_target_paths
+
 ADAPTER_VERSION = "trajviz-native-v1"
 _INSTALLED_FOR = None
 
@@ -93,12 +95,14 @@ def _recorded_tool_failure(part: dict) -> bool:
 def project_native(run, agent: str, instance_id: str, *, verify_source: bool = True):
     """Project recorded TrajViz rows into AWE's canonical evidence ontology.
 
-    ``verify_source=False`` consumes the loaded snapshot, retaining canonical
-    status/metadata and original output without reparsing output text as an exit
-    envelope. It also skips disk fingerprints and code/source verification.
+    ``verify_source=False`` consumes the loaded snapshot without disk
+    fingerprints or code/source verification. Recognized Codex execution-result
+    envelopes still retain their recorded exit codes; ordinary stdout remains
+    opaque and never becomes a new process outcome.
     """
     from agent_trajviz.awe._engine import adapters as ad
     from agent_trajviz.awe._engine import trajectory as t
+    from agent_trajviz.insight.telemetry_quality import tool_field_observed
 
     result = t.NormalizedTrajectory(agent, instance_id)
     if verify_source:
@@ -176,20 +180,25 @@ def project_native(run, agent: str, instance_id: str, *, verify_source: bool = T
                 cwd = ad._command_cwd(command, builder, initial) if hasattr(ad, "_command_cwd") else initial
                 files = [ad._resolve_read(builder, cwd, p) if hasattr(ad, "_resolve_read")
                          else t.repo_relative(p, instance_id, agent) or p for p in t.command_read_targets(command)]
-            path = inp.get("file_path") or inp.get("filePath") or inp.get("path") or inp.get("filename")
+            path = (inp.get("file_path") or inp.get("filePath") or inp.get("path") or inp.get("filename")
+                    or inp.get("notebook_path"))
             if isinstance(path, str) and path and action in {t.READ, t.EDIT, t.WRITE}:
-                relative = t.repo_relative(path, instance_id, agent) or path
                 cwd = str(step.get("cwd") or "").rstrip("/")
-                if cwd and relative.startswith(cwd + "/"):
-                    relative = relative[len(cwd) + 1:]
-                files = [relative]
+                files = []
+                # One converted Codex apply_patch writes every file it names.
+                for value in dict.fromkeys([path, *(write_target_paths(inp) if action != t.READ else [])]):
+                    relative = t.repo_relative(value, instance_id, agent) or value
+                    if cwd and relative.startswith(cwd + "/"):
+                        relative = relative[len(cwd) + 1:]
+                    files.append(relative)
+                files = list(dict.fromkeys(files))
                 args["path"] = path
                 for key in ("offset", "limit"):
                     if key in inp:
                         args[key] = inp[key]
             if action in {t.EDIT, t.WRITE}:
-                args.update(ad._edit_content_args(inp.get("old_string", inp.get("oldText")),
-                            inp.get("new_string", inp.get("newText", inp.get("content")))))
+                args.update(ad._edit_content_args(ad._first_text(inp.get("old_string"), inp.get("oldString"), inp.get("oldText")),
+                            ad._first_text(inp.get("new_string"), inp.get("newString"), inp.get("newText"), inp.get("content"))))
             if "apply_patch" in name:
                 body = command or inp.get("patch") or inp.get("input") or ""
                 if isinstance(body, str):
@@ -209,29 +218,49 @@ def project_native(run, agent: str, instance_id: str, *, verify_source: bool = T
             add(step, part_index, actor="agent", type="tool_call", canonical_action=action,
                 native_tool=native, args=args, files=files, test_run=bool(isinstance(command, str) and t.is_test_command(command)),
                 call_id=call_id, native_input=inp, status=str(part.get("status") or ""))
-            # Empty output is still an observed result only when the transcript
-            # records completion. Pending calls never gain an invented result.
+            # ATIF records output presence separately from execution status.
+            # Its explicit empty result remains evidence without becoming a
+            # successful outcome. Legacy placeholder guards stay unchanged.
             status = str(part.get("status") or "").lower()
             output = part.get("output")
-            observed = output is not None and (bool(output) or status in {"success", "completed", "error", "failed"})
+            explicit_atif_output = (run.format == "atif" and isinstance(metadata.get("_atif"), dict)
+                                    and tool_field_observed(part, "tool_outputs"))
+            observed = output is not None and (bool(output) or status in {"success", "completed", "error", "failed"}
+                                               or explicit_atif_output)
             if not observed:
                 continue
             output = output if isinstance(output, str) else json.dumps(output, ensure_ascii=False)
             result_args = ad._recorded_verification_state(metadata, part)
             exit_code = metadata.get("exit_code", metadata.get("exitCode", metadata.get("exit")))
-            if verify_source and _execution_tool(native) and run.format == "codex":
+            native_name = str(metadata.get("native_tool_name") or native).rsplit(".", 1)[-1].lower()
+            codex_execution = native_name in {"exec_command", "write_stdin"}
+            if (run.format == "codex"
+                    and (codex_execution or (verify_source and _execution_tool(native)))):
                 try:
                     wrapper = json.loads(output)
                 except (ValueError, TypeError):
                     wrapper = None
-                if isinstance(wrapper, dict) and isinstance(wrapper.get("metadata"), dict):
+                wrapped_result = isinstance(wrapper, dict) and isinstance(wrapper.get("metadata"), dict)
+                if wrapped_result:
                     recorded = wrapper["metadata"].get("exit_code")
                     if type(recorded) is int:
                         exit_code = recorded
                     if isinstance(wrapper.get("output"), str):
                         output = wrapper["output"]
-                if type(exit_code) is not int:
-                    exit_code, _session_id, output = t.codex_result_header(output)
+                if type(exit_code) is not int and not wrapped_result:
+                    if verify_source:
+                        exit_code, _session_id, output = t.codex_result_header(output)
+                    else:
+                        # The header belongs to the runtime, whereas the body
+                        # can quote arbitrary documentation or another result.
+                        # Restrict snapshot decoding to a named native exec
+                        # result with an explicit header/body boundary.
+                        for marker in ("\nFinal output:\n", "\nOutput:\n"):
+                            header, found, body = output.partition(marker)
+                            if found:
+                                exit_code, _session_id, _ = t.codex_result_header(header)
+                                output = body
+                                break
             if (verify_source and _execution_tool(native) and run.format == "claude_code"
                     and _recorded_tool_failure(part) and type(exit_code) is not int):
                 exit_code = t.claude_code_exit_code(output)

@@ -91,7 +91,9 @@ class PerformanceBottleneckTests(unittest.TestCase):
         self.assertTrue(found)
         self.assertEqual(found[0]["cause"], "idle")
         self.assertEqual(found[0]["step_idx"], 3)
-        self.assertIn("Idle", found[0]["title"])
+        self.assertIn("Recorded gap", found[0]["title"])
+        self.assertNotIn("queuing", found[0]["why"])
+        self.assertIn("unknown", found[0]["why"])
 
     def test_mere_top_n_without_cause_skipped(self):
         # Long inference but below context/inference cause thresholds → not an Issue.

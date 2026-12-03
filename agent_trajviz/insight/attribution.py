@@ -32,6 +32,7 @@ import copy
 import importlib
 import os
 import re
+import sys
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -460,6 +461,16 @@ def diagnose(*, agent: str | None, instance_id: str | None,
                                     merged_sources=merged_sources,
                                     reference_root=reference_root)
         except Exception as exc:
+            # Older adapter seams may not define the new family guard. Only
+            # the installed adapter's exact type earns its fixed scope reason;
+            # never forward arbitrary exception text from an adapter/provider.
+            adapters = sys.modules.get("agent_trajviz.awe._engine.adapters")
+            family_error = getattr(adapters, "UnsupportedAtifFamilyError", None)
+            family_reason = getattr(adapters, "UNSUPPORTED_ATIF_FAMILY_REASON", None)
+            if (isinstance(family_error, type) and type(exc) is family_error
+                    and isinstance(family_reason, str)):
+                return AttributionResult(False, mode="reference", agent=agent, instance_id=instance_id,
+                                         reason=family_reason)
             return AttributionResult(False, mode="reference", agent=agent, instance_id=instance_id,
                                      reason=f"Attribution diagnosis unavailable ({type(exc).__name__})")
 
@@ -628,8 +639,14 @@ def _diagnose_locked(*, agent, instance_id, source_path, fmt, expected_sha,
     if [_sha256(path) for path in optional_evidence] != optional_fingerprints:
         return AttributionResult(False, mode="reference", agent=agent, instance_id=instance_id,
                                  reason="the optional evaluation evidence changed while the diagnosis was running — reload and retry")
+    # Only a supplied displayed identity was compared above. An id-only call
+    # diagnoses the reference case itself and must not claim more.
+    verified = displayed_sha is not None
+    if not verified:
+        notes = [*notes, "No displayed-trajectory identity was supplied, so this describes the reference case "
+                         "itself and certifies no displayed copy of it."]
     rec = {**rec, "source_certification": {
-        "status": "displayed_content_verified", "trajectory_sha256": canon_sha,
+        "status": "displayed_content_verified" if verified else "reference_only", "trajectory_sha256": canon_sha,
         "trajectory_fingerprint": source_fingerprint, "trajectory": copy.deepcopy(stamp),
         "requirements_sha256": requirement_sha, "patch_sha256": patch_sha, "outcome_sha256": outcome_sha,
     }}

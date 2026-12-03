@@ -492,20 +492,26 @@ _FAIL_RE = re.compile(
 
 
 # Exit-code text forms the scaffolds print instead of a structured field.
-_CODEX_EXIT_RE = re.compile(r"^Process exited with code (-?\d+)\s*$", re.MULTILINE)
+_CODEX_EXIT_RE = re.compile(r"^(?:Process )?exited with code (-?\d+)[ \t]*\r?$", re.IGNORECASE | re.MULTILINE)
 _CODEX_SESSION_RE = re.compile(r"^Process running with session ID (\d+)\s*$", re.MULTILINE)
 _CC_EXIT_RE = re.compile(r"^Exit code (\d+)\s*$", re.MULTILINE)
+_CODEX_OUTPUT_RE = re.compile(r"^(?:Final output|Output):[ \t]*(?:\r?\n|\Z)", re.MULTILINE)
+
+
+def _codex_result_parts(output: str) -> tuple[str, str]:
+    """Keep runtime header metadata separate from arbitrary command output."""
+    value = output or ""
+    boundary = _CODEX_OUTPUT_RE.search(value)
+    return (value[:boundary.start()], value[boundary.end():]) if boundary else (value, value)
 
 
 def codex_result_header(output: str) -> tuple:
     """(exit_code | None, session_id | None, body) of a Codex exec_command /
-    write_stdin output. The header ends at the first 'Output:' line; the body
+    write_stdin output. The header ends at the first 'Output:' or 'Final output:' line; the body
     is the command's own text. Shared by the adapter and any re-deriver."""
-    o = output or ""
-    m = _CODEX_EXIT_RE.search(o)
-    s = _CODEX_SESSION_RE.search(o)
-    i = o.find("\nOutput:\n")
-    body = o[i + len("\nOutput:\n") :] if i >= 0 else o
+    header, body = _codex_result_parts(output)
+    m = _CODEX_EXIT_RE.search(header)
+    s = _CODEX_SESSION_RE.search(header)
     return (int(m.group(1)) if m else None, int(s.group(1)) if s else None, body)
 
 

@@ -6,10 +6,11 @@ from agent_trajviz.tool_vocab import (
     BASH_TOOL_NAMES,
     WRITE_TOOL_NAMES as _WRITE_TOOL_SET,
     parse_skill_name as _parse_skill_name,
-    write_target_path as _write_target_path,
+    write_target_paths as _write_target_paths,
 )
 
 import os
+import math
 import posixpath
 import re
 import shlex
@@ -101,6 +102,7 @@ def _extract_bash_paths(command: str, *, _nesting: int = 0) -> list[str]:
     if not isinstance(command, str):
         return []
     paths = []
+    script: str | None
     for parts in _shell_segments(_without_heredoc_bodies(command)):
         index = 0
         for _ in range(12):
@@ -258,6 +260,10 @@ def extract_file_interactions(steps: list[dict]) -> list[dict]:
                     if path:
                         found_paths.append((str(path), itype))
                         break
+                if itype == "write":
+                    # One Codex apply_patch can write several files.
+                    found_paths.extend((path, itype) for path in _write_target_paths(inp)
+                                       if (path, itype) not in found_paths)
 
             # Search tools — extract path (directory) and pattern (for Glob only)
             elif tool_name in _TOOL_SEARCH_FIELDS:
@@ -331,11 +337,10 @@ def identify_target_files(steps: list[dict]) -> set[str]:
                 inp = tc.get("input", {})
                 if isinstance(inp, dict):
                     # OpenCode uses ``filePath``; Claude Code uses ``file_path``.
-                    path = _write_target_path(inp)
-                    if path:
+                    for path in _write_target_paths(inp):
                         # Match extract_file_interactions, which normalizes
                         # backslashes; _paths_match/normpath won't on POSIX.
-                        targets.add(str(path).replace("\\", "/"))
+                        targets.add(path.replace("\\", "/"))
 
     return targets
 
@@ -642,6 +647,14 @@ def format_root_cause_summary(clusters: list[dict]) -> list[str]:
 # 4. Bottleneck Explanation
 # ---------------------------------------------------------------------------
 
+def _diagnostic_number(value: object) -> float | None:
+    """Use finite recorded quantities without coercing strings or booleans."""
+    try:
+        return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0 and math.isfinite(value) else None
+    except (OverflowError, TypeError):
+        return None
+
+
 def decompose_hotspot_duration(
     step: dict,
     analytics_row: dict | None = None,
@@ -652,7 +665,7 @@ def decompose_hotspot_duration(
     Returns {tool_s, inference_s, idle_s, tool_pct, inference_pct, idle_pct,
              timing_incomplete, dominant_tool}
     """
-    duration = step.get("duration") or 0
+    duration = _diagnostic_number(step.get("duration")) or 0
     if duration <= 0:
         return {
             "tool_s": 0, "inference_s": 0, "idle_s": 0,
@@ -670,14 +683,14 @@ def decompose_hotspot_duration(
             "timing_incomplete": False, "dominant_tool": None,
         }
 
-    idle_s = max(0, idle_gap or 0)
+    idle_s = _diagnostic_number(idle_gap) or 0
 
     # Sum tool call durations
-    tool_time_ms = 0
+    tool_time_ms = 0.0
     timing_complete = True
     dominant_tool_name = ""
     dominant_tool_target = ""
-    dominant_tool_dur = 0
+    dominant_tool_dur = 0.0
 
     from .metrics import tool_call_duration_ms
 
@@ -732,10 +745,19 @@ def decompose_hotspot_duration(
 def explain_hotspot(step: dict, decomposition: dict) -> str:
     """Generate a one-line explanation for a hotspot step."""
     idx = step["index"]
-    dur = step.get("duration") or 0
+    dur = _diagnostic_number(step.get("duration"))
+    # An estimated or invalid step duration is not stated as the step's time.
+    elapsed = f"{dur:.1f}s — " if dur is not None and _supported_diagnostic_duration(step) else ""
     d = decomposition
 
     parts = []
+    from .parser import usable_token_count
+
+    tokens_value = step.get("tokens")
+    tokens = tokens_value if isinstance(tokens_value, dict) else {}
+    total = usable_token_count(tokens.get("total"))
+    token_note = f" ({total:,} total tokens)" if total is not None else ""
+    elapsed_label = "model request elapsed" if step.get("timing_source") == "model_request" else "unattributed step time"
 
     # Dominant component first
     if d["tool_pct"] >= d["inference_pct"] and d["tool_pct"] >= d["idle_pct"]:
@@ -746,20 +768,17 @@ def explain_hotspot(step: dict, decomposition: dict) -> str:
         else:
             parts.append(f"{d['tool_s']}s executing tools")
         if d["inference_s"] > 0:
-            tok = step["tokens"]["total"]
-            parts.append(f"{d['inference_s']}s LLM inference ({tok:,} tokens)")
+            parts.append(f"{d['inference_s']}s {elapsed_label}{token_note}")
     elif d["idle_pct"] >= d["inference_pct"]:
-        parts.append(f"{d['idle_s']}s idle gap before step (queuing or rate limiting)")
+        parts.append(f"{d['idle_s']}s recorded gap before step (cause unknown)")
         if d["tool_s"] > 0:
             parts.append(f"{d['tool_s']}s tool execution")
         # Mirror the other branches: never drop a component of the step's own
         # duration just because the pre-step idle gap dominates.
         if d["inference_s"] > 0:
-            tok = step["tokens"]["total"]
-            parts.append(f"{d['inference_s']}s LLM inference ({tok:,} tokens)")
+            parts.append(f"{d['inference_s']}s {elapsed_label}{token_note}")
     else:
-        tok = step["tokens"]["total"]
-        parts.append(f"{d['inference_s']}s LLM inference ({tok:,} tokens)")
+        parts.append(f"{d['inference_s']}s {elapsed_label}{token_note}")
         if d["tool_s"] > 0:
             parts.append(f"{d['tool_s']}s tool execution")
 
@@ -767,11 +786,11 @@ def explain_hotspot(step: dict, decomposition: dict) -> str:
         parts.append(f"{d['idle_s']}s idle")
 
     incomplete = " [timing incomplete]" if d["timing_incomplete"] else ""
-    return f"Step {idx}: {dur:.1f}s \u2014 {', '.join(parts)}{incomplete}"
+    return f"Step {idx}: {elapsed}{', '.join(parts)}{incomplete}"
 
 
 # ---------------------------------------------------------------------------
-# 4b. Performance bottlenecks (outlier + actionable cause)
+# 4b. Recorded performance outliers
 # ---------------------------------------------------------------------------
 
 _BN_MIN_ABS_S = 8.0
@@ -809,15 +828,15 @@ def _classify_performance_cause(
     step: dict,
     analytics_row: dict | None,
 ) -> str | None:
-    """Return cause key if the dominant component is an actionable bottleneck."""
-    idle_pct = float(decomp.get("idle_pct") or 0)
-    tool_pct = float(decomp.get("tool_pct") or 0)
-    inf_pct = float(decomp.get("inference_pct") or 0)
-    idle_s = float(decomp.get("idle_s") or 0)
-    tool_s = float(decomp.get("tool_s") or 0)
-    inference_s = float(decomp.get("inference_s") or 0)
+    """Return a legacy observation category; it does not establish a cause."""
+    idle_pct = _diagnostic_number(decomp.get("idle_pct")) or 0
+    tool_pct = _diagnostic_number(decomp.get("tool_pct")) or 0
+    inf_pct = _diagnostic_number(decomp.get("inference_pct")) or 0
+    idle_s = _diagnostic_number(decomp.get("idle_s")) or 0
+    tool_s = _diagnostic_number(decomp.get("tool_s")) or 0
+    inference_s = _diagnostic_number(decomp.get("inference_s")) or 0
 
-    # Idle/queue first — often the true wall-clock bottleneck and distinct from step work.
+    # A recorded gap is not evidence of queuing, rate limiting or exclusive wait.
     if idle_pct >= 40 and idle_s >= _BN_MIN_IDLE_S:
         return "idle"
 
@@ -825,21 +844,90 @@ def _classify_performance_cause(
         return "tool"
 
     if inf_pct >= 50 and inference_s >= _BN_MIN_INFERENCE_S:
-        tokens = step.get("tokens") or {}
-        tok_total = int(tokens.get("total") or 0) if isinstance(tokens, dict) else 0
-        cache_ratio = None
-        if analytics_row is not None:
-            cache_ratio = analytics_row.get("cache_ratio")
-        # Context waste: large prompt and/or weak cache hit rate.
-        if tok_total >= 40_000 or (
-            cache_ratio is not None and tok_total > 0 and float(cache_ratio) < 0.35
-        ):
+        if (prompt := _supported_prompt_count(step)) is not None and prompt >= 40_000:
             return "context"
-        # Extremely long model-side turn even without cache signal.
-        if inference_s >= 30:
-            return "inference"
+        return "inference"
 
     return None
+
+
+def _supported_prompt_count(step: dict) -> int | None:
+    """Reuse the recorded prompt equation, requiring actual usable evidence."""
+    from .native_evidence import get_field_evidence
+    from .parser import usable_token_count
+    from .prompt_construction import _observed_prompt
+
+    tokens = step.get("tokens")
+    if not isinstance(tokens, dict):
+        return None
+    usable = {"observed", "derived"}
+    if (get_field_evidence(step, "context")["status"] in usable
+            and any(usable_token_count(tokens.get(key)) is not None for key in ("context_window", "prompt_peak"))):
+        return _observed_prompt(step)[0]
+    atif = step.get("_atif")
+    if isinstance(atif, dict):
+        prompt = _observed_prompt(step)[0] if get_field_evidence(step, "tokens.input")["status"] in usable else None
+        return _consistent_prompt_cache(step, prompt)
+    if not all(get_field_evidence(step, "tokens." + key)["status"] in usable
+               for key in ("input", "output", "cache_read", "cache_write", "total")):
+        return None
+    if (usable_token_count(tokens.get("reasoning")) or 0) > 0 and get_field_evidence(step, "tokens.reasoning")["status"] not in usable:
+        return None
+    # Legacy numeric guards deliberately accept native placeholders. Do not
+    # let an unavailable occupancy extra bypass this stricter diagnostic guard.
+    counted_step = {**step, "tokens": {key: value for key, value in tokens.items()
+                                      if key not in {"context_window", "prompt_peak", "prompt_peak_cache_read"}}}
+    return _consistent_prompt_cache(step, _observed_prompt(counted_step)[0])
+
+
+def _consistent_prompt_cache(step: dict, prompt: int | None) -> int | None:
+    from .native_evidence import get_field_evidence
+    from .parser import usable_token_count
+
+    if prompt is None:
+        return None
+    counts = [usable_token_count(step["tokens"].get(key)) for key in ("cache_read", "cache_write")
+              if get_field_evidence(step, "tokens." + key)["status"] in {"observed", "derived"}]
+    return None if any(count is None for count in counts) or sum(count for count in counts if count is not None) > prompt else prompt
+
+
+def _supported_diagnostic_duration(step: dict) -> bool:
+    from .native_evidence import get_field_evidence
+
+    fact = get_field_evidence(step, "duration")
+    return (fact["status"] in {"observed", "derived"}
+            or fact["basis"] == "unstamped_normalized_snapshot")
+
+
+def _recorded_completion(step: dict) -> bool:
+    """Whether the step's completion is a recorded time rather than an estimate.
+
+    A supported duration implies one. A completion clock also counts without
+    a supported duration unless the duration is marked estimated: a Codex
+    child without task_complete ends at its last record.
+    """
+    if _supported_diagnostic_duration(step):
+        return True
+    from .native_evidence import get_field_evidence
+
+    return (bool(_diagnostic_number(step.get("time_completed_ms")))
+            and get_field_evidence(step, "duration")["status"] != "estimated")
+
+
+def _recorded_pre_step_gap(previous: dict | None, analytics_row: dict | None) -> float:
+    """A pre-step gap counts only when the previous step's completion is recorded."""
+    if previous is None or analytics_row is None or not _recorded_completion(previous):
+        return 0.0
+    return _diagnostic_number(analytics_row.get("idle_before_s")) or 0.0
+
+
+def _gap_only_decomposition(idle_s: float) -> dict:
+    """Components of a step whose own duration is unsupported: only the gap before it."""
+    return {
+        "tool_s": 0, "inference_s": 0, "idle_s": round(idle_s, 2),
+        "tool_pct": 0, "inference_pct": 0, "idle_pct": 100.0,
+        "timing_incomplete": True, "dominant_tool": None,
+    }
 
 
 def detect_performance_bottlenecks(
@@ -848,11 +936,20 @@ def detect_performance_bottlenecks(
     *,
     max_issues: int = _BN_MAX_ISSUES,
 ) -> list[dict]:
-    """Detect real performance bottlenecks (outlier + clear cause).
+    """Describe duration outliers with supported components and unknown cause.
 
-    Requires the step to exceed a session-relative duration floor **and** have
-    a dominant actionable cause: idle/queue, tool wait, or context/inference.
-    Prefer this over duration top-N rankings for Issues, KPI, and analysis.
+    A supported duration above a session-relative floor is described by its
+    dominant recorded gap, tool duration or model/residual interval. A context
+    observation also needs usable recorded prompt evidence. Completion totals
+    and analytics cache ratios do not establish context size, weak cache reuse
+    or an explanation.
+
+    A gap counts only after a recorded completion of the previous step, and a
+    model request has none of its own (see ``decompose_hotspot_duration``). A
+    recorded gap is held to the idle minimums rather than the session floor,
+    whatever the step's own duration evidence: that floor comes from supported
+    durations (in Codex only turn-final steps), and one long step can set it.
+    A step whose own duration is estimated or unsupported shows only that gap.
 
     Returns
     -------
@@ -861,30 +958,40 @@ def detect_performance_bottlenecks(
         ``decomposition``, ``explanation``.
     """
     asst = [
-        s for s in steps
-        if s.get("role") == "assistant" and isinstance(s.get("duration"), (int, float))
-        and float(s["duration"]) > 0
+        (position, s) for position, s in enumerate(steps)
+        if s.get("role") == "assistant" and (_diagnostic_number(s.get("duration")) or 0) > 0
     ]
     if not asst:
         return []
 
-    durations = [float(s["duration"]) for s in asst]
+    # Only supported durations set the floor or are ranked as the step's time.
+    durations = [float(s["duration"]) for _, s in asst if _supported_diagnostic_duration(s)]
     threshold = _duration_outlier_threshold(durations)
-    analytics_map = {a["index"]: a for a in step_analytics}
+    indices = Counter(step.get("index") for step in steps)
+    analytics_indices = Counter(row.get("index") for row in step_analytics)
+    analytics_map = {a["index"]: a for a in step_analytics if indices[a.get("index")] == analytics_indices[a.get("index")] == 1}
 
-    candidates: list[dict] = []
-    for step in asst:
+    candidates: list[tuple[float, dict]] = []
+    for position, step in asst:
         duration = float(step["duration"])
+        supported = _supported_diagnostic_duration(step)
         idx = int(step["index"])
         analytics_row = analytics_map.get(idx)
-        idle_gap = analytics_row.get("idle_before_s") if analytics_row else None
-        idle_for_impact = max(0.0, float(idle_gap or 0))
-        # Idle gaps sit outside step.duration; include them so queue stalls qualify.
-        if duration + idle_for_impact < threshold:
+        idle_gap = _recorded_pre_step_gap(steps[position - 1] if position else None, analytics_row)
+        own_s = duration if supported else 0.0
+        # A pre-step gap sits outside the elapsed time of the step itself. Below
+        # the floor, or without a supported duration, only a gap can be shown.
+        outlier = supported and own_s + idle_gap >= threshold
+        if not outlier and idle_gap < _BN_MIN_IDLE_S:
             continue
-        decomp = decompose_hotspot_duration(step, analytics_row, idle_gap)
+        if supported:
+            decomp = decompose_hotspot_duration(step, analytics_row, idle_gap)
+        elif step.get("timing_source") == "model_request":
+            continue  # no gap of its own, as in decompose_hotspot_duration
+        else:
+            decomp = _gap_only_decomposition(idle_gap)
         cause = _classify_performance_cause(decomp, step, analytics_row)
-        if cause is None:
+        if cause is None or (not outlier and cause != "idle"):
             continue
 
         explanation = explain_hotspot(step, decomp)
@@ -895,39 +1002,37 @@ def detect_performance_bottlenecks(
         idle_s = float(decomp.get("idle_s") or 0)
 
         if cause == "idle":
-            title = f"Idle/queue bottleneck before #{idx} ({idle_s:.0f}s gap)"
+            title = f"Recorded gap before #{idx} ({idle_s:.0f}s gap)"
             detail = explanation[:200]
             why = (
-                "Large pre-step idle usually means queuing or rate limiting — "
-                "reduce parallel pressure or wait policy rather than changing prompts."
+                "The recording shows a timestamp gap before this step. Activity during the gap and its cause are unknown."
             )
         elif cause == "tool":
             label = f"{tool_name}: {tool_target}" if tool_target else tool_name
             short = label if len(label) <= 40 else (label[:37] + "…")
-            title = f"Tool bottleneck: {short} ({tool_s:.1f}s)"
+            title = f"Long recorded tool time: {short} ({tool_s:.1f}s)"
             # Keep the full label (title truncates it) so the UI can show the
             # whole command/target in the folded detail.
             detail = f"{label} — {explanation}"[:200]
             why = (
-                "Most of this outlier step was spent in a tool — prefer cheaper tools, "
-                "narrower scopes, or caching results instead of repeating heavy calls."
+                "Recorded tool durations are the largest measured component. Exclusive wait and the cause of the duration are unknown."
             )
         elif cause == "context":
-            title = f"Context/cache bottleneck at #{idx} ({duration:.1f}s)"
+            title = f"Long step with recorded context at #{idx} ({duration:.1f}s)"
             detail = explanation[:200]
             why = (
-                "Long inference with heavy tokens or weak cache hits — trim context, "
-                "improve cache locality, or avoid reloading large files each turn."
+                "A large recorded prompt or context accompanies this long step. The contributions of context size "
+                "and cache reuse to its duration are unknown."
             )
         else:  # inference
-            title = f"Inference bottleneck at #{idx} ({duration:.1f}s)"
+            title = f"Long recorded step at #{idx} ({duration:.1f}s)"
             detail = explanation[:200]
             why = (
-                "Outlier model-side turn with little tool wait — often oversized "
-                "reasoning or prompt; tighten instructions or split the task."
+                "The recording shows a long model-request or residual interval. Its cause is unknown."
             )
 
-        candidates.append({
+        # Prefer the largest wall impact: supported own duration plus the gap.
+        candidates.append((own_s + float(decomp.get("idle_s") or 0), {
             "step_idx": idx,
             "duration": duration,
             "cause": cause,
@@ -936,12 +1041,7 @@ def detect_performance_bottlenecks(
             "why": why,
             "decomposition": decomp,
             "explanation": explanation,
-        })
+        }))
 
-    # Prefer largest wall impact; for idle, use idle_s as secondary sort key via duration+idle.
-    def _impact(item: dict) -> float:
-        d = item["decomposition"]
-        return float(item["duration"]) + float(d.get("idle_s") or 0)
-
-    candidates.sort(key=_impact, reverse=True)
-    return candidates[:max_issues]
+    candidates.sort(key=lambda candidate: candidate[0], reverse=True)
+    return [row for _, row in candidates[:max_issues]]

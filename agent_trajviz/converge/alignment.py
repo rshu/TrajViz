@@ -1,4 +1,4 @@
-"""Trajectory alignment: greedy forward-match, P/R/F1, harmful divergence."""
+"""Trajectory alignment: weighted monotonic matching, P/R/F1, harmful divergence."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import re
 
 from .canonical import (
     CanonicalAction, compute_action_cost, semantic_equivalent,
-    canonicalize_steps, assign_effect_labels, _comparison_actions, DEFAULT_TOKEN_RATE,
+    canonicalize_steps, assign_effect_labels, _ComparisonAction, _comparison_actions, DEFAULT_TOKEN_RATE,
 )
 
 
@@ -26,7 +26,9 @@ def _session_duration_s(raw: dict) -> float | None:
     """Session wall-clock duration in seconds from timing.started_at / finished_at."""
     if not isinstance(raw, dict):
         return None
-    timing = raw.get("timing") if isinstance(raw.get("timing"), dict) else {}
+    timing = raw.get("timing")
+    if not isinstance(timing, dict):
+        return None
     started, finished = timing.get("started_at"), timing.get("finished_at")
     if not (isinstance(started, str) and isinstance(finished, str) and started and finished):
         return None
@@ -40,21 +42,48 @@ def _session_duration_s(raw: dict) -> float | None:
         return None
 
 
+def _runtime_accounting(raw: dict, steps: list[dict], *, estimated: bool | None = None,
+                        format_id: str | None = None) -> dict:
+    """Use the shared runtime usage ledger without rebuilding task evidence.
+
+    A loaded run's own *estimated* flag and *format_id* win, as in the ledger:
+    a lightweight export's raw no longer identifies its format, and a snapshot
+    or a run built from steps carries no estimate marker. Raw detection is the
+    fallback when a caller passes ``None``.
+    """
+    from agent_trajviz.insight.loaders import detect_format, tokens_are_estimates
+    from agent_trajviz.insight.native_evidence import is_copied_context
+    from agent_trajviz.insight.tasks import _count_usage, _empty_usage
+
+    usage = _empty_usage()
+    format_id = format_id or detect_format(raw)
+    estimates = tokens_are_estimates(raw) if estimated is None else estimated
+    for step in steps:
+        _count_usage(step, usage, estimated=estimates, format_id=format_id)
+    return {"usage": usage,
+            "tool_calls": sum(len(step.get("tool_calls", [])) for step in steps if not is_copied_context(step)),
+            "copied_steps": sum(is_copied_context(step) for step in steps)}
+
+
 # ---------------------------------------------------------------------------
-# Greedy forward-match alignment
+# Weighted monotonic alignment
 # ---------------------------------------------------------------------------
 
 def align_trajectories(
     reference: list[CanonicalAction],
     compared: list[CanonicalAction],
     fuzzy_commands: bool = False,
+    token_rate: float = DEFAULT_TOKEN_RATE,
 ) -> dict:
     """Longest common subsequence alignment with effect_label compatibility.
 
     Uses dynamic programming to find the maximum-weight monotonic matching:
     matched pairs (i1,j1), (i2,j2), ... satisfy i1<i2 and j1<j2, preserving
-    trajectory order in both sequences. This measures trajectory convergence
-    (ordered behavioral similarity), not unordered behavioral overlap.
+    trajectory order in both sequences. A pair weighs the cost of both its
+    actions at *token_rate* (counts when a side has no cost data), so the
+    matching does not depend on which run is the reference. This measures
+    trajectory convergence (ordered behavioral similarity), not unordered
+    behavioral overlap.
 
     Returns {matched_pairs, unrecovered, extra} where:
     - matched_pairs: list of (ref_idx, cmp_idx) tuples (monotonically ordered)
@@ -86,6 +115,27 @@ def align_trajectories(
             "extra": [j for j, _ in cmp_non_reason],
         }
 
+    def orientation_key(rows: list[tuple[int, CanonicalAction]]) -> tuple:
+        # Choose one direction for DP ties, independent of which run the
+        # caller names the reference. Equal matched total costs can have
+        # different recall/precision weights, so a directional up/left tie
+        # would otherwise still change F1 when the arguments are swapped.
+        # Include the fields used by semantic_equivalent, fuzzy reduction and
+        # cost weighting; source ids and step indices do not affect matching.
+        return tuple((
+            a.action_type, a.target, a.effect_label, compute_action_cost(a, token_rate),
+            isinstance(a, _ComparisonAction), getattr(a, "_working_directory", ""),
+            a.args.get("command") if isinstance(a.args.get("command"), str) else "",
+        ) for _, a in rows)
+
+    if orientation_key(cmp_non_reason) < orientation_key(ref_non_reason):
+        reverse = align_trajectories(compared, reference, fuzzy_commands, token_rate)
+        return {
+            "matched_pairs": [(j, i) for i, j in reverse["matched_pairs"]],
+            "unrecovered": reverse["extra"],
+            "extra": reverse["unrecovered"],
+        }
+
     # Precompute match matrix to avoid redundant semantic_equivalent calls
     match = [[False] * m for _ in range(n)]
     for i in range(n):
@@ -94,21 +144,35 @@ def align_trajectories(
             cmp_action = cmp_non_reason[j][1]
             match[i][j] = semantic_equivalent(ref_action, cmp_action, fuzzy_commands)
 
-    # DP table: dp[i][j] = max matches using ref_non_reason[:i] and cmp_non_reason[:j]
-    dp = [[0] * (m + 1) for _ in range(n + 1)]
+    # A matched pair is credited with both actions' costs, exactly as
+    # compute_alignment_metrics weighs recall and precision (counts when either
+    # side has no cost data). Ties keep more pairs, then the fixed orientation
+    # above makes the matching independent of the caller's reference choice.
+    ref_cost = [compute_action_cost(a, token_rate) for _, a in ref_non_reason]
+    cmp_cost = [compute_action_cost(a, token_rate) for _, a in cmp_non_reason]
+    if sum(ref_cost) == 0 or sum(cmp_cost) == 0:
+        ref_cost, cmp_cost = [1.0] * n, [1.0] * m
+
+    def pair_value(i: int, j: int) -> tuple[float, int]:
+        weight, count = dp[i - 1][j - 1]
+        return weight + ref_cost[i - 1] + cmp_cost[j - 1], count + 1
+
+    # DP table: dp[i][j] = best (matched cost, matched pairs) using
+    # ref_non_reason[:i] and cmp_non_reason[:j].
+    dp: list[list[tuple[float, int]]] = [[(0.0, 0)] * (m + 1) for _ in range(n + 1)]
 
     for i in range(1, n + 1):
         for j in range(1, m + 1):
+            best = max(dp[i - 1][j], dp[i][j - 1])
             if match[i - 1][j - 1]:
-                dp[i][j] = dp[i - 1][j - 1] + 1
-            else:
-                dp[i][j] = max(dp[i - 1][j], dp[i][j - 1])
+                best = max(best, pair_value(i, j))
+            dp[i][j] = best
 
     # Backtrack to recover matched pairs (reuses precomputed match matrix)
     matched_pairs: list[tuple[int, int]] = []
     i, j = n, m
     while i > 0 and j > 0:
-        if match[i - 1][j - 1] and dp[i][j] == dp[i - 1][j - 1] + 1:
+        if match[i - 1][j - 1] and dp[i][j] == pair_value(i, j):
             ref_idx = ref_non_reason[i - 1][0]
             cmp_idx = cmp_non_reason[j - 1][0]
             matched_pairs.append((ref_idx, cmp_idx))
@@ -370,11 +434,18 @@ def build_comparison_report_from_steps(
     task_id: str = "",
     ref_labels: dict[int, dict[str, str]] | None = None,
     cmp_labels: dict[int, dict[str, str]] | None = None,
+    ref_tokens_estimated: bool | None = None,
+    cmp_tokens_estimated: bool | None = None,
+    ref_format: str | None = None,
+    cmp_format: str | None = None,
 ) -> dict:
     """Core comparison pipeline over already-loaded trajectories.
 
     Single implementation shared by build_comparison_report (file paths) and
     agent_trajviz.insight.comparison.run_comparison (pre-loaded dicts).
+    *ref_tokens_estimated*/*cmp_tokens_estimated* and *ref_format*/*cmp_format*
+    are the loaded runs' own estimate flags and format ids for headline usage
+    accounting; when ``None`` each is read from the raw dicts.
     """
     if ref_raw.get("_otel") or cmp_raw.get("_otel"):
         raise TranscriptAlignmentUnavailable(
@@ -399,35 +470,36 @@ def build_comparison_report_from_steps(
     # Layer 1: Outcome
     ref_success = _detect_success(ref_steps)
     cmp_success = _detect_success(cmp_steps)
-    ref_tokens = sum(s["tokens"]["total"] for s in ref_steps)
-    cmp_tokens = sum(s["tokens"]["total"] for s in cmp_steps)
+    ref_accounting = _runtime_accounting(ref_raw, ref_steps, estimated=ref_tokens_estimated, format_id=ref_format)
+    cmp_accounting = _runtime_accounting(cmp_raw, cmp_steps, estimated=cmp_tokens_estimated, format_id=cmp_format)
 
     outcome = {
         "reference_success": ref_success,
         "compared_success": cmp_success,
         "reference_steps": len(ref_steps),
         "compared_steps": len(cmp_steps),
-        "reference_tokens": ref_tokens,
-        "compared_tokens": cmp_tokens,
+        "reference_tokens": ref_accounting["usage"]["tokens"],
+        "compared_tokens": cmp_accounting["usage"]["tokens"],
         "reference_filename": os.path.basename(ref_path) if ref_path else "",
         "compared_filename": os.path.basename(cmp_path) if cmp_path else "",
         "reference_format": _describe_format(ref_raw),
         "compared_format": _describe_format(cmp_raw),
         "reference_duration_s": _session_duration_s(ref_raw),
         "compared_duration_s": _session_duration_s(cmp_raw),
-        "reference_tool_calls": sum(len(s.get("tool_calls", [])) for s in ref_steps),
-        "compared_tool_calls": sum(len(s.get("tool_calls", [])) for s in cmp_steps),
+        "reference_tool_calls": ref_accounting["tool_calls"],
+        "compared_tool_calls": cmp_accounting["tool_calls"],
         "success_detection": "heuristic (finish marker, not task correctness)",
     }
 
     # Layer 2: Alignment
-    alignment = align_trajectories(ref_actions, cmp_actions, fuzzy_commands)
+    alignment = align_trajectories(ref_actions, cmp_actions, fuzzy_commands, token_rate=token_rate)
     metrics = compute_alignment_metrics(alignment, ref_actions, cmp_actions, token_rate)
 
     # Determine target files for milestone grounding
     from agent_trajviz.insight.diagnostics import identify_target_files
     def _norm(p):
         return os.path.normpath(p) if p else p
+    milestone_targets: set[str] | None
     if anchor_files:
         milestone_targets = {_norm(f) for f in anchor_files}
     else:
@@ -487,6 +559,12 @@ def build_comparison_report_from_steps(
                 "Unanchored Layer 2 metrics are informational. Consider using --anchor-patch."
             )
     notes.append("This comparison is observational for one task pair.")
+    notes.append("Headline step counts include all loaded source rows. Copied context is excluded from headline token and tool-call counts.")
+    notes.append("Token counts are known recorded usage subtotals. Estimates are excluded; partial or missing usage means a subtotal can be incomplete.")
+    for label, accounting in (("Reference", ref_accounting), ("Compared", cmp_accounting)):
+        usage = accounting["usage"]
+        notes.append(f"{label} token coverage: {usage['observed']} known, {usage['partial']} partial, "
+                     f"{usage['missing']} missing; {accounting['copied_steps']} copied source rows excluded.")
     notes.append("File paths inside a recorded session working directory are compared relative to that directory; "
                  "other paths retain their existing identity.")
     notes.append("Patterns are not promoted to general knowledge until confirmed across tasks.")
@@ -521,6 +599,11 @@ def build_comparison_report_from_steps(
         "reference_agent": ref_agent,
         "compared_agent": cmp_agent,
         "outcome": outcome,
+        "headline_usage_coverage": {
+            side: {"known": accounting["usage"]["observed"], "partial": accounting["usage"]["partial"],
+                   "missing": accounting["usage"]["missing"], "copied_source_rows": accounting["copied_steps"]}
+            for side, accounting in (("reference", ref_accounting), ("compared", cmp_accounting))
+        },
         "alignment": {**metrics, **harmful},
         "milestones": milestone_deltas,
         "ref_milestones": ref_milestones,

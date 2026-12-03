@@ -6,6 +6,7 @@ import html
 from html.parser import HTMLParser
 import importlib
 import importlib.metadata
+import importlib.util
 import json
 from pathlib import Path
 import re
@@ -15,7 +16,7 @@ from collections.abc import Mapping
 from urllib.parse import unquote, urlsplit, urlunsplit
 
 PUBLIC_MODULES = ("agent_trajviz", "agent_trajviz.figures", "agent_trajviz.dashboard",
-                  "agent_trajviz.llm", "agent_trajviz.attribution", "agent_trajviz.awe")
+                  "agent_trajviz.llm", "agent_trajviz.attribution", "agent_trajviz.awe", "agent_trajviz.library")
 GUIDES = ("index", "quickstart", "guides", "data-reference", "awe")
 SOURCE_MODE = "readme"
 TEMPLATES = Path(__file__).resolve().parents[1] / "docs"
@@ -87,9 +88,14 @@ def page_html(page: Path, title: str, body: str, version: str, label: str, base_
 
 
 def rewrite_markdown_links(rendered: str) -> str:
+    """Keep README API links inside the generated page's documentation version."""
     def replace(match):
         target = html.unescape(match.group(2))
         parts = urlsplit(target)
+        if parts.scheme == "https" and parts.netloc == "rshu.github.io" and parts.path.startswith("/TrajViz/stable/api/"):
+            # The absolute stable URL works on GitHub and PyPI. Generated guides
+            # live at a version root and must use that version's own reference.
+            target = urlunsplit(("", "", parts.path.removeprefix("/TrajViz/stable/"), parts.query, parts.fragment))
         if not parts.scheme and not parts.netloc and parts.path.endswith(".md"):
             target = urlunsplit(("", "", parts.path[:-3] + ".html", parts.query, parts.fragment))
         return match.group(1) + html.escape(target, quote=True) + match.group(3)
@@ -211,6 +217,9 @@ def _public_docs():
     for name in PUBLIC_MODULES:
         if legacy and name == "agent_trajviz.awe":
             continue
+        if name == "agent_trajviz.library" and importlib.util.find_spec(name) is None:
+            # Stable documentation can be built against an older released wheel.
+            continue
         imported = importlib.import_module(name)
         names = getattr(imported, "__all__", None)
         if not isinstance(names, (list, tuple)) or not all(isinstance(item, str) for item in names):
@@ -330,6 +339,33 @@ def build(output: Path, docs_root: Path | None = None, *, package_root: Path | N
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name):
             raise DocsError("Invalid schema filename in public API.")
         _write(output, f"schema/{name}.json", json.dumps(schema, indent=2, ensure_ascii=False, allow_nan=False) + "\n")
+    collection_schemas = (importlib.import_module("agent_trajviz.library").library_schemas()
+                          if "agent_trajviz.library" in modules else {})
+    pricing_schemas = package.pricing_schemas() if hasattr(package, "pricing_schemas") else {}
+    timing_schemas = {"wait_capture": package.wait_capture_schema()} if hasattr(package, "wait_capture_schema") else {}
+    capture_schemas = {"request_capture": package.request_capture_schema()} if hasattr(package, "request_capture_schema") else {}
+    task_schemas = {"task_definitions": package.task_definitions_schema()} if hasattr(package, "task_definitions_schema") else {}
+    recommendation_schemas = ({"validation_links": package.recommendation_validation_links_schema()}
+                              if hasattr(package, "recommendation_validation_links_schema") else {})
+    review_schemas = {"review_notes": package.review_notes_schema()} if hasattr(package, "review_notes_schema") else {}
+    if hasattr(package, "review_extract_schema"):
+        review_schemas["review_extract"] = package.review_extract_schema()
+    if hasattr(package, "task_intents_schema"):
+        review_schemas["task_intents"] = package.task_intents_schema()
+    if hasattr(package, "swebench_result_receipt_schema"):
+        review_schemas["swebench_result_receipt"] = package.swebench_result_receipt_schema()
+    bundle_schemas = ({"analysis_bundle_manifest": package.analysis_bundle_manifest_schema()}
+                      if hasattr(package, "analysis_bundle_manifest_schema") else {})
+    navigation_schemas = ({"workflow_bookmarks": package.workflow_bookmarks_schema()}
+                          if hasattr(package, "workflow_bookmarks_schema") else {})
+    for folder, entries in (("library", collection_schemas), ("pricing", pricing_schemas), ("timing", timing_schemas),
+                            ("capture", capture_schemas), ("tasks", task_schemas),
+                            ("recommendations", recommendation_schemas), ("review", review_schemas),
+                            ("bundles", bundle_schemas), ("navigation", navigation_schemas)):
+        for name, schema in entries.items():
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name):
+                raise DocsError("Invalid standalone schema filename in public API.")
+            _write(output, f"schema/{folder}/{name}.json", json.dumps(schema, indent=2, ensure_ascii=False, allow_nan=False) + "\n")
     rows = []
     for name, entry in package.VIEW_CATALOG.items():
         entry = _plain(entry)
@@ -342,17 +378,49 @@ def build(output: Path, docs_root: Path | None = None, *, package_root: Path | N
                     f'<td><a href="../schema/{name}.json">JSON schema</a></td></tr>')
     additional = "".join(f'<li><a href="../schema/{name}.json"><code>{html.escape(name)}</code></a></li>'
                          for name in sorted(set(schemas) - set(package.VIEW_CATALOG)))
+    collections = ("<h2 id=\"collection-schemas\">Local session library schemas</h2>"
+                   "<p>Collection records are separate from single-trajectory views. "
+                   '<a href="../api/agent_trajviz/library.html">Browse the library API</a>.</p><ul>'
+                   + "".join(f'<li><a href="../schema/library/{name}.json"><code>{html.escape(name)}</code></a></li>'
+                             for name in sorted(collection_schemas)) + "</ul>") if collection_schemas else ""
+    pricing = ('<h2 id="pricing-schemas">Local pricing input schemas</h2><ul>'
+               + "".join(f'<li><a href="../schema/pricing/{name}.json"><code>{html.escape(name)}</code></a></li>'
+                         for name in sorted(pricing_schemas)) + "</ul>") if pricing_schemas else ""
+    timing = ('<h2 id="timing-schemas">Monotonic timing capture schema</h2><ul>'
+              '<li><a href="../schema/timing/wait_capture.json"><code>wait_capture</code></a></li></ul>') if timing_schemas else ""
+    capture = ('<h2 id="request-capture-schemas">Saved client request schema</h2><ul>'
+               '<li><a href="../schema/capture/request_capture.json"><code>request_capture</code></a></li></ul>') if capture_schemas else ""
+    tasks = ('<h2 id="task-definition-schemas">Reviewed task definition schema</h2><ul>'
+             '<li><a href="../schema/tasks/task_definitions.json"><code>task_definitions</code></a></li></ul>') if task_schemas else ""
+    recommendations = ('<h2 id="recommendation-schemas">Reviewed recommendation links</h2><ul>'
+                       '<li><a href="../schema/recommendations/validation_links.json">'
+                       '<code>validation_links</code></a></li></ul>') if recommendation_schemas else ""
+    review = ('<h2 id="review-schemas">Offline review schemas</h2><ul>'
+              + "".join(f'<li><a href="../schema/review/{name}.json"><code>{html.escape(name)}</code></a></li>'
+                        for name in sorted(review_schemas)) + "</ul>") if review_schemas else ""
+    bundles = ('<h2 id="bundle-schemas">Portable analysis bundle manifest</h2><ul>'
+               '<li><a href="../schema/bundles/analysis_bundle_manifest.json">'
+               '<code>analysis_bundle_manifest</code></a></li></ul>') if bundle_schemas else ""
+    navigation = ('<h2 id="navigation-schemas">Workflow navigation schema</h2><ul>'
+                  '<li><a href="../schema/navigation/workflow_bookmarks.json">'
+                  '<code>workflow_bookmarks</code></a></li></ul>') if navigation_schemas else ""
     body = (f'<h1 id="view-catalog">Views and JSON schemas</h1><p>{len(package.VIEW_CATALOG)} built-in views and '
             f'{len(schemas)} schemas from the installed public API, version {html.escape(version)}.</p>'
             '<p><a href="../data-reference.html">Read the data reference</a></p><div class="tv-table">'
             '<table><caption>Built-in trajectory views</caption><thead><tr><th>View ID</th><th>Title</th><th>Kind</th>'
             '<th>Description and options</th><th>Schema</th></tr></thead><tbody>' + "".join(rows) + '</tbody></table></div>'
-            '<h2 id="additional-schemas">Comparison, group and label schemas</h2><ul>' + additional + '</ul>')
+            '<h2 id="additional-schemas">Comparison, group and label schemas</h2><ul>' + additional + '</ul>'
+            + collections + pricing + timing + capture + tasks + recommendations + review + bundles + navigation)
     page = Path("data/views.html")
     _write(output, page, page_html(page, "Views and schemas", body, version, version_label, base_url))
     report = {"version": version, "version_label": version_label, "package": str(package_file),
               "source_mode": SOURCE_MODE,
               "api_modules": list(modules), "catalog_views": len(package.VIEW_CATALOG), "schemas": len(schemas),
+              "collection_schemas": len(collection_schemas), "pricing_schemas": len(pricing_schemas), "timing_schemas": len(timing_schemas),
+              "capture_schemas": len(capture_schemas),
+              "task_schemas": len(task_schemas), "recommendation_schemas": len(recommendation_schemas),
+              "review_schemas": len(review_schemas), "bundle_schemas": len(bundle_schemas),
+              "navigation_schemas": len(navigation_schemas),
               **check_site(output, allow_version_links=True)}
     _write(output, "build-info.json", json.dumps({key: value for key, value in report.items() if key != "package"}, indent=2) + "\n")
     if check_examples:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import math
 import zipfile
+import zlib
 from typing import Any
 
 from .claude_files import _read_member, _safe_member
@@ -12,6 +13,9 @@ from .common import decode_session_text
 from .parse import _normalize_payload, _parse_trajectory_text
 from .pi import _pi_extract_usage
 from .sniff import _detect_event_stream_format
+from ..import_report import manifest_member
+from ..pricing_capture import capture_pi_event
+from ..pricing_identity import capture_pricing_identity
 
 
 def pi_session_usage(events: list) -> dict[str, Any]:
@@ -49,25 +53,40 @@ def normalize_pi_stream(events: list) -> tuple[list, bool, list[str]]:
     """
     streamed = any(isinstance(event, dict) and event.get("type") in {"message_start", "message_update", "message_end"}
                    for event in events)
+    session_id = next((event.get("id") for event in events if isinstance(event, dict) and event.get("type") == "session"
+                       and isinstance(event.get("id"), str)), "")
+
+    def owned(event, raw_index, prefix=""):
+        copied = {key: value for key, value in event.items() if key not in {"_charge_evidence", "_pricing_identity"}}
+        copied["_charge_evidence"] = capture_pi_event(copied, raw_index=raw_index, session_id=session_id, prefix=prefix)
+        message = copied.get("message")
+        if copied.get("type") == "message" and isinstance(message, dict) and message.get("role") == "assistant":
+            identity = capture_pricing_identity(message.get("provider"), message.get("model"),
+                basis="pi.assistant_message_model", raw_index=raw_index, pointer=prefix + "/message",
+                message_id=copied.get("id"), session_id=session_id, timestamp=message.get("timestamp"))
+            if identity is not None:
+                copied["_pricing_identity"] = identity
+        return copied
+
     if not streamed:
-        return events, False, []
+        return [owned(event, index) if isinstance(event, dict) else event for index, event in enumerate(events)], False, []
     finalized = []
     started = ended = 0
-    for event in events:
+    for raw_index, event in enumerate(events):
         if not isinstance(event, dict):
             continue
         kind = event.get("type")
         if kind == "session":
-            finalized.append(event)
+            finalized.append(owned(event, raw_index))
         elif kind == "message_start":
             started += 1
         elif kind == "message_end" and isinstance(event.get("message"), dict):
             ended += 1
-            finalized.append({"type": "message", "message": event["message"]})
+            finalized.append(owned({"type": "message", "message": event["message"]}, raw_index))
         elif kind == "entry_appended" and isinstance(event.get("entry"), dict):
-            finalized.append(event["entry"])
+            finalized.append(owned(event["entry"], raw_index, "/entry"))
         elif kind == "compaction_end" and isinstance(event.get("result"), dict) and not event.get("aborted"):
-            finalized.append({**event["result"], "type": "compaction"})
+            finalized.append(owned({**event["result"], "type": "compaction"}, raw_index, "/result"))
         elif kind == "session_info_changed":
             finalized.append({"type": "session_info", "name": event.get("name") or ""})
     warnings = []
@@ -124,7 +143,8 @@ def select_pi_branch(events: list) -> tuple[list, dict[str, Any], list[str]]:
     return [event for event in events if isinstance(event, dict) and event.get("type") == "session"] + selected, context, warnings
 
 
-def parse_pi_zip(file_path: str, *, data: bytes | None = None) -> list | dict | None:
+def parse_pi_zip(file_path: str, *, data: bytes | None = None,
+                 source_members: list[dict] | None = None) -> list | dict | None:
     """Read one Pi session without extracting ZIP members or following forks."""
     try:
         with zipfile.ZipFile(io.BytesIO(data) if data is not None else file_path) as archive:
@@ -141,12 +161,22 @@ def parse_pi_zip(file_path: str, *, data: bytes | None = None) -> list | dict | 
                 raw = _read_member(archive, info, budget)
                 payload, error = _parse_trajectory_text(decode_session_text(raw), str(path))
                 if error:
+                    if source_members is not None:
+                        source_members.append(manifest_member(str(path), "data", data=raw,
+                                                              status="skipped", reason="invalid_json"))
                     continue
                 payload = _normalize_payload(payload, str(path))
                 if isinstance(payload, list) and _detect_event_stream_format(payload) == "pi":
                     sessions.append(payload)
+                    if source_members is not None:
+                        header = next((row for row in payload if isinstance(row, dict) and row.get("type") == "session"), {})
+                        source_members.append(manifest_member(str(path), "parent", data=raw, payload=payload,
+                                                              session_id=header.get("id"), parent_id=header.get("parentSession")))
                     if len(sessions) > 1:
                         return {"_error": "Zip contains multiple Pi sessions; upload one session at a time."}
+                elif source_members is not None:
+                    source_members.append(manifest_member(str(path), "data", data=raw, payload=payload,
+                                                          status="skipped", reason="not_native_pi_session"))
             return sessions[0] if sessions else None
-    except (OSError, UnicodeError, ValueError, RuntimeError, zipfile.BadZipFile, EOFError) as exc:
+    except (OSError, UnicodeError, ValueError, RuntimeError, zipfile.BadZipFile, EOFError, zlib.error) as exc:
         return {"_error": f"Could not read Pi session zip: {exc}"}

@@ -114,46 +114,35 @@ def test_misaligned_pairwise_labels_do_not_invent_phase_charts(app, tmp_path):
     assert not result[1].data and not result[2].data
 
 
-def test_summary_parent_hides_empty_state_and_reveals_valid_labels(app, tmp_path):
-    from agent_trajviz.insight.session import session_from_run
-
-    run = _run()
-    assert not upload.pack_load(session_from_run(run))["summary_area"]["visible"]
+def test_label_badge_stays_mounted_and_reflects_the_sidecar(app, tmp_path):
     labels = tmp_path / "sparse-labels.json"
     labels.write_text(json.dumps({"taxonomy_version": "v1", "steps": [{
         "index": 1, "phase": "understand", "action": "code_reading",
     }]}))
     handler = _handler(app, "do_load_labels")
-    assert handler.outputs[0].visible is False
-    loaded = handler.fn(str(labels), False, run)
-    assert "Labels loaded" in loaded[0]["value"]
-    assert loaded[0]["visible"] and loaded[-1]["visible"]
-    cleared = handler.fn(None, False, run)
-    assert cleared[0]["value"] == ""
-    assert not cleared[0]["visible"] and not cleared[-1]["visible"]
+    assert handler.outputs[0].visible is True
+    loaded = handler.fn(str(labels), False, _run())
+    assert "Labels loaded" in loaded[0]
+    assert "overview-labels-ready" in loaded[1]
+    assert handler.fn(None, False, _run())[0] == ""
     labels.write_text(json.dumps({"taxonomy_version": "v1", "steps": [{"index": 999}]}))
-    failed = handler.fn(str(labels), False, run)
-    assert "Labels could not be loaded" in failed[0]["value"]
-    assert failed[0]["visible"] and failed[-1]["visible"]
+    failed = handler.fn(str(labels), False, _run())
+    assert "Labels could not be loaded" in failed[0]
+    assert "overview-labels-ready" not in failed[1]
 
 
-def test_label_clear_keeps_current_run_warning_parent_visible(app):
+def test_label_actions_leave_trajectory_warnings_to_the_trajectory_loader(app):
     from agent_trajviz.insight.session import session_from_run
 
     payload = _run().to_dict(include_raw=True)
     payload["raw"]["_load_warnings"] = ["Some records were unavailable"]
-    run = tv.Trajectory.from_dict(payload)
-    packed = upload.pack_load(session_from_run(run))
+    packed = upload.pack_load(session_from_run(tv.Trajectory.from_dict(payload)))
     assert packed["summary_area"]["visible"]
     assert "Some records were unavailable" in packed["summary_banner"]["value"]
-    cleared = _handler(app, "do_load_labels").fn(None, False, run)
-    assert cleared[0]["value"] == ""
-    assert not cleared[0]["visible"] and cleared[-1]["visible"]
-    reset = _handler(app, "_reset_labels")
-    assert _handler(app, "do_load_labels").outputs[-1] not in reset.outputs
-
-
-def test_label_clear_does_not_hide_a_failed_load_banner(app):
-    result = _handler(app, "do_load_labels").fn(None, False, None, "<p>Could not load this trajectory</p>")
-    assert result[0]["value"] == ""
-    assert not result[0]["visible"] and result[-1]["visible"]
+    loader = _handler(app, "_do_load")
+    warning_summary = next(component for component in loader.outputs
+                          if getattr(component, "elem_id", None) == "trajectory-warning-summary")
+    for action in ("do_load_labels", "_reset_labels"):
+        handler = _handler(app, action)
+        assert warning_summary not in handler.inputs
+        assert warning_summary not in handler.outputs

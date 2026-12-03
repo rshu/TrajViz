@@ -1,0 +1,303 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:agent-trajviz:client-json-capture:1",
+  "title": "Saved redacted client JSON request capture",
+  "description": "Explicit client-provided canonical request records pinned to one loaded recording. Records are saved client evidence, not authenticated HTTP traffic, provider processing, hidden prompt state or model attention. No reference or recorded action is executed.",
+  "$comment": "The decoder also enforces finite JSON size, depth, snapshot pins, response anchors, earlier same-lineage predecessors and disjoint redacted and recorded fields. It rejects transport fields and credential-like strings in parameters, except field and definition names in JSON Schema. Keep secrets out of literal prompt content, including tools and messages.",
+  "type": "object",
+  "required": [
+    "type",
+    "schema_version",
+    "profile",
+    "capture_id",
+    "source",
+    "requests"
+  ],
+  "properties": {
+    "type": {
+      "const": "trajviz-client-json-capture"
+    },
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "profile": {
+      "const": "trajviz_client_json_v1"
+    },
+    "capture_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?(?![\\s\\S])"
+    },
+    "source": {
+      "type": "object",
+      "required": [
+        "snapshot_sha256",
+        "step_count"
+      ],
+      "properties": {
+        "snapshot_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+        },
+        "step_count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000
+        }
+      },
+      "additionalProperties": false
+    },
+    "requests": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 10000,
+      "items": {
+        "type": "object",
+        "required": [
+          "request_id",
+          "canonical_position",
+          "body"
+        ],
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512,
+            "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?(?![\\s\\S])"
+          },
+          "canonical_position": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 99999
+          },
+          "body": {
+            "type": "object",
+            "required": [],
+            "properties": {
+              "system": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "object"
+                    }
+                  }
+                ]
+              },
+              "tools": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "messages": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "parameters": {
+                "type": "object",
+                "description": "Recorded redacted generation parameters. A name that ends like a transport or authentication field, such as extra_headers, openai_api_key, Proxy-Authorization, aws_secret_access_key or base_url, is rejected. This schema checks top-level names; the decoder also checks nested names and string values. Literal prompt/tool schemas are not rewritten.",
+                "propertyNames": {
+                  "not": {
+                    "pattern": "^\\s*[_-]*(?:[tT][_-]*[oO][_-]*[kK][_-]*[eE][_-]*[nN]|[tT][_-]*[rR][_-]*[aA][_-]*[nN][_-]*[sS][_-]*[pP][_-]*[oO][_-]*[rR][_-]*[tT]|[\\s\\S]*(?:[aA][_-]*[cC][_-]*[cC][_-]*[eE][_-]*[sS][_-]*[sS][_-]*[kK][_-]*[eE][_-]*[yY]|[aA][_-]*[cC][_-]*[cC][_-]*[eE][_-]*[sS][_-]*[sS][_-]*[kK][_-]*[eE][_-]*[yY][_-]*[iI][_-]*[dD]|[aA][_-]*[cC][_-]*[cC][_-]*[eE][_-]*[sS][_-]*[sS][_-]*[tT][_-]*[oO][_-]*[kK][_-]*[eE][_-]*[nN]|[aA][_-]*[pP][_-]*[iI][_-]*[bB][_-]*[aA][_-]*[sS][_-]*[eE]|[aA][_-]*[pP][_-]*[iI][_-]*[kK][_-]*[eE][_-]*[yY]|[aA][_-]*[pP][_-]*[iI][_-]*[tT][_-]*[oO][_-]*[kK][_-]*[eE][_-]*[nN]|[aA][_-]*[uU][_-]*[tT][_-]*[hH]|[aA][_-]*[uU][_-]*[tT][_-]*[hH][_-]*[eE][_-]*[nN][_-]*[tT][_-]*[iI][_-]*[cC][_-]*[aA][_-]*[tT][_-]*[iI][_-]*[oO][_-]*[nN]|[aA][_-]*[uU][_-]*[tT][_-]*[hH][_-]*[oO][_-]*[rR][_-]*[iI][_-]*[zZ][_-]*[aA][_-]*[tT][_-]*[iI][_-]*[oO][_-]*[nN]|[aA][_-]*[uU][_-]*[tT][_-]*[hH][_-]*[oO][_-]*[rR][_-]*[iI][_-]*[zZ][_-]*[aA][_-]*[tT][_-]*[iI][_-]*[oO][_-]*[nN][_-]*[hH][_-]*[eE][_-]*[aA][_-]*[dD][_-]*[eE][_-]*[rR]|[aA][_-]*[uU][_-]*[tT][_-]*[hH][_-]*[oO][_-]*[rR][_-]*[iI][_-]*[zZ][_-]*[aA][_-]*[tT][_-]*[iI][_-]*[oO][_-]*[nN][_-]*[tT][_-]*[oO][_-]*[kK][_-]*[eE][_-]*[nN]|[aA][_-]*[uU][_-]*[tT][_-]*[hH][_-]*[tT][_-]*[oO][_-]*[kK][_-]*[eE][_-]*[nN]|[bB][_-]*[aA][_-]*[sS][_-]*[eE][_-]*[uU][_-]*[rR][_-]*[lL]|[bB][_-]*[eE][_-]*[aA][_-]*[rR][_-]*[eE][_-]*[rR][_-]*[tT][_-]*[oO][_-]*[kK][_-]*[eE][_-]*[nN]|[cC][_-]*[oO][_-]*[oO][_-]*[kK][_-]*[iI][_-]*[eE]|[cC][_-]*[oO][_-]*[oO][_-]*[kK][_-]*[iI][_-]*[eE][_-]*[sS]|[cC][_-]*[rR][_-]*[eE][_-]*[dD][_-]*[eE][_-]*[nN][_-]*[tT][_-]*[iI][_-]*[aA][_-]*[lL]|[cC][_-]*[rR][_-]*[eE][_-]*[dD][_-]*[eE][_-]*[nN][_-]*[tT][_-]*[iI][_-]*[aA][_-]*[lL][_-]*[sS]|[eE][_-]*[nN][_-]*[dD][_-]*[pP][_-]*[oO][_-]*[iI][_-]*[nN][_-]*[tT]|[hH][_-]*[eE][_-]*[aA][_-]*[dD][_-]*[eE][_-]*[rR][_-]*[sS]|[iI][_-]*[dD][_-]*[tT][_-]*[oO][_-]*[kK][_-]*[eE][_-]*[nN]|[pP][_-]*[aA][_-]*[sS][_-]*[sS][_-]*[pP][_-]*[hH][_-]*[rR][_-]*[aA][_-]*[sS][_-]*[eE]|[pP][_-]*[aA][_-]*[sS][_-]*[sS][_-]*[wW][_-]*[dD]|[pP][_-]*[aA][_-]*[sS][_-]*[sS][_-]*[wW][_-]*[oO][_-]*[rR][_-]*[dD]|[pP][_-]*[rR][_-]*[iI][_-]*[vV][_-]*[aA][_-]*[tT][_-]*[eE][_-]*[kK][_-]*[eE][_-]*[yY]|[rR][_-]*[eE][_-]*[fF][_-]*[rR][_-]*[eE][_-]*[sS][_-]*[hH][_-]*[tT][_-]*[oO][_-]*[kK][_-]*[eE][_-]*[nN]|[sS][_-]*[eE][_-]*[cC][_-]*[rR][_-]*[eE][_-]*[tT]|[sS][_-]*[eE][_-]*[cC][_-]*[rR][_-]*[eE][_-]*[tT][_-]*[kK][_-]*[eE][_-]*[yY]|[sS][_-]*[eE][_-]*[cC][_-]*[uU][_-]*[rR][_-]*[iI][_-]*[tT][_-]*[yY][_-]*[tT][_-]*[oO][_-]*[kK][_-]*[eE][_-]*[nN]|[sS][_-]*[eE][_-]*[sS][_-]*[sS][_-]*[iI][_-]*[oO][_-]*[nN][_-]*[tT][_-]*[oO][_-]*[kK][_-]*[eE][_-]*[nN]|[sS][_-]*[uU][_-]*[bB][_-]*[sS][_-]*[cC][_-]*[rR][_-]*[iI][_-]*[pP][_-]*[tT][_-]*[iI][_-]*[oO][_-]*[nN][_-]*[kK][_-]*[eE][_-]*[yY]))[_-]*\\s*(?![\\s\\S])"
+                  }
+                }
+              }
+            },
+            "additionalProperties": false,
+            "description": "Only explicitly recorded canonical fields. An absent field is unavailable; recorded empty strings, lists and objects remain present. Null is not an empty field. Nested source content is inert finite JSON."
+          },
+          "previous_request_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512,
+            "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?(?![\\s\\S])"
+          },
+          "session_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?(?![\\s\\S])"
+          },
+          "agent_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?(?![\\s\\S])"
+          },
+          "branch_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?(?![\\s\\S])"
+          },
+          "model": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512,
+            "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?(?![\\s\\S])"
+          },
+          "provider": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512,
+            "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?(?![\\s\\S])"
+          },
+          "timestamp_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 253402300799999
+          },
+          "response": {
+            "type": "object",
+            "required": [],
+            "properties": {
+              "response_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512,
+                "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?(?![\\s\\S])"
+              },
+              "status_code": {
+                "type": "integer",
+                "minimum": 100,
+                "maximum": 599
+              },
+              "finish_reason": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512,
+                "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?(?![\\s\\S])"
+              }
+            },
+            "additionalProperties": false
+          },
+          "redacted_fields": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "system",
+                "tools",
+                "messages",
+                "parameters"
+              ]
+            },
+            "maxItems": 4,
+            "uniqueItems": true
+          }
+        },
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "redacted_fields"
+              ],
+              "properties": {
+                "redacted_fields": {
+                  "contains": {
+                    "const": "system"
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "body": {
+                  "not": {
+                    "required": [
+                      "system"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "redacted_fields"
+              ],
+              "properties": {
+                "redacted_fields": {
+                  "contains": {
+                    "const": "tools"
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "body": {
+                  "not": {
+                    "required": [
+                      "tools"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "redacted_fields"
+              ],
+              "properties": {
+                "redacted_fields": {
+                  "contains": {
+                    "const": "messages"
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "body": {
+                  "not": {
+                    "required": [
+                      "messages"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "redacted_fields"
+              ],
+              "properties": {
+                "redacted_fields": {
+                  "contains": {
+                    "const": "parameters"
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "body": {
+                  "not": {
+                    "required": [
+                      "parameters"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "additionalProperties": false
+}

@@ -26,8 +26,38 @@ from .api import (
     write_report,
 )
 from .errors import LoadError, MissingExtraError, PluginError, ReportError, TrajVizError
-from .model import Step, TokenUsage, ToolCall
-from .plugins import Format
+from ._analysis_bundle_archive import analysis_bundle_manifest_schema
+from .analysis_bundle import AnalysisBundle, BundleError, BundlePlan, prepare_analysis_bundle, read_analysis_bundle
+from .insight.pricing_receipts import PricingReceipt, load_pricing_input
+from .insight.pricing_terms import (
+    PricingPeriod, PricingRule, PricingTerms, PricingTermsError, load_pricing_terms, pricing_schemas, pricing_terms_schema,
+)
+from .insight.evaluator_report import EvaluatorReportError, inspect_swebench_report
+from .insight.evaluator_results import link_swebench_report, swebench_result_receipt_schema
+from .insight.recommendation_validation import RecommendationValidationError, recommendation_validation_links_schema
+from .insight.request_capture import RequestCaptureError, request_capture_schema
+from .insight.review_notes import (
+    ReviewNotes, ReviewNotesError, create_review_notes, read_review_notes_file, review_notes_schema,
+    revise_review_note, validate_review_notes,
+)
+from .insight.task_definitions import TaskDefinitionsError, task_definitions_schema
+from .insight.wait_capture import wait_capture_schema
+from .insight.task_intents import (
+    TaskIntents, TaskIntentsError, build_task_intent_review, create_task_intents,
+    read_task_intents, remove_task_intent_segment, save_task_intent_segment, task_intents_schema, validate_task_intents,
+)
+from .insight.workflow_bookmarks import (
+    WorkflowBookmarks, WorkflowBookmarksError, create_workflow_bookmarks, read_workflow_bookmarks,
+    remove_workflow_bookmark, save_workflow_bookmark, validate_workflow_bookmarks, workflow_bookmarks_schema,
+)
+from .model import (
+    AdapterDeclarations, AdapterInfo, FieldEvidence, ImportMember, ImportRecordCounts,
+    ImportReport, ImportSource, SourceRef, Step, TokenUsage, ToolCall,
+)
+from .plugins import ADAPTER_API_VERSION, Format, ParseResult
+from .review_extract import (
+    ReviewExtract, ReviewExtractError, prepare_review_extract, review_extract_fields, review_extract_schema,
+)
 from .views import (
     VIEW_CATALOG,
     VIEWS_SCHEMA_VERSION,
@@ -43,24 +73,42 @@ from .views import (
     view_schemas,
 )
 
-__version__ = "0.6.0"
+__version__ = "0.7.2"
 
 # A library never configures logging for its host application.
 logging.getLogger(__name__).addHandler(logging.NullHandler())
 
 __all__ = [
+    "ADAPTER_API_VERSION",
+    "AdapterDeclarations",
+    "AdapterInfo",
     "FORMATS",
     "SCHEMA_VERSION",
     "VIEWS_SCHEMA_VERSION",
     "VIEW_CATALOG",
     "Format",
+    "FieldEvidence",
+    "ImportMember",
+    "ImportRecordCounts",
+    "ImportReport",
+    "ImportSource",
     "LoadError",
     "MissingExtraError",
     "PluginError",
+    "PricingPeriod",
+    "PricingReceipt",
+    "PricingRule",
+    "PricingTerms",
+    "PricingTermsError",
+    "ParseResult",
     "ReportError",
+    "RecommendationValidationError",
+    "RequestCaptureError",
     "Step",
+    "SourceRef",
     "TokenUsage",
     "ToolCall",
+    "TaskDefinitionsError",
     "Trajectory",
     "TrajVizError",
     "View",
@@ -73,10 +121,57 @@ __all__ = [
     "load",
     "list_sessions",
     "load_plugins",
+    "load_pricing_input",
+    "load_pricing_terms",
+    "pricing_schemas",
+    "pricing_terms_schema",
     "register_format",
     "register_view",
+    "recommendation_validation_links_schema",
+    "request_capture_schema",
+    "ReviewNotes",
+    "ReviewNotesError",
+    "create_review_notes",
+    "read_review_notes_file",
+    "review_notes_schema",
+    "revise_review_note",
+    "validate_review_notes",
+    "AnalysisBundle",
+    "BundleError",
+    "BundlePlan",
+    "analysis_bundle_manifest_schema",
+    "prepare_analysis_bundle",
+    "read_analysis_bundle",
+    "ReviewExtract",
+    "ReviewExtractError",
+    "prepare_review_extract",
+    "review_extract_fields",
+    "review_extract_schema",
     "run_group_views",
+    "task_definitions_schema",
     "view_schema",
     "view_schemas",
+    "wait_capture_schema",
+    "TaskIntents",
+    "TaskIntentsError",
+    "build_task_intent_review",
+    "create_task_intents",
+    "read_task_intents",
+    "remove_task_intent_segment",
+    "save_task_intent_segment",
+    "task_intents_schema",
+    "validate_task_intents",
+    "EvaluatorReportError",
+    "inspect_swebench_report",
+    "link_swebench_report",
+    "swebench_result_receipt_schema",
+    "WorkflowBookmarks",
+    "WorkflowBookmarksError",
+    "create_workflow_bookmarks",
+    "read_workflow_bookmarks",
+    "remove_workflow_bookmark",
+    "save_workflow_bookmark",
+    "validate_workflow_bookmarks",
+    "workflow_bookmarks_schema",
     "write_report",
 ]

@@ -1,0 +1,342 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:agent-trajviz:pricing-terms:1",
+  "title": "Versioned local pricing terms",
+  "description": "Explicit local flat token pricing. Missing rates are unknown; zero strings are rates. No resources are fetched.",
+  "$comment": "The stdlib validator additionally enforces unique rule IDs and provider/model pairs, aware period ordering, duplicate JSON-key rejection and independent 1MiB/14042-node/depth32 budgets. The node budget admits every document within the rule and provenance limits.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "pricing_id",
+    "pricing_version",
+    "currency",
+    "rules"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "pricing_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?(?![\\s\\S])",
+      "not": {
+        "pattern": "[*?]"
+      }
+    },
+    "pricing_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?(?![\\s\\S])",
+      "not": {
+        "pattern": "[*?]"
+      }
+    },
+    "currency": {
+      "type": "string",
+      "pattern": "^[A-Z]{3}(?![\\s\\S])"
+    },
+    "effective_period": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "start": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time",
+                  "maxLength": 64,
+                  "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]{1,6})?(?:Z|\\+(?:[01][0-9]|2[0-3]):[0-5][0-9]|-(?!(?:00:00)(?![\\s\\S]))(?:[01][0-9]|2[0-3]):[0-5][0-9])(?![\\s\\S])"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "end": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time",
+                  "maxLength": 64,
+                  "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]{1,6})?(?:Z|\\+(?:[01][0-9]|2[0-3]):[0-5][0-9]|-(?!(?:00:00)(?![\\s\\S]))(?:[01][0-9]|2[0-3]):[0-5][0-9])(?![\\s\\S])"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "anyOf": [
+            {
+              "required": [
+                "start"
+              ],
+              "properties": {
+                "start": {
+                  "type": "string",
+                  "format": "date-time",
+                  "maxLength": 64,
+                  "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]{1,6})?(?:Z|\\+(?:[01][0-9]|2[0-3]):[0-5][0-9]|-(?!(?:00:00)(?![\\s\\S]))(?:[01][0-9]|2[0-3]):[0-5][0-9])(?![\\s\\S])"
+                }
+              }
+            },
+            {
+              "required": [
+                "end"
+              ],
+              "properties": {
+                "end": {
+                  "type": "string",
+                  "format": "date-time",
+                  "maxLength": 64,
+                  "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]{1,6})?(?:Z|\\+(?:[01][0-9]|2[0-3]):[0-5][0-9]|-(?!(?:00:00)(?![\\s\\S]))(?:[01][0-9]|2[0-3]):[0-5][0-9])(?![\\s\\S])"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "rules": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 1000,
+      "items": {
+        "type": "object",
+        "required": [
+          "rule_id",
+          "provider_id",
+          "model_id",
+          "metering",
+          "rates_per_million"
+        ],
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?(?![\\s\\S])",
+            "not": {
+              "pattern": "[*?]"
+            }
+          },
+          "provider_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512,
+            "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?(?![\\s\\S])",
+            "not": {
+              "pattern": "[*?]"
+            }
+          },
+          "model_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512,
+            "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?(?![\\s\\S])",
+            "not": {
+              "pattern": "[*?]"
+            }
+          },
+          "metering": {
+            "type": "object",
+            "required": [
+              "input",
+              "output"
+            ],
+            "properties": {
+              "input": {
+                "description": "How the recorded input count relates to cache counts. uniform prices the input count at the input rate. includes_cache: the input count includes cache reads and writes. excludes_cache: it includes neither. includes_cache_read: it includes cache reads and the source has no cache-write meter, so fresh input is input minus cache reads (any cache writes in the input are priced as fresh input) and a cache_write rate is not allowed.",
+                "enum": [
+                  "uniform",
+                  "includes_cache",
+                  "excludes_cache",
+                  "includes_cache_read"
+                ]
+              },
+              "output": {
+                "enum": [
+                  "uniform",
+                  "includes_reasoning",
+                  "excludes_reasoning"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          "rates_per_million": {
+            "type": "object",
+            "maxProperties": 6,
+            "properties": {
+              "input": {
+                "type": "string",
+                "maxLength": 43,
+                "pattern": "^(?:0|[1-9][0-9]{0,23})(?:\\.[0-9]{1,18})?(?![\\s\\S])"
+              },
+              "fresh_input": {
+                "type": "string",
+                "maxLength": 43,
+                "pattern": "^(?:0|[1-9][0-9]{0,23})(?:\\.[0-9]{1,18})?(?![\\s\\S])"
+              },
+              "cache_read": {
+                "type": "string",
+                "maxLength": 43,
+                "pattern": "^(?:0|[1-9][0-9]{0,23})(?:\\.[0-9]{1,18})?(?![\\s\\S])"
+              },
+              "cache_write": {
+                "type": "string",
+                "maxLength": 43,
+                "pattern": "^(?:0|[1-9][0-9]{0,23})(?:\\.[0-9]{1,18})?(?![\\s\\S])"
+              },
+              "output": {
+                "type": "string",
+                "maxLength": 43,
+                "pattern": "^(?:0|[1-9][0-9]{0,23})(?:\\.[0-9]{1,18})?(?![\\s\\S])"
+              },
+              "reasoning": {
+                "type": "string",
+                "maxLength": 43,
+                "pattern": "^(?:0|[1-9][0-9]{0,23})(?:\\.[0-9]{1,18})?(?![\\s\\S])"
+              }
+            },
+            "additionalProperties": false
+          },
+          "display_decimals": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 8,
+            "default": 6
+          }
+        },
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "metering": {
+                  "properties": {
+                    "input": {
+                      "const": "uniform"
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "rates_per_million": {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "fresh_input"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "cache_read"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "cache_write"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "rates_per_million": {
+                  "not": {
+                    "required": [
+                      "input"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "metering": {
+                  "properties": {
+                    "input": {
+                      "const": "includes_cache_read"
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "rates_per_million": {
+                  "not": {
+                    "required": [
+                      "cache_write"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "metering": {
+                  "properties": {
+                    "output": {
+                      "const": "uniform"
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "rates_per_million": {
+                  "not": {
+                    "required": [
+                      "reasoning"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "uniqueItems": true
+    },
+    "provenance": {
+      "type": "object",
+      "maxProperties": 32,
+      "propertyNames": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?(?![\\s\\S])",
+        "not": {
+          "pattern": "[*?]"
+        }
+      },
+      "additionalProperties": {
+        "type": "string",
+        "maxLength": 4096
+      }
+    }
+  },
+  "additionalProperties": false
+}

@@ -124,7 +124,9 @@ def build_label_ui_payload(file_path: str, dark: bool = False, *, run=None) -> d
     """Build UI-facing label payload for a *_labeled.json label file."""
     data = load_labeled_json(file_path)
     validate_labels_for_run(data, run)
-    agg = aggregate_labels(data)
+    # The sidecar is an upload: take user turns from the loaded run, never from
+    # a ``trajectory_file`` path it names on this server.
+    agg = aggregate_labels(data, trajectory=run)
     pc_fig = build_label_phase_count_chart(agg["phase_counts"], dark=dark)
     ac_fig = build_label_action_count_chart(agg["action_counts"], agg["action_to_phase"], dark=dark)
     pd_fig = build_label_phase_duration_chart(agg["phase_durations"], dark=dark)
@@ -163,12 +165,15 @@ def build_label_ui_payload(file_path: str, dark: bool = False, *, run=None) -> d
         "<span style='background:#059669;color:#0f172a;"
         "padding:4px 12px;border-radius:12px;font-size:13px;'>"
         f"{coverage}</span>"
-        "<a href='#' onclick=\"if(window.tvClickMainTab){window.tvClickMainTab('Overview');}else{var t=document.querySelectorAll('button[role=tab]');"
-        "for(var i=0;i<t.length;i++){if(t[i].textContent.trim()==='Overview'){t[i].click();break;}}"
-        "}"
+        "<a href='#overview-labels-section' onclick=\""
+        "if(window.tvActiveMainTab?.()!=='Overview')window.tvClickMainTab?.('Overview');"
+        "requestAnimationFrame(()=>{"
         "var r=document.querySelector(&quot;.overview-section-radio input[value='Labels']&quot;);"
-        "if(r){r.click();r.scrollIntoView({behavior:'smooth',block:'center'});}"
-        "return false;\" style='font-size:12px;color:#047857;text-decoration:underline;cursor:pointer;'>"
+        "if(!r)return;"
+        "if(!r.checked)r.click();"
+        "r.focus({preventScroll:true});"
+        "r.closest('label')?.scrollIntoView({block:'center',inline:'nearest'});"
+        "});return false;\" style='font-size:12px;color:#047857;text-decoration:underline;cursor:pointer;'>"
         f"{ui_text('Jump to Labels')}</a>"
         "</div>"
         "<div class='label-coverage' style='font-size:11px;line-height:1.45;color:var(--ov-muted);max-width:64rem;'>"

@@ -109,6 +109,24 @@ _WSL_UNC_RE = re.compile(
 )
 
 
+_TEXT_ARGS = frozenset({"file_path", "filePath", "path", "pattern", "command", "description", "prompt"})
+
+
+def _text_args(inp: dict) -> dict:
+    """*inp* without the known text arguments whose recorded value is not text.
+
+    Loaders keep tool input as recorded, so a model's argv list or null for
+    ``command`` or ``file_path`` reaches canonicalization; it counts as absent.
+    """
+    return {key: value for key, value in inp.items() if key not in _TEXT_ARGS or isinstance(value, str)}
+
+
+def _split(total, parts: int) -> list:
+    """*total* in *parts* equal integer shares; the first takes the remainder."""
+    share = total // parts
+    return [total - share * (parts - 1), *([share] * (parts - 1))]
+
+
 def _normalize_target(path: str) -> str:
     """Normalize a file path for comparison.
 
@@ -167,6 +185,8 @@ def _comparison_actions(actions: list[CanonicalAction], raw: dict) -> list[Canon
         # Canonical normalization omits Windows drive letters. Consult the
         # unchanged arguments so C:/workspace never captures D:/workspace.
         candidates = [action.args.get(key) for key in ("file_path", "filePath", "notebook_path", "notebookPath", "path")]
+        if isinstance(action.args.get("file_paths"), list):
+            candidates.extend(action.args["file_paths"])
         if action.tool in _BASH_TOOLS:
             candidates.extend(_extract_bash_paths(action.args.get("command", "")))
         source = next((path for path in candidates
@@ -219,8 +239,11 @@ def canonicalize_steps(
             When provided, each CanonicalAction gets ``phase_label`` and
             ``action_label`` set accordingly.
 
-    Token cost is distributed equally across non-REASON actions within each step
-    to prevent step-token duplication. REASON actions get token_share=0.
+    Token cost is distributed equally across the non-REASON tool calls within
+    each step to prevent step-token duplication. REASON actions get
+    token_share=0. A write call that names several files (one Codex
+    apply_patch) becomes one FILE_WRITE per file; they share the call's args
+    dict and split its token share and latency.
     """
     actions: list[CanonicalAction] = []
 
@@ -228,6 +251,7 @@ def canonicalize_steps(
         step_idx = step["index"]
         step_tokens = step["tokens"]["total"]
         step_start = len(actions)  # track where this step's actions begin
+        call_actions: list[list[CanonicalAction]] = []  # each tool call's actions
         label = (step_labels or {}).get(step_idx, {})
 
         # Reasoning/text parts → REASON actions
@@ -261,20 +285,23 @@ def canonicalize_steps(
             inp = tc.get("input", {})
             if not isinstance(inp, dict):
                 inp = {}
+            inp = _text_args(inp)
             status = tc.get("status", "")
 
             # Determine action_type and target
             action_type = "COMMAND"
             target = ""
+            targets: list[str] = []
 
             if tool_name in _READ_TOOLS:
                 action_type = "FILE_READ"
                 target = _normalize_target(
-                    inp.get("file_path", "") or inp.get("filePath", ""))
+                    inp.get("file_path", "") or inp.get("filePath", "") or inp.get("path", ""))
             elif tool_name in _WRITE_TOOLS:
                 action_type = "FILE_WRITE"
-                from agent_trajviz.tool_vocab import write_target_path
-                target = _normalize_target(write_target_path(inp))
+                from agent_trajviz.tool_vocab import write_target_paths
+                targets = list(dict.fromkeys(_normalize_target(path) for path in write_target_paths(inp)))
+                target = targets[0] if targets else ""
             elif tool_name in _SEARCH_TOOLS:
                 action_type = "SEARCH"
                 pattern = inp.get("pattern", "")
@@ -330,33 +357,35 @@ def canonicalize_steps(
                 if isinstance(dm, (int, float)) and dm > 0:
                     latency_ms = int(dm)
 
-            actions.append(CanonicalAction(
+            call = [CanonicalAction(
                 step_index=step_idx,
                 action_type=action_type,
-                target=target,
+                target=path,
                 tool=tool_name,
                 tool_call_id=tc_id,
                 args=inp,
                 start_time=ts if isinstance(ts, (int, float)) else None,
                 end_time=te if isinstance(te, (int, float)) else None,
                 status=status,
-                cost=ActionCost(tokens=step_tokens, latency_ms=latency_ms, token_share=0),
+                cost=ActionCost(tokens=step_tokens, latency_ms=latency, token_share=0),
                 effect_label="unknown",
                 effect_detail={},
                 phase_label=label.get("phase"),
                 action_label=label.get("action"),
-            ))
+            ) for path, latency in zip(targets or [target], _split(latency_ms, len(targets) or 1), strict=True)]
+            actions.extend(call)
+            call_actions.append(call)
 
-        # Distribute token_share equally across non-REASON actions in this step.
-        # If a step has only REASON actions (no tool calls), the REASON action
-        # carries the full step tokens as token_share for conservation.
+        # Distribute token_share equally across non-REASON tool calls in this
+        # step, then across the files of a multi-file call. If a step has only
+        # REASON actions (no tool calls), the REASON action carries the full
+        # step tokens as token_share for conservation.
         step_actions = actions[step_start:]
-        non_reason = [a for a in step_actions if a.action_type != "REASON"]
-        if non_reason:
-            share = step_tokens // len(non_reason)
-            remainder = step_tokens - share * len(non_reason)
-            for i, a in enumerate(non_reason):
-                a.cost.token_share = share + (remainder if i == 0 else 0)
+        calls = [call for call in call_actions if call[0].action_type != "REASON"]
+        if calls:
+            for call, call_share in zip(calls, _split(step_tokens, len(calls)), strict=True):
+                for a, share in zip(call, _split(call_share, len(call)), strict=True):
+                    a.cost.token_share = share
         elif step_actions:
             # REASON-only step: give tokens to the REASON action for conservation
             step_actions[0].cost.token_share = step_tokens
@@ -377,16 +406,18 @@ def _find_own_tool_call(
     """Locate the tool call that produced action ``a`` within its step.
 
     Prefers exact ``tool_call_id`` matching. When ids are unavailable, falls
-    back to POSITIONAL pairing: canonicalize_steps emits exactly one
-    action per tool call, in order, so the k-th action of this step carrying
-    tool name T corresponds to the k-th tool call named T. This prevents a
-    failing sibling call from being cross-attributed to a different same-named
-    action (the old fallback name-scanned until it found any failure).
+    back to POSITIONAL pairing: canonicalize_steps emits the actions of each
+    tool call in order, so the k-th tool call of this step carrying tool name
+    T produced the k-th group of actions named T. This prevents a failing
+    sibling call from being cross-attributed to a different same-named action
+    (the old fallback name-scanned until it found any failure).
 
     Note: navigation-command Bash calls canonicalize to REASON actions but
-    still occupy a tool_call slot, so the ordinal counts every prior action
+    still occupy a tool_call slot, so the ordinal counts every prior call
     with the same tool name regardless of action_type (part-derived REASONs
     have tool 'text'/'reasoning' and never collide with real tool names).
+    The per-file actions of one multi-file write share their call's args
+    dict, so they count as one call.
     """
     tool_calls = step.get("tool_calls", [])
     if a.tool_call_id:
@@ -394,10 +425,10 @@ def _find_own_tool_call(
             tc_id = tc.get("tool_id", "") or tc.get("id", "") or ""
             if tc_id == a.tool_call_id:
                 return tc
-    ordinal = sum(
-        1 for prev in actions[:action_index]
-        if prev.step_index == a.step_index and prev.tool == a.tool
-    )
+    ordinal = len({
+        id(prev.args) for prev in actions[:action_index]
+        if prev.step_index == a.step_index and prev.tool == a.tool and prev.args is not a.args
+    })
     seen = 0
     for tc in tool_calls:
         if tc.get("tool_name") != a.tool:
@@ -443,7 +474,7 @@ def assign_effect_labels(
             # Check if this tool call reads a target file — scan its output for imports
             inp = tc.get("input", {})
             if isinstance(inp, dict):
-                fp = _normalize_target(inp.get("file_path", ""))
+                fp = _normalize_target(_text_args(inp).get("file_path", ""))
                 if fp in target_files:
                     output = tc.get("output", "")
                     if isinstance(output, str):
@@ -524,7 +555,7 @@ def assign_effect_labels(
             if own_tc is not None:
                 inp = own_tc.get("input", {})
                 if isinstance(inp, dict):
-                    command = inp.get("command", "")
+                    command = _text_args(inp).get("command", "")
             if command and _is_validation_command(command):
                 a.effect_label = "justified"
                 a.effect_detail["reason"] = "validation_command"

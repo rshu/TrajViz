@@ -1,0 +1,997 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Suggested checks",
+  "description": "Source-linked rule proposals with acceptance observations and optional reviewer associations to recorded checks.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "id",
+    "title",
+    "kind",
+    "description",
+    "data"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 2
+    },
+    "id": {
+      "const": "diagnostic_recommendations"
+    },
+    "title": {
+      "type": "string"
+    },
+    "kind": {
+      "const": "summary"
+    },
+    "description": {
+      "type": "string"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "schema_version",
+        "scope",
+        "rules",
+        "coverage",
+        "rows",
+        "window",
+        "limitations"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "scope": {
+          "$ref": "#/$defs/scope"
+        },
+        "rules": {
+          "type": "object",
+          "required": [
+            "profile",
+            "version",
+            "rule_count"
+          ],
+          "properties": {
+            "profile": {
+              "const": "workflow_observations_v1"
+            },
+            "version": {
+              "const": 1
+            },
+            "rule_count": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "coverage": {
+          "type": "object",
+          "required": [
+            "diagnostic_findings",
+            "proposals",
+            "findings_truncated",
+            "linked_findings",
+            "linked_attempts",
+            "unlinked_proposals",
+            "executed_proposals",
+            "efficacy_established"
+          ],
+          "properties": {
+            "diagnostic_findings": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "proposals": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "findings_truncated": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "linked_findings": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "linked_attempts": {
+              "description": "Distinct recorded verification attempts linked anywhere in this snapshot.",
+              "type": "integer",
+              "minimum": 0
+            },
+            "unlinked_proposals": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "executed_proposals": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "efficacy_established": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/proposal"
+          },
+          "maxItems": 200
+        },
+        "window": {
+          "$ref": "#/$defs/window"
+        },
+        "limitations": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "availability": {
+      "type": "object"
+    }
+  },
+  "$defs": {
+    "source_ref": {
+      "type": "object",
+      "required": [
+        "step_position",
+        "workflow_index",
+        "session_id",
+        "thread_id",
+        "message_id",
+        "raw_index",
+        "part_index",
+        "tool_call_index",
+        "call_id"
+      ],
+      "properties": {
+        "step_position": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "workflow_index": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "session_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "thread_id": {
+          "type": "string"
+        },
+        "message_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "raw_index": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "part_index": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "tool_call_index": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "call_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "trajectory_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "json_pointer": {
+          "type": "string"
+        },
+        "member_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "process": {
+      "type": "object",
+      "required": [
+        "exit_code",
+        "status",
+        "recorded_status"
+      ],
+      "properties": {
+        "exit_code": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "enum": [
+            "zero_exit",
+            "nonzero_exit",
+            "unknown"
+          ]
+        },
+        "recorded_status": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "test_summary": {
+      "type": "object",
+      "required": [
+        "status",
+        "runner",
+        "counts",
+        "reason"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "reported",
+            "unknown"
+          ]
+        },
+        "runner": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "counts": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "typed_tests": {
+      "type": "object",
+      "required": [
+        "status",
+        "complete",
+        "results",
+        "total_results",
+        "truncated_results",
+        "reason",
+        "conflicts"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "recorded",
+            "unknown"
+          ]
+        },
+        "complete": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "results": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "test_id",
+              "status"
+            ],
+            "properties": {
+              "test_id": {
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "passed",
+                  "failed",
+                  "skipped",
+                  "error",
+                  "not_run"
+                ]
+              }
+            }
+          }
+        },
+        "total_results": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "truncated_results": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "conflicts": {
+          "type": "array"
+        }
+      }
+    },
+    "verification_state": {
+      "type": "object",
+      "required": [
+        "status",
+        "records",
+        "conflicts"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "recorded",
+            "not_recorded",
+            "conflicting",
+            "invalid"
+          ]
+        },
+        "records": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "source",
+              "fields",
+              "source_refs"
+            ],
+            "properties": {
+              "source": {
+                "enum": [
+                  "call",
+                  "result"
+                ]
+              },
+              "fields": {
+                "type": "object"
+              },
+              "source_refs": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/source_ref"
+                }
+              }
+            }
+          }
+        },
+        "conflicts": {
+          "type": "array"
+        }
+      }
+    },
+    "revision_binding": {
+      "type": "object",
+      "required": [
+        "status",
+        "revision",
+        "basis",
+        "reason_codes"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "recorded_clean_revision",
+            "unavailable",
+            "conflicting"
+          ]
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "basis": {
+          "enum": [
+            "same_operation_state",
+            "unavailable"
+          ]
+        },
+        "reason_codes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "verification": {
+      "type": "object",
+      "required": [
+        "id",
+        "source_ref",
+        "result_source_ref",
+        "command",
+        "linkage",
+        "process",
+        "summary",
+        "typed_tests",
+        "verification_state",
+        "revision_binding",
+        "independent_artifact",
+        "official_result",
+        "reason_codes",
+        "source_refs"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "source_ref": {
+          "$ref": "#/$defs/source_ref"
+        },
+        "result_source_ref": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/source_ref"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "command": {
+          "type": "string"
+        },
+        "linkage": {
+          "type": "string"
+        },
+        "process": {
+          "$ref": "#/$defs/process"
+        },
+        "summary": {
+          "$ref": "#/$defs/test_summary"
+        },
+        "typed_tests": {
+          "$ref": "#/$defs/typed_tests"
+        },
+        "verification_state": {
+          "$ref": "#/$defs/verification_state"
+        },
+        "revision_binding": {
+          "$ref": "#/$defs/revision_binding"
+        },
+        "independent_artifact": {
+          "type": "object",
+          "required": [
+            "status",
+            "source_refs"
+          ],
+          "properties": {
+            "status": {
+              "enum": [
+                "not_supplied"
+              ]
+            },
+            "source_refs": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/source_ref"
+              }
+            }
+          }
+        },
+        "official_result": {
+          "type": "object",
+          "required": [
+            "status",
+            "basis"
+          ],
+          "properties": {
+            "status": {
+              "enum": [
+                "not_established"
+              ]
+            },
+            "basis": {
+              "const": "recorded_evidence_only"
+            }
+          }
+        },
+        "reason_codes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "source_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/source_ref"
+          }
+        }
+      }
+    },
+    "scope": {
+      "type": "object",
+      "required": [
+        "snapshot_sha256",
+        "total_source_steps",
+        "eligible_runtime_steps",
+        "indexed_steps",
+        "copied_steps_excluded",
+        "deterministic_steps_excluded",
+        "indexed_tool_calls",
+        "findings_truncated",
+        "index_complete",
+        "capture_complete"
+      ],
+      "properties": {
+        "snapshot_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "total_source_steps": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "eligible_runtime_steps": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "indexed_steps": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "copied_steps_excluded": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "deterministic_steps_excluded": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "indexed_tool_calls": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "findings_truncated": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "index_complete": {
+          "type": "boolean"
+        },
+        "capture_complete": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "window": {
+      "type": "object",
+      "required": [
+        "offset",
+        "limit",
+        "returned",
+        "total",
+        "has_more",
+        "next_offset"
+      ],
+      "properties": {
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "returned": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "has_more": {
+          "type": "boolean"
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "related_check": {
+      "type": "object",
+      "required": [
+        "finding_id",
+        "verification_id",
+        "association",
+        "status",
+        "verification"
+      ],
+      "properties": {
+        "finding_id": {
+          "type": "string"
+        },
+        "verification_id": {
+          "type": "string"
+        },
+        "association": {
+          "const": "reviewer_supplied"
+        },
+        "status": {
+          "enum": [
+            "recorded_check_observed",
+            "recorded_attempt_linked"
+          ]
+        },
+        "verification": {
+          "$ref": "#/$defs/verification"
+        }
+      }
+    },
+    "acceptance_observation": {
+      "type": "object",
+      "required": [
+        "id",
+        "kind",
+        "expected",
+        "status",
+        "source_ref_basis",
+        "source_refs"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "expected": {
+          "type": "string"
+        },
+        "status": {
+          "const": "not_run"
+        },
+        "source_ref_basis": {
+          "const": "finding_source"
+        },
+        "source_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/source_ref"
+          },
+          "maxItems": 4
+        }
+      }
+    },
+    "proposal": {
+      "type": "object",
+      "required": [
+        "id",
+        "proposal_sha256",
+        "finding_ids",
+        "finding_kind",
+        "origin",
+        "rule",
+        "action_code",
+        "target_kind",
+        "proposal_text",
+        "expected_effect_hypothesis",
+        "acceptance_plan",
+        "context_id",
+        "task_id",
+        "source_ref",
+        "source_refs",
+        "source_ref_count",
+        "source_refs_truncated",
+        "operation_ids",
+        "operation_ids_truncated",
+        "operation_count",
+        "recorded_preview",
+        "validation",
+        "effect"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "proposal_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "finding_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "maxItems": 1
+        },
+        "finding_kind": {
+          "enum": [
+            "repeated_empty_search",
+            "repeated_failed_invocation"
+          ]
+        },
+        "origin": {
+          "const": "rule_proposal"
+        },
+        "rule": {
+          "type": "object",
+          "required": [
+            "id",
+            "version"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "version": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "action_code": {
+          "enum": [
+            "review_search_scope",
+            "inspect_failure_prerequisites"
+          ]
+        },
+        "target_kind": {
+          "const": "tool_request"
+        },
+        "proposal_text": {
+          "type": "string"
+        },
+        "expected_effect_hypothesis": {
+          "type": "object",
+          "required": [
+            "status",
+            "code",
+            "text"
+          ],
+          "properties": {
+            "status": {
+              "const": "untested"
+            },
+            "code": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          }
+        },
+        "acceptance_plan": {
+          "type": "object",
+          "required": [
+            "status",
+            "basis",
+            "observations"
+          ],
+          "properties": {
+            "status": {
+              "const": "not_run"
+            },
+            "basis": {
+              "const": "proposed_observations"
+            },
+            "observations": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/acceptance_observation"
+              }
+            }
+          }
+        },
+        "context_id": {
+          "type": "string"
+        },
+        "task_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source_ref": {
+          "$ref": "#/$defs/source_ref"
+        },
+        "source_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/source_ref"
+          },
+          "maxItems": 4
+        },
+        "source_ref_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "source_refs_truncated": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "operation_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 20
+        },
+        "operation_ids_truncated": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "operation_count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "recorded_preview": {
+          "type": "string"
+        },
+        "validation": {
+          "type": "object",
+          "required": [
+            "execution",
+            "status",
+            "association",
+            "observations",
+            "linked_attempts",
+            "reason_codes"
+          ],
+          "properties": {
+            "execution": {
+              "const": "not_run"
+            },
+            "status": {
+              "enum": [
+                "not_run",
+                "recorded_attempt_linked",
+                "recorded_check_observed"
+              ]
+            },
+            "association": {
+              "enum": [
+                "not_supplied",
+                "reviewer_supplied"
+              ]
+            },
+            "observations": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/related_check"
+              },
+              "maxItems": 100
+            },
+            "linked_attempts": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "reason_codes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "effect": {
+          "type": "object",
+          "required": [
+            "status",
+            "basis",
+            "reason_codes"
+          ],
+          "properties": {
+            "status": {
+              "const": "not_established"
+            },
+            "basis": {
+              "const": "no_bound_experiment_receipt"
+            },
+            "reason_codes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

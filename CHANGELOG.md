@@ -7,6 +7,241 @@ change the public API (the names exported from `agent_trajviz`).
 
 ## [Unreleased]
 
+### Added
+
+- Page through recorded source members and prepare complete Raw Data downloads
+  on demand. Large JSON previews stay bounded.
+
+- Include explicitly selected artifact previews in offline analysis bundles
+  with recorded reference links, metadata-free PNGs, and masked text previews.
+
+- Inspect saved SWE-bench evaluator reports and match exact report bytes to
+  recorded verification results and benchmark patch identities.
+
+- Compare recorded prompt and cache-read counters and inspect exact saved
+  content changes across recorded compaction checkpoints in Prompt Evolution.
+
+- Review intent segments within recorded tasks, with source-bound positions
+  and usage reconciled to the original task ledger.
+
+- Bookmark exact Workflow steps and save or reopen bookmark JSON for the same
+  recording.
+
+- Scrub and play recorded Workflow steps at a chosen cadence, with direct jumps
+  to recorded user turns.
+
+- Preview and export explicitly selected message text as a review extract.
+  Mask common credential patterns before preparing the downloadable JSON.
+
+- Support keyboard navigation and focus restoration in the Workflow step list,
+  with localized selection announcements and reduced-motion support.
+
+- Inspect recorded artifact references from Workflow, with explicitly selected
+  local PNG, JPEG, and UTF-8 text previews.
+
+- Preview and exchange verified analysis bundles for offline replay, with
+  explicit selection of saved captures, native metadata, and review notes.
+
+- Add Workflow review notes with exact source positions, explicit reviewer aliases,
+  revision history, and offline JSON import and export.
+
+- Compare explicitly matched, pinned library trials with recorded usage coverage,
+  elapsed time, repository changes and verification counts.
+
+- Review suggested checks, acceptance observations and links to recorded
+  verification in Overview Diagnostics.
+
+- Inspect source-linked workflow phases, repeated empty searches and repeated
+  failed invocations in Overview Diagnostics. Codex tool calls keep their
+  recorded working directory as `metadata.cwd`, so the same command run in
+  different directories is not counted as a repeat.
+
+- Inspect recorded repository changes and verification evidence with exact
+  Workflow and request references.
+
+- Review explicit task groups while preserving each recorded request unit
+  and reconciling its usage and evidence.
+
+- Refresh one explicitly selected local native JSONL session and inspect
+  complete snapshots while the coding agent writes new records.
+
+- Review exact content presence and attributable compaction checkpoints in
+  saved client request chains.
+  Recordings with unmapped compaction records, such as Codex compactions or
+  OpenCode tool-output pruning, report `unmapped` instead of claiming that
+  none occurred.
+
+- Attach saved client request JSON in Prompt Evolution and compare recorded
+  settings and content along explicit request lineages.
+
+- Review recorded waits and attach a snapshot-pinned monotonic timing capture
+  for scoped execution overlap, blocked time and critical-path accounting.
+
+- Inspect saved charges separately from local, versioned token-price estimates
+  in Overview and the `charges` view. Reopen pricing receipts against the same recording.
+
+- Inspect reconciled usage, separate timing metrics and measurement coverage
+  by task, context or operation in Overview and the `usage_latency` view.
+
+- Inspect recorded operations and delegation in Workflow or through the
+  `execution_evidence` view, with exact source links and timing coverage.
+
+- Navigate the full recording in Workflow with bounded step windows, details
+  on demand, and exact links from evidence and the execution timeline.
+
+- Search an explicit local session library, reopen verified source revisions,
+  and save reviewed run groups without running an evaluator.
+
+- Import versioned ATIF JSON with embedded subagents, source-linked evidence,
+  recorded usage and preserved media references.
+
+- Inspect native field evidence per step, including recorded zeros, missing
+  counters, derived usage and timing, estimates, and source coordinates.
+
+- Inspect Tasks with reconciled usage, cached input, recorded file and test
+  evidence, outcome distinctions, and visible follow-up guidance.
+- Export the same task evidence through the `session_tasks` JSON view and the
+  dashboard, with source-linked records and explicit missing observations.
+- Inspect portable import provenance in Raw Data or the `import_report` API
+  view, including consumed source members, adapter revisions, and known omissions.
+- Use versioned custom-format declarations and rich parser results while
+  retaining existing iterable parser callbacks.
+
+### Changed
+
+- Pi steps keep `raw_index` as the converted message position, as in 0.7.2,
+  so saved Pi label files still load; field-evidence source coordinates name
+  the JSONL line instead.
+- Show wall-clock time only from a recorded clock range (the loader's session
+  duration or the step timestamp range). Without one, the `summary` view's
+  `wall_clock_s` is `null` and the Comparison scorecard and the analysis
+  briefs show it as unavailable, as Overview does, instead of the
+  step-duration sum or 0. `run.metrics["wall_clock"]` keeps its 0.7.2 value
+  (that sum, or 0 without timing) as a legacy fallback.
+
+- Describe recorded gaps, long tool time and long steps in Overview
+  performance cards and their group headings without asserting a cause.
+  A step whose own duration is neither recorded nor derived, such as an
+  estimate, can produce only a recorded-gap card, and a recorded-gap card
+  needs the previous step's completion to be recorded. The session-relative
+  duration floor now applies only to the other cards.
+
+- Read Codex tool status from recorded facts: the result header before
+  `Output:` (`Process exited with code N` or `Exit code: N`), structured exit
+  codes and error flags, and code-mode `Promise.allSettled` entries. A nonzero
+  exit or a rejected entry marks the call failed; error text, tracebacks or
+  exit lines in the command's own output no longer decide its status.
+  AWE also reads Codex `exited with code N` lines only from that header.
+
+- Count only known recorded usage in `compare()` and `agent-trajviz-converge`
+  headline tokens, excluding estimates and copied context, and exclude copied
+  context from headline tool calls. Outcome token counts are known subtotals,
+  so a run with no recorded usage counts 0; `headline_usage_coverage`, in the
+  report and the `comparison_summary` view, counts each run's known, partial
+  and missing usage rows. The dashboards, the command summary and the dashboard
+  example's comparison read it to show unrecorded usage as unavailable and
+  partial or missing usage as a lower bound.
+
+### Fixed
+
+- Preserve context occupancy when its fresh-input and cache-read split was
+  unavailable. Keep unattributed content separate from known sources.
+
+- Preserve recorded session timing in lightweight exports and display unavailable
+  wall-clock timing independently of measured zero.
+
+- Keep large raw-data previews valid JSON and distinguish previews from full
+  source recordings. Recognize recorded zero usage without labelling it an estimate.
+
+- Preserve native Codex session families inside bounded ZIP uploads without
+  discovering sibling files outside the archive.
+
+### Changed
+
+- Reuse the current Workflow filter and step lookups while paging or playing
+  a loaded session.
+
+## [0.7.2] - 2026-11-30
+
+### Security
+
+- A trajectory file can no longer name other local files for the loader to
+  read and hash: loader-internal keys in a file's own content are ignored.
+- Dashboard label uploads take user turns from the loaded run and never open
+  the `trajectory_file` path an uploaded sidecar names on the server.
+- Failure attribution refuses a run without a recorded content identity, never
+  hashes a path named inside a loaded document, and labels an id-only
+  diagnosis `reference_only` instead of `displayed_content_verified`.
+- Role, agent and finish values containing backticks stay literal in the
+  Overview's Markdown tables, and the AI chat no longer renders raw HTML or
+  remote images from trajectory text or model replies.
+- Credentials are redacted even after `json.dumps` or `repr` escaping and
+  before excerpts are clipped, so Suggest fixes and the labeler no longer send
+  keys that the final redaction pass could not recognize.
+- A matching `~/.netrc` entry no longer replaces the configured API key on
+  analysis, Suggest fixes and labeler requests.
+
+### Fixed
+
+- DeepSeek Harness, Claude Code and Pi archives are inflated only up to each
+  member's declared size, so a small crafted zip cannot allocate gigabytes, and
+  a corrupt child member is skipped instead of failing the whole load.
+- AWE report headings, tables and links, and the localized redundant re-read
+  issue text, no longer backtrack on long runs of spaces or brackets or on very
+  long paths, which could stall the dashboard for minutes.
+- `agent-trajviz-collect cursor` refuses to write its export over any file it
+  read, including the state database it located, that database's `-wal` and
+  `-shm` sidecars, and every consumed transcript.
+- Sessions containing lone UTF-16 surrogates (a string cut mid-emoji by a
+  JavaScript tool) load with U+FFFD in place of the broken character, and JSON
+  exports and collector output no longer fail on them.
+- A tool call whose `command`, `file_path` or other text argument is recorded
+  as a list or null no longer breaks views, exports, reports or comparisons.
+- Claude Code generation throughput counts the wait between a request and its
+  first saved block as generation rather than idle time, so `gen tok/s` is no
+  longer overstated. Recorded request timestamps take precedence over earlier
+  user messages, keeping preparation before the request out of generation time.
+- Converge alignment maximises matched cost, the weight its recall and
+  precision use, and resolves equal-cost ties consistently, so alignment F1 no
+  longer changes when the runs are swapped.
+- A Codex `apply_patch` that touches several files counts as a write to each
+  of them, including both paths of a renamed file, in file views, pattern
+  detectors, Converge and AWE. The JSON function-tool form no longer records
+  the patch text as a file path.
+
+## [0.7.1] - 2026-11-25
+
+### Fixed
+
+- Clarify prompt explorer navigation, component identities, bounded composition
+  history, request ordering, and preservation of native evidence during export.
+- Correct API documentation for analysis caching and registered figure renderers.
+- Keep generated API links within the selected documentation version, and align
+  example-app configuration and security guidance with their actual launchers.
+
+## [0.7.0] - 2026-11-25
+
+### Added
+
+- Inspect Prompt Evolution across workflow response boundaries, with readable
+  additions, removals, retained text, repetition, and source-backed native rewrites.
+- Explore prompt components by category, with source provenance, stable identities
+  where recorded, content versions, and per-request composition history.
+- Reconstruct recorded Claude Code requests and Pi prompt states. Other formats
+  expose explicitly estimated transcript candidates, with incomplete evidence and
+  token estimates distinguished from recorded provider usage.
+- Export component, composition, request ordering, and evidence-quality metadata
+  through the `prompt_construction` view and its bundled JSON Schema.
+
+### Fixed
+
+- Preserve missing Claude request references and their original source locations
+  across retained prefixes, without filling earlier requests from later records.
+- Order parent and subagent request boundaries by recorded time when comparable,
+  and explain when incomplete timestamps require source order.
+- Keep chart selection responsive during dashboard updates and preserve selections
+  when switching languages. Bound prompt previews and escape recorded source text.
+
 ## [0.6.0] - 2026-11-18
 
 ### Added
@@ -472,7 +707,10 @@ First release as the `agent-trajviz` package.
   passwords, authorization headers and generated-looking values of
   secret-named assignments become `[REDACTED]`.
 
-[Unreleased]: https://github.com/rshu/TrajViz/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/rshu/TrajViz/compare/v0.7.2...HEAD
+[0.7.2]: https://github.com/rshu/TrajViz/compare/v0.7.1...v0.7.2
+[0.7.1]: https://github.com/rshu/TrajViz/compare/v0.7.0...v0.7.1
+[0.7.0]: https://github.com/rshu/TrajViz/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/rshu/TrajViz/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/rshu/TrajViz/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/rshu/TrajViz/compare/v0.4.2...v0.5.0

@@ -8,7 +8,138 @@ empty (``""``, ``0``, ``None`` or ``[]``) rather than missing, except where note
 
 from __future__ import annotations
 
-from typing import Any, TypedDict
+from typing import Any, Literal, NotRequired, TypedDict
+
+
+class SourceRef(TypedDict, total=False):
+    """Coordinates of recorded evidence in a loaded snapshot.
+
+    ``step_position`` indexes the loaded rows. ``workflow_index`` is present
+    only when that native Workflow identifier is unambiguous. Native message,
+    call and member identities are optional; a reference never grants access
+    to a local path or proves that source bytes still match the recording.
+    """
+
+    step_position: int
+    workflow_index: int | None
+    session_id: str | None
+    thread_id: str
+    message_id: str | None
+    raw_index: int | None
+    part_index: int | None
+    tool_call_index: int | None
+    call_id: str | None
+    member_id: str | None
+    #: Native document scope, independent of a reused or absent session id.
+    trajectory_id: str | None
+    #: RFC 6901 pointer into the saved JSON document; never a path to open.
+    json_pointer: str
+
+
+class FieldEvidence(TypedDict):
+    """How a field is known, separately from its numeric or textual value.
+
+    An observed zero differs from an unavailable field. Derived and estimated
+    values describe computations, not direct observations. References point
+    to the recording; ``basis`` and ``reason`` explain that distinction.
+    """
+
+    status: Literal["observed", "derived", "estimated", "partial", "unavailable", "unknown"]
+    basis: str
+    reason: str | None
+    source_refs: list[SourceRef]
+
+
+class AdapterInfo(TypedDict):
+    """The adapter implementation and callback contract used at import time.
+
+    ``version`` is the adapter's own revision, not the coding agent version.
+    A legacy plugin without a declared revision reports ``None``.
+    """
+
+    id: str
+    version: str | None
+    api_version: int
+    dialect: str | None
+
+
+class ImportSource(TypedDict):
+    """Identity retained from the loaded artifact, without a fresh disk check."""
+
+    format: str
+    sha256: str | None
+    identity_basis: Literal["loaded_snapshot"]
+    container: Literal["file", "archive", "memory"]
+
+
+class ImportMember(TypedDict):
+    """One included or explicitly skipped member of the selected import.
+
+    ``name`` is a display name, never a path to open. Digests and byte counts
+    describe the exact consumed buffers where retained; unknown values stay
+    ``None``. ``records`` counts source records, not normalized steps.
+    """
+
+    id: str
+    role: Literal["parent", "child", "manifest", "data", "container"]
+    name: str
+    sha256: str | None
+    byte_size: int | None
+    session_id: str | None
+    parent_id: str | None
+    records: int | None
+    status: Literal["included", "skipped"]
+    reason: str | None
+
+
+class ImportRecordCounts(TypedDict):
+    """Source counts and current loaded-row count; their difference is not loss.
+
+    ``normalized`` counts the current snapshot's steps, including a deliberately
+    selected subset. Saved source counts still describe the original import.
+    """
+
+    read: int | None
+    normalized: int
+    skipped: int | None
+
+
+class AdapterDeclarations(TypedDict):
+    """Inert plugin declarations, kept separate from measured evidence.
+
+    Metadata and provenance contain finite JSON values. Capabilities do not
+    authorize filesystem discovery, model calls or other runtime actions.
+    """
+
+    basis: Literal["adapter_declared", "unspecified"]
+    capabilities: list[str]
+    metadata: dict[str, Any]
+    provenance: dict[str, Any]
+
+
+class ImportReport(TypedDict):
+    """Versioned provenance of one selected import and its adapter.
+
+    The report survives a portable export without the original source files.
+    It records known omissions and declarations; it does not certify capture
+    completeness, exhaustive mapping or current filesystem integrity. A very
+    large import lists every included member, up to 5,000, and at most 1,000
+    skipped members, and counts any rows it leaves out in ``members_omitted``.
+    """
+
+    schema_version: int
+    adapter: AdapterInfo
+    source: ImportSource
+    members: list[ImportMember]
+    #: Present only when rows were left out: ``included`` and ``skipped`` counts.
+    members_omitted: NotRequired[dict[str, int]]
+    record_counts: ImportRecordCounts
+    declarations: AdapterDeclarations
+    warnings: list[str]
+    unsupported_fields: list[str]
+    capture_complete: None
+    mapping_complete: None
+    limitations: list[str]
 
 
 class TokenUsage(TypedDict, total=False):
@@ -70,6 +201,8 @@ class Step(TypedDict, total=False):
     tool_call_count: int
     error_count: int
     tokens: TokenUsage
+    #: Source presence and derivation, independent of normalized placeholder values.
+    field_evidence: dict[str, FieldEvidence]
     has_reasoning: bool
     finish: str
     duration: float | None
@@ -77,9 +210,13 @@ class Step(TypedDict, total=False):
     timing_source: str
     time_created_ms: int | None
     time_completed_ms: int | float | None
+    #: When the model request began, if earlier than the first saved block.
+    request_started_ms: int | float
     model_id: str
     provider_id: str
     agent: str
+    #: Adapter-scoped document lane when native session identifiers are reused.
+    thread_id: str
     #: Whether this step belongs to a sub-agent.
     is_sub_agent: bool
     session_id: str
@@ -100,3 +237,7 @@ class Step(TypedDict, total=False):
     compaction_reason: str
     #: Original telemetry context and observed-field coverage, when imported.
     _otel: dict[str, Any]
+    #: Bounded monetary observations carried from a named native source profile.
+    _charge_evidence: dict[str, Any]
+    #: Preserved evidence for model identity on a supported native assistant row.
+    _pricing_identity: dict[str, Any]

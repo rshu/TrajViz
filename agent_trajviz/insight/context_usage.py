@@ -26,7 +26,7 @@ from agent_trajviz.tool_vocab import (
 
 from .formats.common import as_text
 from .metrics import effective_agent, tagged_subagent_display_label
-from .parser import step_token_segments, spawned_child_session_id
+from .parser import spawned_child_session_id, step_token_segments, usable_token_count
 
 # Display order follows Cursor's tray, then TrajViz-only tool_outputs
 # (Cursor folds tool results into Conversation).
@@ -141,14 +141,13 @@ def _is_occupancy_step(step: dict) -> bool:
 
 
 def _context_window_tokens(step: dict) -> int | None:
-    """Explicit per-step window occupancy, or None when the step has none."""
+    """Explicit per-step window occupancy, or None when the step has none.
+
+    A value that is not a usable count (negative, NaN, or an integer beyond
+    float range from a saved export) counts as none.
+    """
     tokens = step.get("tokens") if isinstance(step.get("tokens"), dict) else {}
-    if "context_window" not in tokens:
-        return None
-    window = tokens.get("context_window")
-    if isinstance(window, (int, float)) and not isinstance(window, bool) and window >= 0:
-        return int(window)
-    return None
+    return usable_token_count(tokens.get("context_window"))
 
 
 def _snapshot_agents(steps: list[dict]) -> set[str]:
@@ -220,32 +219,69 @@ def step_context_occupancy(step: dict) -> dict:
     :func:`agent_trajviz.insight.parser.infer_non_cache_input` so Claude Code
     (cache-exclusive input) and OpenCode (cache-excluded input) agree.
 
-    Formats whose per-step totals are the step's own tokens rather than the
-    loaded prompt (ICode) carry a resolved ``tokens.context_window``; it is
-    the source of truth for occupancy. Its content is prompt (cache-hit)
-    tokens, so fresh is zero.
+    An explicit ``context_window`` is a separate occupancy observation. It
+    does not identify the request's cache use or share the scope of per-step
+    billing counters. Unknown components remain None.
     """
     tokens = step.get("tokens") if isinstance(step.get("tokens"), dict) else {}
     window = _context_window_tokens(step)
     if window is not None:
-        return {"fresh": 0, "cache_read": window, "occupancy": window}
-    peak = tokens.get("prompt_peak")
-    if isinstance(peak, (int, float)) and not isinstance(peak, bool) and peak >= 0:
+        return {"fresh": None, "cache_read": None, "occupancy": window}
+    peak = usable_token_count(tokens.get("prompt_peak"))
+    if peak is not None:
         # The step merged several model responses; the window held one prompt
         # at a time, so occupancy is the largest one, not the summed usage.
-        cached = tokens.get("prompt_peak_cache_read") or 0
-        return {"fresh": int(peak - cached), "cache_read": int(cached), "occupancy": int(peak)}
+        cached = usable_token_count(tokens.get("prompt_peak_cache_read"))
+        if cached is not None and cached <= peak:
+            return {"fresh": peak - cached, "cache_read": cached, "occupancy": peak}
+        return {"fresh": None, "cache_read": None, "occupancy": peak}
     seg = step_token_segments(tokens)
     # Tokens written to the cache this turn were part of this turn's prompt
     # (Anthropic's cache_creation_input_tokens). Leaving them out made a Claude
     # Code first turn — which writes the whole system prompt to the cache —
     # read as a few tokens of occupancy.
     fresh = seg["fresh"] + seg["cache_write"]
+    def known(field: str) -> bool:
+        from .native_evidence import get_field_evidence
+
+        if field == "cache_read" and step.get("_cache_read_observed") is False:
+            return False
+        if usable_token_count(tokens.get(field)) is None:
+            return False
+        evidence = get_field_evidence(step, f"tokens.{field}")
+        # Old normalized snapshots did not retain source-presence evidence.
+        # Preserve their explicit counters, but not a missing or stamped
+        # unavailable/estimated field padded by a parser.
+        return evidence["status"] in {"observed", "derived"} or (
+            evidence["basis"] == "unstamped_normalized_snapshot" and field in tokens
+        )
+
+    cache_known = known("cache_read")
     return {
-        "fresh": int(fresh),
-        "cache_read": int(seg["cache_read"]),
+        "fresh": int(fresh) if cache_known and known("input") else None,
+        "cache_read": int(seg["cache_read"]) if cache_known else None,
         "occupancy": int(fresh + seg["cache_read"]),
     }
+
+
+def step_occupancy_tokens(step: dict) -> int:
+    """``step_context_occupancy(step)["occupancy"]`` without the fresh/cache split.
+
+    The split reads each counter's recorded evidence. Scans that need only
+    the prompt size, such as the per-compaction lookups over a window, use
+    this instead. It follows the same order: an explicit ``context_window``,
+    then a merged step's ``prompt_peak``, then fresh input + cache write +
+    cache read.
+    """
+    window = _context_window_tokens(step)
+    if window is not None:
+        return window
+    tokens = step.get("tokens") if isinstance(step.get("tokens"), dict) else {}
+    peak = usable_token_count(tokens.get("prompt_peak"))
+    if peak is not None:
+        return peak
+    seg = step_token_segments(tokens)
+    return int(seg["fresh"] + seg["cache_write"] + seg["cache_read"])
 
 
 def coerce_window_limit(value: object) -> int | None:
@@ -325,7 +361,7 @@ def infer_context_window_limit(
 def _peak_request_occupancy(steps: list[dict]) -> int:
     """Largest single-step prompt occupancy across ALL agents."""
     return max(
-        (step_context_occupancy(step)["occupancy"] for step in steps if _is_occupancy_step(step)),
+        (step_occupancy_tokens(step) for step in steps if _is_occupancy_step(step)),
         default=0,
     )
 
@@ -409,7 +445,7 @@ def _previous_agent_occupancy(
             continue
         if _pressure_agent(step) != agent_id:
             continue
-        occ = step_context_occupancy(step)["occupancy"]
+        occ = step_occupancy_tokens(step)
         if occ > 0:
             return occ
     return None
@@ -432,7 +468,7 @@ def _next_agent_occupancy(
             if (isinstance(created, bool) or not isinstance(created, (int, float))
                     or not math.isfinite(created) or created < not_before_ms):
                 continue
-        occ = step_context_occupancy(step)["occupancy"]
+        occ = step_occupancy_tokens(step)
         if occ > 0:
             return occ
     return None
@@ -533,15 +569,15 @@ def _splice_compaction_into_points(
         out.append({
             "step": step,
             "local_turn": src_before.get("local_turn", 0),
-            "fresh": src_before.get("fresh", 0),
-            "cache_read": src_before.get("cache_read", 0),
+            "fresh": None,
+            "cache_read": None,
             "occupancy": int(before),
         })
         out.append({
             "step": step,
             "local_turn": src_after.get("local_turn", 0),
-            "fresh": src_after.get("fresh", 0),
-            "cache_read": src_after.get("cache_read", 0),
+            "fresh": None,
+            "cache_read": None,
             "occupancy": int(after),
         })
     out.sort(key=lambda p: (p["step"], -int(p["occupancy"])))
@@ -644,7 +680,7 @@ def detect_compaction_events(steps: list[dict]) -> list[dict]:
                 after = _next_agent_occupancy(steps, pos, agent_id, not_before_ms=boundary)
         else:
             if after is None:
-                after = step_context_occupancy(step)["occupancy"]
+                after = step_occupancy_tokens(step)
             # Compaction parts on user turns carry no token totals.
             if not after:
                 after = _next_agent_occupancy(steps, pos, agent_id)
@@ -738,7 +774,7 @@ def detect_compaction_events(steps: list[dict]) -> list[dict]:
             if occ is None:
                 continue
         else:
-            occ = step_context_occupancy(step)["occupancy"]
+            occ = step_occupancy_tokens(step)
             if occ <= 0:
                 continue
         occ_seq[agent_id].append(
@@ -753,7 +789,7 @@ def detect_compaction_events(steps: list[dict]) -> list[dict]:
         # turns (a large tool output followed by a short reply), so an
         # occupancy drop is just normal variance, not compaction.
         if not uses_snapshot and not any(
-            step_context_occupancy(step)["cache_read"] > 0
+            (step_context_occupancy(step)["cache_read"] or 0) > 0
             for _idx, _occ, step in points
         ):
             continue
@@ -966,8 +1002,8 @@ def detect_compaction_aftermath(steps: list[dict]) -> list[dict]:
     return out
 
 
-def _live_occupancy(step: dict, agent_id: str, snapshot_agents: set[str]) -> dict | None:
-    """The occupancy point *step* plots for its window, or None when it plots none.
+def _plots_occupancy(step: dict, agent_id: str, snapshot_agents: set[str]) -> bool:
+    """True when *step* plots an occupancy point for its window.
 
     A turn that reports no usage (an aborted turn, or one whose usage the
     format books on another step) held a prompt the export did not measure;
@@ -975,11 +1011,17 @@ def _live_occupancy(step: dict, agent_id: str, snapshot_agents: set[str]) -> dic
     only the turns that carry an explicit window.
     """
     if not _is_occupancy_step(step):
-        return None
+        return False
     if agent_id in snapshot_agents and _context_window_tokens(step) is None:
+        return False
+    return step_occupancy_tokens(step) > 0
+
+
+def _live_occupancy(step: dict, agent_id: str, snapshot_agents: set[str]) -> dict | None:
+    """The occupancy point *step* plots for its window, or None when it plots none."""
+    if not _plots_occupancy(step, agent_id, snapshot_agents):
         return None
-    occ = step_context_occupancy(step)
-    return occ if occ["occupancy"] > 0 else None
+    return step_context_occupancy(step)
 
 
 def pressure_agent_choices(steps: list[dict]) -> list[tuple[str, str]]:
@@ -989,7 +1031,7 @@ def pressure_agent_choices(steps: list[dict]) -> list[tuple[str, str]]:
     snapshot_agents = _snapshot_agents(steps)
     for step in steps:
         agent_id = _pressure_agent(step)
-        if agent_id in seen or _live_occupancy(step, agent_id, snapshot_agents) is None:
+        if agent_id in seen or not _plots_occupancy(step, agent_id, snapshot_agents):
             continue
         seen.add(agent_id)
         order.append(agent_id)
@@ -1261,7 +1303,7 @@ def _occupancy_point_before(
         if idx >= before_step:
             continue
         last_step = idx
-        last_occ = step_context_occupancy(step)["occupancy"]
+        last_occ = step_occupancy_tokens(step)
     return last_step, last_occ
 
 
@@ -1277,7 +1319,7 @@ def _occupancy_at(
         agent_id = _pressure_agent(step)
         if target is not None and agent_id != target:
             continue
-        return agent_id, step_index, step_context_occupancy(step)["occupancy"]
+        return agent_id, step_index, step_occupancy_tokens(step)
     return None
 
 
@@ -1300,7 +1342,7 @@ def usage_snapshot_choices(
     snapshot_agents = _snapshot_agents(steps)
     live_steps = [
         int(step.get("index", 0)) for step in steps
-        if _pressure_agent(step) == target and _live_occupancy(step, target, snapshot_agents) is not None
+        if _pressure_agent(step) == target and _plots_occupancy(step, target, snapshot_agents)
     ]
     seen: set[int] = set()
     for event in coalesce_compaction_events(events, live_steps=live_steps):
@@ -1330,7 +1372,7 @@ def _window_occupancy(
         agent_id = _pressure_agent(step)
         if target is not None and agent_id != target:
             continue
-        occ = step_context_occupancy(step)["occupancy"]
+        occ = step_occupancy_tokens(step)
         idx = int(step.get("index", 0))
         latest_by_agent[agent_id] = (idx, occ)
         if occ > peak_occ:
@@ -1505,17 +1547,8 @@ def context_usage_breakdown(
 
 
 def residual_display_label(breakdown: dict) -> str:
-    """Legend name for billed occupancy that is not in the trajectory text.
-
-    When leftover dwarfs logged system/tool text, treat it as hidden harness
-    definitions; otherwise it is tokenizer drift or other unlogged prefix.
-    """
-    buckets = breakdown.get("buckets") or {}
-    leftover = int(buckets.get("unattributed") or 0)
-    logged_prefix = int(buckets.get("system") or 0) + int(buckets.get("tools") or 0)
-    if leftover > logged_prefix:
-        return "Harness system definitions (not included in log)"
-    return "Other (not included in log)"
+    """Name the residual without inferring which content was not recorded."""
+    return "Unattributed context"
 
 
 def usage_segments(breakdown: dict) -> list[dict]:
@@ -1546,6 +1579,8 @@ def usage_segments(breakdown: dict) -> list[dict]:
 
 def format_context_usage_html(breakdown: dict) -> str:
     """Stacked bar + legend for a :func:`context_usage_breakdown` result."""
+    from ..i18n import text as ui_text
+
     occupancy = int(breakdown.get("occupancy") or 0)
     window = breakdown.get("window_limit")
     has_window = isinstance(window, (int, float)) and window > 0
@@ -1606,7 +1641,7 @@ def format_context_usage_html(breakdown: dict) -> str:
         tokens = int(row.get("tokens") or 0)
         name = (
             f'<span class="ctx-usage-swatch" style="background:{html.escape(str(row["color"]))}"></span>'
-            f'{html.escape(str(row["label"]))}'
+            + (ui_text("Unattributed context") if row["key"] == "unattributed" else html.escape(str(row["label"])))
         )
         token_cell = html.escape(format_token_count(tokens))
         loaded_cell = html.escape(f'{row["loaded_pct"]:g}%')
