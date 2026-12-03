@@ -12,10 +12,24 @@ from .. import __version__
 from .._cli import configure_logging
 from ..errors import TrajVizError
 from .alignment import build_comparison_report
+from .rendering import headline_token_bound, headline_token_coverage
 
 # Failures that describe the input (a missing file, a bad manifest, a file
 # that is not a trajectory). Anything else is a bug and keeps its traceback.
 _INPUT_ERRORS = (ValueError, OSError, TrajVizError)
+
+
+def _headline_tokens(value: int, counters: dict[str, int] | None) -> str:
+    """Qualify a known token subtotal by its coverage; legacy reports keep the bare total."""
+    if counters is None:
+        return f"{value:,} tokens"
+    bound = headline_token_bound(counters)
+    if bound == "complete":
+        return f"{value:,} tokens"
+    coverage = f"{counters['known']} known, {counters['partial']} partial, {counters['missing']} missing usage rows"
+    if bound == "unrecorded":
+        return f"token usage not recorded; {coverage}"
+    return f"at least {value:,} tokens; {coverage}"
 
 
 def _positive_float(text: str) -> float:
@@ -43,11 +57,15 @@ def _print_summary(report: dict) -> None:
     # Outcome. "Stopped normally" is what the heuristic can see: whether the
     # run's last assistant step ended with a normal finish. It says nothing
     # about whether the task was solved, so it is never printed as success.
+    # Token counts are known recorded subtotals; coverage keeps estimated or
+    # unrecorded usage from reading as a recorded total.
+    token_coverage = headline_token_coverage(report)
     for side in ("reference", "compared"):
         label = outcome.get(f"{side}_format") or report.get(f"{side}_agent") or "?"
         stopped = "stopped normally" if outcome.get(f"{side}_success") else "did not stop normally"
+        tokens = _headline_tokens(outcome.get(f"{side}_tokens", 0), token_coverage[side] if token_coverage else None)
         print(f"\n  {side.capitalize()} ({label}): {stopped}"
-              f"  ({outcome.get(f'{side}_steps', 0)} steps, {outcome.get(f'{side}_tokens', 0):,} tokens)", end="")
+              f"  ({outcome.get(f'{side}_steps', 0)} steps, {tokens})", end="")
     print()
     if outcome.get("success_detection"):
         print(f"  Outcome: {outcome['success_detection']}")

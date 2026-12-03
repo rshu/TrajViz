@@ -296,7 +296,7 @@ def canonicalize_steps(
             if tool_name in _READ_TOOLS:
                 action_type = "FILE_READ"
                 target = _normalize_target(
-                    inp.get("file_path", "") or inp.get("filePath", ""))
+                    inp.get("file_path", "") or inp.get("filePath", "") or inp.get("path", ""))
             elif tool_name in _WRITE_TOOLS:
                 action_type = "FILE_WRITE"
                 from agent_trajviz.tool_vocab import write_target_paths

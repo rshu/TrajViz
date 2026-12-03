@@ -765,7 +765,8 @@ def build_view(run: Trajectory, analysis: Analysis, view_id: str, options: Mappi
             "basis": "recorded_turns_with_derived_task_evidence", "fields": {},
         }
     elif view_id == "diagnostic_recommendations":
-        availability = {"status": "partial" if data["coverage"]["proposals"] else "unavailable",
+        # Zero proposals from an index is a result (coverage.proposals), not missing data.
+        availability = {"status": "partial" if data["scope"]["indexed_steps"] else "unavailable",
                         "basis": "rule_proposals_and_optional_reviewed_recorded_checks", "fields": {}}
     elif view_id == "workflow_diagnostics":
         availability = {"status": "partial" if data["scope"]["indexed_steps"] else "unavailable",
@@ -808,12 +809,22 @@ def build_views(run: Trajectory, analysis: Analysis, only: Iterable[str] | None 
     return {vid: build_view(run, analysis, vid) for vid in ids}
 
 
+def _comparison_summary(report: dict[str, Any]) -> dict[str, Any]:
+    from .converge.rendering import headline_token_coverage
+
+    summary = {k: report.get(k) for k in ("task_id", "reference_agent", "compared_agent", "outcome",
+                                          "alignment", "confidence", "evidence_level", "anchor_mode", "notes")}
+    # Outcome token counts are known recorded subtotals. Only validated machine
+    # counters qualify them; ``None`` marks a report without valid coverage.
+    summary["headline_usage_coverage"] = headline_token_coverage(report)
+    return summary
+
+
 _COMPARISON_SPECS: dict[str, tuple[ViewKind, str, str, Callable[[dict[str, Any]], Any]]] = {
     "comparison_summary": (
         "summary", "Comparison summary",
         "The two runs, their outcomes, alignment scores, confidence and evidence level.",
-        lambda r: {k: r.get(k) for k in ("task_id", "reference_agent", "compared_agent", "outcome",
-                                          "alignment", "confidence", "evidence_level", "anchor_mode", "notes")}),
+        _comparison_summary),
     "milestone_timeline": (
         "chart", "Milestones",
         "The step each run reached each milestone (first relevant file, first edit, passing validation, "

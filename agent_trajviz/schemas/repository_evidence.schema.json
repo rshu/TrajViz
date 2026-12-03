@@ -274,7 +274,8 @@
           "enum": [
             "replace",
             "write",
-            "patch_hunk"
+            "patch_hunk",
+            "notebook_cell"
           ]
         },
         "old_text": {

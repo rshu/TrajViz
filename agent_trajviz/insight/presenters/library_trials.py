@@ -18,11 +18,16 @@ _WORK = (("repository", "change_attempts", "Recorded change attempts"),
 _SOURCE_STATES = {"ready": "Ready", "changed_since_index": "Source changed", "stale_revision": "Source changed",
     "changed_during_read": "Source changed", "source_changed": "Source changed", "revision_mismatch": "Source changed",
     "source_missing": "Source missing", "source_unreadable": "Source unreadable", "scope_unavailable": "Scope unavailable",
-    "parse_failed": "Parse failed", "size_limited": "Size limited", "not_found": "Source unavailable"}
+    "parse_failed": "Parse failed", "size_limited": "Size limited", "not_found": "Source unavailable",
+    "index_rebuilt": "Re-indexed; recording unchanged", "index_outdated": "Library index needs refresh",
+    "family_scope_changed": "Session-family setting changed"}
+_REINDEXED = frozenset({"index_rebuilt", "index_outdated", "family_scope_changed"})
 _REASONS = {"missing_metadata": "Missing matching metadata", "other_variant": "Other variant",
-    "ambiguous_slot": "Ambiguous trial slot", "missing_peer": "Missing paired variant", "possible_duplicate": "Possible duplicate"}
+    "ambiguous_slot": "Ambiguous trial slot", "missing_peer": "Missing paired variant",
+    "possible_duplicate": "Possible duplicate", "mismatched_family_scope": "Different session-family settings"}
 _DELTA_STATUS = {"source_unavailable": "Source unavailable", "unavailable": "Not recorded",
-    "mismatched_timing_basis": "Different timing bases", "incomplete_coverage": "Incomplete coverage"}
+    "mismatched_timing_basis": "Different timing bases", "non_elapsed_timing_basis": "Timing basis is not elapsed time",
+    "incomplete_coverage": "Incomplete coverage"}
 _CSS = """<style>
 .tv-library-trials{min-width:0;max-width:100%;color:#1f2937;font-size:13px}
 .tv-library-trials p,.tv-library-trials h4{margin:7px 0;overflow-wrap:anywhere}
@@ -76,8 +81,13 @@ def _measurement(side: Mapping[str, Any], metric: str) -> str:
     label = "Complete recorded coverage" if measurement["complete"] else "Incomplete coverage"
     if measurement["value"] is None:
         label = "Not recorded"
-    return (_number(measurement["value"], metric) + "<br>" + text(label) + "<br>"
-            + text("{known} of {eligible} eligible observations", known=measurement["known"], eligible=measurement["eligible"]))
+    result = (_number(measurement["value"], metric) + "<br>" + text(label) + "<br>"
+              + text("{known} of {eligible} eligible observations", known=measurement["known"], eligible=measurement["eligible"]))
+    if measurement["partial"]:
+        result += "<br>" + text("{partial} partial observations", partial=measurement["partial"])
+    if recorded["missing_child_captures"]:
+        result += "<br>" + text("{count} sub-agent transcripts missing", count=recorded["missing_child_captures"])
+    return result
 
 
 def _delta(value: Mapping[str, Any], metric: str) -> str:
@@ -134,6 +144,9 @@ def render_matched_trials(report: Mapping[str, Any]) -> str:
                   pairs=coverage["eligible_pairs"], members=coverage["pinned_members"], excluded=len(coverage["excluded_members"])),
              "</p><p class='trial-note'>", text("Matching uses the saved, user-declared metadata."), "</p><p class='trial-note'>",
              text("Differences describe these pinned recordings. Independence, causal effect and official outcomes are not established."), "</p>"]
+    if any(row[side]["status"] in _REINDEXED for row in report["rows"] for side in ("baseline", "candidate")):
+        parts.extend(("<p class='trial-note'>", text("These pins were saved under a different TrajViz version or index settings. "
+                                                     "Save a new trial group from the refreshed library to compare the same recordings."), "</p>"))
     parts.extend(("<p>", text("Measured page: {first}–{last} of {total} matched pairs.",
         first=window["offset"] + 1 if window["returned"] else 0, last=window["offset"] + window["returned"], total=window["total_pairs"]), "</p>"))
     if not report["rows"]:

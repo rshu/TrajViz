@@ -1,7 +1,9 @@
 """Explicit matched-cohort inspection through one configured local catalog."""
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 import gradio as gr
@@ -54,7 +56,11 @@ def layout() -> TrialRefs:
             previous = gr.Button("Previous trial page", interactive=False, size="sm", elem_id="library-trials-previous")
             following = gr.Button("Next trial page", interactive=False, size="sm", elem_id="library-trials-next")
         with gr.Row(elem_id="library-trials-open-controls"):
-            pair = gr.Dropdown(label="Matched pair on this page", choices=[], interactive=False, elem_id="library-trials-pair")
+            # An Open queued behind a page change still carries the pair shown when
+            # it was clicked. Custom values let that stale pair reach the handler,
+            # which opens only pairs on the page held in server state.
+            pair = gr.Dropdown(label="Matched pair on this page", choices=[], interactive=False,
+                               allow_custom_value=True, elem_id="library-trials-pair")
             open_baseline = gr.Button("Open baseline recording", interactive=False, scale=0, elem_id="library-trials-open-baseline")
             open_candidate = gr.Button("Open candidate recording", interactive=False, scale=0, elem_id="library-trials-open-candidate")
         with gr.Row():
@@ -71,12 +77,35 @@ def layout() -> TrialRefs:
                      evidence_next, evidence, report, status, state)
 
 
+def _newest_first(group: Mapping[str, Any]) -> tuple[bool, float, str, str]:
+    """Order saved groups by creation time; an unreadable time sorts last."""
+    try:
+        created = datetime.fromisoformat(str(group.get("created_at")))
+        moment = created.timestamp() if created.tzinfo is not None else None
+    except (ValueError, OverflowError):
+        moment = None
+    return moment is None, -(moment or 0.0), str(group.get("name", "")), str(group.get("id", ""))
+
+
+def _pair_id(row: Mapping[str, Any]) -> str:
+    """Name a matched pair by its pinned entries, never by its position on a page."""
+    return f"{row['baseline']['pin']['entry_id']}:{row['candidate']['pin']['entry_id']}"
+
+
+class _PairNotOnPage(ValueError):
+    """The chosen pair is not on the page held in server state, so nothing opens."""
+
+    code = "pair_not_on_page"
+
+
 def _error(exc) -> str:
     code = getattr(exc, "code", "")
     if code in {"changed_since_index", "stale_revision", "changed_during_read", "source_changed", "revision_mismatch"}:
         return present.status("The pinned source changed. Review a refreshed recording before saving a new trial group.")
     if code == "invalid_variant":
         return present.status("Choose two different variants declared in the saved group.")
+    if code == "pair_not_on_page":
+        return present.status("The selected pair is not on this page. Choose a matched pair again.")
     return present.status("The trial comparison or pinned recording is unavailable.")
 
 
@@ -108,9 +137,9 @@ def bind(refs: TrialRefs, *, catalog, slots: dict[str, Any], state_dark) -> tupl
 
     def list_trial_groups():
         try:
-            groups = catalog().list_cohorts()
+            groups = sorted(catalog().list_cohorts(), key=_newest_first)
             choices = [(str(group["name"])[:160], group["id"]) for group in groups[:_GROUPS]]
-            message = ("Showing the first 200 saved groups." if len(groups) > _GROUPS else
+            message = ("Showing the newest 200 saved groups." if len(groups) > _GROUPS else
                        "Choose a saved group to inspect its declared variants." if choices else "No saved trial groups in this catalog.")
             values = clear({"groups": {identifier for _, identifier in choices}}, message)
             values.update(cohort=gr.update(choices=choices, value=None), baseline=gr.update(choices=[], value=None, interactive=False),
@@ -156,12 +185,12 @@ def bind(refs: TrialRefs, *, catalog, slots: dict[str, Any], state_dark) -> tupl
         try:
             report = catalog().compare_trials(cohort, baseline=baseline, candidate=candidate, offset=offset, limit=_PAGE)
             window, rows = report["window"], report["rows"]
-            choices = [(f"{window['offset'] + number + 1} · {str(row['keys']['task_id'])[:100]} · {str(row['keys']['trial_id'])[:80]}", str(number))
+            choices = [(f"{window['offset'] + number + 1} · {str(row['keys']['task_id'])[:100]} · {str(row['keys']['trial_id'])[:80]}", _pair_id(row))
                        for number, row in enumerate(rows)]
             first = rows[0] if rows else {}
             return pack({"report": present.render_matched_trials(report), "status": "",
                 "previous": gr.update(interactive=window["offset"] > 0), "following": gr.update(interactive=window["next_offset"] is not None),
-                "pair": gr.update(choices=choices, value="0" if rows else None, interactive=bool(rows)),
+                "pair": gr.update(choices=choices, value=choices[0][1] if choices else None, interactive=bool(rows)),
                 "open_baseline": gr.update(interactive=bool(first) and first["baseline"]["status"] == "ready"),
                 "open_candidate": gr.update(interactive=bool(first) and first["candidate"]["status"] == "ready"),
                 **clear_evidence({**state, "report": report, "baseline": baseline, "candidate": candidate},
@@ -197,7 +226,7 @@ def bind(refs: TrialRefs, *, catalog, slots: dict[str, Any], state_dark) -> tupl
 
     def row_for(selected, state):
         report = (state or {}).get("report") or {}
-        return next((row for number, row in enumerate(report.get("rows", [])) if str(number) == selected), None)
+        return next((row for row in report.get("rows", []) if _pair_id(row) == selected), None)
 
     def choose_trial_pair(selected, state):
         row = row_for(selected, state)
@@ -212,7 +241,8 @@ def bind(refs: TrialRefs, *, catalog, slots: dict[str, Any], state_dark) -> tupl
             return pack(clear_evidence(state))
         values = clear_evidence(state, enabled=True)
         try:
-            pair_index = state["report"]["window"]["offset"] + int(selected)
+            report = state["report"]
+            pair_index = report["window"]["offset"] + report["rows"].index(row)
             library = catalog()
             if kind == "strategy":
                 result = library.inspect_trial_strategy(cohort, baseline=baseline, candidate=candidate,
@@ -264,7 +294,9 @@ def bind(refs: TrialRefs, *, catalog, slots: dict[str, Any], state_dark) -> tupl
                     or candidate != state.get("candidate")):
                 raise ValueError("stale_trial_selection")
             row = row_for(selected, state)
-            if row is None or row[side]["status"] != "ready":
+            if row is None:
+                raise _PairNotOnPage("pair_not_on_page")
+            if row[side]["status"] != "ready":
                 raise ValueError("unavailable_trial_selection")
             pin = row[side]["pin"]
             run = catalog().open(pin["entry_id"], expected_revision=pin["revision"])

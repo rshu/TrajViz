@@ -124,6 +124,72 @@
         "evidence_level": {
           "type": "string"
         },
+        "headline_usage_coverage": {
+          "type": [
+            "null",
+            "object"
+          ],
+          "required": [
+            "compared",
+            "reference"
+          ],
+          "properties": {
+            "compared": {
+              "type": "object",
+              "required": [
+                "copied_source_rows",
+                "known",
+                "missing",
+                "partial"
+              ],
+              "properties": {
+                "copied_source_rows": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "known": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "missing": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "partial": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "reference": {
+              "type": "object",
+              "required": [
+                "copied_source_rows",
+                "known",
+                "missing",
+                "partial"
+              ],
+              "properties": {
+                "copied_source_rows": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "known": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "missing": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "partial": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          }
+        },
         "notes": {
           "type": "array",
           "items": {

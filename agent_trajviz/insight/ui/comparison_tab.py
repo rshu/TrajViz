@@ -297,6 +297,10 @@ def bind(refs: ComparisonRefs, shared: SharedState, upload: UploadRefs) -> None:
             cmp_steps=compared.steps,
             ref_path=reference.path,
             cmp_path=compared.path,
+            ref_format=reference.format,
+            cmp_format=compared.format,
+            ref_tokens_estimated=reference.tokens_estimated,
+            cmp_tokens_estimated=compared.tokens_estimated,
         )
 
         phase_count_fig = empty_fig

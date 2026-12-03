@@ -16,7 +16,9 @@ change the public API (the names exported from `agent_trajviz`).
   verification in Overview Diagnostics.
 
 - Inspect source-linked workflow phases, repeated empty searches and repeated
-  failed invocations in Overview Diagnostics.
+  failed invocations in Overview Diagnostics. Codex tool calls keep their
+  recorded working directory as `metadata.cwd`, so the same command run in
+  different directories is not counted as a repeat.
 
 - Inspect recorded repository changes and verification evidence with exact
   Workflow and request references.
@@ -80,6 +82,29 @@ change the public API (the names exported from `agent_trajviz`).
   briefs show it as unavailable, as Overview does, instead of the
   step-duration sum or 0. `run.metrics["wall_clock"]` keeps its 0.7.2 value
   (that sum, or 0 without timing) as a legacy fallback.
+
+- Describe recorded gaps, long tool time and long steps in Overview
+  performance cards and their group headings without asserting a cause.
+  A step whose own duration is neither recorded nor derived, such as an
+  estimate, can produce only a recorded-gap card, and a recorded-gap card
+  needs the previous step's completion to be recorded. The session-relative
+  duration floor now applies only to the other cards.
+
+- Read Codex tool status from recorded facts: the result header before
+  `Output:` (`Process exited with code N` or `Exit code: N`), structured exit
+  codes and error flags, and code-mode `Promise.allSettled` entries. A nonzero
+  exit or a rejected entry marks the call failed; error text, tracebacks or
+  exit lines in the command's own output no longer decide its status.
+  AWE also reads Codex `exited with code N` lines only from that header.
+
+- Count only known recorded usage in `compare()` and `agent-trajviz-converge`
+  headline tokens, excluding estimates and copied context, and exclude copied
+  context from headline tool calls. Outcome token counts are known subtotals,
+  so a run with no recorded usage counts 0; `headline_usage_coverage`, in the
+  report and the `comparison_summary` view, counts each run's known, partial
+  and missing usage rows. The dashboards, the command summary and the dashboard
+  example's comparison read it to show unrecorded usage as unavailable and
+  partial or missing usage as a lower bound.
 
 ### Fixed
 

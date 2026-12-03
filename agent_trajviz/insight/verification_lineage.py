@@ -16,6 +16,7 @@ from .execution_capture import matching_codex_result_fields
 from .execution_evidence import _reference, _refs
 from .native_evidence import get_field_evidence, is_copied_context
 from .task_evidence import evidence_context
+from .telemetry_quality import tool_field_observed
 
 if TYPE_CHECKING:
     from ..api import Trajectory
@@ -124,6 +125,17 @@ def _binding(state: dict, *, linked: bool) -> dict:
         result.update(status="recorded_clean_revision", revision=revision,
                       basis="same_operation_state", reason_codes=[])
     return result
+
+
+def _recorded_status(tool: dict, *, linked: bool) -> str | None:
+    # Converters write placeholders where no outcome was recorded (from_steps
+    # pads "completed"), and an inexactly linked Codex result may carry another
+    # call's status. Unstamped snapshots keep theirs, as Tasks read them.
+    status = tool.get("status")
+    outcome = get_field_evidence(tool, "tool_outcomes", tool=True)
+    recorded = outcome["status"] in {"observed", "derived"} or (
+        outcome["basis"] == "unstamped_normalized_snapshot" and tool_field_observed(tool, "tool_outcomes"))
+    return str(status)[:96] if status and recorded and linked else None
 
 
 def _typed_preview(value: dict, call, result) -> dict:
@@ -243,7 +255,7 @@ def build_verification_lineage(run: Trajectory) -> dict[str, Any]:
             "linkage": "missing_exact_native_result" if call.call_id in unlinked else observation["linkage"],
             "process": {"exit_code": code, "status": "nonzero_exit" if type(code) is int and code != 0
                         else "zero_exit" if type(code) is int else "unknown",
-                        "recorded_status": str(tool_for(call).get("status"))[:96] if tool_for(call).get("status") else None},
+                        "recorded_status": _recorded_status(tool_for(call), linked=call.call_id not in unlinked)},
             "summary": {"status": summary.get("status", "unknown"), "runner": summary.get("runner"),
                         "counts": summary.get("counts"), "reason": summary.get("reason")},
             "typed_tests": typed, "verification_state": state, "revision_binding": binding,

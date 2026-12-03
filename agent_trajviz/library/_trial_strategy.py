@@ -6,10 +6,12 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from ..converge.alignment import align_trajectories
-from ..converge.canonical import CanonicalAction, _comparison_actions, canonicalize_steps
+from ..converge.canonical import (
+    CanonicalAction, _comparison_actions, _READ_TOOLS, _SEARCH_TOOLS, _SPAWN_TOOLS, canonicalize_steps,
+)
 from ..insight.native_evidence import get_field_evidence, is_copied_context
 from ..insight.task_evidence import source_reference
-from ..tool_vocab import WRITE_PATH_KEYS
+from ..tool_vocab import BASH_TOOL_NAMES, WRITE_PATH_KEYS, WRITE_TOOL_NAMES
 from ._matched_trials import _compare_requests, _delta, _measure_runtime, _requests
 from ._models import LibraryError, TRIAL_METRICS, TRIAL_STRATEGY_ACTION_LIMIT, TRIAL_STRATEGY_PAGE_LIMIT
 from ._trial_evidence import _coordinates, _evidence_page, _selected_pair
@@ -24,22 +26,28 @@ _MAX_ARG = 8_192
 _MAX_FILES = 32
 _EVIDENCE_PREVIEW = 5
 _DISPLAY_TEXT = 256
-_ACTION_ARGS = (*WRITE_PATH_KEYS, "pattern", "command", "description", "prompt")
+_TARGET_FIELDS = {
+    **dict.fromkeys(_READ_TOOLS, ("file_path", "filePath", "path")),
+    **dict.fromkeys(WRITE_TOOL_NAMES, WRITE_PATH_KEYS),
+    **dict.fromkeys(_SEARCH_TOOLS, ("pattern", "path")),
+    **dict.fromkeys(BASH_TOOL_NAMES, ("command",)),
+    **dict.fromkeys(_SPAWN_TOOLS, ("description", "prompt")),
+}
 _SIDES = ("baseline", "candidate")
 
 
-def _action_input(value: Any) -> dict[str, Any] | None:
-    """Use only the bounded fields Converge interprets for canonical actions."""
+def _action_input(value: Any, tool_name: str) -> dict[str, Any] | None:
+    """Bound the fields Converge uses to resolve this tool's action target."""
     if not isinstance(value, Mapping):
         return None
     args: dict[str, Any] = {}
-    for key in _ACTION_ARGS:
+    for key in _TARGET_FIELDS.get(tool_name, ()):
         field = value.get(key)
         if field is not None:
             if not isinstance(field, str) or len(field) > _MAX_ARG:
                 return None
             args[key] = field
-    files = value.get("file_paths")
+    files = value.get("file_paths") if tool_name in WRITE_TOOL_NAMES else None
     if files is not None:
         if (not isinstance(files, list) or len(files) > _MAX_FILES
                 or any(not isinstance(path, str) or len(path) > _MAX_ARG for path in files)):
@@ -68,7 +76,7 @@ def _action_scope(run: Trajectory) -> tuple[list[CanonicalAction], list[dict[str
         for slot, call in enumerate(calls):
             name = call["tool_name"]
             fact = get_field_evidence(call, "tool_inputs", tool=True)
-            args = (_action_input(call.get("input")) if fact["status"] in {"observed", "derived"} else None)
+            args = (_action_input(call.get("input"), name) if fact["status"] in {"observed", "derived"} else None)
             projected = {"tool_name": name[:_DISPLAY_TEXT], "input": args or {}}
             canonical = canonicalize_steps([{"index": position, "tokens": {"total": 0}, "tool_calls": [projected]}])
             if canonical[0].action_type == "REASON":

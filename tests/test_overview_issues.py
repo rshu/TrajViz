@@ -452,12 +452,66 @@ class OverviewIssuesTests(unittest.TestCase):
             )
         ))
         views = group_issue_families(issues)
-        idle_groups = [v for v in views if v.parent_title and v.parent_title[0].startswith("Idle / queue bottleneck")]
+        idle_groups = [v for v in views if v.parent_title is not None]
         self.assertEqual(len(idle_groups), 1)
+        self.assertEqual(idle_groups[0].parent_title, ("Recorded gaps before steps (2)", "步骤前的记录间隔（2）"))
         self.assertEqual(len(idle_groups[0].leaves), 2)
         flat_tool = [v for v in views if v.parent_title is None]
         self.assertEqual(len(flat_tool), 1)
         self.assertTrue(flat_tool[0].leaves[0][1].source_id.startswith("bottleneck:tool:"))
+
+    def test_bottleneck_group_headings_do_not_assert_a_cause(self):
+        # Leaf wording comes from detect_performance_bottlenecks: each says the
+        # cause is unknown, so the heading over them must not name one either.
+        cases = {
+            "idle": (("Recorded gap before #2 (12s gap)", "Recorded gap before #7 (15s gap)"),
+                     ("Recorded gaps before steps (2)", "步骤前的记录间隔（2）")),
+            "tool": (("Long recorded tool time: Bash: npm test (14.0s)", "Long recorded tool time: Bash: make (9.0s)"),
+                     ("Long recorded tool time (2)", "记录中的工具耗时较长（2）")),
+            "context": (("Long step with recorded context at #3 (18.1s)",
+                         "Long step with recorded context at #9 (20.0s)"),
+                        ("Long steps with recorded context (2)", "记录上下文较大的长耗时步骤（2）")),
+            "inference": (("Long recorded step at #4 (31.0s)", "Long recorded step at #8 (33.0s)"),
+                          ("Long recorded steps (2)", "记录耗时较长的步骤（2）")),
+            None: (("Performance bottleneck at #5", "Performance bottleneck at #6"),
+                   ("Recorded duration outliers (2)", "记录的耗时离群步骤（2）")),
+        }
+        for cause, (titles, expected) in cases.items():
+            with self.subTest(cause=cause):
+                rows = [{"step_idx": index, "title": title, "detail": "", "why": ""}
+                        for index, title in enumerate(titles, start=2)]
+                if cause is not None:
+                    rows = [row | {"cause": cause} for row in rows]
+                issues = rank_issues(collect_overview_issues(_session(performance_bottlenecks=rows)))
+                view, = group_issue_families(issues)
+                self.assertEqual(view.parent_title, expected)
+                self.assertEqual(len(view.leaves), 2)
+                english, chinese = view.parent_title
+                for claim in ("bottleneck", "queue", "idle", "inference", "cache"):
+                    self.assertNotIn(claim, english.lower())
+                for claim in ("瓶颈", "排队", "空闲", "推理", "缓存"):
+                    self.assertNotIn(claim, chinese)
+                html = render_overview_issues_html(issues)
+                self.assertIn(f">{expected[0]}</span>", html)
+                self.assertIn(f'data-tv-i18n-zh="{expected[1]}"', html)
+
+    def test_native_fixture_groups_long_tool_time_under_matching_heading(self):
+        import agent_trajviz as tv
+        from pathlib import Path
+
+        from agent_trajviz.insight.session import session_from_run
+
+        fixture = Path(__file__).parent / "fixtures" / "native_claude_code" / "astropy__astropy-13033.jsonl"
+        issues = rank_issues(collect_overview_issues(session_from_run(tv.load(fixture))))
+        groups = [view for view in group_issue_families(issues) if view.parent_kind == "bottleneck"]
+        self.assertEqual(len(groups), 1)
+        self.assertEqual(groups[0].parent_title, ("Long recorded tool time (3)", "记录中的工具耗时较长（3）"))
+        self.assertEqual(len(groups[0].leaves), 3)
+        self.assertTrue(all(issue.title.startswith("Long recorded tool time: ") for _, issue in groups[0].leaves))
+        html = render_overview_issues_html(issues)
+        self.assertIn(">Long recorded tool time (3)</span>", html)
+        self.assertNotIn("Tool bottleneck", html)
+        self.assertNotIn("工具瓶颈", html)
 
     def test_group_preview_hides_beyond_three(self):
         thrash = [

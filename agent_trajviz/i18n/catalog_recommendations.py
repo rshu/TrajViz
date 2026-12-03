@@ -16,9 +16,12 @@ ZH_CN = {
     "Choose a finding and a recorded check to link.": "请选择要关联的发现和已记录检查。",
     "Find a recorded check at the current Workflow position.": "请先查找当前工作流位置的已记录检查。",
     "That recorded check is already linked.": "该已记录检查已关联。",
+    "Choose a recorded check made after this finding.": "请选择在此发现之后记录的检查。",
     "Linked the recorded check to this finding.": "已将该已记录检查关联到此发现。",
     "The selected check could not be linked to this recording.": "无法将所选检查关联到此记录。",
     "Suggested checks are unavailable for this session.": "此会话无法提供建议检查。",
+    "Suggested checks cannot pin this recording. It is too large or contains unsupported values.":
+        "建议检查无法固定此记录：记录过大或包含不支持的值。",
     "Review search scope": "核查搜索范围",
     "Inspect failure prerequisites": "检查失败时的前置条件",
     "Related recorded check": "关联的已记录检查",

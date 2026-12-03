@@ -452,8 +452,13 @@ def _bottleneck_lines(bottlenecks: list[dict]) -> list[str]:
         return ["(none)"]
     lines = []
     for item in bottlenecks:
+        # A row that attributes no time to the step itself shows only the gap
+        # before it; that step's duration is unsupported, so it is not stated.
+        parts = item.get("decomposition")
+        gap_only = isinstance(parts, dict) and parts.get("tool_s") == parts.get("inference_s") == 0
+        elapsed = "" if gap_only else f"{item.get('duration')}s — "
         lines.append(
-            f"- step {item.get('step_idx')}: {item.get('duration')}s — "
+            f"- step {item.get('step_idx')}: {elapsed}"
             f"{_clip(str(item.get('title') or ''), 120)}"
         )
         detail = item.get("detail")

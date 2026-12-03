@@ -11,6 +11,7 @@ import pytest
 
 import agent_trajviz as tv
 from agent_trajviz.insight.native_evidence import field_evidence
+from agent_trajviz.insight.presenters.repository_evidence import _test_row
 from agent_trajviz.insight.verification_lineage import build_verification_lineage
 
 
@@ -154,6 +155,52 @@ def test_native_codex_ambiguous_result_is_not_promoted_to_exact_verification(tmp
     assert result["rows"]
     assert all(value["result_source_ref"] is None for value in result["rows"])
     assert all(value["summary"]["status"] == "unknown" for value in result["rows"])
+
+
+# from_steps pads a missing tool status to "completed" while recording that no
+# outcome was observed, so the padding is never reported as a recorded status.
+def test_padded_placeholder_status_is_not_recorded_status():
+    padded = _call(code=None, output="")
+    del padded["status"]
+    assert run_call(padded).steps[0]["tool_calls"][0]["status"] == "completed"
+    value = row(padded)
+    assert value["process"]["recorded_status"] is None
+    assert "Recorded tool status" not in _test_row(value)[1]
+    recorded = row(_call(code=None, output="", status="error"))
+    assert recorded["process"]["recorded_status"] == "error"
+    assert "Recorded tool status: error" in _test_row(recorded)[1]
+    # An exit code is the process fact shown; the tool status stays in the data.
+    exited = row(_call(code=1, output="", status="error"))
+    assert exited["process"]["recorded_status"] == "error"
+    assert "Recorded tool status" not in _test_row(exited)[1]
+
+
+def _unstamped(call):
+    exported = run_call(call).to_dict()
+    for tool in exported["steps"][0]["tool_calls"]:
+        tool["metadata"].pop("field_evidence", None)
+    return tv.Trajectory.from_dict(exported)
+
+
+def test_unstamped_or_unlinked_status_is_reported_only_when_recorded(tmp_path):
+    snapshot = build_verification_lineage(_unstamped(_call(code=None, status="error")))["rows"][0]
+    assert snapshot["process"]["recorded_status"] == "error"
+    placeholder = _call(code=None, status="unknown")
+    placeholder["metadata"]["_outcome_observed"] = False
+    snapshot = build_verification_lineage(_unstamped(placeholder))["rows"][0]
+    assert snapshot["process"]["recorded_status"] is None
+    # A Codex result without an exact call link may carry another call's status.
+    rows = [{"type": "session_meta", "payload": {"id": "controlled-codex", "cwd": "/controlled"}}]
+    for _ in range(2):
+        rows.append({"type": "response_item", "payload": {"type": "function_call", "name": "exec_command",
+            "call_id": "duplicate", "arguments": json.dumps({"cmd": "pytest tests/test_lineage.py"})}})
+    rows.append({"type": "response_item", "payload": {"type": "function_call_output", "call_id": "duplicate",
+        "output": "Process exited with code 1\nFinal output:\n1 failed in 0.1s"}})
+    path = tmp_path / "codex.jsonl"
+    path.write_text("\n".join(json.dumps(item) for item in rows), encoding="utf-8")
+    result = build_verification_lineage(tv.load(path))
+    assert [value["linkage"] for value in result["rows"]] == ["missing_exact_native_result"]
+    assert result["rows"][0]["process"]["recorded_status"] is None
 
 
 def test_typed_results_can_report_zero_execution_without_a_process_exit():

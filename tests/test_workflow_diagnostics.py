@@ -126,6 +126,8 @@ def test_mixed_known_evidence_is_derived_and_all_matching_operation_refs_survive
     assert [ref["raw_index"] for ref in row["source_refs"]] == [2, 3, 4, 5]
     assert row["source_refs"][0]["json_pointer"] == "/input"
     assert row["source_refs"][1]["json_pointer"] == "/result"
+    # Every operation position stays linkable after the reference preview is cut.
+    assert row["step_positions"] == [1, 2, 3] and row["step_positions_truncated"] == 0
 
 
 @pytest.mark.parametrize("status", ["unknown", "unavailable", "estimated", "partial"])
@@ -226,6 +228,83 @@ def test_native_codex_quoted_failure_header_does_not_create_failed_retry_finding
     assert tv.Trajectory.from_dict(run.to_dict(include_raw=False)).view("workflow_diagnostics").data == report
 
 
+_CODEX_HEADER = "Chunk ID: 1a\nWall time: 0.1 seconds\nProcess exited with code 0\nOriginal token count: 0\n{marker}\n"
+
+
+def codex_search_run(tmp_path, command, outputs):
+    events = [{"type": "session_meta", "payload": {"id": "codex-search"}}]
+    for index, output in enumerate(outputs):
+        events.extend([
+            {"type": "response_item", "payload": {"type": "function_call", "name": "exec_command",
+             "call_id": f"search-{index}", "arguments": json.dumps({"cmd": command})}},
+            {"type": "response_item", "payload": {"type": "function_call_output", "call_id": f"search-{index}",
+             "output": output}},
+        ])
+    path = tmp_path / "codex-search.jsonl"
+    path.write_text("\n".join(json.dumps(event) for event in events), encoding="utf-8")
+    return tv.load(path)
+
+
+@pytest.mark.parametrize(("command", "marker", "newline"), [
+    ("rg -n needle src || true", "Output:", "\n"),
+    ("grep -rn needle src || true", "Final output:", "\n"),
+    ("find src -name '*.needle'", "Output:", "\r\n"),
+])
+def test_native_codex_search_with_empty_recorded_body_is_an_empty_result(tmp_path, command, marker, newline):
+    # The runtime header is metadata; only the command's own output can be empty.
+    run = codex_search_run(tmp_path, command, [_CODEX_HEADER.format(marker=marker).replace("\n", newline)] * 3)
+    report = build_workflow_diagnostics(run)
+    row, = report["rows"]
+    assert row["kind"] == "repeated_empty_search" and row["operation_count"] == 3
+    assert row["evidence"]["outputs"] == "observed" and row["evidence"]["outcomes"] == "derived"
+    assert row["operation_ids"] == ["call:0:0", "call:0:1", "call:0:2"] and row["source_ref_count"] == 6
+    assert [(ref["raw_index"], ref["call_id"]) for ref in row["source_refs"]] == [
+        (1, "search-0"), (2, "search-0"), (3, "search-1"), (4, "search-1")]
+    assert tv.Trajectory.from_dict(run.to_dict(include_raw=False)).view("workflow_diagnostics").data == report
+
+
+@pytest.mark.parametrize("output", [_CODEX_HEADER.format(marker="Output:") + "src/a.py:1:needle\n",
+                                    "Process exited with code 0\n"])
+def test_native_codex_search_with_recorded_or_unseparated_body_is_not_empty(tmp_path, output):
+    run = codex_search_run(tmp_path, "rg -n needle src || true", [output] * 3)
+    assert build_workflow_diagnostics(run)["rows"] == []
+    empty = _CODEX_HEADER.format(marker="Output:")
+    run = codex_search_run(tmp_path, "rg -n needle src || true", [empty, empty, output, empty, empty])
+    assert build_workflow_diagnostics(run)["rows"] == []
+
+
+def codex_failure_run(tmp_path, tool, workdirs):
+    events = [{"type": "session_meta", "payload": {"id": "codex-workdirs"}}]
+    command = "pytest -q" if tool == "exec_command" else ["bash", "-lc", "pytest -q"]
+    for index, workdir in enumerate(workdirs):
+        arguments = {"cmd" if tool == "exec_command" else "command": command, "workdir": workdir}
+        events.extend([
+            {"type": "response_item", "payload": {"type": "function_call", "name": tool,
+             "call_id": f"test-{index}", "arguments": json.dumps(arguments)}},
+            {"type": "response_item", "payload": {"type": "function_call_output", "call_id": f"test-{index}",
+             "output": "Process exited with code 1\nOutput:\n1 failed\n"}},
+        ])
+    path = tmp_path / "codex-workdirs.jsonl"
+    path.write_text("\n".join(json.dumps(event) for event in events), encoding="utf-8")
+    return tv.load(path)
+
+
+@pytest.mark.parametrize("tool", ["exec_command", "shell"])
+def test_native_codex_failures_in_different_recorded_workdirs_do_not_merge(tmp_path, tool):
+    run = codex_failure_run(tmp_path, tool, ["/w/packages/a", "/w/packages/b"])
+    assert build_workflow_diagnostics(run)["rows"] == []
+    run = codex_failure_run(tmp_path, tool, ["/w/packages/a", "/w/packages/a"])
+    row, = build_workflow_diagnostics(run)["rows"]
+    assert row["kind"] == "repeated_failed_invocation" and row["operation_count"] == 2
+    for raw in (True, False):
+        replay = tv.Trajectory.from_dict(run.to_dict(include_raw=raw))
+        assert build_workflow_diagnostics(replay)["rows"] == [row]
+
+
+def test_runtime_header_is_stripped_only_from_native_codex_results():
+    assert build_workflow_diagnostics(run_tools([tool(output="Results\nOutput:\n") for _ in range(3)]))["rows"] == []
+
+
 def test_known_nonempty_or_successful_result_closes_prior_episode():
     calls = [tool(), tool(), tool(output="src/found.py"), tool(), tool()]
     assert build_workflow_diagnostics(run_tools(calls))["rows"] == []
@@ -240,6 +319,7 @@ def test_duplicate_indices_and_multiple_same_step_calls_have_exact_distinct_ids(
         step["index"] = 7
     row = build_workflow_diagnostics(run)["rows"][0]
     assert row["operation_ids"] == ["call:1:0", "call:1:1", "call:1:2"]
+    assert row["step_positions"] == [1] and row["step_positions_truncated"] == 0
     assert all(ref["workflow_index"] is None and ref["step_position"] == 1 for ref in row["source_refs"])
     assert [ref["tool_call_index"] for ref in row["source_refs"]] == [0, 1, 2]
 
@@ -269,6 +349,7 @@ def test_operation_and_source_previews_keep_exact_full_counts():
     assert row["operation_count"] == row["source_ref_count"] == 25
     assert len(row["operation_ids"]) == 20 and row["operation_ids_truncated"] == 5
     assert len(row["source_refs"]) == 4 and row["source_refs_truncated"] == 21
+    assert row["step_positions"] == list(range(1, 21)) and row["step_positions_truncated"] == 5
     phase, = report["phases"]["segments"]
     assert phase["step_count"] == phase["operation_count"] == phase["source_ref_count"] == 25
     assert len(phase["step_positions"]) == 20 and phase["step_positions_truncated"] == 5

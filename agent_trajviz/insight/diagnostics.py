@@ -745,7 +745,9 @@ def decompose_hotspot_duration(
 def explain_hotspot(step: dict, decomposition: dict) -> str:
     """Generate a one-line explanation for a hotspot step."""
     idx = step["index"]
-    dur = step.get("duration") or 0
+    dur = _diagnostic_number(step.get("duration"))
+    # An estimated or invalid step duration is not stated as the step's time.
+    elapsed = f"{dur:.1f}s — " if dur is not None and _supported_diagnostic_duration(step) else ""
     d = decomposition
 
     parts = []
@@ -784,7 +786,7 @@ def explain_hotspot(step: dict, decomposition: dict) -> str:
         parts.append(f"{d['idle_s']}s idle")
 
     incomplete = " [timing incomplete]" if d["timing_incomplete"] else ""
-    return f"Step {idx}: {dur:.1f}s \u2014 {', '.join(parts)}{incomplete}"
+    return f"Step {idx}: {elapsed}{', '.join(parts)}{incomplete}"
 
 
 # ---------------------------------------------------------------------------
@@ -897,6 +899,37 @@ def _supported_diagnostic_duration(step: dict) -> bool:
             or fact["basis"] == "unstamped_normalized_snapshot")
 
 
+def _recorded_completion(step: dict) -> bool:
+    """Whether the step's completion is a recorded time rather than an estimate.
+
+    A supported duration implies one. A completion clock also counts without
+    a supported duration unless the duration is marked estimated: a Codex
+    child without task_complete ends at its last record.
+    """
+    if _supported_diagnostic_duration(step):
+        return True
+    from .native_evidence import get_field_evidence
+
+    return (bool(_diagnostic_number(step.get("time_completed_ms")))
+            and get_field_evidence(step, "duration")["status"] != "estimated")
+
+
+def _recorded_pre_step_gap(previous: dict | None, analytics_row: dict | None) -> float:
+    """A pre-step gap counts only when the previous step's completion is recorded."""
+    if previous is None or analytics_row is None or not _recorded_completion(previous):
+        return 0.0
+    return _diagnostic_number(analytics_row.get("idle_before_s")) or 0.0
+
+
+def _gap_only_decomposition(idle_s: float) -> dict:
+    """Components of a step whose own duration is unsupported: only the gap before it."""
+    return {
+        "tool_s": 0, "inference_s": 0, "idle_s": round(idle_s, 2),
+        "tool_pct": 0, "inference_pct": 0, "idle_pct": 100.0,
+        "timing_incomplete": True, "dominant_tool": None,
+    }
+
+
 def detect_performance_bottlenecks(
     steps: list[dict],
     step_analytics: list[dict],
@@ -905,10 +938,18 @@ def detect_performance_bottlenecks(
 ) -> list[dict]:
     """Describe duration outliers with supported components and unknown cause.
 
-    Requires a session-relative duration floor and a dominant recorded gap,
-    tool duration or model/residual interval. A context observation also needs
-    usable recorded prompt evidence. Completion totals and analytics cache
-    ratios do not establish context size, weak cache reuse or an explanation.
+    A supported duration above a session-relative floor is described by its
+    dominant recorded gap, tool duration or model/residual interval. A context
+    observation also needs usable recorded prompt evidence. Completion totals
+    and analytics cache ratios do not establish context size, weak cache reuse
+    or an explanation.
+
+    A gap counts only after a recorded completion of the previous step, and a
+    model request has none of its own (see ``decompose_hotspot_duration``). A
+    recorded gap is held to the idle minimums rather than the session floor,
+    whatever the step's own duration evidence: that floor comes from supported
+    durations (in Codex only turn-final steps), and one long step can set it.
+    A step whose own duration is estimated or unsupported shows only that gap.
 
     Returns
     -------
@@ -917,32 +958,40 @@ def detect_performance_bottlenecks(
         ``decomposition``, ``explanation``.
     """
     asst = [
-        s for s in steps
+        (position, s) for position, s in enumerate(steps)
         if s.get("role") == "assistant" and (_diagnostic_number(s.get("duration")) or 0) > 0
-        and _supported_diagnostic_duration(s)
     ]
     if not asst:
         return []
 
-    durations = [float(s["duration"]) for s in asst]
+    # Only supported durations set the floor or are ranked as the step's time.
+    durations = [float(s["duration"]) for _, s in asst if _supported_diagnostic_duration(s)]
     threshold = _duration_outlier_threshold(durations)
     indices = Counter(step.get("index") for step in steps)
     analytics_indices = Counter(row.get("index") for row in step_analytics)
     analytics_map = {a["index"]: a for a in step_analytics if indices[a.get("index")] == analytics_indices[a.get("index")] == 1}
 
-    candidates: list[dict] = []
-    for step in asst:
+    candidates: list[tuple[float, dict]] = []
+    for position, step in asst:
         duration = float(step["duration"])
+        supported = _supported_diagnostic_duration(step)
         idx = int(step["index"])
         analytics_row = analytics_map.get(idx)
-        idle_gap = analytics_row.get("idle_before_s") if analytics_row else None
-        idle_for_impact = _diagnostic_number(idle_gap) or 0
-        # A pre-step gap sits outside the elapsed time of the step itself.
-        if duration + idle_for_impact < threshold:
+        idle_gap = _recorded_pre_step_gap(steps[position - 1] if position else None, analytics_row)
+        own_s = duration if supported else 0.0
+        # A pre-step gap sits outside the elapsed time of the step itself. Below
+        # the floor, or without a supported duration, only a gap can be shown.
+        outlier = supported and own_s + idle_gap >= threshold
+        if not outlier and idle_gap < _BN_MIN_IDLE_S:
             continue
-        decomp = decompose_hotspot_duration(step, analytics_row, idle_gap)
+        if supported:
+            decomp = decompose_hotspot_duration(step, analytics_row, idle_gap)
+        elif step.get("timing_source") == "model_request":
+            continue  # no gap of its own, as in decompose_hotspot_duration
+        else:
+            decomp = _gap_only_decomposition(idle_gap)
         cause = _classify_performance_cause(decomp, step, analytics_row)
-        if cause is None:
+        if cause is None or (not outlier and cause != "idle"):
             continue
 
         explanation = explain_hotspot(step, decomp)
@@ -982,7 +1031,8 @@ def detect_performance_bottlenecks(
                 "The recording shows a long model-request or residual interval. Its cause is unknown."
             )
 
-        candidates.append({
+        # Prefer the largest wall impact: supported own duration plus the gap.
+        candidates.append((own_s + float(decomp.get("idle_s") or 0), {
             "step_idx": idx,
             "duration": duration,
             "cause": cause,
@@ -991,12 +1041,7 @@ def detect_performance_bottlenecks(
             "why": why,
             "decomposition": decomp,
             "explanation": explanation,
-        })
+        }))
 
-    # Prefer largest wall impact; for idle, use idle_s as secondary sort key via duration+idle.
-    def _impact(item: dict) -> float:
-        d = item["decomposition"]
-        return float(item["duration"]) + float(d.get("idle_s") or 0)
-
-    candidates.sort(key=_impact, reverse=True)
-    return candidates[:max_issues]
+    candidates.sort(key=lambda candidate: candidate[0], reverse=True)
+    return [row for _, row in candidates[:max_issues]]

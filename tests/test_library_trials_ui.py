@@ -2,13 +2,16 @@
 from __future__ import annotations
 
 import copy
+from datetime import UTC, datetime, timedelta
 import json
 import os
 from pathlib import Path
+import random
 import socket
 from types import SimpleNamespace
 import urllib.request
 from unittest.mock import patch
+import uuid
 
 from gradio_client import Client
 import gradio as gr
@@ -100,7 +103,8 @@ def compare(setup, client):
         "library-trials-cohort": setup.cohort["id"], "library-trials-baseline": BASELINE, "library-trials-candidate": CANDIDATE})
 
 
-def selected(setup, *, pair="0"):
+def selected(setup, *, pair=None):
+    """Pass the pair value a served page returned; Open never guesses one."""
     return {"library-trials-cohort": setup.cohort["id"], "library-trials-baseline": BASELINE,
             "library-trials-candidate": CANDIDATE, "library-trials-pair": pair}
 
@@ -127,6 +131,31 @@ def test_saved_metadata_discovery_never_opens_source_files(trials_dashboard):
     assert result["library-trials-baseline"]["value"] is None and result["library-trials-candidate"]["value"] is None
     assert result["library-trials-analyze"]["interactive"] is False
     assert result["library-trials-report"] == ""
+
+
+def test_saved_group_list_keeps_the_newest_groups_selectable(trials_dashboard):
+    setup, client = trials_dashboard, Client(trials_dashboard.app.local_url, verbose=False)
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    # Random UUID4 order is unrelated to saving order; here the newest sorts last.
+    ranks = list(range(200))
+    random.Random(44).shuffle(ranks)
+    groups = [{"id": str(uuid.UUID(int=rank, version=4)), "name": f"Saved group {number:03d}",
+               "created_at": (start + timedelta(minutes=number)).isoformat()}
+              for number, rank in enumerate([*ranks, 200])]
+    with patch.object(SessionLibrary, "list_cohorts", return_value=sorted(groups, key=lambda group: group["id"])):
+        result = _call(setup.app, client, "list_trial_groups")
+    choices = [choice[1] for choice in result["library-trials-cohort"]["choices"]]
+    assert choices == [group["id"] for group in reversed(groups[1:])]
+    assert "newest 200 saved groups" in result["library-trials-status"]
+    assert translate("Showing the newest 200 saved groups.", "zh-CN") == "显示最新的 200 个已保存的组。"
+    tied = [{"id": "b", "name": "Beta", "created_at": "2026-02-01T00:00:00+00:00"},
+            {"id": "a", "name": "Alpha", "created_at": "not recorded"},
+            {"id": "d", "name": "Alpha", "created_at": "2026-02-01T00:00:00"},
+            {"id": "c", "name": "Alpha", "created_at": "2026-02-01T01:00:00+01:00"}]
+    with patch.object(SessionLibrary, "list_cohorts", return_value=tied):
+        result = _call(setup.app, client, "list_trial_groups")
+    assert [choice[1] for choice in result["library-trials-cohort"]["choices"]] == ["c", "b", "a", "d"]
+    assert "Choose a saved group" in result["library-trials-status"]
 
 
 def test_partial_measurements_keep_unknowns_and_do_not_enter_distribution(tmp_path):
@@ -185,14 +214,48 @@ def test_served_comparison_pages_exact_pairs_and_opens_both_pins(trials_dashboar
     assert "Measured page: 11–12 of 12" in second["library-trials-report"]
     assert second["library-trials-next"]["interactive"] is False
     assert len(second["library-trials-pair"]["choices"]) == 2
-    _call(setup.app, client, "previous_matched_trials", selected(setup))
-    baseline = _call(setup.app, client, "open_trial_baseline", selected(setup))
+    back = _call(setup.app, client, "previous_matched_trials", selected(setup))
+    pair = back["library-trials-pair"]["value"]
+    baseline = _call(setup.app, client, "open_trial_baseline", selected(setup, pair=pair))
     assert "Opened the exact pinned trial recording" in baseline["library-trials-status"]
     assert "1,440" in baseline["session-tasks-report"]
     assert _download(setup.app, client)[2]["data"]["usage"]["tokens"] == 1440
-    candidate = _call(setup.app, client, "open_trial_candidate", selected(setup))
+    candidate = _call(setup.app, client, "open_trial_candidate", selected(setup, pair=pair))
     assert "1,728" in candidate["session-tasks-report"]
     assert _download(setup.app, client)[2]["data"]["usage"]["tokens"] == 1728
+
+
+def test_open_queued_behind_a_page_change_never_opens_the_pair_at_the_same_position(trials_dashboard):
+    setup, client = trials_dashboard, Client(trials_dashboard.app.local_url, verbose=False)
+    choose_group(setup, client)
+    first = compare(setup, client)
+    # Trial ids sort as text: page 1 holds trials 0, 1, 10, 11 and 2-7; page 2 holds 8 and 9.
+    label, stale = first["library-trials-pair"]["choices"][1]
+    assert label == "2 · controlled-task · 1"
+    second = _call(setup.app, client, "next_matched_trials", selected(setup))
+    # Open sends the pair the browser showed when clicked; queued behind Next, it runs on page 2.
+    refused = _call(setup.app, client, "open_trial_baseline", selected(setup, pair=stale))
+    loaded = _download(setup.app, client)[2]
+    assert loaded is None, loaded["data"]["tasks"][0]["prompt"]
+    assert "The selected pair is not on this page" in refused["library-trials-status"]
+    assert "Opened the exact pinned trial recording" not in refused["library-trials-status"]
+    refused = _call(setup.app, client, "open_trial_candidate", selected(setup, pair=stale))
+    assert "The selected pair is not on this page" in refused["library-trials-status"]
+    assert _download(setup.app, client)[2] is None
+    with patch.object(SessionLibrary, "inspect_trial_evidence", side_effect=AssertionError("stale evidence")) as evidence:
+        stale_evidence = _call(setup.app, client, "inspect_trial_edits", selected(setup, pair=stale))
+    evidence.assert_not_called()
+    assert stale_evidence["library-trials-evidence"] == ""
+    late = _call(setup.app, client, "choose_trial_pair", {"library-trials-pair": stale})
+    assert late["library-trials-open-baseline"]["interactive"] is False
+    assert late["library-trials-open-candidate"]["interactive"] is False
+    assert (translate("The selected pair is not on this page. Choose a matched pair again.", "zh-CN")
+            == "所选匹配对不在本页。请重新选择匹配对。")
+    label, current = second["library-trials-pair"]["choices"][1]
+    assert label == "12 · controlled-task · 9"
+    opened = _call(setup.app, client, "open_trial_baseline", selected(setup, pair=current))
+    assert "Opened the exact pinned trial recording" in opened["library-trials-status"]
+    assert _download(setup.app, client)[2]["data"]["tasks"][0]["prompt"] == "TRIAL-9-baseline"
 
 
 def test_changed_variant_controls_clear_report_and_do_not_reuse_old_pins(trials_dashboard):
@@ -211,13 +274,14 @@ def test_changed_source_is_visible_and_failed_pinned_open_clears_only_that_brows
     a, b = Client(setup.app.local_url, verbose=False), Client(setup.app.local_url, verbose=False)
     for client in (a, b):
         choose_group(setup, client)
-        compare(setup, client)
-        _call(setup.app, client, "open_trial_candidate", selected(setup))
+        # Both browsers compared the same saved group, so their first pair is the same.
+        pair = compare(setup, client)["library-trials-pair"]["value"]
+        _call(setup.app, client, "open_trial_candidate", selected(setup, pair=pair))
     path = setup.paths["trial-00-candidate.json"][0]
     old = path.read_bytes()
     try:
         path.write_bytes(old + b"\n")
-        failed = _call(setup.app, a, "open_trial_candidate", selected(setup))
+        failed = _call(setup.app, a, "open_trial_candidate", selected(setup, pair=pair))
         assert "pinned source changed" in failed["library-trials-status"]
         assert _download(setup.app, a)[2] is None
         assert _download(setup.app, b)[2]["data"]["usage"]["tokens"] == 1728
@@ -250,6 +314,7 @@ def test_served_trial_evidence_lazy_escaped_paged_and_bound_to_browser(tmp_path)
                 initial = _call(app, client, "analyze_matched_trials", values)
                 assert initial["library-trials-evidence"] == ""
                 assert initial["library-trials-inspect-edits"]["interactive"]
+            values["library-trials-pair"] = initial["library-trials-pair"]["value"]
             edits = _call(app, client, "inspect_trial_edits", values)
             html = edits["library-trials-evidence"]
             assert "Call at Workflow position" in html and "Different recorded replacement" in html
@@ -289,11 +354,12 @@ def test_served_pinned_strategy_pages_keep_sources_and_evidence_aligned(tmp_path
         try:
             client = Client(app.local_url, verbose=False)
             choose_group(setup, client)
-            values = {**selected(setup, pair="1"), "library-trials-candidate": "candidate"}
+            values = {**selected(setup), "library-trials-candidate": "candidate"}
             with patch.object(SessionLibrary, "inspect_trial_strategy", side_effect=AssertionError("eager strategy")):
                 initial = _call(app, client, "analyze_matched_trials", values)
                 assert initial["library-trials-inspect-strategy"]["interactive"]
                 assert initial["library-trials-evidence"] == ""
+            values["library-trials-pair"] = initial["library-trials-pair"]["choices"][1][1]
             page = _call(app, client, "inspect_trial_strategy", values)
             html = page["library-trials-evidence"]
             assert "Pinned trial strategy" in html and "Ordered canonical actions" in html

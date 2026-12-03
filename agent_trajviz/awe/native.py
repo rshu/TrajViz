@@ -180,7 +180,8 @@ def project_native(run, agent: str, instance_id: str, *, verify_source: bool = T
                 cwd = ad._command_cwd(command, builder, initial) if hasattr(ad, "_command_cwd") else initial
                 files = [ad._resolve_read(builder, cwd, p) if hasattr(ad, "_resolve_read")
                          else t.repo_relative(p, instance_id, agent) or p for p in t.command_read_targets(command)]
-            path = inp.get("file_path") or inp.get("filePath") or inp.get("path") or inp.get("filename")
+            path = (inp.get("file_path") or inp.get("filePath") or inp.get("path") or inp.get("filename")
+                    or inp.get("notebook_path"))
             if isinstance(path, str) and path and action in {t.READ, t.EDIT, t.WRITE}:
                 cwd = str(step.get("cwd") or "").rstrip("/")
                 files = []

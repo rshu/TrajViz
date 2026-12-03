@@ -53,6 +53,9 @@
                     "pattern": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
                     "type": "string"
                   },
+                  "include_family": {
+                    "type": "boolean"
+                  },
                   "locator": {
                     "maxLength": 4096,
                     "minLength": 1,
@@ -65,6 +68,7 @@
                 },
                 "required": [
                   "entry_id",
+                  "include_family",
                   "locator",
                   "revision"
                 ],
@@ -76,7 +80,8 @@
                   "other_variant",
                   "ambiguous_slot",
                   "missing_peer",
-                  "possible_duplicate"
+                  "possible_duplicate",
+                  "mismatched_family_scope"
                 ]
               }
             },
@@ -417,6 +422,9 @@
                     "pattern": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
                     "type": "string"
                   },
+                  "include_family": {
+                    "type": "boolean"
+                  },
                   "locator": {
                     "maxLength": 4096,
                     "minLength": 1,
@@ -429,6 +437,7 @@
                 },
                 "required": [
                   "entry_id",
+                  "include_family",
                   "locator",
                   "revision"
                 ],
@@ -464,6 +473,10 @@
                             "minimum": 0,
                             "type": "integer"
                           },
+                          "partial": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
                           "status": {
                             "type": "string"
                           },
@@ -480,6 +493,7 @@
                           "complete",
                           "eligible",
                           "known",
+                          "partial",
                           "status",
                           "value"
                         ],
@@ -502,6 +516,10 @@
                             "minimum": 0,
                             "type": "integer"
                           },
+                          "partial": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
                           "status": {
                             "type": "string"
                           },
@@ -518,6 +536,7 @@
                           "complete",
                           "eligible",
                           "known",
+                          "partial",
                           "status",
                           "value"
                         ],
@@ -540,6 +559,10 @@
                             "minimum": 0,
                             "type": "integer"
                           },
+                          "partial": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
                           "status": {
                             "type": "string"
                           },
@@ -556,6 +579,7 @@
                           "complete",
                           "eligible",
                           "known",
+                          "partial",
                           "status",
                           "value"
                         ],
@@ -568,6 +592,10 @@
                       "tokens"
                     ],
                     "type": "object"
+                  },
+                  "missing_child_captures": {
+                    "minimum": 0,
+                    "type": "integer"
                   },
                   "official_outcome": {
                     "const": "not_established"
@@ -627,6 +655,7 @@
                   "copied_steps_excluded",
                   "format",
                   "measurements",
+                  "missing_child_captures",
                   "official_outcome",
                   "repository",
                   "steps",
@@ -658,6 +687,9 @@
                     "pattern": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
                     "type": "string"
                   },
+                  "include_family": {
+                    "type": "boolean"
+                  },
                   "locator": {
                     "maxLength": 4096,
                     "minLength": 1,
@@ -670,6 +702,7 @@
                 },
                 "required": [
                   "entry_id",
+                  "include_family",
                   "locator",
                   "revision"
                 ],
@@ -705,6 +738,10 @@
                             "minimum": 0,
                             "type": "integer"
                           },
+                          "partial": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
                           "status": {
                             "type": "string"
                           },
@@ -721,6 +758,7 @@
                           "complete",
                           "eligible",
                           "known",
+                          "partial",
                           "status",
                           "value"
                         ],
@@ -743,6 +781,10 @@
                             "minimum": 0,
                             "type": "integer"
                           },
+                          "partial": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
                           "status": {
                             "type": "string"
                           },
@@ -759,6 +801,7 @@
                           "complete",
                           "eligible",
                           "known",
+                          "partial",
                           "status",
                           "value"
                         ],
@@ -781,6 +824,10 @@
                             "minimum": 0,
                             "type": "integer"
                           },
+                          "partial": {
+                            "minimum": 0,
+                            "type": "integer"
+                          },
                           "status": {
                             "type": "string"
                           },
@@ -797,6 +844,7 @@
                           "complete",
                           "eligible",
                           "known",
+                          "partial",
                           "status",
                           "value"
                         ],
@@ -809,6 +857,10 @@
                       "tokens"
                     ],
                     "type": "object"
+                  },
+                  "missing_child_captures": {
+                    "minimum": 0,
+                    "type": "integer"
                   },
                   "official_outcome": {
                     "const": "not_established"
@@ -868,6 +920,7 @@
                   "copied_steps_excluded",
                   "format",
                   "measurements",
+                  "missing_child_captures",
                   "official_outcome",
                   "repository",
                   "steps",
@@ -907,6 +960,7 @@
                       "source_unavailable",
                       "unavailable",
                       "mismatched_timing_basis",
+                      "non_elapsed_timing_basis",
                       "incomplete_coverage"
                     ]
                   },
@@ -939,6 +993,7 @@
                       "source_unavailable",
                       "unavailable",
                       "mismatched_timing_basis",
+                      "non_elapsed_timing_basis",
                       "incomplete_coverage"
                     ]
                   },
@@ -971,6 +1026,7 @@
                       "source_unavailable",
                       "unavailable",
                       "mismatched_timing_basis",
+                      "non_elapsed_timing_basis",
                       "incomplete_coverage"
                     ]
                   },

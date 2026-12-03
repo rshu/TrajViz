@@ -6,6 +6,7 @@ import copy
 import json
 import os
 import subprocess
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -251,6 +252,19 @@ def test_recorded_instruction_text_is_literal_data_and_never_a_proposal_template
     assert marker not in row["proposal_text"]
     assert marker not in str(row["acceptance_plan"])
     assert row["validation"]["execution"] == "not_run"
+
+
+@pytest.mark.parametrize("source", ["astropy__astropy-13033.jsonl", "django__django-11477.jsonl", "no_repeats"])
+def test_zero_proposal_recording_with_an_index_is_partial_like_its_sibling_view(source):
+    if source == "no_repeats":
+        run = run_tools([tool(pattern="alpha"), tool(pattern="beta"), tool("bash", output="1 passed in 0.1s")])
+    else:
+        run = tv.load(Path(__file__).parent / "fixtures" / "native_claude_code" / source)
+    view, sibling = run.view("diagnostic_recommendations"), run.view("workflow_diagnostics")
+    assert view.data["coverage"]["proposals"] == 0 and view.data["scope"]["indexed_steps"] > 0
+    assert view.availability == {"status": "partial", "fields": {},
+                                 "basis": "rule_proposals_and_optional_reviewed_recorded_checks"}
+    assert sibling.availability["status"] == "partial"
 
 
 def test_unknown_and_hidden_outputs_produce_no_next_check_proposals():

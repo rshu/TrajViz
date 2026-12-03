@@ -40,6 +40,10 @@ def run_comparison(
     cmp_steps: list[dict] | None = None,
     ref_path: str | None = None,
     cmp_path: str | None = None,
+    ref_format: str | None = None,
+    cmp_format: str | None = None,
+    ref_tokens_estimated: bool | None = None,
+    cmp_tokens_estimated: bool | None = None,
 ) -> dict:
     """Run Converge's full comparison pipeline.
 
@@ -73,6 +77,14 @@ def run_comparison(
         format); otherwise they are parsed from the raw dicts.
     ref_path, cmp_path : str or None
         The runs' file paths (default: the raw dicts' ``_source_path``).
+    ref_format, cmp_format : str or None
+        The loaded runs' format ids, used for headline usage accounting as
+        in Tasks (default: detected from the raw dicts, which a lightweight
+        export no longer identifies).
+    ref_tokens_estimated, cmp_tokens_estimated : bool or None
+        Whether each loaded run's token counts are estimates, which then count
+        as missing usage as in Tasks (default: read from the raw dicts, which
+        a snapshot or a run built from steps does not mark).
 
     Returns
     -------
@@ -139,6 +151,10 @@ def run_comparison(
             cmp_path=cmp_path,
             ref_labels=ref_labels,
             cmp_labels=cmp_labels,
+            ref_format=ref_format,
+            cmp_format=cmp_format,
+            ref_tokens_estimated=ref_tokens_estimated,
+            cmp_tokens_estimated=cmp_tokens_estimated,
         )
 
         # Render HTML report. The Insight UI's Comparison tab suppresses the

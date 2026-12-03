@@ -12,10 +12,11 @@ import pytest
 
 import agent_trajviz as tv
 from agent_trajviz.awe.native import project_native
-from agent_trajviz.insight.native_evidence import field_evidence
+from agent_trajviz.insight import repository_evolution
+from agent_trajviz.insight.native_evidence import field_evidence, get_field_evidence
 from agent_trajviz.insight.repository_evolution import (
+    MAX_FRAGMENTS,
     MAX_PREVIEW,
-    MAX_ROWS,
     MAX_SOURCE_FRAGMENT,
     build_repository_evolution,
 )
@@ -26,11 +27,11 @@ def _edit(old="before", new="after", *, path="src/a.py", status="success", outpu
             "input": {"filePath": path, "oldString": old, "newString": new}, **extra}
 
 
-def _run(*calls, cwd="/workspace", **extra):
+def _run(*calls, cwd="/workspace", fmt="opencode", **extra):
     steps = [{"role": "user", "text_preview": "Review visible changes", "cwd": cwd}]
     steps.extend({"role": "assistant", "cwd": cwd, "tokens": {"total": 10}, "tool_calls": [call]}
                  for call in calls)
-    return tv.Trajectory.from_steps(steps, format="opencode", **extra)
+    return tv.Trajectory.from_steps(steps, format=fmt, **extra)
 
 
 def test_native_opencode_aliases_preserve_ordered_content_and_recorded_result():
@@ -202,6 +203,93 @@ def test_conflicting_aliases_are_not_silently_selected_for_fragment_inference():
     assert "conflicting_edit_aliases" in report["coverage"]["unavailable"]
 
 
+def _multiedit(*edits, name="MultiEdit", path_key="file_path"):
+    return {"tool_name": name, "tool_id": "recorded-multiedit", "status": "success", "output": "Applied",
+            "input": {path_key: "/workspace/src/a.py", "edits": list(edits)}}
+
+
+def _notebook(mode=None):
+    arguments = {"notebook_path": "/workspace/nb/a.ipynb", "cell_id": "cell-1", "new_source": "print(1)"}
+    if mode is not None:
+        arguments["edit_mode"] = mode
+    return {"tool_name": "NotebookEdit", "tool_id": "recorded-notebook", "status": "success", "output": "Updated",
+            "input": arguments}
+
+
+def _fragments(row):
+    return [(fragment["kind"], fragment["path"], fragment["old_text"], fragment["new_text"], fragment["complete"])
+            for fragment in row["fragments"]]
+
+
+# Claude Code records MultiEdit pairs under "edits" and NotebookEdit's cell as
+# new_source at notebook_path. Each pair stays its own fragment, never joined.
+def test_multiedit_pairs_and_notebook_cell_are_recorded_fragments():
+    multi = _multiedit({"old_string": "a = 1", "new_string": "a = 2"}, {"old_string": "b = 1", "new_string": "b = 2"})
+    report = build_repository_evolution(_run(multi, _notebook("replace"), fmt="claude_code"))
+    first, second = report["rows"]
+    assert first["paths"] == ["src/a.py"] and first["status"] == "succeeded"
+    assert _fragments(first) == [("replace", "src/a.py", "a = 1", "a = 2", True),
+                                 ("replace", "src/a.py", "b = 1", "b = 2", True)]
+    assert first["inverse_fragment_of"] == [] and report["coverage"]["fragment_pairs"] == 2
+    assert second["paths"] == ["nb/a.ipynb"] and second["workspace_scope"]
+    assert _fragments(second) == [("notebook_cell", "nb/a.ipynb", None, "print(1)", True)]
+    assert "edit_content_not_recorded" not in report["coverage"]["unavailable"]
+
+
+def test_opencode_multiedit_pairs_use_its_recorded_aliases():
+    multi = _multiedit({"filePath": "/workspace/src/a.py", "oldString": "x", "newString": "y"},
+                       {"filePath": "/workspace/src/a.py", "oldString": "y", "newString": "z", "replaceAll": True},
+                       name="multiedit", path_key="filePath")
+    row, = build_repository_evolution(_run(multi))["rows"]
+    assert _fragments(row) == [("replace", "src/a.py", "x", "y", True), ("replace", "src/a.py", "y", "z", True)]
+
+
+# Only the new cell source is recorded; a deleted cell's source is not.
+@pytest.mark.parametrize("mode,fragments", [
+    (None, [("notebook_cell", "nb/a.ipynb", None, "print(1)", True)]),
+    ("insert", [("notebook_cell", "nb/a.ipynb", None, "print(1)", True)]),
+    ("delete", []),
+], ids=["default-replace", "insert", "delete"])
+def test_notebook_edit_keeps_its_path_and_only_a_recorded_cell_source(mode, fragments):
+    report = build_repository_evolution(_run(_notebook(mode), fmt="claude_code"))
+    row, = report["rows"]
+    assert row["paths"] == ["nb/a.ipynb"] and _fragments(row) == fragments
+    assert ("edit_content_not_recorded" in report["coverage"]["unavailable"]) == (mode == "delete")
+
+
+@pytest.mark.parametrize("pair,reason", [
+    ({"old_string": "b", "oldString": "conflicting", "new_string": "c"}, "conflicting_edit_aliases"),
+    ({"old_string": "b"}, "edit_content_not_recorded"),
+    ("b -> c", "edit_content_not_recorded"),
+], ids=["conflicting-alias", "missing-new-text", "not-a-pair"])
+def test_malformed_or_conflicting_multiedit_pair_is_not_partially_selected(pair, reason):
+    report = build_repository_evolution(_run(_multiedit({"old_string": "a", "new_string": "b"}, pair),
+                                             fmt="claude_code"))
+    assert report["rows"][0]["fragments"] == [] and report["coverage"]["fragment_pairs"] == 0
+    assert reason in report["coverage"]["unavailable"]
+
+
+def test_multiedit_limits_keep_ordered_pairs_or_none():
+    pairs = [{"old_string": f"old {index}", "new_string": f"new {index}"} for index in range(MAX_FRAGMENTS + 1)]
+    row = build_repository_evolution(_run(_multiedit(*pairs), fmt="claude_code"))["rows"][0]
+    assert [fragment["old_text"] for fragment in row["fragments"]] == [f"old {index}" for index in range(MAX_FRAGMENTS)]
+    assert row["fragments_truncated"]
+    oversized = _multiedit({"old_string": "a", "new_string": "b"}, {"old_string": "x" * (MAX_SOURCE_FRAGMENT + 1),
+                                                                     "new_string": "y"})
+    report = build_repository_evolution(_run(oversized, fmt="claude_code"))
+    assert report["rows"][0]["fragments"] == [] and report["rows"][0]["fragments_truncated"]
+    assert "fragment_source_limit" in report["coverage"]["unavailable"]
+
+
+# Sequential MultiEdit pairs are not one recorded before/after pair, so they
+# never qualify as an inverse, and they change the file between two edits.
+def test_multiedit_is_never_an_inverse_and_breaks_applicability():
+    multi = _multiedit({"oldString": "after", "newString": "before"}, name="multiedit", path_key="filePath")
+    report = build_repository_evolution(_run(_edit(), multi, _edit("after", "before")))
+    assert [row["inverse_fragment_of"] for row in report["rows"]] == [[], [], []]
+    assert [fragment["inverse_of_row_id"] for row in report["rows"] for fragment in row["fragments"]] == [None] * 3
+
+
 def test_custom_patch_preserves_hunks_rename_and_distinct_addition_target():
     body = ("*** Begin Patch\n*** Update File: src/old.py\n*** Move to: src/new.py\n@@\n-old\n+new\n"
             "*** Add File: tests/test_new.py\n+assert True\n*** End Patch\n")
@@ -219,6 +307,151 @@ def test_custom_patch_preserves_hunks_rename_and_distinct_addition_target():
     assert row["inverse_fragment_of"] == []
 
 
+# Codex's apply_patch applies an update whose first chunk has no "@@" header,
+# skipping blank lines before it; every later chunk starts with "@@".
+@pytest.mark.parametrize("sections,expected,renames", [
+    ("*** Update File: a.py\n-old\n+new", [("old", "new")], 0),
+    ("*** Update File: a.py\n@@\n-old\n+new", [("old", "new")], 0),
+    ("*** Update File: a.py\n\n \n@@\n-old\n+new", [("old", "new")], 0),
+    ("*** Update File: a.py\n \n-old\n keep\n+new\n@@ def f():\n-one\n+two",
+     [("old\nkeep", "keep\nnew"), ("one", "two")], 0),
+    ("*** Update File: old.py\n*** Move to: new.py\n-old\n+new", [("old", "new")], 1),
+    ("*** Update File: old.py\n*** Move to: new.py", [], 1),
+    ("*** Delete File: a.py", [], 0),
+], ids=["first-chunk-without-header", "explicit-header", "blank-lines-before-header", "implicit-then-explicit",
+        "rename-with-implicit-chunk", "rename-only", "delete"])
+def test_first_update_chunk_without_hunk_header_is_a_hunk(sections, expected, renames):
+    report = build_repository_evolution(_run({"tool_name": "apply_patch", "input": {
+        "patch": f"*** Begin Patch\n{sections}\n*** End Patch"}, "status": "success", "output": "Success"}))
+    row = report["rows"][0]
+    assert [(fragment["old_text"], fragment["new_text"]) for fragment in row["fragments"]] == expected
+    assert all(fragment["complete"] for fragment in row["fragments"])
+    assert report["coverage"]["hunks"] == len(expected) and len(row["renames"]) == renames
+    unterminated = build_repository_evolution(_run({"tool_name": "apply_patch", "input": {
+        "patch": f"*** Begin Patch\n{sections}"}, "status": "success", "output": "Success"}))["rows"][0]
+    assert [fragment["complete"] for fragment in unterminated["fragments"]] == [False] * len(expected)
+
+
+@pytest.mark.parametrize("tool_name", ["apply_patch", "patch"])
+def test_opencode_patch_text_is_a_recorded_patch(tool_name):
+    body = "*** Begin Patch\n*** Update File: src/app.py\n@@\n-old\n+new\n*** End Patch"
+    patch_call = {"tool_name": tool_name, "tool_id": "recorded-patch", "input": {"patchText": body},
+                  "status": "success", "output": "Success. Updated the following files:\nM src/app.py"}
+    report = build_repository_evolution(_run(patch_call, _edit()))
+    assert report["coverage"]["change_attempts"] == 2 and report["coverage"]["hunks"] == 1
+    row = report["rows"][0]
+    assert row["action"] == "patch" and row["status"] == "succeeded" and row["paths"] == ["src/app.py"]
+    assert [(fragment["path"], fragment["old_text"], fragment["new_text"], fragment["complete"])
+            for fragment in row["fragments"]] == [("src/app.py", "old", "new", True)]
+    assert report["rows"][1]["action"] == "edit"
+    only = _run(copy.deepcopy(patch_call)).view("repository_evidence")
+    assert only.to_dict()["availability"]["status"] == "partial"
+    assert only.data["window"]["total_changes"] == 1
+
+
+def _codex_call(tmp_path, call):
+    kind = "custom_tool_call_output" if call["type"] == "custom_tool_call" else "function_call_output"
+    records = [
+        {"type": "session_meta", "payload": {"id": "shell-patch", "cwd": "/workspace"}},
+        {"type": "response_item", "payload": {"type": "message", "role": "user",
+         "content": [{"type": "input_text", "text": "Apply the recorded patch"}]}},
+        {"type": "response_item", "payload": {**call, "call_id": "patch-1"}},
+        {"type": "response_item", "payload": {"type": kind, "call_id": "patch-1",
+         "output": json.dumps({"output": "Success.", "metadata": {"exit_code": 0}})}},
+    ]
+    source = tmp_path / "shell-patch.jsonl"
+    source.write_text("".join(json.dumps(record) + "\n" for record in records), encoding="utf-8")
+    return tv.load(source)
+
+
+def _shell(*argv):
+    return {"type": "function_call", "name": "shell", "arguments": json.dumps({"command": list(argv)})}
+
+
+def _exec(cmd):
+    return {"type": "function_call", "name": "exec_command", "arguments": json.dumps({"cmd": cmd})}
+
+
+_SHELL_PATCH = ("*** Begin Patch\n*** Update File: src/app.py\n*** Move to: src/main.py\n@@\n-old\n+new\n"
+                "*** Add File: tests/test_app.py\n+assert True\n*** End Patch\n")
+
+
+# Codex also runs apply_patch through its shell tools. The loader keeps only
+# the command: shlex.join of the recorded argv, or the heredoc script itself.
+@pytest.mark.parametrize("call", [
+    {"type": "custom_tool_call", "name": "apply_patch", "input": _SHELL_PATCH},
+    _shell("apply_patch", _SHELL_PATCH),
+    _shell("applypatch", _SHELL_PATCH),
+    _shell("bash", "-lc", f"apply_patch <<'PATCH'\n{_SHELL_PATCH}PATCH\n"),
+    _shell("/bin/zsh", "-c", f'applypatch <<"PATCH"\n{_SHELL_PATCH}PATCH'),
+    _exec(f"apply_patch <<'PATCH'\n{_SHELL_PATCH}PATCH\n"),
+], ids=["custom-tool", "shell-argv", "shell-argv-alias", "bash-heredoc", "zsh-heredoc", "exec-heredoc"])
+def test_codex_shell_apply_patch_forms_keep_patch_content(tmp_path, call):
+    report = build_repository_evolution(_codex_call(tmp_path, call))
+    row, = report["rows"]
+    assert row["action"] == "patch" and row["status"] == "succeeded"
+    assert row["paths"] == ["src/app.py", "src/main.py", "tests/test_app.py"]
+    assert _fragments(row) == [("patch_hunk", "src/app.py", "old", "new", True),
+                               ("patch_hunk", "tests/test_app.py", "", "assert True", True)]
+    assert row["renames"] == [{"from_path": "src/app.py", "to_path": "src/main.py", "basis": "recorded_patch_move"}]
+    assert report["coverage"]["hunks"] == 2 and report["coverage"]["rename_assertions"] == 1
+    assert "edit_content_not_recorded" not in report["coverage"]["unavailable"]
+
+
+# Single-quoted argv words and quoted heredoc delimiters reach apply_patch
+# verbatim, so quotes, $, backticks and backslashes stay exact.
+_QUOTED = "*** Begin Patch\n*** Update File: src/app.py\n@@\n-print('a')\n+print('b', \"$HOME\", `id`, '\\n')\n*** End Patch\n"
+
+
+@pytest.mark.parametrize("call", [
+    _shell("apply_patch", _QUOTED),
+    _shell("bash", "-lc", f"apply_patch <<'PATCH'\n{_QUOTED}PATCH\n"),
+    _exec(f'apply_patch <<"PATCH"\n{_QUOTED}PATCH\n'),
+], ids=["argv", "bash-quoted-heredoc", "exec-double-quoted-heredoc"])
+def test_quoted_single_quotes_round_trip_exactly(tmp_path, call):
+    row, = build_repository_evolution(_codex_call(tmp_path, call))["rows"]
+    assert _fragments(row) == [("patch_hunk", "src/app.py", "print('a')", "print('b', \"$HOME\", `id`, '\\n')", True)]
+
+
+# A shell expands an unquoted heredoc body and strips <<- tabs, so that text
+# may not be what apply_patch received: it stays visible but incomplete.
+@pytest.mark.parametrize("operator,line,complete", [
+    ("<<PATCH", "+x = 1", True),
+    ("<<PATCH", "+home = $HOME", False),
+    ("<<PATCH", "+now = `date`", False),
+    ("<<PATCH", "+path = 'a\\b'", False),
+    ("<<-PATCH", "+x = 1", True),
+    ("<<-PATCH", "\t+x = 1", False),
+], ids=["plain", "parameter", "command-substitution", "backslash", "dash-without-tabs", "dash-strips-tabs"])
+def test_unquoted_heredoc_with_expansion_is_not_complete(tmp_path, operator, line, complete):
+    script = f"apply_patch {operator}\n*** Begin Patch\n*** Update File: src/app.py\n@@\n-x = 0\n{line}\n*** End Patch\nPATCH\n"
+    row, = build_repository_evolution(_codex_call(tmp_path, _exec(script)))["rows"]
+    assert row["action"] == "patch"
+    assert _fragments(row) == [("patch_hunk", "src/app.py", "x = 0", line.lstrip("\t")[1:], complete)]
+
+
+# Anything beyond one apply_patch invocation keeps today's opaque write row.
+@pytest.mark.parametrize("cmd", [
+    f"apply_patch <<'PATCH'\n{_SHELL_PATCH}PATCH\necho applied\n",
+    f"apply_patch <<'PATCH' && echo applied\n{_SHELL_PATCH}PATCH\n",
+    f"cd sub && apply_patch <<'PATCH'\n{_SHELL_PATCH}PATCH\n",
+    f"apply_patch <<'PATCH'\n{_SHELL_PATCH}",
+    f"apply_patch '{_SHELL_PATCH}'; echo applied",
+], ids=["command-after-heredoc", "command-after-operator", "cd-prefix", "unterminated", "command-after-argv"])
+def test_shell_text_beyond_a_lone_apply_patch_is_not_parsed(tmp_path, cmd):
+    row, = build_repository_evolution(_codex_call(tmp_path, _exec(cmd)))["rows"]
+    assert row["action"] == "write" and row["fragments"] == [] and row["renames"] == []
+
+
+def test_oversized_shell_patch_reports_the_source_limit(tmp_path):
+    body = f"*** Begin Patch\n*** Update File: src/app.py\n@@\n-old\n+{'x' * MAX_SOURCE_FRAGMENT}\n*** End Patch\n"
+    report = build_repository_evolution(_codex_call(tmp_path, _shell("apply_patch", body)))
+    row, = report["rows"]
+    assert row["action"] == "patch" and row["fragments"] == [] and row["fragments_truncated"]
+    assert "fragment_source_limit" in report["coverage"]["unavailable"]
+    assert "edit_content_not_recorded" not in report["coverage"]["unavailable"]
+
+
 def test_unified_hunk_coordinates_never_shift_from_a_malformed_preceding_section():
     body = ("--- a/broken.py\n+++ b/broken.py\n@@ -999,3 +777,3 @@\n-x\n+y\n"
             "--- a/good.py\n+++ b/good.py\n@@ -25,1 +40,1 @@\n-before\n+after\n")
@@ -229,6 +462,25 @@ def test_unified_hunk_coordinates_never_shift_from_a_malformed_preceding_section
     assert good["new_start"] is None
     broken = next(fragment for fragment in row["fragments"] if fragment["path"] == "broken.py")
     assert not broken["complete"] and broken["old_count"] is None
+
+
+# int() refuses more than 4,300 digits by default, so one crafted hunk header
+# must not stop the default views or export.
+@pytest.mark.parametrize("header", ["@@ -{n},1 +1,1 @@", "@@ -1,{n} +1,1 @@", "@@ -1,1 +1,{n} @@"],
+                         ids=["old-start", "old-count", "new-count"])
+def test_oversized_hunk_header_does_not_break_default_views(header, tmp_path):
+    oversized = "--- a/x.py\n+++ b/x.py\n" + header.format(n="9" * 4301) + "\n-a\n+b\n"
+    parsed = "--- a/y.py\n+++ b/y.py\n@@ -1,1 +1,1 @@\n-c\n+d\n"
+    run = _run(*({"tool_name": "apply_patch", "tool_id": f"patch-{index}", "input": {"patch": body},
+                  "status": "success", "output": "Recorded"} for index, body in enumerate((oversized, parsed))))
+    changes = run.views()["repository_evidence"].data["changes"]
+    unparsed, kept = changes["rows"]
+    assert unparsed["action"] == "patch" and unparsed["fragments"] == [] and unparsed["fragments_truncated"]
+    assert "fragment_source_unparsed" in changes["coverage"]["unavailable"]
+    assert [(fragment["path"], fragment["old_text"], fragment["new_text"], fragment["complete"])
+            for fragment in kept["fragments"]] == [("y.py", "c", "d", True)]
+    assert changes["coverage"]["hunks"] == 1
+    assert tmp_path / "export" / "repository_evidence.json" in tv.export_json(run, tmp_path / "export")
 
 
 def test_incomplete_custom_patch_cannot_establish_complete_fragment_or_revert():
@@ -249,6 +501,40 @@ def test_hidden_input_and_copied_history_do_not_create_runtime_change_content():
     copied.steps[1]["_atif"] = {"is_copied_context": True}
     report = build_repository_evolution(copied)
     assert report["rows"] == [] and report["coverage"]["copied_steps_excluded"] == 1
+
+
+def _without_field_evidence(run):
+    exported = run.to_dict()
+    for step in exported["steps"]:
+        for call in step.get("tool_calls") or []:
+            call.get("metadata", {}).pop("field_evidence", None)
+    return tv.Trajectory.from_dict(exported)
+
+
+def test_unstamped_portable_snapshot_keeps_paths_fragments_and_outcome():
+    edit = {"tool_name": "Edit", "tool_id": "legacy-edit", "status": "success",
+            "output": "The file /w/src/a.py has been updated.",
+            "input": {"file_path": "/w/src/a.py", "old_string": "a", "new_string": "b"}}
+    test = {"tool_name": "Bash", "tool_id": "legacy-test", "status": "success", "output": "1 passed in 0.01s",
+            "input": {"command": "pytest -q"}, "metadata": {"exit_code": 0}}
+    steps = [{"role": "user", "text_preview": "Fix and test", "cwd": "/w"}]
+    steps.extend({"role": "assistant", "cwd": "/w", "tokens": {"total": 5}, "tool_calls": [call]}
+                 for call in (edit, test))
+    legacy = _without_field_evidence(tv.Trajectory.from_steps(copy.deepcopy(steps), format="claude_code"))
+    evidence = get_field_evidence(legacy.steps[1]["tool_calls"][0], "tool_inputs", tool=True)
+    assert evidence["basis"] == "unstamped_normalized_snapshot"
+    report = build_repository_evolution(legacy)
+    row, = report["rows"]
+    assert row["paths"] == ["src/a.py"] and row["status"] == "succeeded" and row["result_available"]
+    assert [(fragment["old_text"], fragment["new_text"]) for fragment in row["fragments"]] == [("a", "b")]
+    assert "edit_content_not_recorded" not in report["coverage"]["unavailable"]
+    verification = legacy.view("repository_evidence").data["verification"]["rows"]
+    assert [test_row["summary"]["status"] for test_row in verification] == ["reported"]
+    # An explicit absence flag still withholds the recorded input, as in Tasks.
+    steps[1]["tool_calls"][0]["metadata"] = {"_input_observed": False}
+    hidden = build_repository_evolution(_without_field_evidence(tv.Trajectory.from_steps(steps, format="claude_code")))
+    assert [(row["paths"], row["fragments"]) for row in hidden["rows"]] == [([], [])]
+    assert "edit_content_not_recorded" in hidden["coverage"]["unavailable"]
 
 
 def test_long_controlled145_steps_preserve_attempts_unknowns_rename_and_exact_positions():
@@ -284,11 +570,12 @@ def test_display_limits_do_not_turn_shortened_text_into_complete_source_equality
     assert oversized["fragments"] == [] and oversized["fragments_truncated"]
 
 
-def test_rows_are_bounded_and_ids_are_qualified_by_snapshot():
-    run = _run(*[_edit() for _ in range(MAX_ROWS + 3)])
+def test_rows_are_bounded_and_ids_are_qualified_by_snapshot(monkeypatch):
+    monkeypatch.setattr(repository_evolution, "MAX_ROWS", 5)
+    run = _run(*[_edit() for _ in range(8)])
     report = build_repository_evolution(run)
-    assert len(report["rows"]) == MAX_ROWS and report["coverage"]["rows_truncated"]
-    assert report["coverage"]["change_attempts"] == MAX_ROWS + 3
+    assert len(report["rows"]) == 5 and report["coverage"]["rows_truncated"]
+    assert report["coverage"]["change_attempts"] == 8
     first, other = build_repository_evolution(_run(_edit())), build_repository_evolution(_run(_edit("different", "after")))
     assert first["rows"][0]["id"] != other["rows"][0]["id"]
 

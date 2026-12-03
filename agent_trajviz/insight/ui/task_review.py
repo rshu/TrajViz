@@ -148,6 +148,50 @@ def _selection(state, values):
     return sorted((set(state["selected"]) - set(state["visible"])) | set(values))
 
 
+def _check_draft(run, state, document) -> None:
+    """Check the edit against the starting draft pin and loaded request units.
+
+    Preview and apply validate the source again against the current ownership.
+    """
+    from ..task_definitions import validate_task_definitions
+
+    validate_task_definitions(document, snapshot_sha256=state["draft"]["source"]["snapshot_sha256"],
+                              step_count=len(run.steps), prompt_positions={unit["position"] for unit in state["units"]})
+
+
+_EDITOR_FAILURE = "The review could not be updated. Check the group title and request membership."
+_FAILURES = {
+    "task_definitions_snapshot_mismatch": "Task definitions do not match this trajectory.",
+    "unsupported_task_definitions": "This task definitions file uses an unsupported type or schema version.",
+    "snapshot_limit": "This trajectory is too large to pin reviewed task definitions.",
+    "invalid_snapshot": "This trajectory contains values that cannot be pinned for reviewed task definitions.",
+    "preview_required": "Preview the current draft before applying it.",
+    "stage_required": "Stage the edited group before previewing.",
+    "invalid_query": "Search text can be at most 256 characters.",
+}
+# A validation code blames the chosen file on upload but the edited group on stage.
+_ACTION_FAILURES = {
+    "upload": {
+        **dict.fromkeys(("invalid_upload", "not_local_path", "source_unavailable", "source_changed", "size_limit",
+                         "invalid_json", "duplicate_key"),
+                        "The task definitions file could not be read. Choose a UTF-8 JSON file of at most 512 KiB."),
+        **dict.fromkeys(("invalid_task_definitions", "duplicate_task_group", "invalid_task_group_prompt",
+                         "overlapping_task_groups"), "This file is not a valid task definitions document."),
+    },
+    "stage": {"overlapping_task_groups": "A request unit can belong to only one group."},
+}
+
+
+def _error_message(action: str, exc: Exception) -> str:
+    """Name a failure's cause in fixed text, never with a path or uploaded value."""
+    from ..task_definitions import TaskDefinitionsError
+
+    code = exc.code if isinstance(exc, TaskDefinitionsError) else exc.args[0] if type(exc) is ValueError and exc.args else None
+    if not isinstance(code, str):
+        return _EDITOR_FAILURE
+    return _ACTION_FAILURES.get(action, {}).get(code) or _FAILURES.get(code, _EDITOR_FAILURE)
+
+
 def _read_upload(value, request):
     from ..task_definitions import read_task_definitions_file
 
@@ -212,10 +256,15 @@ def bind(refs: ReviewRefs, shared, task_refs, *, export, load_events=(), languag
                 else:
                     selected = _selection(state, members)
                     identifier = state["group"] or "review-" + uuid4().hex
-                    document["groups"] = [group for group in document["groups"] if group["id"] != identifier]
-                    document["groups"].append({"id": identifier, "title": title, "prompt_positions": selected})
+                    edited = {"id": identifier, "title": title, "prompt_positions": selected}
+                    # Replace an edited group where it is, so its order stays stable.
+                    ids = [group["id"] for group in document["groups"]]
+                    if identifier in ids:
+                        document["groups"][ids.index(identifier)] = edited
+                    else:
+                        document["groups"].append(edited)
                     state.update(group=identifier, selected=selected)
-                run.view("session_tasks", definitions=document)
+                _check_draft(run, state, document)
                 state.update(draft=document, validated=None, editor_dirty=False)
                 updates.update(status=status("Draft changes are not applied."), result="", apply=gr.update(interactive=False))
             elif action in {"preview", "apply"}:
@@ -252,10 +301,7 @@ def bind(refs: ReviewRefs, shared, task_refs, *, export, load_events=(), languag
             updates.update(page, state=state, group=gr.update(choices=choices, value=state["group"] or ""),
                            split=gr.update(interactive=state["group"] is not None))
         except Exception as exc:  # noqa: BLE001 -- no path, prompt or uploaded value in errors
-            message = ("Task definitions do not match this trajectory." if getattr(exc, "code", None) == "task_definitions_snapshot_mismatch"
-                       else "Preview the current draft before applying it." if exc.args == ("preview_required",)
-                       else "Stage the edited group before previewing." if exc.args == ("stage_required",)
-                       else "The review could not be updated. Check the group title and request membership.")
+            message = _error_message(action, exc)
             updates = {"status": status(message), "upload": None} if action == "upload" else {"status": status(message)}
         return pack(updates) if is_latest_run(session_hash, run) else pack({})
 
@@ -300,10 +346,15 @@ def bind(refs: ReviewRefs, shared, task_refs, *, export, load_events=(), languag
     def review_locale(run, state, locale, request: gr.Request):
         if not isinstance(state, dict) or state.get("base") is not run or not is_latest_run(getattr(request, "session_hash", None), run):
             return gr.skip(), gr.skip()
-        state = {**state, "locale": normalize_language(locale)}
+        locale = normalize_language(locale)
+        if run is None:
+            # A restored language arrives before any load. There is no review
+            # to update, but the disabled editor still shows its only choice.
+            return gr.skip(), gr.update(choices=[(translate("New group", locale), "")], value="")
+        state = {**state, "locale": locale}
         groups = (state.get("draft") or {}).get("groups", [])
-        choices = [(translate("New group", state["locale"]), ""), *((group["title"], group["id"]) for group in groups)]
-        return state, gr.update(choices=choices, value=state["group"] or "")
+        choices = [(translate("New group", locale), ""), *((group["title"], group["id"]) for group in groups)]
+        return state, gr.update(choices=choices, value=state.get("group") or "")
 
     if language is not None:
         locale_event = {"fn": review_locale, "inputs": [*inputs, language], "outputs": [refs.state, refs.group],

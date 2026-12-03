@@ -6,6 +6,7 @@ import hashlib
 import ntpath
 import posixpath
 import re
+import shlex
 from typing import TYPE_CHECKING, Any, cast
 
 from ..awe._engine.diffutil import parse_unified_diff
@@ -15,17 +16,23 @@ from ..awe.inspection import _projection
 from .execution_capture import matching_codex_result_fields
 from .native_evidence import get_field_evidence, is_copied_context
 from .task_evidence import _recorded_outcome, evidence_context, source_reference
+from .telemetry_quality import tool_field_observed
 
 if TYPE_CHECKING:
     from ..api import Trajectory
 
-MAX_ROWS = 200
+# Every scanned change stays pageable, as in verification lineage.
+MAX_ROWS = 10_000
 MAX_SCAN_STEPS = 10_000
 MAX_PATHS = 32
 MAX_FRAGMENTS = 16
 MAX_SOURCE_FRAGMENT = 65_536
 MAX_PREVIEW = 2048
 _FILE = re.compile(r"^\*\*\* (Update|Add|Delete) File: (.+)$")
+_APPLY_PATCH = ("apply_patch", "applypatch")
+_HEREDOC = re.compile(r"[ \t\n]*(?:apply_patch|applypatch)[ \t]*<<(-?)[ \t]*(?:'(\w+)'|\"(\w+)\"|(\w+))[ \t]*\n")
+# shlex.join leaves a safe word bare and single-quotes any other, writing ' as '"'"'.
+_SHELL_WORD = re.compile(r"""[\w@%+=:,./-]+|'[^']*(?:'"'"'[^']*)*'""", re.ASCII)
 
 
 def _text(value: object, maximum: int = 512) -> str | None:
@@ -50,18 +57,37 @@ def _alias(arguments: Mapping[str, Any], keys: tuple[str, ...]) -> tuple[str | N
     return (values[0] if values else None), any(value != values[0] for value in values[1:])
 
 
-def _custom_patch(body: str) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
+def _edit_pairs(arguments: Mapping[str, Any]) -> tuple[list[tuple[str, str]], str | None]:
+    """Every recorded MultiEdit pair in order, or why none is selected; never a partial set."""
+    edits = arguments.get("edits")
+    pairs = []
+    for edit in edits if isinstance(edits, list) else ():
+        if not isinstance(edit, Mapping):
+            return [], "edit_content_not_recorded"
+        old, conflict_old = _alias(edit, ("old_string", "oldString", "oldText"))
+        new, conflict_new = _alias(edit, ("new_string", "newString", "newText"))
+        if conflict_old or conflict_new:
+            return [], "conflicting_edit_aliases"
+        if old is None or new is None:
+            return [], "edit_content_not_recorded"
+        pairs.append((old, new))
+    return pairs, None if pairs else "edit_content_not_recorded"
+
+
+def _custom_patch(body: str, exact: bool = True) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
     fragments: list[dict[str, Any]] = []
     renames: list[dict[str, str]] = []
     path = None
     old: list[str] = []
     new: list[str] = []
-    active = False
+    active = implicit = False
     valid = True
-    complete = body.strip().startswith("*** Begin Patch") and body.strip().endswith("*** End Patch")
+    complete = exact and body.strip().startswith("*** Begin Patch") and body.strip().endswith("*** End Patch")
 
     def finish() -> None:
-        if active and path is not None:
+        # Codex applies an update whose first chunk has no "@@" header. That
+        # implicit chunk is a hunk only once it records a line.
+        if active and path is not None and (old or new or not implicit):
             fragments.append(_fragment(path, "patch_hunk", "\n".join(old), "\n".join(new), complete=complete and valid))
 
     for line in body.splitlines():
@@ -69,16 +95,18 @@ def _custom_patch(body: str) -> tuple[list[dict[str, Any]], list[dict[str, str]]
         if match:
             finish()
             path = _text(match[2])
-            old, new, active, valid = [], [], match[1] == "Add", True
+            old, new, active, implicit, valid = [], [], match[1] != "Delete", match[1] == "Update", True
         elif line.startswith("*** Move to: "):
             target = _text(line[len("*** Move to: "):])
             if path and target:
                 renames.append({"from_path": path, "to_path": target, "basis": "recorded_patch_move"})
         elif line.startswith("@@"):
             finish()
-            old, new, active, valid = [], [], True, True
+            old, new, active, implicit, valid = [], [], True, False, True
         elif line in {"*** Begin Patch", "*** End Patch", "*** End of File"}:
             continue
+        elif implicit and not old and not new and not line.strip():
+            continue  # Codex skips blank lines before an update's first chunk.
         elif active:
             if line.startswith(("-", " ")):
                 old.append(line[1:])
@@ -90,18 +118,82 @@ def _custom_patch(body: str) -> tuple[list[dict[str, Any]], list[dict[str, str]]
     return fragments, renames
 
 
-def _patch(body: str) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
+def _patch(body: str, exact: bool = True) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
     if body.lstrip().startswith("*** Begin Patch"):
-        return _custom_patch(body)
+        return _custom_patch(body, exact)
     fragments = []
     for file in parse_unified_diff(body):
         for hunk in file.hunk_contents:
             fragments.append(_fragment(_text(file.path), "patch_hunk", "\n".join(hunk["old"]),
-                                       "\n".join(hunk["new"]), complete=bool(hunk["complete"]),
+                                       "\n".join(hunk["new"]), complete=exact and bool(hunk["complete"]),
                                        old_start=hunk["old_start"],
                                        old_count=len(hunk["old"]) if hunk["complete"] else None,
                                        new_count=len(hunk["new"]) if hunk["complete"] else None))
     return fragments, []
+
+
+def _shell_words(command: str) -> list[str] | None:
+    """The argv that shlex.join rendered as this command, which is how the
+    Codex loader stores a recorded argv. Other shell text could expand or
+    split differently, so it has no exact reading here."""
+    words: list[str] = []
+    position = 0
+    while (match := _SHELL_WORD.match(command, position)) is not None:
+        word = match[0]
+        words.append(word[1:-1].replace("'\"'\"'", "'") if word.startswith("'") else word)
+        position = match.end() + 1
+        if command[match.end():position] != " ":
+            break
+    return words if words and shlex.join(words) == command else None
+
+
+def _heredoc_patch(script: str) -> tuple[str, bool] | None:
+    """The body of a script that is only `apply_patch <<DELIMITER`, and whether it is verbatim."""
+    match = _HEREDOC.match(script)
+    if match is None:
+        return None
+    dash, single, double, bare = match.groups()
+    lines = script[match.end():].split("\n")
+    body = [line.lstrip("\t") if dash else line for line in lines]
+    delimiter = single or double or bare
+    if delimiter not in body:
+        return None
+    end = body.index(delimiter)
+    if "\n".join(lines[end + 1:]).strip(" \t\n"):
+        return None  # Another command follows the patch.
+    text = "".join(line + "\n" for line in body[:end])
+    # A shell expands an unquoted delimiter's body, and <<- strips leading tabs.
+    return text, body[:end] == lines[:end] and not (bare and any(char in text for char in "$`\\"))
+
+
+def _shell_patch(command: str) -> tuple[str, bool] | None:
+    """The body one lone apply_patch receives from this shell command, as an
+    argv word or a heredoc inside at most one `bash|sh|zsh -c|-lc` wrapper,
+    and whether it is verbatim. A `cd dir &&` prefix stays unparsed, since
+    its patch paths would be relative to another directory."""
+    if "*** Begin Patch" not in command or not any(name in command for name in _APPLY_PATCH):
+        return None
+    argv = _shell_words(command)
+    if argv and len(argv) == 3 and posixpath.basename(argv[0]) in {"bash", "sh", "zsh"} and argv[1] in {"-c", "-lc"}:
+        command = argv[2]
+        argv = _shell_words(command)
+    found = (argv[1], True) if argv and len(argv) == 2 and argv[0] in _APPLY_PATCH else _heredoc_patch(command)
+    return found if found is not None and found[0].lstrip().startswith("*** Begin Patch") else None
+
+
+def _recorded_patch(arguments: Mapping[str, Any]) -> tuple[str, bool] | None:
+    """A recorded patch body, and whether it is exactly the text the tool received."""
+    # OpenCode's apply_patch/patch tool records its body as patchText.
+    for key in ("patch", "patchText", "input", "command"):
+        value = arguments.get(key)
+        if isinstance(value, str) and value.lstrip().startswith(("*** Begin Patch", "diff --git ", "--- ")):
+            return value, True
+    # Codex's shell tools keep an apply_patch body only inside the command.
+    for key in ("command", "cmd"):
+        value = arguments.get(key)
+        if isinstance(value, str) and (found := _shell_patch(value)) is not None:
+            return found
+    return None
 
 
 def _scope(step: Mapping[str, Any], arguments: Mapping[str, Any], metadata: Mapping[str, Any], thread: str) -> str | None:
@@ -119,7 +211,7 @@ def _scope(step: Mapping[str, Any], arguments: Mapping[str, Any], metadata: Mapp
     if len(set(normalized)) != 1:
         return None
     cwd = normalized[0]
-    for key in ("file_path", "filePath", "path", "filename"):
+    for key in ("file_path", "filePath", "path", "filename", "notebook_path"):
         value = arguments.get(key)
         if not _text(value, 4096):
             continue
@@ -180,6 +272,16 @@ def _conflicting_exit_codes(tool: dict[str, Any], result: Any) -> bool:
     return len({value for value in values if type(value) is int}) > 1
 
 
+def _field_usable(tool: dict[str, Any], field: str) -> bool:
+    evidence = get_field_evidence(tool, field, tool=True)
+    if evidence["status"] in {"observed", "derived"}:
+        return True
+    # Snapshots exported without field-evidence sidecars (such as 0.7.2) keep
+    # their recorded fields. Read them as Tasks and verification lineage do,
+    # still honoring explicit absence flags and ATIF's stricter rule.
+    return evidence["basis"] == "unstamped_normalized_snapshot" and tool_field_observed(tool, field)
+
+
 def _conflicting_receipt_identity(tool: dict[str, Any], field: str) -> bool:
     refs = get_field_evidence(tool, field, tool=True)["source_refs"]
     return any(len({ref[key] for ref in refs if ref.get(key) is not None}) > 1
@@ -206,11 +308,11 @@ def build_repository_evolution(run: Trajectory) -> dict[str, Any]:
     for _cp, call, _rp, result, _linkage in tool_observations(projection):  # type: ignore[no-untyped-call]
         native = call.source_ref
         tool = tools.get((native.get("projection_row"), native.get("part")), {})
-        input_usable = get_field_evidence(tool, "tool_inputs", tool=True)["status"] in {"observed", "derived"}
+        input_usable = _field_usable(tool, "tool_inputs")
         arguments = tool.get("input") if input_usable and isinstance(tool.get("input"), Mapping) else {}
-        patch = next((value for key in ("patch", "input", "command") if isinstance(value := arguments.get(key), str)
-                      and value.lstrip().startswith(("*** Begin Patch", "diff --git ", "--- "))), None)
-        patch_call = patch is not None and str(call.native_tool).rsplit(".", 1)[-1].lower() in {"apply_patch", "patch"}
+        patch, exact_patch = _recorded_patch(arguments) or (None, True)
+        tool_key = str(call.native_tool).rsplit(".", 1)[-1].lower()
+        patch_call = patch is not None and tool_key in {"apply_patch", "patch"}
         if call.canonical_action not in {EDIT, WRITE} and not patch_call:
             if not input_usable or call.canonical_action not in {READ, SEARCH, PLAN} or arguments.get("command") or arguments.get("cmd"):
                 history.clear()
@@ -228,7 +330,7 @@ def build_repository_evolution(run: Trajectory) -> dict[str, Any]:
         elif _conflicting_exit_codes(tool, result):
             status = "unknown"
             unavailable.add("conflicting_result_exit_codes")
-        elif (get_field_evidence(tool, "tool_outcomes", tool=True)["status"] not in {"observed", "derived"}
+        elif (not _field_usable(tool, "tool_outcomes")
               or codex_fields is not None and "tool_outcomes" not in codex_fields):
             status = "unknown"
         else:
@@ -252,22 +354,53 @@ def build_repository_evolution(run: Trajectory) -> dict[str, Any]:
             "revision_status": "not_recorded", "state_status": "not_established"}
         old, conflict_old = _alias(arguments, ("old_string", "oldString", "oldText"))
         new, conflict_new = _alias(arguments, ("new_string", "newString", "newText", "content"))
-        complete_pair = old is not None and new is not None
+        # MultiEdit applies its recorded pairs in sequence and NotebookEdit
+        # records only a cell's new source; neither is one before/after pair.
+        multi = tool_key == "multiedit" and "edits" in arguments
+        notebook = tool_key == "notebookedit" and "new_source" in arguments
+        complete_pair = old is not None and new is not None and not multi and not notebook
+        target = paths[0] if len(paths) == 1 else None
         if patch is not None:
             row["action"] = "patch"
             if len(patch) <= MAX_SOURCE_FRAGMENT:
-                row["fragments"], row["renames"] = _patch(patch)
+                try:
+                    row["fragments"], row["renames"] = _patch(patch, exact_patch)
+                except ValueError:
+                    # A hunk header number beyond int()'s digit limit cannot be
+                    # read; keep the attempt without inventing its fragments.
+                    unavailable.add("fragment_source_unparsed")
+                    row["fragments_truncated"] = True
             else:
                 unavailable.add("fragment_source_limit")
                 row["fragments_truncated"] = True
+        elif multi:
+            pairs, reason = _edit_pairs(arguments)
+            if reason is not None:
+                unavailable.add(reason)
+            elif any(len(value) > MAX_SOURCE_FRAGMENT for pair in pairs for value in pair):
+                unavailable.add("fragment_source_limit")
+                row["fragments_truncated"] = True
+            else:
+                row["fragments"] = [_fragment(target, "replace", before, after, complete=True)
+                                    for before, after in pairs[:MAX_FRAGMENTS]]
+                row["fragments_truncated"] = len(pairs) > MAX_FRAGMENTS
+        elif notebook:
+            source = arguments["new_source"]
+            if arguments.get("edit_mode", "replace") not in ("replace", "insert") or not isinstance(source, str):
+                # A deleted cell's source is not in the recording.
+                unavailable.add("edit_content_not_recorded")
+            elif len(source) > MAX_SOURCE_FRAGMENT:
+                unavailable.add("fragment_source_limit")
+                row["fragments_truncated"] = True
+            else:
+                row["fragments"] = [_fragment(target, "notebook_cell", None, source, complete=True)]
         elif conflict_old or conflict_new:
             unavailable.add("conflicting_edit_aliases")
         elif any(len(value) > MAX_SOURCE_FRAGMENT for value in (old, new) if value is not None):
             unavailable.add("fragment_source_limit")
             row["fragments_truncated"] = True
         elif old is not None or new is not None:
-            row["fragments"] = [_fragment(paths[0] if len(paths) == 1 else None,
-                                          "replace" if complete_pair else "write", old, new, complete=True)]
+            row["fragments"] = [_fragment(target, "replace" if complete_pair else "write", old, new, complete=True)]
         else:
             unavailable.add("edit_content_not_recorded")
         row["fragments_truncated"] |= len(row["fragments"]) > MAX_FRAGMENTS

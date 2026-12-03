@@ -6,6 +6,7 @@ import json
 from typing import TYPE_CHECKING, Any
 
 from .._json_contracts import SnapshotDigest, copy_json
+from ..awe._engine.trajectory import _codex_result_parts
 from ..tool_vocab import WRITE_TOOL_NAMES
 from .execution_capture import matching_codex_result_fields
 from .execution_evidence import _reference, _refs
@@ -116,8 +117,12 @@ def _outcome(call):
     return "unknown"
 
 
-def _empty_output(output):
+def _empty_output(output, format_id):
     if isinstance(output, str):
+        if format_id == "codex":
+            # Codex prefixes command output with a runtime header (exit code,
+            # wall time). Only the body after "Output:" is the command's result.
+            output = _codex_result_parts(output)[1]
         return output.strip() in {"", "No matches found", "No results", "No files found"}
     if isinstance(output, list):
         return not output
@@ -230,7 +235,7 @@ def _build_workflow_diagnostics_index(run: Trajectory) -> dict[str, Any]:
             if signature is None:
                 continue
             outcome = _outcome(call) if known["tool_outcomes"] else "unknown"
-            empty = _empty_output(call.get("output")) if known["tool_outputs"] else None
+            empty = _empty_output(call.get("output"), run.format) if known["tool_outputs"] else None
             for signal, matches in (("repeated_empty_search", search and outcome == "succeeded" and empty is True),
                                     ("repeated_failed_invocation", outcome == "failed")):
                 key = scope, signal, signature
@@ -245,6 +250,7 @@ def _build_workflow_diagnostics_index(run: Trajectory) -> dict[str, Any]:
                         "basis": "exact_recorded_input_and_result", "detector_version": 1, "context_id": cid,
                         "task_id": task_id, "source_ref": refs[0], "source_refs": [], "source_ref_count": 0,
                         "source_refs_truncated": 0, "first_position": position, "last_position": position,
+                        "step_positions": [], "step_positions_truncated": 0,
                         "operation_ids": [], "operation_ids_truncated": 0, "operation_count": 0,
                         "preview": _preview(call), "input_sha256": signature,
                         "evidence": {"inputs": facts["tool_inputs"]["status"], "outputs": facts["tool_outputs"]["status"]
@@ -258,6 +264,14 @@ def _build_workflow_diagnostics_index(run: Trajectory) -> dict[str, Any]:
                                         ("tool_outputs", "outputs")):
                     if bucket["evidence"][key_name] != "not_used" and facts[field]["status"] == "derived":
                         bucket["evidence"][key_name] = "derived"
+                # Positions are listed apart from the bounded reference preview,
+                # where an operation's input and result records can fill it.
+                # A bucket's positions only increase, so distinct is one check.
+                if not bucket["operation_count"] or bucket["last_position"] != position:
+                    if len(bucket["step_positions"]) < _OPERATIONS:
+                        bucket["step_positions"].append(position)
+                    else:
+                        bucket["step_positions_truncated"] += 1
                 bucket["operation_count"] += 1
                 bucket["last_position"] = position
                 if len(bucket["operation_ids"]) < _OPERATIONS:

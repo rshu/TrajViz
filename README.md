@@ -113,9 +113,11 @@ Compare recorded user text by request order and inspect changes in recorded
 edit and verification counts. The measured page shows how the median changes
 when each complete pair is left out in turn.
 Pairs require declared dataset, task, repository revision, experiment, and trial
-metadata. Set these fields with `agent-trajviz-library tag`. The report separates
-complete recorded deltas from partial usage subtotals. The same report is available
-through `agent-trajviz-library cohort compare`. Use `cohort measure`
+metadata. Set these fields with `agent-trajviz-library tag`. Both recordings in a
+pair must share the same session-family setting. The report separates complete
+recorded deltas from partial usage subtotals, including when a launched sub-agent's
+transcript was not loaded. The same report is available through
+`agent-trajviz-library cohort compare`. Use `cohort measure`
 to summarize all eligible pairs and see how the median changes when each
 task's trials are omitted together.
 Add `--resample-tasks` for an empirical median interval that samples whole
@@ -163,9 +165,10 @@ Workflow and describe recorded evidence and possible explanations. The paged
 Python view is `run.view("workflow_diagnostics")`.
 
 Open **Suggested checks** in Diagnostics for proposed observations and
-acceptance criteria. A reviewer can link an existing verification attempt to
-a finding. Use `run.view("diagnostic_recommendations", validation_links=links)`
-to inspect proposals and associations through Python.
+acceptance criteria. A reviewer can link a finding to a verification attempt
+recorded after it. Use
+`run.view("diagnostic_recommendations", validation_links=links)` to inspect
+proposals and associations through Python.
 
 In **Overview → Summary → Usage and latency**, inspect captured token subtotals
 and coverage by task, context or operation. The view keeps estimates and

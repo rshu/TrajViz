@@ -206,6 +206,31 @@ def _codex_usage_evidence(usage: dict, *, source_refs: list[dict], derived: bool
     return fields
 
 
+# codex-rs shell tools head their text result with "Exit code: N" and "Wall
+# time: ..." lines before "Output:"; unified exec records "Process exited with
+# code N" in the same header.
+_CODEX_SHELL_EXIT_RE = re.compile(r"^Exit code:[ \t]*(-?\d+)[ \t]*\r?$", re.MULTILINE)
+
+
+def _codex_header_exits(header: str) -> list[int]:
+    """Exit codes in either Codex runtime-header form; pass only the header."""
+    return [int(code) for pattern in (_CODEX_EXIT_RE, _CODEX_SHELL_EXIT_RE) for code in pattern.findall(header)]
+
+
+def _codex_settled(value: dict) -> str | None:
+    """State of an exact ``Promise.allSettled`` entry printed by a code-mode script.
+
+    Only the exact entry shapes count, so tool JSON that merely has a
+    ``status`` field is never read as a settled call.
+    """
+    status = value.get("status")
+    if status == "fulfilled" and set(value) == {"status", "value"}:
+        return status
+    if status == "rejected" and set(value) == {"status", "reason"}:
+        return status
+    return None
+
+
 def _codex_outcome_evidence(output: object, *, source_refs: list[dict]) -> dict:
     """Separate recorded exit/error facts from the legacy text-status heuristic."""
     pending = [(output, 0)]
@@ -220,11 +245,17 @@ def _codex_outcome_evidence(output: object, *, source_refs: list[dict]) -> dict:
                 decoded = None
             if isinstance(decoded, (dict, list)):
                 pending.append((decoded, depth + 1))
-            elif _CODEX_EXIT_RE.search(_codex_result_parts(value)[0]):
+            elif _codex_header_exits(_codex_result_parts(value)[0]):
                 return field_evidence("derived", basis="codex.recorded_exit_code", source_refs=source_refs)
         elif isinstance(value, list):
             pending.extend((item, depth + 1) for item in value)
         elif isinstance(value, dict):
+            settled = _codex_settled(value)
+            if settled == "rejected":
+                return field_evidence("derived", basis="codex.recorded_exit_or_error", source_refs=source_refs)
+            if settled == "fulfilled":
+                pending.append((value["value"], depth + 1))
+                continue
             metadata = value.get("metadata")
             candidates = (value.get("exit_code"), metadata.get("exit_code") if isinstance(metadata, dict) else None)
             if any(isinstance(item, int) and not isinstance(item, bool) for item in candidates) or isinstance(value.get("isError"), bool):
@@ -244,8 +275,10 @@ def _codex_tool_status(output: object) -> str:
     """Read classic results and code-mode text blocks without inspecting stdout.
 
     Recent rollouts wrap tool results in ``input_text`` blocks. A code-mode
-    invocation may report several shell results; any nonzero exit fails that
-    invocation. Structured exits take precedence over incidental error wording.
+    invocation may report several shell results, directly or as
+    ``Promise.allSettled`` entries; any nonzero exit or rejected entry fails
+    that invocation. Exits come from structured fields or the runtime header
+    before ``Output:``, and take precedence over incidental error wording.
     """
     pending = [(output, 0)]
     texts: list[str] = []
@@ -266,7 +299,7 @@ def _codex_tool_status(output: object) -> str:
                 continue
             header, _body = _codex_result_parts(value)
             texts.append(header)
-            exits.extend(int(code) for code in _CODEX_EXIT_RE.findall(header))
+            exits.extend(_codex_header_exits(header))
             explicit_error |= bool(re.search(
                 r"(?im)^(?:script failed\b|error executing code:|failed to spawn code-mode host\b)",
                 header[:200],
@@ -274,6 +307,13 @@ def _codex_tool_status(output: object) -> str:
         elif isinstance(value, list):
             pending.extend((item, depth + 1) for item in value)
         elif isinstance(value, dict):
+            settled = _codex_settled(value)
+            if settled == "rejected":
+                explicit_error = True
+                continue
+            if settled == "fulfilled":
+                pending.append((value["value"], depth + 1))
+                continue
             metadata = value.get("metadata")
             for candidate in (value.get("exit_code"),
                               metadata.get("exit_code") if isinstance(metadata, dict) else None):
@@ -571,6 +611,9 @@ def _convert_codex_to_internal(events: list[dict], *, source_path: str = "",
                         cmd = body if isinstance(body, str) and body else args_str
                 tool_name = _classify_codex_command(name, cmd)
                 normalized_input = _build_codex_tool_input(tool_name, cmd, args, name)
+                # The normalized input keeps only the command; the recorded
+                # working directory is retained beside it as tool-call state.
+                workdir = args.get("workdir")
 
                 pending_tool_calls[call_id] = {
                     "name": name,
@@ -583,6 +626,7 @@ def _convert_codex_to_internal(events: list[dict], *, source_path: str = "",
                     "cmd": cmd,
                     "input_present": "arguments" in payload or "input" in payload,
                     "source_ref": _codex_ref(event_index, owner_id, call_id),
+                    "workdir": workdir if isinstance(workdir, str) and workdir else None,
                 }
 
             elif item_type in ("function_call_output", "custom_tool_call_output"):
@@ -609,6 +653,8 @@ def _convert_codex_to_internal(events: list[dict], *, source_path: str = "",
                     facts["tool_outcomes"] = _codex_outcome_evidence(output, source_refs=[result_ref])
 
                 metadata = {"native_tool_name": tc.get("name"), "field_evidence": facts}
+                if tc.get("workdir"):
+                    metadata["cwd"] = tc["workdir"]
                 if tc:
                     metadata["_execution_evidence"] = _codex_execution_capture(
                         tc, output=output, result_ref=result_ref,
@@ -785,11 +831,14 @@ def _convert_codex_to_internal(events: list[dict], *, source_path: str = "",
                 facts["tool_inputs"] = field_evidence(
                     "derived", basis="codex.normalized_tool_arguments", source_refs=[tc["source_ref"]],
                 )
+            metadata = {"native_tool_name": tc.get("name"), "field_evidence": facts,
+                        "_execution_evidence": _codex_execution_capture(tc)}
+            if tc.get("workdir"):
+                metadata["cwd"] = tc["workdir"]
             current_parts.append({
                 "type": "tool_call",
                 "tool_name": tc.get("tool_name", "Bash"),
-                "state": {"metadata": {"native_tool_name": tc.get("name"), "field_evidence": facts,
-                                         "_execution_evidence": _codex_execution_capture(tc)}},
+                "state": {"metadata": metadata},
                 "tool_id": call_id,
                 "status": "error",  # interrupted: call never produced an output
                 "input": tc.get("input", {}),

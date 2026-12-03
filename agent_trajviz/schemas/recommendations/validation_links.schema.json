@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Reviewed recommendation validation links",
-  "description": "Explicit reviewer associations between findings and recorded checks in one pinned trajectory.",
+  "description": "Explicit reviewer associations between findings and checks recorded after them in one pinned trajectory.",
   "type": "object",
   "required": [
     "type",

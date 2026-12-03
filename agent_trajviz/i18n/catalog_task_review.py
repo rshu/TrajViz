@@ -28,6 +28,15 @@ ZH_CN = {
     "Automatic request units restored.": "已恢复自动划分的请求单元。",
     "Task definitions do not match this trajectory.": "任务定义与此轨迹不匹配。",
     "The review could not be updated. Check the group title and request membership.": "无法更新核查结果，请检查分组标题及请求归属。",
+    "The task definitions file could not be read. Choose a UTF-8 JSON file of at most 512 KiB.":
+        "无法读取任务定义文件，请选择不超过 512 KiB 的 UTF-8 JSON 文件。",
+    "This file is not a valid task definitions document.": "此文件不是有效的任务定义文档。",
+    "This task definitions file uses an unsupported type or schema version.": "此任务定义文件的类型或格式版本不受支持。",
+    "A request unit can belong to only one group.": "每个请求单元只能属于一个分组。",
+    "This trajectory is too large to pin reviewed task definitions.": "此轨迹过大，无法固定核查后的任务定义。",
+    "This trajectory contains values that cannot be pinned for reviewed task definitions.":
+        "此轨迹包含无法固定的值，不能用于核查后的任务定义。",
+    "Search text can be at most 256 characters.": "搜索文本最多 256 个字符。",
     "Review preview": "核查预览",
     "Reviewed task groups": "已核查的任务分组",
     "Grouped {reviewed} request units; {automatic} remain automatic.": "已将 {reviewed} 个请求单元分组，其余 {automatic} 个仍按自动划分显示。",

@@ -38,7 +38,8 @@ ZH_CN = {
     "Runner summary not attributable": "无法确认测试摘要归属",
     "The runner summary conflicts with explicit test records.": "测试运行器摘要与明确的测试记录冲突。",
     "Recorded test details conflict.": "记录的测试详情相互冲突。",
-    "Recorded failures or errors shown · {count}": "显示的已记录失败或错误 · {count}",
+    "Recorded failures or errors · {count}": "已记录的失败或错误 · {count}",
+    "Recorded failures or errors · at least {count}": "已记录的失败或错误 · 至少 {count}",
     "{count} explicit test records": "{count} 条明确的测试记录",
     "{count} more test records": "另有 {count} 条测试记录",
     "{count} expected failures": "{count} 项预期失败",
@@ -64,4 +65,7 @@ ZH_CN = {
         "编辑片段反映记录中的改动。仅在记录提供一致的干净工作区证据时，测试才能关联到具体版本。",
     "No independent evaluator result was supplied.": "未提供独立评估结果。",
     "This view reached its recorded evidence limit.": "此视图已达到可显示的证据条目上限。",
+    "Runner total: {count} (including skipped)": "测试运行器总数：{count}（含跳过项）",
+    "{count} executed": "{count} 项已执行",
+    "Recorded tool status: {status}": "记录的工具状态：{status}",
 }
