@@ -151,6 +151,10 @@ def test_full_public_site_build_has_all_exports_schemas_and_no_source(tmp_path):
     for name, schema in (("review_notes", tv.review_notes_schema()), ("review_extract", tv.review_extract_schema())):
         assert json.loads((output / f"schema/review/{name}.json").read_text(encoding="utf-8")) == schema
         assert f'href="../schema/review/{name}.json"' in review_listing
+    assert report["navigation_schemas"] == 1
+    bookmark_schema = output / "schema/navigation/workflow_bookmarks.json"
+    assert json.loads(bookmark_schema.read_text(encoding="utf-8")) == tv.workflow_bookmarks_schema()
+    assert 'href="../schema/navigation/workflow_bookmarks.json"' in review_listing
     assert report["bundle_schemas"] == 1
     manifest_schema = output / "schema/bundles/analysis_bundle_manifest.json"
     assert json.loads(manifest_schema.read_text()) == tv.analysis_bundle_manifest_schema()

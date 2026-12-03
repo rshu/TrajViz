@@ -9,6 +9,9 @@ change the public API (the names exported from `agent_trajviz`).
 
 ### Added
 
+- Bookmark exact Workflow steps and save or reopen bookmark JSON for the same
+  recording.
+
 - Scrub and play recorded Workflow steps at a chosen cadence, with direct jumps
   to recorded user turns.
 

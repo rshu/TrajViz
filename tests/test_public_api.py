@@ -48,6 +48,8 @@ class ApiSurfaceTests(unittest.TestCase):
             "prepare_analysis_bundle", "read_analysis_bundle",
             "ReviewExtract", "ReviewExtractError", "prepare_review_extract", "review_extract_fields",
             "review_extract_schema",
+            "WorkflowBookmarks", "WorkflowBookmarksError", "create_workflow_bookmarks", "read_workflow_bookmarks",
+            "remove_workflow_bookmark", "save_workflow_bookmark", "validate_workflow_bookmarks", "workflow_bookmarks_schema",
         ]))
         for name in tv.__all__:
             self.assertTrue(hasattr(tv, name), name)
@@ -77,6 +79,15 @@ class ApiSurfaceTests(unittest.TestCase):
             "recommendation_validation_links_schema": "() -> 'dict[str, Any]'",
             "review_notes_schema": "() -> 'dict[str, Any]'",
             "analysis_bundle_manifest_schema": "() -> 'dict[str, Any]'",
+            "create_workflow_bookmarks": "(run: 'Trajectory') -> 'WorkflowBookmarks'",
+            "read_workflow_bookmarks": "(run: 'Trajectory', data: 'bytes') -> 'WorkflowBookmarks'",
+            "remove_workflow_bookmark": "(run: 'Trajectory', doc: 'WorkflowBookmarks | Mapping[str, Any]', *, "
+                                        "bookmark_id: 'str') -> 'WorkflowBookmarks'",
+            "save_workflow_bookmark": "(run: 'Trajectory', doc: 'WorkflowBookmarks | Mapping[str, Any]', *, "
+                                      "step_position: 'int', title: 'str', bookmark_id: 'str | None' = None) -> 'WorkflowBookmarks'",
+            "validate_workflow_bookmarks": "(run: 'Trajectory', value: 'WorkflowBookmarks | Mapping[str, Any]') "
+                                           "-> 'WorkflowBookmarks'",
+            "workflow_bookmarks_schema": "() -> 'dict[str, Any]'",
             "review_extract_schema": "() -> 'dict[str, Any]'",
             "prepare_review_extract": "(run: 'Trajectory', *, fields: 'Iterable[tuple[int, int]]') -> 'ReviewExtract'",
             "review_extract_fields": "(run: 'Trajectory', step_position: 'int', *, offset: 'int' = 0, limit: 'int' = 20) -> 'dict[str, Any]'",

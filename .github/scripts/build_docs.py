@@ -352,10 +352,12 @@ def build(output: Path, docs_root: Path | None = None, *, package_root: Path | N
         review_schemas["review_extract"] = package.review_extract_schema()
     bundle_schemas = ({"analysis_bundle_manifest": package.analysis_bundle_manifest_schema()}
                       if hasattr(package, "analysis_bundle_manifest_schema") else {})
+    navigation_schemas = ({"workflow_bookmarks": package.workflow_bookmarks_schema()}
+                          if hasattr(package, "workflow_bookmarks_schema") else {})
     for folder, entries in (("library", collection_schemas), ("pricing", pricing_schemas), ("timing", timing_schemas),
                             ("capture", capture_schemas), ("tasks", task_schemas),
                             ("recommendations", recommendation_schemas), ("review", review_schemas),
-                            ("bundles", bundle_schemas)):
+                            ("bundles", bundle_schemas), ("navigation", navigation_schemas)):
         for name, schema in entries.items():
             if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name):
                 raise DocsError("Invalid standalone schema filename in public API.")
@@ -395,13 +397,16 @@ def build(output: Path, docs_root: Path | None = None, *, package_root: Path | N
     bundles = ('<h2 id="bundle-schemas">Portable analysis bundle manifest</h2><ul>'
                '<li><a href="../schema/bundles/analysis_bundle_manifest.json">'
                '<code>analysis_bundle_manifest</code></a></li></ul>') if bundle_schemas else ""
+    navigation = ('<h2 id="navigation-schemas">Workflow navigation schema</h2><ul>'
+                  '<li><a href="../schema/navigation/workflow_bookmarks.json">'
+                  '<code>workflow_bookmarks</code></a></li></ul>') if navigation_schemas else ""
     body = (f'<h1 id="view-catalog">Views and JSON schemas</h1><p>{len(package.VIEW_CATALOG)} built-in views and '
             f'{len(schemas)} schemas from the installed public API, version {html.escape(version)}.</p>'
             '<p><a href="../data-reference.html">Read the data reference</a></p><div class="tv-table">'
             '<table><caption>Built-in trajectory views</caption><thead><tr><th>View ID</th><th>Title</th><th>Kind</th>'
             '<th>Description and options</th><th>Schema</th></tr></thead><tbody>' + "".join(rows) + '</tbody></table></div>'
             '<h2 id="additional-schemas">Comparison, group and label schemas</h2><ul>' + additional + '</ul>'
-            + collections + pricing + timing + capture + tasks + recommendations + review + bundles)
+            + collections + pricing + timing + capture + tasks + recommendations + review + bundles + navigation)
     page = Path("data/views.html")
     _write(output, page, page_html(page, "Views and schemas", body, version, version_label, base_url))
     report = {"version": version, "version_label": version_label, "package": str(package_file),
@@ -411,6 +416,7 @@ def build(output: Path, docs_root: Path | None = None, *, package_root: Path | N
               "capture_schemas": len(capture_schemas),
               "task_schemas": len(task_schemas), "recommendation_schemas": len(recommendation_schemas),
               "review_schemas": len(review_schemas), "bundle_schemas": len(bundle_schemas),
+              "navigation_schemas": len(navigation_schemas),
               **check_site(output, allow_version_links=True)}
     _write(output, "build-info.json", json.dumps({key: value for key, value in report.items() if key != "package"}, indent=2) + "\n")
     if check_examples:

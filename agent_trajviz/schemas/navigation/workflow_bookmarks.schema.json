@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Source-bound Workflow bookmarks",
+  "description": "Local navigation titles pinned to canonical source positions. Runtime validation also checks the loaded snapshot, unique bookmark IDs and each position against source.step_count. Bookmarks are not recorded source evidence or task outcomes.",
+  "type": "object",
+  "required": ["type", "schema_version", "source", "bookmarks"],
+  "additionalProperties": false,
+  "properties": {
+    "type": {"type": "string", "const": "agent-trajviz-workflow-bookmarks"},
+    "schema_version": {"type": "integer", "const": 1},
+    "source": {
+      "type": "object",
+      "required": ["snapshot_sha256", "step_count"],
+      "additionalProperties": false,
+      "properties": {
+        "snapshot_sha256": {"$ref": "#/$defs/sha256"},
+        "step_count": {"type": "integer", "minimum": 0, "maximum": 100000}
+      }
+    },
+    "bookmarks": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {"$ref": "#/$defs/bookmark"}
+    }
+  },
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 64,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+      "not": {"pattern": "[^A-Za-z0-9_.-]"}
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120,
+      "pattern": "^(?![\\s]*$)(?![\\s\\S]*[\\u0000-\\u001F\\u007F\\uD800-\\uDFFF])[\\s\\S]*$"
+    },
+    "bookmark": {
+      "type": "object",
+      "required": ["id", "step_position", "title"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "step_position": {"type": "integer", "minimum": 0, "maximum": 99999},
+        "title": {"$ref": "#/$defs/title"}
+      }
+    }
+  }
+}
