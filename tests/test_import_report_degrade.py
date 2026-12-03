@@ -269,9 +269,13 @@ def test_omitted_members_count_in_totals_and_note(listed, omitted, shown):
     report["members_omitted"] = omitted
     rendered = build_import_report_html(report)
     total = listed + omitted["included"] + omitted["skipped"]
-    assert f"Showing {shown:,} of {total:,} members" in rendered
-    assert f"the report lists {listed:,} rows to stay within its size limit" in rendered
-    assert f"显示 {total:,} 个成员中的 {shown:,} 个" in rendered and f"报告仅列出 {listed:,} 行" in rendered
+    notice = f"The report retains {listed:,} of {total:,} member rows within its size limit."
+    assert notice in rendered and f"报告保留 {total:,} 个成员中的 {listed:,} 行" in rendered
+    if shown < listed:
+        assert f"Showing members 1–{shown:,} of {listed:,}" in rendered
+        next_page = build_import_report_html(report, page=2)
+        assert f"Showing members {shown + 1:,}–{min(shown * 2, listed):,} of {listed:,}" in next_page
+        assert notice in next_page
     assert "retains all rows" not in rendered
     assert f"Included members</span></strong>: {2 + omitted['included']:,}</div>" in rendered
     assert f"Skipped members</span></strong>: {listed - 2 + omitted['skipped']:,}</div>" in rendered
