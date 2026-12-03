@@ -26,7 +26,7 @@ def _requests(run: Trajectory) -> tuple[int, list[tuple[int, str | None]]]:
     total = 0
     observations: list[tuple[int, str | None]] = []
     for position, step in enumerate(run.steps):
-        if step.get("role") != "user" or step.get("is_sub_agent") is True or is_copied_context(step):
+        if step.get("role") != "user" or step.get("is_sub_agent") is True or is_copied_context(dict(step)):
             continue
         total += 1
         if len(observations) == TRIAL_REQUEST_LIMIT:
@@ -36,7 +36,7 @@ def _requests(run: Trajectory) -> tuple[int, list[tuple[int, str | None]]]:
                      and part.get("type") == "text" and isinstance(part.get("text"), str)] if len(parts) <= 128 else []
         digest = None
         if (fragments and sum(map(len, fragments)) <= 65_536
-                and get_field_evidence(step, "text")["status"] == "observed"):
+                and get_field_evidence(dict(step), "text")["status"] == "observed"):
             digest = sha256(json_bytes(fragments)).hexdigest()
         observations.append((position, digest))
     return total, observations
@@ -155,12 +155,12 @@ def _open_pin(library: SessionLibrary, pin: Mapping[str, str]) -> tuple[str, Tra
     return "ready", run
 
 
-def _open(library: SessionLibrary, pin: Mapping[str, str]) -> tuple[
+def _open(library: SessionLibrary, pin: Mapping[str, str], *, with_requests: bool = True) -> tuple[
     dict[str, Any], tuple[int, list[tuple[int, str | None]]] | None
 ]:
     status, run = _open_pin(library, pin)
     return ({"pin": dict(pin), "status": status, "recorded": _measure(run) if run is not None else None},
-            _requests(run) if run is not None else None)
+            _requests(run) if with_requests and run is not None else None)
 
 
 def _delta(left: Mapping[str, Any], right: Mapping[str, Any], key: str) -> dict[str, Any]:
@@ -180,7 +180,7 @@ def _delta(left: Mapping[str, Any], right: Mapping[str, Any], key: str) -> dict[
 
 
 def _distribution(values: list[int | float], *, eligible: int) -> dict[str, Any]:
-    # The measured page is bounded. Recalculate the median once per omitted
+    # A comparison page or saved group is bounded. Recalculate the median once per omitted
     # pair to show how much one recording can move the observed comparison.
     without_one = [median(values[:index] + values[index + 1:]) for index in range(len(values))] if len(values) > 1 else []
     return {"eligible": eligible, "included": len(values), "excluded": eligible - len(values),
@@ -224,3 +224,56 @@ def compare_trials(library: SessionLibrary, cohort_id: str, *, baseline: str, ca
                               for key in TRIAL_METRICS},
             "limits": {"statistical_independence": "not_established", "causal_effect": "not_established",
                        "official_outcome": "not_established"}}
+
+def measure_trial_group(library: SessionLibrary, cohort_id: str, *, baseline: str,
+                        candidate: str) -> dict[str, Any]:
+    """Measure all eligible pairs in one saved, revision-pinned cohort."""
+    _require_distinct_variants(baseline, candidate)
+    manifest = library.get_cohort(cohort_id)
+    pairs, excluded = _slots(manifest, baseline, candidate)
+    groups: dict[str, dict[tuple[str, str], list[int | float]]] = {
+        metric: defaultdict(list) for metric in TRIAL_METRICS
+    }
+    statuses: dict[str, Counter[str]] = {metric: Counter() for metric in TRIAL_METRICS}
+    recorded_pairs = 0
+    for pair in pairs:
+        left, _ = _open(library, pair["baseline"], with_requests=False)
+        right, _ = _open(library, pair["candidate"], with_requests=False)
+        recorded_pairs += left["recorded"] is not None and right["recorded"] is not None
+        grouping = (pair["keys"]["dataset"], pair["keys"]["task_id"])
+        for metric in TRIAL_METRICS:
+            delta = _delta(left, right, metric)
+            statuses[metric][delta["status"]] += 1
+            if delta["value"] is not None:
+                groups[metric][grouping].append(delta["value"])
+
+    metrics = {}
+    for metric, by_task in groups.items():
+        values = [value for task_values in by_task.values() for value in task_values]
+        # A task may have many trials. Remove them together to show the range
+        # of observed medians, without assuming statistical independence.
+        without_task = [
+            median(value for other, rows in by_task.items() if other != task for value in rows)
+            for task in by_task
+        ] if len(by_task) > 1 else []
+        metrics[metric] = {
+            **_distribution(values, eligible=len(pairs)),
+            "pair_status_counts": dict(statuses[metric]),
+            "contributing_tasks": len(by_task),
+            "median_without_one_task": {"minimum": min(without_task), "maximum": max(without_task)}
+            if without_task else None,
+        }
+    return {
+        "schema_version": 1, "cohort_id": manifest["id"],
+        "cohort_sha256": sha256(json_bytes(manifest)).hexdigest(),
+        "baseline": baseline, "candidate": candidate,
+        "match_fields": list(TRIAL_MATCH_FIELDS), "task_group_fields": ["dataset", "task_id"],
+        "distribution_scope": "whole_group_complete_recorded_pairs",
+        "coverage": {
+            "pinned_members": len(manifest["members"]), "eligible_pairs": len(pairs),
+            "recorded_pairs": recorded_pairs, "excluded_members_by_reason": dict(Counter(row["reason"] for row in excluded)),
+        },
+        "distributions": metrics,
+        "limits": {"statistical_independence": "not_established", "causal_effect": "not_established",
+                   "official_outcome": "not_established"},
+    }

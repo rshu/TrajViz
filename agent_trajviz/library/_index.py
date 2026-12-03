@@ -945,6 +945,11 @@ class SessionLibrary:
         return inspect_trial_evidence(self, cohort_id, baseline=baseline, candidate=candidate,
                                       pair_index=pair_index, kind=kind, offset=offset, limit=limit)
 
+    def measure_trial_group(self, cohort_id: str, *, baseline: str, candidate: str) -> dict[str, Any]:
+        """Measure all eligible pinned pairs and their observed task sensitivity."""
+        from ._matched_trials import measure_trial_group
+        return measure_trial_group(self, cohort_id, baseline=baseline, candidate=candidate)
+
     def import_cohort(self, manifest_or_path: Any, *, roots: Sequence[str | os.PathLike[str]] | Mapping[str, str | os.PathLike[str]]) -> CohortManifest:
         """Import pinned sources only inside explicitly supplied directories.
 

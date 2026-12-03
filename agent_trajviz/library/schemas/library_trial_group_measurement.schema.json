@@ -1,0 +1,565 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "baseline": {
+      "maxLength": 512,
+      "minLength": 1,
+      "type": "string"
+    },
+    "candidate": {
+      "maxLength": 512,
+      "minLength": 1,
+      "type": "string"
+    },
+    "cohort_id": {
+      "pattern": "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+      "type": "string"
+    },
+    "cohort_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "coverage": {
+      "additionalProperties": false,
+      "properties": {
+        "eligible_pairs": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "excluded_members_by_reason": {
+          "additionalProperties": false,
+          "properties": {
+            "ambiguous_slot": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "missing_metadata": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "missing_peer": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "other_variant": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "possible_duplicate": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "pinned_members": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "recorded_pairs": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "eligible_pairs",
+        "excluded_members_by_reason",
+        "pinned_members",
+        "recorded_pairs"
+      ],
+      "type": "object"
+    },
+    "distribution_scope": {
+      "const": "whole_group_complete_recorded_pairs"
+    },
+    "distributions": {
+      "additionalProperties": false,
+      "properties": {
+        "cached_input": {
+          "additionalProperties": false,
+          "properties": {
+            "contributing_tasks": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "direction_counts": {
+              "additionalProperties": false,
+              "properties": {
+                "higher": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "lower": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "same": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "higher",
+                "lower",
+                "same"
+              ],
+              "type": "object"
+            },
+            "eligible": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "excluded": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "included": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maximum": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "median": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "median_without_one_pair": {
+              "additionalProperties": false,
+              "properties": {
+                "maximum": {
+                  "type": "number"
+                },
+                "minimum": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "maximum",
+                "minimum"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "median_without_one_task": {
+              "additionalProperties": false,
+              "properties": {
+                "maximum": {
+                  "type": "number"
+                },
+                "minimum": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "maximum",
+                "minimum"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "minimum": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "pair_status_counts": {
+              "additionalProperties": false,
+              "properties": {
+                "complete_recorded_pair": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "incomplete_coverage": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "mismatched_timing_basis": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "source_unavailable": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "unavailable": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [],
+              "type": "object"
+            }
+          },
+          "required": [
+            "contributing_tasks",
+            "direction_counts",
+            "eligible",
+            "excluded",
+            "included",
+            "maximum",
+            "median",
+            "median_without_one_pair",
+            "median_without_one_task",
+            "minimum",
+            "pair_status_counts"
+          ],
+          "type": "object"
+        },
+        "session_duration_ns": {
+          "additionalProperties": false,
+          "properties": {
+            "contributing_tasks": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "direction_counts": {
+              "additionalProperties": false,
+              "properties": {
+                "higher": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "lower": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "same": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "higher",
+                "lower",
+                "same"
+              ],
+              "type": "object"
+            },
+            "eligible": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "excluded": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "included": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maximum": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "median": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "median_without_one_pair": {
+              "additionalProperties": false,
+              "properties": {
+                "maximum": {
+                  "type": "number"
+                },
+                "minimum": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "maximum",
+                "minimum"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "median_without_one_task": {
+              "additionalProperties": false,
+              "properties": {
+                "maximum": {
+                  "type": "number"
+                },
+                "minimum": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "maximum",
+                "minimum"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "minimum": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "pair_status_counts": {
+              "additionalProperties": false,
+              "properties": {
+                "complete_recorded_pair": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "incomplete_coverage": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "mismatched_timing_basis": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "source_unavailable": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "unavailable": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [],
+              "type": "object"
+            }
+          },
+          "required": [
+            "contributing_tasks",
+            "direction_counts",
+            "eligible",
+            "excluded",
+            "included",
+            "maximum",
+            "median",
+            "median_without_one_pair",
+            "median_without_one_task",
+            "minimum",
+            "pair_status_counts"
+          ],
+          "type": "object"
+        },
+        "tokens": {
+          "additionalProperties": false,
+          "properties": {
+            "contributing_tasks": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "direction_counts": {
+              "additionalProperties": false,
+              "properties": {
+                "higher": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "lower": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "same": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "higher",
+                "lower",
+                "same"
+              ],
+              "type": "object"
+            },
+            "eligible": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "excluded": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "included": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maximum": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "median": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "median_without_one_pair": {
+              "additionalProperties": false,
+              "properties": {
+                "maximum": {
+                  "type": "number"
+                },
+                "minimum": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "maximum",
+                "minimum"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "median_without_one_task": {
+              "additionalProperties": false,
+              "properties": {
+                "maximum": {
+                  "type": "number"
+                },
+                "minimum": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "maximum",
+                "minimum"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "minimum": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "pair_status_counts": {
+              "additionalProperties": false,
+              "properties": {
+                "complete_recorded_pair": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "incomplete_coverage": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "mismatched_timing_basis": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "source_unavailable": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "unavailable": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [],
+              "type": "object"
+            }
+          },
+          "required": [
+            "contributing_tasks",
+            "direction_counts",
+            "eligible",
+            "excluded",
+            "included",
+            "maximum",
+            "median",
+            "median_without_one_pair",
+            "median_without_one_task",
+            "minimum",
+            "pair_status_counts"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "cached_input",
+        "session_duration_ns",
+        "tokens"
+      ],
+      "type": "object"
+    },
+    "limits": {
+      "additionalProperties": false,
+      "properties": {
+        "causal_effect": {
+          "const": "not_established"
+        },
+        "official_outcome": {
+          "const": "not_established"
+        },
+        "statistical_independence": {
+          "const": "not_established"
+        }
+      },
+      "required": [
+        "causal_effect",
+        "official_outcome",
+        "statistical_independence"
+      ],
+      "type": "object"
+    },
+    "match_fields": {
+      "const": [
+        "dataset",
+        "task_id",
+        "repo_revision",
+        "experiment_id",
+        "trial_id"
+      ]
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "task_group_fields": {
+      "const": [
+        "dataset",
+        "task_id"
+      ]
+    }
+  },
+  "required": [
+    "baseline",
+    "candidate",
+    "cohort_id",
+    "cohort_sha256",
+    "coverage",
+    "distribution_scope",
+    "distributions",
+    "limits",
+    "match_fields",
+    "schema_version",
+    "task_group_fields"
+  ],
+  "title": "Library whole trial group measurement",
+  "type": "object"
+}

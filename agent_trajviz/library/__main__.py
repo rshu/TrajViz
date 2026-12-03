@@ -155,6 +155,7 @@ def build_parser() -> argparse.ArgumentParser:
     for name, description in (("create", "Save explicit membership or all matches of one bounded query"),
                               ("list", "List saved cohorts"), ("show", "Show one saved cohort"),
                               ("compare", "Measure matched recorded trials within one pinned cohort"),
+                              ("measure", "Summarize all matched pairs in one pinned cohort"),
                               ("validate", "Check pinned membership; optionally verify source receipts"),
                               ("import", "Import an inert manifest against explicitly selected roots")):
         child = choices.add_parser(name, help=description, description=description)
@@ -169,12 +170,13 @@ def build_parser() -> argparse.ArgumentParser:
             child.add_argument("cohort_id")
             if name == "validate":
                 child.add_argument("--verify-sources", action="store_true")
-        elif name == "compare":
+        elif name in {"compare", "measure"}:
             child.add_argument("cohort_id")
             child.add_argument("--baseline", required=True)
             child.add_argument("--candidate", required=True)
-            child.add_argument("--offset", type=int, default=0)
-            child.add_argument("--limit", type=int, default=10)
+            if name == "compare":
+                child.add_argument("--offset", type=int, default=0)
+                child.add_argument("--limit", type=int, default=10)
         elif name == "import":
             child.add_argument("manifest")
             child.add_argument("--root", action="append", required=True, dest="import_roots")
@@ -274,6 +276,8 @@ def _dispatch(library: Any, args: argparse.Namespace, options: dict[str, Any]) -
         if action == "compare":
             return library.compare_trials(args.cohort_id, baseline=args.baseline, candidate=args.candidate,
                                           offset=args.offset, limit=args.limit)
+        if action == "measure":
+            return library.measure_trial_group(args.cohort_id, baseline=args.baseline, candidate=args.candidate)
         if action == "validate":
             return library.validate_cohort(args.cohort_id, verify_sources=args.verify_sources)
         if action == "import":

@@ -70,8 +70,10 @@ def _download(app, client):
     del event_id
     with urllib.request.urlopen(endpoint + "/" + client.session_hash, timeout=30) as response:
         lines = response.read().decode().splitlines()
-    assert "event: complete" in lines
-    [update] = json.loads(next(line.removeprefix("data: ") for line in lines if line.startswith("data: ")))
+    completion = lines.index("event: complete")
+    payload = lines[completion + 1]
+    assert payload.startswith("data: ")
+    [update] = json.loads(payload.removeprefix("data: "))
     value = update.get("value")
     if not value:
         return update, None, None

@@ -115,7 +115,9 @@ when each complete pair is left out in turn.
 Pairs require declared dataset, task, repository revision, experiment, and trial
 metadata. Set these fields with `agent-trajviz-library tag`. The report separates
 complete recorded deltas from partial usage subtotals. The same report is available
-through `agent-trajviz-library cohort compare`.
+through `agent-trajviz-library cohort compare`. Use `cohort measure`
+to summarize all eligible pairs and see how the median changes when each
+task's trials are omitted together.
 **Raw Data** can download the complete normalized trajectory JSON even when
 the displayed preview is truncated.
 

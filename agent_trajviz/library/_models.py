@@ -349,6 +349,30 @@ _EVIDENCE_PROPERTIES = {"cohort_id": _UUID, "pair_index": _COUNT,
                       "next_offset": {"type": ["integer", "null"], "minimum": 0}})}
 _SCHEMAS["library_trial_evidence"] = _schema(
     "Library matched trial edit and test evidence", ["schema_version", *_EVIDENCE_PROPERTIES], _EVIDENCE_PROPERTIES)
+
+_TRIAL_GROUP_DISTRIBUTION = _object({
+    **_TRIAL_DISTRIBUTION["properties"],
+    "pair_status_counts": _object({status: _COUNT for status in _TRIAL_DELTA["properties"]["status"]["enum"]}, []),
+    "contributing_tasks": _COUNT,
+    "median_without_one_task": _TRIAL_DISTRIBUTION["properties"]["median_without_one_pair"],
+})
+_TRIAL_GROUP_PROPERTIES = {
+    "cohort_id": _UUID, "cohort_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "baseline": _SHORT, "candidate": _SHORT, "match_fields": {"const": list(TRIAL_MATCH_FIELDS)},
+    "task_group_fields": {"const": ["dataset", "task_id"]},
+    "coverage": _object({
+        "pinned_members": _COUNT, "eligible_pairs": _COUNT, "recorded_pairs": _COUNT,
+        "excluded_members_by_reason": _object({
+            reason: _COUNT for reason in _TRIAL_EXCLUSION["properties"]["reason"]["enum"]
+        }, []),
+    }),
+    "distribution_scope": {"const": "whole_group_complete_recorded_pairs"},
+    "distributions": _object({metric: _TRIAL_GROUP_DISTRIBUTION for metric in TRIAL_METRICS}),
+    "limits": _TRIAL_PROPERTIES["limits"],
+}
+_SCHEMAS["library_trial_group_measurement"] = _schema(
+    "Library whole trial group measurement", ["schema_version", *_TRIAL_GROUP_PROPERTIES], _TRIAL_GROUP_PROPERTIES,
+)
 for _value in _SCHEMAS.values():
     _value["required"] = sorted(_value["required"])
 
