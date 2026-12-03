@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import inspect
 import json
@@ -264,6 +265,39 @@ def test_stale_selection_recovers_current_run_choices_before_gradio_preprocessin
     # Gradio validates dropdown membership before invoking our callback. The
     # recovered server-side choices must accept the value returned to clients.
     assert gr.Dropdown(choices=selector["choices"]).preprocess(selector["value"]) == selector["value"]
+
+
+def test_language_change_recovers_prompt_selection_before_dropdown_choices_arrive():
+    from gradio.state_holder import SessionState
+
+    from agent_trajviz.insight.ui.shared import record_latest_run
+
+    run = _run("language-current")
+    old_id = prompt_tab.outputs(_run("language-previous"))[0]["value"]
+    selected = prompt_tab.outputs(run)[0]["value"]
+    with gr.Blocks() as app:
+        refs = prompt_tab.layout()
+        state_run = gr.State()
+        language = gr.Radio(["en", "zh-CN"], value="en")
+        navigation = gr.State()
+        prompt_tab.bind(refs, SimpleNamespace(state_run=state_run), (), language=language, navigation=navigation)
+    callback = next(callback for callback in app.fns.values() if (language._id, "change") in callback.targets)
+    state = SessionState(app)
+    state[state_run._id] = run
+    request = gr.Request(session_hash="prompt-language-before-choices")
+    record_latest_run(request.session_hash, run)
+    try:
+        # On Gradio 6.14 the browser can send a selection while its server-side
+        # dropdown still has the initial empty choices, or just after a new load.
+        assert not refs.request.choices
+        result = asyncio.run(app.process_api(
+            callback, [None, old_id, None, "auto", "zh-CN", None], state=state, request=request,
+            session_hash=request.session_hash,
+        ))["data"]
+        assert result[-6]["value"] == selected
+        assert "主智能体" in result[-6]["choices"][0][0]
+    finally:
+        record_latest_run(request.session_hash, None)
 
 
 def test_prompt_callbacks_keep_selection_and_language_input_arity():

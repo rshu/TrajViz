@@ -414,7 +414,9 @@ def bind(refs: PromptRefs, shared: SharedState, load_events, *, language: Any, n
     select_inputs = [shared.state_run, refs.request, capture.state, capture.source, language, navigation]
     refs.request.input(fn=on_prompt_select, inputs=select_inputs, outputs=targets,
                        concurrency_id="prompt-construction", trigger_mode="always_last", api_name=False)
-    language.change(fn=on_prompt_select, inputs=select_inputs, outputs=targets,
+    # The locale event can carry a request ID before Gradio updates the dropdown choices.
+    # Resolve that selection against the current trajectory in the callback.
+    language.change(fn=on_prompt_select, inputs=select_inputs, outputs=targets, preprocess=False,
                     concurrency_id="prompt-construction", trigger_mode="always_last", api_name=False)
     for button, callback in ((refs.previous, on_prompt_previous), (refs.next, on_prompt_next)):
         button.click(fn=callback, inputs=select_inputs, outputs=targets,
