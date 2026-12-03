@@ -220,3 +220,24 @@ def test_parent_alias_cache_preserves_both_native_references_for_later_children(
     parent = contexts.pop("root-session")["id"]
     assert len(contexts) == 3
     assert {row["parent_context_id"] for row in contexts.values()} == {parent}
+
+
+def test_claude_child_message_ancestry_does_not_replace_its_recorded_launch_call():
+    run = tv.Trajectory.from_steps([
+        {"role": "user", "session_id": "shared"},
+        {"role": "assistant", "session_id": "shared", "id": "parent-launch",
+         "tool_calls": [{"tool_name": "Agent", "tool_id": "recorded-launch"}]},
+        {"role": "user", "session_id": "shared", "id": "child-request", "parent_id": "child-earlier-event",
+         "agent": "child", "parent_session_id": "shared", "parent_agent_id": "", "is_sub_agent": True,
+         "_spawn_call_id": "recorded-launch"},
+        {"role": "assistant", "session_id": "shared", "parent_id": "child-request",
+         "agent": "child", "parent_session_id": "shared", "parent_agent_id": "", "is_sub_agent": True,
+         "_spawn_call_id": "recorded-launch"},
+    ], format="claude_code")
+    graph = run.view("execution_evidence").data
+    branch, = graph["branches"]
+    assert branch["launch_resolution"] == "resolved"
+    assert branch["launch_ref"]["step_position"] == 1
+    edge, = _edges(graph)
+    assert edge["from_node_id"] == "call:1:0"
+    assert _spawn_step_map(run.steps) == {("shared", "child"): 1}

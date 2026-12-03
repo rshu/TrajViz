@@ -770,10 +770,11 @@ def build_execution_index(run: Trajectory) -> ExecutionIndex:
             parent_cid = parent_context["id"] if parent_context else context["parent_context_id"]
             if not parent_cid:
                 continue
-            # An OTLP parent_id is a span ID, never a row ID; that converter
-            # derives the launch call itself from span ancestry.
+            # Claude child parent IDs are in-thread message ancestry. OTLP
+            # parent IDs name spans. Neither is the row that launched the
+            # child; the explicitly recorded call ID is scoped to its parent.
             owner_id = metadata.get("launch_parent_step_id") or (
-                None if isinstance(step.get("_otel"), dict) else step.get("parent_id"))
+                None if run.format == "claude_code" or isinstance(step.get("_otel"), dict) else step.get("parent_id"))
             for native_call in sorted(native_calls):
                 for owner_pos, owner_ti in call_ids.get((parent_cid, native_call), []):
                     if owner_id and owner_id not in {steps[owner_pos].get("id"), steps[owner_pos].get("message_id")}:
