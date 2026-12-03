@@ -250,9 +250,10 @@ def md_table(rows: list[dict], columns: list[tuple[str, str]], limit: int = 80) 
     return f"{head}\n{body}{more}"
 
 
-def performance_md(metrics: dict) -> str:
+def performance_md(metrics: dict, *, wall_clock_s: Any) -> str:
+    """The performance table; *wall_clock_s* is the summary view's recorded clock, as the KPI card shows."""
     tok = metrics.get("tokens") or {}
-    rows = [("Wall clock", _fmt_secs(metrics.get("wall_clock"))), ("Steps", _fmt_int(metrics.get("total_steps"))),
+    rows = [("Wall clock", _fmt_secs(wall_clock_s)), ("Steps", _fmt_int(metrics.get("total_steps"))),
             ("Avg / median / P95 step (s)", f"{_fmt_decimal(metrics.get('avg_duration'))} / "
              f"{_fmt_decimal(metrics.get('median_duration'))} / {_fmt_decimal(metrics.get('p95_duration'))}"),
             ("Total tokens", _fmt_int(tok.get("total"))), ("Input", _fmt_int(tok.get("input"))),

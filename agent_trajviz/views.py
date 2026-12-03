@@ -149,7 +149,7 @@ def _summary(run: Trajectory, a: Analysis) -> dict[str, Any]:
         "steps": m.get("total_steps"),
         "assistant_steps": m.get("assistant_steps"),
         "agents": len(a.agent_summaries),
-        "wall_clock_s": m.get("wall_clock"),
+        "wall_clock_s": a.wall_clock_seconds,
         "tokens": m.get("tokens"),
         "tool_calls": m.get("tool_call_count"),
         "tool_success_rate": m.get("tool_success_rate"),

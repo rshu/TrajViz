@@ -20,7 +20,6 @@ from .diagnostics import (
     detect_performance_bottlenecks,
     extract_file_interactions,
 )
-from .formatting import wall_clock_fmt
 from .llm_config import (
     AnalysisLLMConfig,
     DEFAULT_ANALYSIS_LANGUAGE,
@@ -37,6 +36,7 @@ from .metrics import (
     compute_metrics,
     extract_agent_info,
     generate_agent_insights,
+    recorded_wall_clock,
 )
 from .patterns import (
     detect_failure_patterns,
@@ -655,7 +655,7 @@ def build_analysis_brief(steps: list[dict], raw: dict | None = None) -> str:
         return build_analysis_brief_from_session(session_from_run(Trajectory(format="otlp", steps=steps, raw=raw)))
     message_rows = build_message_metrics(steps)
     metrics = compute_metrics(steps, raw, message_rows=message_rows)
-    _, wall_fmt = wall_clock_fmt(metrics)
+    _, wall_fmt = recorded_wall_clock(steps, raw)
     analytics = compute_step_analytics(steps)
     verdicts = compute_health_verdict(metrics, analytics)
     agents = compute_agent_summary(steps, raw)

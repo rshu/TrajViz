@@ -37,7 +37,7 @@ from agent_trajviz.insight.context_usage import (
     context_pressure_series,
     context_pressure_stats,
 )
-from agent_trajviz.insight.metrics import wall_clock_fmt
+from agent_trajviz.insight.metrics import recorded_wall_clock
 from agent_trajviz.insight.loaders import FORMAT_LABELS, detect_format, load_trajectory
 from agent_trajviz.insight.metrics import build_message_metrics, compute_metrics
 from agent_trajviz.insight.parser import parse_steps
@@ -507,11 +507,10 @@ def build_run_scorecard_row(
         steps = parse_steps(raw)
     message_rows = build_message_metrics(steps)
     metrics = compute_metrics(steps, raw, message_rows=message_rows)
-    wall_s, wall_fmt = wall_clock_fmt(metrics)
+    wall_s, wall_fmt = recorded_wall_clock(steps, raw)
     pressure_series = context_pressure_series(steps, raw=raw)
     pressure = context_pressure_stats(pressure_series)
     has_context = any(agent.get("points") for agent in pressure_series.get("agents", []))
-    has_wall_time = _finite_number(metrics.get("wall_clock", metrics.get("total_duration")))
     success_rate = metrics.get("tool_success_rate")
     fmt = fmt or detect_format(raw)
     rid = run_id or default_run_label(path) or "run"
@@ -522,7 +521,7 @@ def build_run_scorecard_row(
         "error": None,
         "finished": bool(_detect_success(steps)),
         "steps": int(metrics.get("total_steps") or 0),
-        "wall_clock_s": float(wall_s) if has_wall_time and _finite_number(wall_s) else None,
+        "wall_clock_s": wall_s,
         "wall_clock_fmt": wall_fmt,
         "tokens": int((metrics.get("tokens") or {}).get("total") or 0),
         "tool_calls": int(metrics.get("tool_call_count") or 0),

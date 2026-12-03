@@ -373,7 +373,7 @@ def _wire(app: gr.Blocks, r: Refs, state: gr.State, sidebar: Any) -> None:
             r.files_plot: _figure(views["file_interactions"]),
             r.roots_html: panels.root_causes(d["error_clusters"]),
             r.plan_plot: _figure(views["plan"]),
-            r.perf_md: panels.performance_md(d["metrics"]),
+            r.perf_md: panels.performance_md(d["metrics"], wall_clock_s=d["summary"].get("wall_clock_s")),
             r.hot_md: panels.hotspots_md(d["hotspots"]),
             r.steps_md: panels.per_step_md(d["steps"]),
             r.seq_html: panels.tool_sequences_html(d["tool_sequences"]),

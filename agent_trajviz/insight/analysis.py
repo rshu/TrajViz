@@ -189,10 +189,14 @@ class Analysis:
         return compute_metrics(self.steps, self.raw, message_rows=self.message_rows)
 
     @cached_property
-    def wall_clock(self) -> str:
+    def wall_clock_seconds(self) -> float | None:
+        """The recorded session clock every display shows (``None`` without one)."""
         timing = self.raw.get("timing")
-        seconds = session_wall_clock_seconds(self.steps, timing if isinstance(timing, dict) else None)
-        return wall_clock_fmt({"wall_clock": seconds})[1]
+        return session_wall_clock_seconds(self.steps, timing if isinstance(timing, dict) else None)
+
+    @cached_property
+    def wall_clock(self) -> str:
+        return wall_clock_fmt({"wall_clock": self.wall_clock_seconds})[1]
 
     @cached_property
     def step_analytics(self) -> list[dict]:

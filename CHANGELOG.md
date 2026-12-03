@@ -56,6 +56,12 @@ change the public API (the names exported from `agent_trajviz`).
 - Pi steps keep `raw_index` as the converted message position, as in 0.7.2,
   so saved Pi label files still load; field-evidence source coordinates name
   the JSONL line instead.
+- Show wall-clock time only from a recorded clock range (the loader's session
+  duration or the step timestamp range). Without one, the `summary` view's
+  `wall_clock_s` is `null` and the Comparison scorecard and the analysis
+  briefs show it as unavailable, as Overview does, instead of the
+  step-duration sum or 0. `run.metrics["wall_clock"]` keeps its 0.7.2 value
+  (that sum, or 0 without timing) as a legacy fallback.
 
 ### Fixed
 
