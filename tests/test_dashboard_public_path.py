@@ -207,6 +207,26 @@ class ViewsTabTests(unittest.TestCase):
             self.assertEqual(fill_views(None), [None, None, None])
 
 
+    def test_dashboard_localizes_its_views_helper_and_preserves_plugin_copy(self):
+        from agent_trajviz.i18n import translate
+        from agent_trajviz.insight.insight import build_ui
+
+        helper = "Views added by your application or an installed plugin, for the loaded trajectory."
+        with _registered():
+            tv.register_view("localized_catalog_collision", lambda run: {}, title="Summary", description="Contents")
+            app = build_ui()
+            change = next(event for event in app.fns.values() if "window.tvSetLanguage" in (event.js or ""))
+            updates = dict(zip(change.outputs, change.fn("zh-CN"), strict=True))
+            plugin = [component for component in app.blocks.values()
+                      if "tv-literal-plugin-copy" in (getattr(component, "elem_classes", None) or ())]
+            self.assertIn("Summary", {getattr(component, "label", None) for component in plugin})
+            self.assertIn("Contents", {getattr(component, "value", None) for component in plugin})
+            self.assertTrue(all(component not in updates for component in plugin))
+            helper_component = next(component for component in updates if getattr(component, "value", None) == helper)
+            self.assertNotEqual(helper, updates[helper_component]["value"])
+            self.assertEqual(translate(helper, "zh-CN"), updates[helper_component]["value"])
+
+
 def _free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))

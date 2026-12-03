@@ -31,6 +31,8 @@ ZH_CN = {
     "Previous source members": "上一页源成员", "Next source members": "下一页源成员",
     "Source-member page": "源成员页码", "Go to source-member page": "跳转到源成员页",
     "More dashboard tabs": "更多仪表板标签页",
+    "Views added by your application or an installed plugin, for the loaded trajectory.":
+        "显示应用或已安装插件为当前轨迹添加的视图。",
     "Showing members {first}–{last} of {total}. Counts include every member.":
         "显示共 {total} 个成员中的第 {first}–{last} 个。统计包含所有成员。",
     "Field evidence": "字段依据", "Step position (starts at 0)": "步骤位置（从 0 开始）",

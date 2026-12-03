@@ -142,7 +142,7 @@
             "Click to Upload": "Click to Upload", "点击上传": "Click to Upload",
             "- or -": "- or -", "- 或 -": "- or -"
         };
-        const overflowSelector = "#main-tabs .overflow-menu > button";
+        const overflowSelector = "#main-tabs > .tab-wrapper > .overflow-menu > button";
         const overflowButtons = new Set(root.querySelectorAll(overflowSelector));
         const parentOverflow = root.closest(overflowSelector);
         if (parentOverflow) overflowButtons.add(parentOverflow);
@@ -175,22 +175,28 @@
                 }
             }
         }
-        // These opt-in regions contain generated Markdown tables, never saved
-        // reports. Their headings/column names are owned; cells remain data.
+        // Opt-in regions mark exact dashboard prose in headings, headers,
+        // secret-field guidance and the hotspot explanations.
         const ownedSelector = '.diagnostics-data-table h2, .diagnostics-data-table h3, '
             + '.diagnostics-data-table th, .tv-owned-markdown h2, .tv-owned-markdown h3, .tv-owned-markdown th, '
-            + '.tv-secret-field [data-testid="block-info"], .tv-secret-field .info-text';
+            + '.tv-secret-field [data-testid="block-info"], .tv-secret-field .info-text, '
+            + '.tv-hotspot-prose :is(p, strong, em)';
         const headings = Array.from(root.querySelectorAll(ownedSelector));
         if (root.matches(ownedSelector)) headings.push(root);
         for (const heading of headings) {
             for (const child of Array.from(heading.childNodes)) {
                 if (child.nodeType !== 3) continue;
-                const key = child.textContent.trim();
+                const original = child.textContent;
+                const key = original.trim();
                 if (!Object.prototype.hasOwnProperty.call(translations, key)) continue;
                 const span = document.createElement("span");
                 span.setAttribute("data-tv-i18n", key);
                 span.setAttribute("style", "color:inherit");
-                span.textContent = key;
+                if (original !== key) {
+                    span.setAttribute("data-tv-i18n-en", original);
+                    span.setAttribute("data-tv-i18n-zh", original.replace(key, translations[key]));
+                }
+                span.textContent = original;
                 child.replaceWith(span);
             }
         }

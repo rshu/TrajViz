@@ -28,11 +28,7 @@ _FIXTURE = (
 # Every tab the composer builds. A tab that stops reaching the browser takes its
 # whole feature with it and raises nothing, so the set is asserted explicitly.
 EXPECTED_MAIN_TABS = {"Overview", "Tasks", "Patterns", "AWE", "Comparison", "Workflow", "Prompt Evolution", "Raw Data"}
-EXPECTED_TABS = EXPECTED_MAIN_TABS | {
-    "Trajectory", "Saved runs & evaluation",
-    "Case evidence", "Provenance graph", "Symptoms", "Recommendations", "Reports & discovery",
-    "Provenance", "RSI exchange", "Analysis", "Settings", "Prompt snapshot", "Changes", "Evidence JSON",
-}
+EXPECTED_TABS = EXPECTED_MAIN_TABS | {"Analysis", "Settings"}
 
 
 def _free_port():
@@ -133,11 +129,30 @@ class ServedDashboardTests(unittest.TestCase):
         # distinct controls and state below its source selector.
         awe = named_layout("awe-workspace")
         self.assertIn(awe["id"], {node["id"] for node in main.get("children", [])})
-        source_tabs = named_layout("awe-workspace-tabs")
-        self.assertIn(source_tabs["id"], {node["id"] for node in _layout_nodes(awe)})
-        source_children = [components[node["id"]] for node in source_tabs.get("children", [])]
-        self.assertEqual(_tab_labels(source_children), {"Trajectory", "Saved runs & evaluation"})
-        self.assertEqual(len(source_children), 2)
+        def radio_props(elem_id, scope):
+            layout_node = named_layout(elem_id)
+            self.assertIn(layout_node["id"], {node["id"] for node in _layout_nodes(scope)})
+            control = components[layout_node["id"]]
+            self.assertEqual(control["type"], "radio")
+            return control["props"]
+
+        source = radio_props("awe-workspace-source", awe)
+        self.assertEqual(source["choices"], [["Trajectory", "inspection"], ["Saved runs & evaluation", "saved"]])
+        self.assertEqual(source["value"], "inspection")
+        saved = named_layout("awe-saved-workspace")
+        self.assertIn(saved["id"], {node["id"] for node in _layout_nodes(awe)})
+        saved_choices = radio_props("awe-saved-view", saved)
+        self.assertEqual([label for label, _ in saved_choices["choices"]], [
+            "Case evidence", "Provenance graph", "Symptoms", "Recommendations",
+            "Reports & discovery", "Provenance", "RSI exchange",
+        ])
+        self.assertEqual(saved_choices["value"], "Case evidence")
+        prompt = named_layout("prompt-construction-tab")
+        prompt_choices = radio_props("prompt-evidence-view", prompt)
+        self.assertEqual([label for label, _ in prompt_choices["choices"]],
+                         ["Changes", "Prompt snapshot", "Evidence JSON"])
+        self.assertEqual(prompt_choices["value"], "Changes")
+        self.assertTrue(prompt_choices["interactive"])
 
         sidebar = named_layout("analysis-sidebar")
         sidebar_ids = {node["id"] for node in _layout_nodes(sidebar)}

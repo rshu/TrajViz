@@ -96,28 +96,44 @@ def layout(*, allow_server_paths: bool = True, embedded: bool = False) -> AWERef
                                   value="All outcomes", scale=1)
             query = gr.Textbox(label="Find a case", placeholder="Agent or task ID", scale=2)
         case = gr.Dropdown(label="AWE case", choices=[], value=None)
-        with gr.Tabs():
-            with gr.Tab("Case evidence"):
-                case_html = gr.HTML(render.notice("Import a saved run to begin."))
-            with gr.Tab("Provenance graph"):
-                gr.Markdown("Select a numbered node or follow its card to the original recorded details. "
-                            "Action/result episodes preserve original thread and call references.")
-                with gr.Row():
-                    graph_kind = gr.Dropdown(label="Graph", choices=["Attribution", "Action/result episodes"], value="Attribution")
-                    node = gr.Dropdown(label="Graph node", choices=[], value=None, scale=3)
-                graph_html = gr.HTML("")
-                node_html = gr.HTML("")
-            with gr.Tab("Symptoms"):
-                symptoms_html = gr.HTML("")
-            with gr.Tab("Recommendations"):
-                recommendations_html = gr.HTML("")
-            with gr.Tab("Reports & discovery"):
-                report = gr.Dropdown(label="Saved report or artifact", choices=[], value=None)
-                report_html = gr.HTML("")
-            with gr.Tab("Provenance"):
-                provenance_html = gr.HTML("")
-            with gr.Tab("RSI exchange"):
-                rsi_html = gr.HTML("")
+        evidence_views = (
+            "Case evidence", "Provenance graph", "Symptoms", "Recommendations",
+            "Reports & discovery", "Provenance", "RSI exchange",
+        )
+        evidence_view = gr.Radio(
+            evidence_views, value=evidence_views[0], label="Saved evaluation view",
+            show_label=False, container=False, elem_id="awe-saved-view",
+        )
+        with gr.Column() as case_view:
+            case_html = gr.HTML(render.notice("Import a saved run to begin."))
+        with gr.Column(visible=False) as graph_view:
+            gr.Markdown("Select a numbered node or follow its card to the original recorded details. "
+                        "Action/result episodes preserve original thread and call references.")
+            with gr.Row():
+                graph_kind = gr.Dropdown(label="Graph", choices=["Attribution", "Action/result episodes"], value="Attribution")
+                node = gr.Dropdown(label="Graph node", choices=[], value=None, scale=3)
+            graph_html = gr.HTML("")
+            node_html = gr.HTML("")
+        with gr.Column(visible=False) as symptoms_view:
+            symptoms_html = gr.HTML("")
+        with gr.Column(visible=False) as recommendations_view:
+            recommendations_html = gr.HTML("")
+        with gr.Column(visible=False) as reports_view:
+            report = gr.Dropdown(label="Saved report or artifact", choices=[], value=None)
+            report_html = gr.HTML("")
+        with gr.Column(visible=False) as provenance_view:
+            provenance_html = gr.HTML("")
+        with gr.Column(visible=False) as rsi_view:
+            rsi_html = gr.HTML("")
+
+        def select_saved_awe_view(selected):
+            return tuple(gr.update(visible=view == selected) for view in evidence_views)
+
+        evidence_view.input(
+            select_saved_awe_view, inputs=evidence_view,
+            outputs=[case_view, graph_view, symptoms_view, recommendations_view, reports_view, provenance_view, rsi_view],
+            queue=False, api_name=False, show_progress="hidden",
+        )
         with gr.Row():
             export_button = gr.Button("Prepare run download", scale=0)
             export_file = gr.File(label="Preserved AWE run", interactive=False, type="filepath", height=70)

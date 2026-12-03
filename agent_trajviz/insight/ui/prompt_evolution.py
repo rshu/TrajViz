@@ -7,7 +7,7 @@ import html
 import json
 from collections import defaultdict
 
-from ...i18n import translate
+from ...i18n import localize_figure, translate
 from ..prompt_components import CATEGORIES
 
 EVENT_LABELS = {
@@ -113,8 +113,7 @@ def evolution_chart(data: dict, selected_id: str, language: str = "en"):
                 + translate("Observed prompt tokens", language) + ": %{y:,}<br>%{customdata[1]}<extra></extra>",
             )
             figure.add_trace(trace, row=1, col=1)
-        figure.update_yaxes(title_text=translate("Observed prompt tokens", language), row=1, col=1,
-                            rangemode="tozero", gridcolor="#e5eaf2")
+        figure.update_yaxes(row=1, col=1, rangemode="tozero", gridcolor="#e5eaf2")
     if composed:
         for key, label, color in CATEGORIES:
             amounts, details = [], []
@@ -145,8 +144,7 @@ def evolution_chart(data: dict, selected_id: str, language: str = "en"):
                 hovertemplate=translate("Boundary", language) + " #%{x}<br>%{customdata[1]}<br>"
                 + translate(label, language) + ": ≈ %{y:,}<br>%{customdata[3]}<br>%{customdata[2]}<extra></extra>",
             ), row=composition_row, col=1)
-        figure.update_yaxes(title_text=translate("Estimated category tokens", language),
-                            rangemode="tozero", gridcolor="#e5eaf2", row=composition_row, col=1)
+        figure.update_yaxes(rangemode="tozero", gridcolor="#e5eaf2", row=composition_row, col=1)
         axis = figure.layout["yaxis" + (str(composition_row) if composition_row > 1 else "")]
         figure.add_annotation(x=0, y=axis.domain[1], xref="paper", yref="paper", xanchor="left",
                               yshift=18, showarrow=False,
@@ -193,7 +191,7 @@ def evolution_chart(data: dict, selected_id: str, language: str = "en"):
         color = {"Request sequence": "#64748b", "Instructions": "#7c3aed", "Tools": "#0891b2", "Parameters": "#be123c",
                  "Context edits / compaction": "#d97706"}[lane]
         trace = go.Scatter(
-            x=[row["order"] for row, _ in points], y=[translate(lane, language)] * len(points),
+            x=[row["order"] for row, _ in points], y=[lane] * len(points),
             mode="markers", name=translate(lane, language), showlegend=False,
             marker={"color": color, "symbol": [
                 ("diamond" if row.get("actor_kind") == "subagent" else "x" if row.get("actor_kind") == "unknown_child"
@@ -235,7 +233,7 @@ def evolution_chart(data: dict, selected_id: str, language: str = "en"):
                               font={"size": 10, "color": "#475569"})
     for lane, points in lanes.items():
         if not points:
-            figure.add_annotation(x=1, y=translate(lane, language),
+            figure.add_annotation(x=1, y=lane,
                                   xref=f"x{events_row} domain" if panel_count > 1 else "x domain",
                                   yref=f"y{events_row}" if panel_count > 1 else "y",
                                   xanchor="right", showarrow=False, text=translate("Not recorded", language),
@@ -251,8 +249,8 @@ def evolution_chart(data: dict, selected_id: str, language: str = "en"):
         figure.update_xaxes(tickmode="auto", nticks=12, dtick=None)
     else:
         figure.update_xaxes(dtick=1)
-    figure.update_xaxes(title_text=translate("Workflow response boundary", language), tickformat="d",
-                        gridcolor="#e5eaf2", **({"row": events_row, "col": 1} if panel_count > 1 else {}))
+    figure.update_xaxes(tickformat="d", gridcolor="#e5eaf2",
+                        **({"row": events_row, "col": 1} if panel_count > 1 else {}))
     if composed and len(contexts) > 1:
         stride = max(1, (len(rows) + 9) // 10)
         ticks = rows[::stride]
@@ -263,8 +261,22 @@ def evolution_chart(data: dict, selected_id: str, language: str = "en"):
             + (" · " + html.escape(str(row["branch_id"])[:16]) if row.get("branch_id") else "") for row in ticks],
             row=events_row, col=1)
     figure.update_yaxes(type="category", categoryorder="array",
-                        categoryarray=[translate(lane, language) for lane in reversed(lanes)],
-                        tickmode="array", tickvals=[translate(lane, language) for lane in lanes],
+                        categoryarray=list(reversed(lanes)),
+                        tickmode="array", tickvals=lane_names,
                         range=[-0.5, len(lanes) - 0.5],
                         **({"row": events_row, "col": 1} if panel_count > 1 else {}))
+    # A plot can mount after the locale changes. Keep event coordinates
+    # canonical and give the browser stable source keys for its axis labels.
+    suffix = str(events_row) if events_row > 1 else ""
+    tick_axis = f"yaxis{suffix}"
+    title_keys = {f"xaxis{suffix}": "Workflow response boundary"}
+    if measured:
+        title_keys["yaxis"] = "Observed prompt tokens"
+    if composed:
+        title_keys["yaxis2" if composition_row > 1 else "yaxis"] = "Estimated category tokens"
+    labels = {f"{axis}.title.text": key for axis, key in title_keys.items()}
+    localize_figure(figure, layout_labels={**labels, f"{tick_axis}.ticktext": lane_names})
+    for axis, key in title_keys.items():
+        figure.layout[axis].title.text = translate(key, language)
+    figure.layout[tick_axis].ticktext = [translate(lane, language) for lane in lane_names]
     return figure

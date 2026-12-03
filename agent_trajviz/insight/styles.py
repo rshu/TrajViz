@@ -2161,6 +2161,7 @@ html.tv-theme-dark {
     width: var(--analysis-panel-width) !important;
     right: calc(-1 * var(--analysis-panel-width)) !important;
 }
+#analysis-sidebar.awe-sidebar-hidden { display: none !important; }
 #analysis-sidebar .analysis-panel-title {
     font-size: 15px;
     font-weight: 700;

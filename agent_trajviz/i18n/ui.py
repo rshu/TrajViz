@@ -85,7 +85,8 @@ def bind_language(app, selector, *, fixed_choices=(), client_tab_groups=()):
     for group in client_tab_groups:
         group.elem_classes = [*(group.elem_classes or []), "tv-local-tab-captions"]
     for component in list(app.blocks.values()):
-        if component is selector or component._id in client_tab_ids:
+        if (component is selector or component._id in client_tab_ids
+                or "tv-literal-plugin-copy" in (getattr(component, "elem_classes", None) or ())):
             continue
         if isinstance(component, gr.Textbox) and component.type == "password":
             # A presentation-only Gradio update can still replace a password
