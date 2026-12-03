@@ -246,6 +246,15 @@
             "string",
             "null"
           ]
+        },
+        "trajectory_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "json_pointer": {
+          "type": "string"
         }
       }
     },

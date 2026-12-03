@@ -882,7 +882,15 @@ def _run_numbers_html(steps: list[dict], metrics: dict) -> list[str]:
         nums.append(f"{_fmt_k(total_tokens)} tokens")
     cache_read = toks.get("cache_read") or 0
     fresh = toks.get("input") or 0
-    if cache_read + fresh > 0:
+    if metrics.get("data_quality", {}).get("profile") == "atif":
+        from ..telemetry_quality import complete_field
+
+        quality = metrics["data_quality"]
+        if fresh > 0 and all(complete_field(quality, field) for field in ("tokens.input", "tokens.cache_read")):
+            # ATIF's prompt input already includes cache hits.
+            pct = round(cache_read / fresh * 100, 1)
+            nums.append(paired_text(f"{pct}% prompt cache hit", f"输入缓存命中 {pct}%"))
+    elif cache_read + fresh > 0:
         pct = round(cache_read / (cache_read + fresh) * 100)
         nums.append(paired_text(f"{pct}% cache hit", f"缓存命中 {pct}%"))
     tool_n = metrics.get("tool_call_count") or 0

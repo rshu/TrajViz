@@ -8,6 +8,9 @@ from bisect import bisect_right
 
 import plotly.graph_objects as go
 
+from ...i18n import localize_figure
+from ..native_evidence import atif_metadata, is_copied_context
+from ..telemetry_quality import is_atif_step
 from ..palette import CHART_ACCENT, TOKEN_COLORS
 from ..timeline_agents import _legend_label, bind_timeline_agents
 from ..workflow_role import workflow_role
@@ -23,6 +26,11 @@ WAIT_BAND_COLOR = "#e11d48"  # rose — idle / waiting-for-user band
 _STEP_LEGEND = "Step (thinking)"
 _TOOL_LEGEND = "Tool execution"
 _USER_LEGEND = "User message"
+_RECORDED_STEP_LEGEND = "Recorded step (duration unavailable)"
+_RECORDED_STEP_HOVER = (
+    "<b>Recorded step {index}</b> · {agent}<br>Recorded timestamp: +{seconds}s<br>"
+    "Duration unavailable; no execution interval inferred."
+)
 _USER_LANE_LABEL = "user"
 _WAIT_LEGEND = "User wait (idle)"
 _WAIT_LANE_LABEL = "user wait"
@@ -170,7 +178,7 @@ def build_execution_gantt_chart(
     text always carries real times. Returns None when no step carries a
     creation timestamp — the caller hides the chart.
     """
-    valid = [s for s in steps if isinstance(s, dict)]
+    valid = [s for s in steps if isinstance(s, dict) and not is_copied_context(s)]
     timed = [s for s in valid if _epoch_ms(s.get("time_created_ms")) is not None]
     if not timed:
         return None
@@ -196,6 +204,8 @@ def build_execution_gantt_chart(
     # trace rather than one trace per step or tool call.
     spans: list[tuple[float, float]] = []
     user_marks: list[tuple[float, str]] = []
+    recorded_marks: list[tuple[str, float, dict]] = []
+    positions = {id(step): position for position, step in enumerate(steps)}
     step_bars: list[tuple[str, float, float, str]] = []
     tool_bars: list[tuple[str, float, float, str]] = []
     for s in timed:
@@ -206,8 +216,18 @@ def build_execution_gantt_chart(
             continue
         end_ms = _step_end_ms(s, start_ms)
         if end_ms is None or end_ms <= start_ms:
-            # No positive time extent: the step cannot be placed on a
-            # wall-clock axis, but its lane still exists for the others.
+            if end_ms is None and is_atif_step(s) and s.get("role") in {"assistant", "system"}:
+                native = atif_metadata(s)
+                index = s.get("index") if type(s.get("index")) is int else None
+                recorded_marks.append((
+                    _legend_label(agent_id_of(s), label_map), (start_ms - t0) / 1000.0,
+                    {"workflow_index": index, "step_position": positions[id(s)],
+                     "native_step_id": native.get("native_step_id"), "json_pointer": native.get("step_pointer"),
+                     "trajectory_id": native.get("trajectory_id"), "session_id": native.get("session_id"),
+                     "thread_id": s.get("thread_id")},
+                ))
+            # An ATIF timestamp is an event, not a measured execution span.
+            # Other native formats retain their established interval behavior.
             continue
         label = _legend_label(agent_id_of(s), label_map)
         start_s = (start_ms - t0) / 1000.0
@@ -266,6 +286,8 @@ def build_execution_gantt_chart(
             ))
     axis = _IdleGapAxis(spans, [t for t, _ in user_marks], compress=axis_mode != GANTT_AXIS_WALLCLOCK)
     real_max = max((e for _, e in spans), default=0.0)
+    if recorded_marks:
+        real_max = max(real_max, *(time for _, time, _ in recorded_marks), *(time for time, _ in user_marks))
 
     fig = go.Figure()
 
@@ -288,6 +310,17 @@ def build_execution_gantt_chart(
 
     _add_bars(step_bars, color=STEP_BAR_COLOR, name=_STEP_LEGEND)
     _add_bars(tool_bars, color=TOOL_BAR_COLOR, name=_TOOL_LEGEND)
+
+    recorded_trace = None
+    if recorded_marks:
+        recorded_trace = len(fig.data)
+        fig.add_trace(go.Scatter(
+            y=[label for label, _, _ in recorded_marks],
+            x=[axis.map(time) for _, time, _ in recorded_marks],
+            mode="markers", marker=dict(symbol="circle-open", size=8, color=STEP_BAR_COLOR),
+            name=_RECORDED_STEP_LEGEND, customdata=[reference for _, _, reference in recorded_marks],
+            hoverinfo="text",
+        ))
 
     # User prompts become markers on a dedicated top lane.
     if user_marks:
@@ -367,4 +400,11 @@ def build_execution_gantt_chart(
         tickvals, ticktext = _axis_ticks(axis, real_max)
         fig.update_layout(xaxis=dict(tickvals=tickvals, ticktext=ticktext))
     _apply_dark(fig, dark)
+    if recorded_trace is not None:
+        localize_figure(fig, trace_labels={recorded_trace: {
+            "name": _RECORDED_STEP_LEGEND,
+            "hovertext": [{"template": _RECORDED_STEP_HOVER, "params": {
+                "index": reference["workflow_index"], "agent": label, "seconds": f"{time:.1f}",
+            }} for label, time, reference in recorded_marks],
+        }})
     return fig

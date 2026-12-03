@@ -176,7 +176,7 @@ def source_reference(context: dict, position: int | None, row: dict | None = Non
     step = context["steps"][position]
     index = step.get("index")
     row = row or {}
-    return {
+    ref = {
         "step_position": position,
         "workflow_index": index if type(index) is int and context["indices"][index] == 1 else None,
         "session_id": step.get("session_id") or None,
@@ -186,6 +186,15 @@ def source_reference(context: dict, position: int | None, row: dict | None = Non
         "part_index": row.get("part_index"), "tool_call_index": row.get("tool_call_index"),
         "call_id": row.get("call_id"),
     }
+    metadata = step.get("_atif")
+    if isinstance(metadata, dict):
+        ref["trajectory_id"] = metadata.get("trajectory_id") or None
+        pointer = metadata.get("step_pointer")
+        if isinstance(pointer, str):
+            ref["json_pointer"] = pointer
+        if isinstance(step.get("thread_id"), str):
+            ref["thread_id"] = step["thread_id"]
+    return ref
 
 
 def _identity(context: dict, kind: str, ref: dict, suffix: str = "") -> str:

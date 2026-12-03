@@ -490,9 +490,17 @@ def main() -> None:
         code, result = execute(request)
         _write(output / "operation-result.json", result)
     except Exception as exc:
-        # Do not forward raw exception values: provider errors may contain secrets.
-        print(f"AWE operation failed ({type(exc).__name__}).", file=sys.stderr)
-        _write(output / "operation-result.json", {"error_type": type(exc).__name__})
+        # Recognize only the installed adapter's exact fixed-message scope
+        # error. Other exception values may contain private provider content.
+        adapters = sys.modules.get("agent_trajviz.awe._engine.adapters")
+        family_error = getattr(adapters, "UnsupportedAtifFamilyError", None)
+        if adapters is not None and isinstance(family_error, type) and type(exc) is family_error:
+            reason = adapters.UNSUPPORTED_ATIF_FAMILY_REASON
+            print(reason, file=sys.stderr)
+            _write(output / "operation-result.json", {"available": False, "reason": reason})
+        else:
+            print(f"AWE operation failed ({type(exc).__name__}).", file=sys.stderr)
+            _write(output / "operation-result.json", {"error_type": type(exc).__name__})
         code = 1
     raise SystemExit(code)
 

@@ -570,6 +570,14 @@ def complete_steps(steps: Iterable[Any]) -> list[dict]:
 
 def parse_steps(raw: dict) -> list[dict]:
     """Normalize each message in trajectory[] into a step dict."""
+    if raw.get("_atif_format") and isinstance(raw.get("_atif_parsed_steps"), list):
+        # ATIF timestamps identify individual events. Do not infer request or
+        # tool runtimes from subsequent steps or a session's final timestamp.
+        steps = complete_steps(raw["_atif_parsed_steps"])
+        from .native_evidence import attach_source_refs
+
+        attach_source_refs(steps, raw=raw)
+        return steps
     if raw.get("_otlp_format") and isinstance(raw.get("_otlp_parsed_steps"), list):
         return complete_steps(raw["_otlp_parsed_steps"])
     # Native Claude timestamps bound observed blocks/tool results. A final

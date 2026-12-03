@@ -81,6 +81,12 @@ def _timeline_agent_id(
                 name = primary_agents.get(sid, "")
             return f"{sid}::{name}" if name else sid
     ea = effective_agent(step)
+    metadata = step.get("_atif")
+    if (not ea and step.get("role") == "user" and step.get("is_sub_agent")
+            and isinstance(metadata, dict) and isinstance(metadata.get("document_pointer"), str)):
+        # An embedded child's prompt belongs to that child's lane, even when
+        # its native run/session ID is shared with the parent and siblings.
+        ea = str(step.get("agent") or step.get("thread_id") or "atif:" + metadata["document_pointer"])
     if ea:
         return ea
     if use_agent_names:

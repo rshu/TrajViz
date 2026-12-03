@@ -3,6 +3,7 @@
 import html
 import json
 import re
+from collections import Counter, defaultdict
 from datetime import datetime, UTC
 
 from pygments import highlight as _pygments_highlight
@@ -20,10 +21,19 @@ from .palette import AGENT_COLORS, AGENT_CSS_COLORS
 from .parser import _optional_token_count, cache_read_share, spawned_child_session_id
 from .styles import WORKFLOW_CSS
 from .telemetry_quality import field_observed
+from .native_evidence import is_copied_context
 from .tool_failure import tool_call_failed
 from .tool_output import tool_output_text
 from .workflow_role import workflow_role
 from ..awe.summary import attribution_summary_html, primary_fault
+
+
+def _copied_context_badge(step: dict) -> str:
+    if not is_copied_context(step):
+        return ""
+    title = ui_attrs("Recorded inherited context; excluded from this run's work and usage totals.")
+    return (f"<span class='wf-badge' style='background:#e0e7ff;color:#3730a3;border:1px solid #a5b4fc;' {title}>"
+            + ui_text("Copied context") + "</span>")
 
 
 _ROLE_COLORS = {
@@ -439,13 +449,24 @@ def render_toc_sidebar(steps: list[dict], collapsed: bool = False) -> str:
     )
 
 
+def _spawn_child_key(step: dict) -> str:
+    """Keep embedded ATIF documents distinct from their shared run/session ID."""
+    metadata = step.get("_atif")
+    pointer = metadata.get("document_pointer") if isinstance(metadata, dict) else None
+    if isinstance(pointer, str):
+        return "atif:" + (pointer or "root")
+    return str(step.get("session_id") or "")
+
+
 def _spawn_step_map(steps: list[dict]) -> dict[str, int]:
-    """Map each child session id to the index of the step that spawned it.
+    """Map a child session or ATIF document to its recorded spawning step.
 
     Primary source: Task-tool metadata recording the child session id. When
     the export only marks ``is_sub_agent``/``parent_session_id`` without the
     tool metadata, fall back to the nearest preceding spawn-tool step in the
     parent session.
+    ATIF documents use only explicit scoped launch references; their session
+    IDs are run-scoped and never authorize a chronological fallback.
     """
     root_sid = ""
     for s in steps:
@@ -455,8 +476,35 @@ def _spawn_step_map(steps: list[dict]) -> dict[str, int]:
             break
 
     mapping: dict[str, int] = {}
+    atif_owners: dict[tuple[str, str, str], set[int]] = defaultdict(set)
+    atif_launches: dict[str, set[tuple[str, str, str]]] = defaultdict(set)
+    indices = Counter(step.get("index") for step in steps if type(step.get("index")) is int)
+    for step in steps:
+        metadata = step.get("_atif")
+        pointer = metadata.get("document_pointer") if isinstance(metadata, dict) else None
+        if not isinstance(pointer, str):
+            continue
+        index, identity = step.get("index"), step.get("id")
+        if type(index) is int and index >= 0 and indices[index] == 1 and isinstance(identity, str):
+            for call in step.get("tool_calls") or []:
+                call_id = call.get("tool_id")
+                if isinstance(call_id, str) and call_id:
+                    atif_owners[pointer, identity, call_id].add(index)
+        if step.get("is_sub_agent"):
+            parent = metadata.get("launch_parent_document_pointer", metadata.get("parent_document_pointer"))
+            parent_id = metadata.get("launch_parent_step_id") or step.get("parent_id")
+            call_id = step.get("_spawn_call_id")
+            if isinstance(parent, str) and isinstance(parent_id, str) and parent_id and isinstance(call_id, str) and call_id:
+                atif_launches[_spawn_child_key(step)].add((parent, parent_id, call_id))
+    for child, launches in atif_launches.items():
+        if len(launches) == 1:
+            candidates = atif_owners.get(next(iter(launches)), set())
+            if len(candidates) == 1:
+                mapping[child] = next(iter(candidates))
     spawn_steps: list[tuple[int, str]] = []  # (step index, owning session id)
     for s in steps:
+        if isinstance(s.get("_atif"), dict):
+            continue
         s_sid = str(s.get("session_id") or "")
         has_spawn = False
         for tc in s.get("tool_calls") or []:
@@ -475,6 +523,8 @@ def _spawn_step_map(steps: list[dict]) -> dict[str, int]:
     if spawn_steps:
         seen: set[str] = set()
         for s in steps:
+            if isinstance(s.get("_atif"), dict):
+                continue
             sid = str(s.get("session_id") or "")
             if not sid or sid in mapping or sid in seen or not s.get("is_sub_agent"):
                 continue
@@ -589,15 +639,16 @@ def render_workflow_html(steps: list[dict], *, expanded: bool = False) -> str:
         if step.get("is_sub_agent"):
             sub_agent_badge = f'<span class="wf-badge" style="{_filled_badge_style("var(--wf-border-reasoning)")}font-size:10px;">{ui_text("sub-agent")}</span>'
             sub_indent = "margin-left:24px;"
-            sid = str(step.get("session_id") or "")
-            if sid and sid in spawn_step_of and sid not in shown_spawn:
-                spawn_idx = spawn_step_of[sid]
+            child = _spawn_child_key(step)
+            atif_child = isinstance(step.get("_atif"), dict)
+            if child and child in spawn_step_of and (atif_child or child not in shown_spawn):
+                spawn_idx = spawn_step_of[child]
                 spawn_badge = _step_link_chip(
                     spawn_idx,
                     label="spawned by #{n}",
                     title="Jump to the step that spawned this sub-agent",
                 )
-                shown_spawn.add(sid)
+                shown_spawn.add(child)
 
         if expanded:
             body = f"<div class='wf-expand-body'>{build_step_parts_html(step)}</div>"
@@ -613,6 +664,7 @@ def render_workflow_html(steps: list[dict], *, expanded: bool = False) -> str:
                 {sub_agent_badge}
                 {spawn_badge}
                 {agent_badge}
+                {_copied_context_badge(step)}
                 <span class="wf-icons">{icon_str}</span>
             </div>
             <div class="wf-meta">
@@ -699,6 +751,7 @@ def _format_step_header(step: dict) -> str:
         f"<span class='dp-badge' style='color:inherit;'>#{step['index']}</span>"
         f"<span class='dp-badge' style='{role_style}'>{_card_label_html(workflow_role_label(step))}</span>"
         f"{ui_text('Step {step}', step=step['index'])} &mdash; {_card_label_html(label)}"
+        f"{_copied_context_badge(step)}"
         f"</div>"
     )
 
@@ -1157,6 +1210,16 @@ def format_step_detail(step: dict) -> str:
             )
         elif ptype == "patch":
             content_parts.append(_format_patch_section(p))
+        elif ptype == "observation":
+            content = p.get("content")
+            literal = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False, default=str)
+            preview = html.escape(literal[:20_000])
+            truncated = ("<p class='dp-tool-meta'>" + ui_text("Preview truncated. Download the original file for full content.")
+                         + "</p>") if len(literal) > 20_000 else ""
+            content_parts.append(
+                "<div class='dp-section'><div class='dp-section-title'>" + ui_text("Recorded observation")
+                + f"</div><pre>{preview}</pre>{truncated}</div>"
+            )
         elif ptype == "compaction":
             comp_summary = str(p.get("summary") or "")
             comp_reason = str(p.get("reason") or "")

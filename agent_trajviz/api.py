@@ -222,6 +222,7 @@ class Trajectory:
         if include_raw:
             data["raw"] = {key: value for key, value in self.raw.items() if key not in {
                 "_input_files", "_import_manifest", "_import_members", "_saved_import_report", "_adapter_declarations", "_format_label",
+                "_atif_parsed_steps",
             }}
         if isinstance(self.raw.get("_otel"), dict):
             # Retain evidence and selection metadata even in lightweight
@@ -613,16 +614,22 @@ def _read_exported(path: str, *, bounded: bool = False) -> dict[str, Any] | None
             if bounded:
                 from .insight.formats.otlp_files import MAX_MEMBER_BYTES
 
-                data_bytes = fh.read(MAX_MEMBER_BYTES + 1)
+                data_bytes = loaders.read_selected_bytes(fh, limit=MAX_MEMBER_BYTES)
                 if len(data_bytes) > MAX_MEMBER_BYTES:
                     raise LoadError("OTLP capture size limit exceeded", code="size_limit", path=path)
                 data = json.loads(data_bytes)
             else:
-                head = fh.read(4096)
+                limit = loaders.MAX_SELECTED_SOURCE_BYTES
+                head = fh.read(min(4096, limit + 1))
                 if TRAJECTORY_TYPE.encode() not in head:
                     return None
+                if len(head) > limit:
+                    raise LoadError("Selected source exceeds the 256 MiB byte limit", code="size_limit", path=path)
                 fh.seek(0)
-                data = json.load(fh)
+                data_bytes = loaders.read_selected_bytes(fh, limit=limit)
+                if len(data_bytes) > limit:
+                    raise LoadError("Selected source exceeds the 256 MiB byte limit", code="size_limit", path=path)
+                data = json.loads(data_bytes)
     except (OSError, ValueError, RecursionError):
         return None
     if not (isinstance(data, dict) and data.get("type") == TRAJECTORY_TYPE):

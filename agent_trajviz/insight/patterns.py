@@ -1263,18 +1263,22 @@ def detect_user_repeats(steps: list[dict]) -> list[dict]:
     list[dict]
         ``{"message", "count", "steps": [int]}``, most repeated first.
     """
-    by_message: dict[str, list[int]] = {}
+    by_message: dict[tuple[str, str], list[int]] = {}
     for s in steps[:_MAX_STEPS]:
         if s.get("role") != "user":
             continue
         text = re.sub(r"\s+", " ", _user_typed_text(s)).strip()
         if not text:
             continue
-        by_message.setdefault(text, []).append(int(s.get("index", 0)))
+        # Embedded ATIF trajectories may reuse a session id. A delegated
+        # request in another document is not a repeat in this conversation.
+        metadata = s.get("_atif")
+        scope = str(metadata.get("document_pointer", "")) if isinstance(metadata, dict) else ""
+        by_message.setdefault((scope, text), []).append(int(s.get("index", 0)))
 
     out = [
         {"message": text, "count": len(idxs), "steps": sorted(idxs)}
-        for text, idxs in by_message.items()
+        for (_scope, text), idxs in by_message.items()
         if len(idxs) >= 2
     ]
     out.sort(key=lambda r: (-r["count"], r["steps"][0]))

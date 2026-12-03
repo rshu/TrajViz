@@ -18,8 +18,25 @@ STEP_FIELDS = (
 )
 TOOL_FIELDS = ("tool_inputs", "tool_outputs", "tool_outcomes", "duration")
 _COORDINATES = {"step_position", "workflow_index", "raw_index", "part_index", "tool_call_index"}
-_IDENTITIES = {"session_id", "thread_id", "message_id", "call_id", "member_id"}
+_IDENTITIES = {"session_id", "thread_id", "message_id", "call_id", "member_id", "trajectory_id", "json_pointer"}
 _MAX_COORDINATE = 2**53 - 1
+
+
+def atif_metadata(step: dict) -> dict:
+    """Return source-scoped ATIF metadata only when it has the mapped layout."""
+    metadata = step.get("_atif")
+    return metadata if isinstance(metadata, dict) else {}
+
+
+def is_deterministic_step(step: dict) -> bool:
+    """Whether a saved ATIF step explicitly records zero model calls."""
+    count = atif_metadata(step).get("llm_call_count")
+    return type(count) is int and count == 0
+
+
+def is_copied_context(step: dict) -> bool:
+    """Whether ATIF explicitly identifies this row as inherited context."""
+    return atif_metadata(step).get("is_copied_context") is True
 
 
 def _number(value: Any) -> bool:
@@ -53,8 +70,16 @@ def field_evidence(
             raise ValueError("Invalid field evidence source reference")
         copied: dict[str, Any] = {}
         for key, value in ref.items():
-            if key in {"step_position", "thread_id"} and value is None:
+            if key in {"step_position", "thread_id", "json_pointer"} and value is None:
                 raise ValueError("Invalid non-null field evidence source identity")
+            if key == "json_pointer" and (
+                not isinstance(value, str) or value and not value.startswith("/")
+                or isinstance(value, str) and any(
+                    index + 1 >= len(value) or value[index + 1] not in "01"
+                    for index, character in enumerate(value) if character == "~"
+                )
+            ):
+                raise ValueError("Invalid JSON source pointer")
             if key in _COORDINATES:
                 if value is not None and (type(value) is not int or not 0 <= value <= _MAX_COORDINATE):
                     raise ValueError("Invalid field evidence source coordinate")

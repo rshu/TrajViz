@@ -240,6 +240,9 @@ ZH_CN = {
     "Timeline axis": "时间轴",
     "Execution Timeline (wall-clock)": "执行时间线（实际经过时间）",
     "Execution Timeline (compressed)": "执行时间线（压缩空闲间隔）",
+    "Recorded step (duration unavailable)": "已记录步骤（耗时未知）",
+    "<b>Recorded step {index}</b> · {agent}<br>Recorded timestamp: +{seconds}s<br>Duration unavailable; no execution interval inferred.":
+        "<b>已记录步骤 {index}</b> · {agent}<br>记录时间：+{seconds}秒<br>耗时未知；不推断执行区间。",
     "Time (s) — relative to the first message": "距第一条消息的时间（秒）",
     "Elapsed time from the first message · idle gaps compressed": "距第一条消息的经过时间 · 空闲间隔已压缩",
     "Compress idle gaps (default)": "压缩空闲间隔（默认）",
