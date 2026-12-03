@@ -14,6 +14,7 @@ import agent_trajviz as tv
 from agent_trajviz import _analysis_bundle_archive as bundle_archive, analysis_bundle
 from agent_trajviz.i18n import translate, validate_catalog
 from agent_trajviz.insight.ui import analysis_bundle_panel
+from agent_trajviz.insight.ui.load import resolve_upload_path
 from test_analysis_bundle import rewrite
 from test_review_notes_ui import source
 from test_task_review_ui import _session_review
@@ -39,6 +40,19 @@ def _write_bundle(path, run):
     plan = tv.prepare_analysis_bundle(run, notes=notes)
     path.write_bytes(plan.to_zip_bytes())
     return notes
+
+
+def test_gradio_filepath_can_be_exported_to_a_bundle(tmp_path):
+    path = tmp_path / "browser-upload.json"
+    path.write_text(json.dumps({"messages": [
+        {"info": {"role": "user"}, "parts": [{"type": "text", "text": "Inspect the parser"}]},
+        {"info": {"role": "assistant"}, "parts": [{"type": "text", "text": "Read the source"}]},
+    ]}), encoding="utf-8")
+    uploaded = gr.utils.NamedString(str(path))
+    run = tv.load(resolve_upload_path(uploaded), format="opencode")
+    assert type(run.source) is str
+    bundle = tv.read_analysis_bundle(tv.prepare_analysis_bundle(run).to_zip_bytes())
+    assert bundle.run.steps == run.steps
 
 
 def test_served_import_verifies_both_members_before_opening_and_keeps_other_client(tasks_dashboard, tmp_path):

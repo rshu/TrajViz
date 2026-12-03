@@ -169,9 +169,11 @@ def resolve_upload_path(upload_obj) -> str | None:
     if upload_obj is None:
         return None
     if isinstance(upload_obj, str):
-        return upload_obj
+        # Gradio File returns a NamedString. Keep its wrapper out of the
+        # trajectory's provenance so bounded JSON exports receive plain data.
+        return str(upload_obj)
     name = getattr(upload_obj, "name", None)
-    return name if name else None
+    return str(name) if isinstance(name, str) and name else name or None
 
 
 def empty_load_outputs(banner: str = "", detail: str = "*No data*") -> dict[str, Any]:
