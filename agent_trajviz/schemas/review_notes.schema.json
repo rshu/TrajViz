@@ -1,0 +1,492 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Review notes",
+  "description": "Optional source-bound reviewer notes, revisions, and exact Workflow positions.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "id",
+    "title",
+    "kind",
+    "description",
+    "data"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 2
+    },
+    "id": {
+      "const": "review_notes"
+    },
+    "title": {
+      "type": "string"
+    },
+    "kind": {
+      "const": "summary"
+    },
+    "description": {
+      "type": "string"
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "scope",
+        "rows",
+        "window",
+        "history",
+        "limitations"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "scope": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "snapshot_sha256",
+            "step_count",
+            "review_id",
+            "document_sha256",
+            "document_revision",
+            "total_notes",
+            "current_notes",
+            "withdrawn_notes",
+            "total_revisions",
+            "history_retained",
+            "reviewer_identity"
+          ],
+          "properties": {
+            "snapshot_sha256": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/sha"
+                }
+              ]
+            },
+            "step_count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "review_id": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/id"
+                }
+              ]
+            },
+            "document_sha256": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/sha"
+                }
+              ]
+            },
+            "document_revision": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "total_notes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "current_notes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "withdrawn_notes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "total_revisions": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "history_retained": {
+              "const": true
+            },
+            "reviewer_identity": {
+              "const": "local_assertion"
+            }
+          }
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/head"
+          },
+          "maxItems": 200
+        },
+        "window": {
+          "$ref": "#/$defs/window"
+        },
+        "history": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "note_id",
+            "rows",
+            "window"
+          ],
+          "properties": {
+            "note_id": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/id"
+                }
+              ]
+            },
+            "rows": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/history_revision"
+              },
+              "maxItems": 200
+            },
+            "window": {
+              "$ref": "#/$defs/window"
+            }
+          }
+        },
+        "limitations": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 10
+        }
+      }
+    },
+    "availability": {
+      "type": "object"
+    }
+  },
+  "$defs": {
+    "sha": {
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 64,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+      "not": {
+        "pattern": "[^A-Za-z0-9_.-]"
+      }
+    },
+    "reviewer": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^(?!.*[\\u0000-\\u001F\\u007F\\uD800-\\uDFFF])\\S(?:.*\\S)?$"
+    },
+    "tag": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 48,
+      "pattern": "^(?!.*[\\u0000-\\u001F\\u007F\\uD800-\\uDFFF])\\S(?:.*\\S)?$"
+    },
+    "timestamp": {
+      "type": "string",
+      "maxLength": 32,
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]{1,6})?(?:Z|[+-](?:0[0-9]|1[0-9]|2[0-3]):[0-5][0-9])$",
+      "not": {
+        "anyOf": [
+          {
+            "pattern": "-00:00$"
+          },
+          {
+            "pattern": "[\\u0000-\\u001F\\u007F]"
+          }
+        ]
+      },
+      "format": "date-time"
+    },
+    "anchor": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "recording"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "kind",
+            "step_position",
+            "step_sha256"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "step"
+            },
+            "step_position": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 99999
+            },
+            "step_sha256": {
+              "$ref": "#/$defs/sha"
+            }
+          }
+        }
+      ]
+    },
+    "history_revision": {
+      "type": "object",
+      "required": [
+        "revision",
+        "parent_sha256",
+        "state",
+        "reviewer",
+        "timestamp",
+        "revision_sha256"
+      ],
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "parent_sha256": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/sha"
+            }
+          ]
+        },
+        "state": {
+          "enum": [
+            "current",
+            "withdrawn"
+          ]
+        },
+        "reviewer": {
+          "$ref": "#/$defs/reviewer"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "pattern": "^(?![\\s]*$)(?![\\s\\S]*[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F\\uD800-\\uDFFF])[\\s\\S]*$"
+        },
+        "tags": {
+          "type": "array",
+          "maxItems": 10,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/tag"
+          }
+        },
+        "revision_sha256": {
+          "$ref": "#/$defs/sha"
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "additionalProperties": true,
+            "properties": {
+              "state": {
+                "const": "current"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "body",
+              "tags"
+            ]
+          },
+          "else": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "body"
+                  ]
+                },
+                {
+                  "required": [
+                    "tags"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "head": {
+      "type": "object",
+      "required": [
+        "revision",
+        "parent_sha256",
+        "state",
+        "reviewer",
+        "timestamp",
+        "revision_sha256",
+        "id",
+        "anchor",
+        "history_count"
+      ],
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "parent_sha256": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/sha"
+            }
+          ]
+        },
+        "state": {
+          "enum": [
+            "current",
+            "withdrawn"
+          ]
+        },
+        "reviewer": {
+          "$ref": "#/$defs/reviewer"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "pattern": "^(?![\\s]*$)(?![\\s\\S]*[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F\\uD800-\\uDFFF])[\\s\\S]*$"
+        },
+        "tags": {
+          "type": "array",
+          "maxItems": 10,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/tag"
+          }
+        },
+        "revision_sha256": {
+          "$ref": "#/$defs/sha"
+        },
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "anchor": {
+          "$ref": "#/$defs/anchor"
+        },
+        "history_count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "additionalProperties": true,
+            "properties": {
+              "state": {
+                "const": "current"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "body",
+              "tags"
+            ]
+          },
+          "else": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "body"
+                  ]
+                },
+                {
+                  "required": [
+                    "tags"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "window": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "offset",
+        "limit",
+        "returned",
+        "total",
+        "has_more"
+      ],
+      "properties": {
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "returned": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "has_more": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

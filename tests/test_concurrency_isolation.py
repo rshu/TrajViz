@@ -248,7 +248,7 @@ def _write_opencode(path: Path, *, title: str, assistant_steps: int, input_token
 
 
 def _digest(path: str, *, dark: bool = False) -> str:
-    """Fingerprint the load outputs except for the per-load navigation epoch."""
+    """Fingerprint load outputs after checking their private per-load bindings."""
     session = load_session(path)
     if isinstance(session, LoadError):
         return f"LoadError:{session.code}"
@@ -259,9 +259,15 @@ def _digest(path: str, *, dark: bool = False) -> str:
     epoch = state["epoch"]
     assert len(epoch) == 32 and packed["detail_store"].count(epoch) == 1
     assert packed["wf_load_record"].count(epoch) == (1 if state["total_steps"] else 0)
+    notes = packed["review_notes_state"]
+    assert notes["epoch"] == epoch and notes["base"] == id(session.run)
+    assert notes["review_id"] is None and notes["document"] is None
+    assert packed["review_notes_target"].count(epoch) == 1
     packed["navigation_state"] = {**state, "epoch": "<load>"}
     packed["detail_store"] = packed["detail_store"].replace(epoch, "<load>", 1)
     packed["wf_load_record"] = packed["wf_load_record"].replace(epoch, "<load>", 1)
+    packed["review_notes_state"] = {**notes, "epoch": "<load>", "base": "<run>"}
+    packed["review_notes_target"] = packed["review_notes_target"].replace(epoch, "<load>", 1)
     flat: dict[str, str] = {}
     for key, value in packed.items():
         to_json = getattr(value, "to_json", None)  # Plotly figures

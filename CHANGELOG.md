@@ -12,6 +12,9 @@ change the public API (the names exported from `agent_trajviz`).
 - Compare explicitly matched, pinned library trials with recorded usage coverage,
   elapsed time, repository changes and verification counts.
 
+- Add Workflow review notes with exact source positions, explicit reviewer aliases,
+  revision history, and offline JSON import and export.
+
 - Review suggested checks, acceptance observations and links to recorded
   verification in Overview Diagnostics.
 

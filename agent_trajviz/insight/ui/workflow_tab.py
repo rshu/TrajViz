@@ -16,7 +16,7 @@ from ..presenters.workflow import (
 from ..rendering import AGENT_ALL_FILTER, render_filter_chips, workflow_agent_chip_options
 from ..session import LoadedSession
 from ..workflow_navigation import resolve_navigation
-from . import execution_panel
+from . import execution_panel, review_notes_panel
 from .shared import SharedState, is_latest_run, safe_callback
 
 WORKFLOW_JS = r"""
@@ -381,12 +381,14 @@ class WorkflowRefs:
     go: gr.Button
     execution: execution_panel.ExecutionRefs
     wf_load_record: gr.HTML
+    review_notes: review_notes_panel.NotesRefs
 
 
 def layout(wf_load_record: gr.HTML) -> WorkflowRefs:
     """Workflow tab components; *wf_load_record* comes from `new_load_record`, mounted outside the tab."""
     with gr.TabItem("Workflow"):
         execution = execution_panel.layout()
+        review_notes = review_notes_panel.layout()
         with gr.Row(equal_height=True, elem_classes=["wf-toolbar"]):
             wf_toc_toggle = gr.Button("TOC", variant="secondary", scale=0, min_width=50)
             wf_view_mode = gr.Radio(
@@ -428,7 +430,7 @@ def layout(wf_load_record: gr.HTML) -> WorkflowRefs:
         wf_count_html, toc_html, workflow_html, detail_html, detail_store,
         navigation_state, navigation_request, previous_window, next_window,
         previous_step, next_step, reveal_step, position, go,
-        execution, wf_load_record,
+        execution, wf_load_record, review_notes,
     )
 
 
@@ -436,6 +438,7 @@ def load_slots(refs: WorkflowRefs) -> dict:
     """Named components filled atomically with each new load or clear."""
     return {
         **execution_panel.load_slots(refs.execution),
+        **review_notes_panel.load_slots(refs.review_notes),
         **{key: getattr(refs, key) for key in (
             "wf_view_mode", "wf_filter_chips_html", "wf_filter_hidden", "wf_search",
             "wf_count_html", "toc_html", "workflow_html", "detail_store", "detail_html",
@@ -474,6 +477,7 @@ def pack_load(session: LoadedSession | None = None, *, dark: bool = False, banne
     )
     return {
         **execution_panel.pack_load(session),
+        **review_notes_panel.pack_load(session.run if session else None, page["navigation_state"]),
         **_page_outputs(page), "wf_view_mode": "Cards", "wf_filter_chips_html": render_filter_chips(active, agent_options=options),
         "wf_filter_hidden": ",".join(active), "wf_search": "", "navigation_request": "",
         # A cleared or empty load shows no recording, so it never becomes the page's first.
@@ -481,7 +485,7 @@ def pack_load(session: LoadedSession | None = None, *, dark: bool = False, banne
     }
 
 
-def bind(refs: WorkflowRefs, shared: SharedState) -> None:
+def bind(refs: WorkflowRefs, shared: SharedState, *, language=None, load_events=()) -> None:
     """Bind server-owned navigation; browser values are only validated intents."""
     output_names = [
         "workflow_html", "wf_count_html", "toc_html", "detail_html", "detail_store",
@@ -597,3 +601,4 @@ def bind(refs: WorkflowRefs, shared: SharedState) -> None:
     refs.reveal_step.click(
         fn=reveal, inputs=inputs, outputs=[*outputs, refs.wf_filter_hidden, refs.wf_search, refs.wf_filter_chips_html], **event_options,
     )
+    review_notes_panel.bind(refs.review_notes, shared, refs.navigation_state, language=language, load_events=load_events)
