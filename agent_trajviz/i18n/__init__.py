@@ -26,7 +26,7 @@ def catalog() -> dict[str, str]:
     for name in ("catalog_common", "catalog_insight", "catalog_awe", "catalog_converge", "catalog_settings",
                  "catalog_comparison", "catalog_comparison_ui", "catalog_comparison_charts",
                  "catalog_comparison_outcomes", "catalog_labels", "catalog_labels_charts", "catalog_prompt",
-                 "catalog_execution"):
+                 "catalog_execution", "catalog_usage_latency"):
         try:
             module = importlib.import_module(f"{__name__}.{name}")
         except ModuleNotFoundError as exc:

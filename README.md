@@ -124,6 +124,11 @@ supporting Workflow evidence. Download task evidence as JSON, or use
 `run.view("session_tasks").data` in Python. Missing usage and official task
 outcomes remain explicit; overnight guidance is advisory.
 
+In **Overview → Summary → Usage and latency**, inspect captured token subtotals
+and coverage by task, context or operation. The view keeps estimates and
+overlapping timing categories separate and links each measurement to its
+recorded source. Python exposes the same data through `run.view("usage_latency")`.
+
 **Workflow** lets you search the complete recording, page through matching
 steps, and open the selected step's details. Evidence links and the execution
 timeline can jump directly to a step.

@@ -1,7 +1,8 @@
 from agent_trajviz.api import Trajectory
 from agent_trajviz.insight.formats.claude_code import convert_claude_code_events
+from agent_trajviz.insight.native_evidence import field_evidence
 from agent_trajviz.insight.parser import parse_steps
-from agent_trajviz.insight.tasks import analyze_session_tasks
+from agent_trajviz.insight.tasks import analyze_session_tasks, build_task_usage_ledger
 
 
 def _usage(tokens, observed, partial=0, missing=0, *, cached_input=0, cached_input_observed=0):
@@ -76,6 +77,38 @@ def test_delayed_child_and_nested_child_work_stays_with_the_delegating_prompt():
     assert report["usage"] == _usage(165, 5)
 
 
+def test_copied_launch_stays_outside_current_task_ownership():
+    spawn = {"tool_name": "task", "metadata": {"sessionId": "child"}}
+    run = Trajectory.from_steps([
+        _assistant(90, session_id="root", tool_calls=[spawn], _atif={"is_copied_context": True}),
+        _prompt("Inspect the queue", session_id="root"),
+        _assistant(10, session_id="root", tool_calls=[spawn]),
+        _assistant(20, session_id="child", parent_session_id="root", is_sub_agent=True),
+    ])
+    ledger = build_task_usage_ledger(run)
+    task, = ledger["tasks"]
+    assert task["step_positions"] == [1, 2, 3]
+    assert task["usage"] == _usage(30, 2)
+    assert ledger["unassigned_step_positions"] == [0]
+    assert ledger["usage"] == _usage(30, 2)
+
+
+def test_two_recorded_launch_owners_leave_usage_unassigned():
+    spawn = {"tool_name": "task", "metadata": {"sessionId": "child"}}
+    run = Trajectory.from_steps([
+        _prompt("Inspect the queue", session_id="root"),
+        _assistant(10, session_id="root", tool_calls=[spawn]),
+        _prompt("Review the API", session_id="root"),
+        _assistant(30, session_id="root", tool_calls=[spawn]),
+        _assistant(20, session_id="child", parent_session_id="root", is_sub_agent=True),
+    ])
+    ledger = build_task_usage_ledger(run)
+    assert [task["usage"] for task in ledger["tasks"]] == [_usage(10, 1), _usage(30, 1)]
+    assert ledger["unassigned_step_positions"] == [4]
+    assert ledger["unassigned_usage"] == _usage(20, 1)
+    assert ledger["usage"] == _usage(60, 3)
+
+
 def test_incomplete_native_usage_keeps_a_lower_bound_and_excludes_estimates():
     run = Trajectory.from_steps([
         _prompt("Repair the queue"),
@@ -92,6 +125,22 @@ def test_incomplete_native_usage_keeps_a_lower_bound_and_excludes_estimates():
         {"role": "assistant", "tokens": {"total": 97, "cache_read": 40}},
     ], tokens_estimated=True)
     assert analyze_session_tasks(estimate)["usage"] == _usage(0, 0, missing=1)
+
+
+def test_field_level_estimates_remain_separate_from_reported_subtotals():
+    estimated = field_evidence("estimated", basis="fixture_estimate")
+    run = Trajectory.from_steps([
+        _prompt("Inspect recorded usage"),
+        _assistant(150, field_evidence={"tokens.total": estimated}),
+        {"role": "assistant", "tokens": {"total": 150, "input": 100, "output": 8, "cache_read": 40},
+         "field_evidence": dict.fromkeys(("tokens.total", "tokens.input", "tokens.cache_read"), estimated)},
+    ])
+    ledger = build_task_usage_ledger(run)
+    assert ledger["usage"] == _usage(8, 0, partial=1, missing=1)
+    assert ledger["usage_breakdown"]["output"]["tokens"] == 8
+    assert ledger["usage_breakdown"]["input"]["tokens"] is None
+    assert ledger["usage_breakdown"]["cached_input"]["tokens"] is None
+    assert analyze_session_tasks(run)["usage"] == ledger["usage"]
 
 
 def test_telemetry_prompt_and_token_coverage_respect_observation_metadata():

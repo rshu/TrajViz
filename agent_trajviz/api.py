@@ -29,6 +29,7 @@ from .plugins import Format
 
 if TYPE_CHECKING:
     from .insight.execution_evidence import ExecutionIndex
+    from .insight.usage_latency import UsageLatencyIndex
     from .views import View
 
 #: Supported formats: format id (as in :attr:`Trajectory.format`) -> display name.
@@ -188,6 +189,12 @@ class Trajectory:
 
         return build_execution_index(self)
 
+    @cached_property
+    def _usage_latency_index(self) -> UsageLatencyIndex:
+        from .insight.usage_latency import build_usage_latency_index
+
+        return build_usage_latency_index(self)
+
     @property
     def metrics(self) -> dict[str, Any]:
         """Session metrics: tokens, timing, tool use, finish reasons, throughput."""
@@ -249,6 +256,7 @@ class Trajectory:
         some analyses read for session metadata, timing, sub-agent links and
         native prompt-request/state evidence. Retaining it allows the result
         to reload with :meth:`from_dict` or :func:`load` to identical views.
+        Lightweight exports retain a recorded session duration when available.
         """
         from .views import _jsonable
 
@@ -278,6 +286,12 @@ class Trajectory:
             }
             data["telemetry"]["session_metadata"] = self.raw.get("metadata", {})
             data["telemetry"]["timing"] = self.raw.get("timing", {})
+        elif isinstance(timing := self.raw.get("timing"), dict):
+            from .insight.metrics import _finite_nonnegative
+
+            seconds = _finite_nonnegative(timing.get("total_duration"))
+            if seconds is not None and seconds > 0:
+                data["recorded_session_duration_s"] = seconds
         return cast("dict[str, Any]", _jsonable(data))
 
     @classmethod
@@ -326,6 +340,16 @@ class Trajectory:
             raw.setdefault("_otlp_format", True)
             raw.setdefault("_source_sha256", data.get("sha256"))
             raw.setdefault("_source_capture_sha256", telemetry.get("capture_sha256"))
+        if "recorded_session_duration_s" in data:
+            from .insight.metrics import _finite_nonnegative
+
+            seconds = _finite_nonnegative(data["recorded_session_duration_s"])
+            if seconds is None or seconds == 0:
+                raise ValueError("invalid recorded session duration: expected finite positive seconds")
+            timing = raw.get("timing")
+            timing = dict(timing) if isinstance(timing, Mapping) else {}
+            timing.setdefault("total_duration", seconds)
+            raw["timing"] = timing
         if fmt == "ccsession":
             # Schema-v1 public exports already contain normalized steps. Keep
             # those saved documents readable after replacing the old source

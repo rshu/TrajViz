@@ -42,6 +42,7 @@ from ..token_explain import build_token_step_panel_html
 from ..issue_judge import JUDGE_ISSUE_CAP, iter_judge_overview_issues
 from ..llm_config import request_reply_language, resolve_session_settings
 from ..session import LoadedSession, session_from_run
+from . import usage_latency_panel
 from .shared import SharedState, is_latest_run, safe_callback
 from .upload import (
     UploadRefs,
@@ -59,6 +60,7 @@ class OverviewRefs:
     overview_kpi_html: gr.HTML
     overview_section: gr.Radio
     performance_section: gr.Column
+    usage_latency: usage_latency_panel.UsageLatencyRefs
     context_section: gr.Column
     tools_section: gr.Column
     agents_section: gr.Column
@@ -176,6 +178,7 @@ def layout(overview_kpi_html: gr.HTML) -> OverviewRefs:
             with gr.Column(scale=1, min_width=0, elem_classes=["overview-section-content"]):
                 with gr.Column(visible=True) as performance_section:
                     gr.HTML(render_section_guide("performance_section"))
+                    usage_latency = usage_latency_panel.layout()
                     token_summary_html = gr.HTML(
                         "",
                         elem_classes=["token-summary-wrap"],
@@ -317,6 +320,7 @@ def layout(overview_kpi_html: gr.HTML) -> OverviewRefs:
         overview_kpi_html=overview_kpi_html,
         overview_section=overview_section,
         performance_section=performance_section,
+        usage_latency=usage_latency,
         context_section=context_section,
         tools_section=tools_section,
         agents_section=agents_section,
@@ -367,6 +371,7 @@ def layout(overview_kpi_html: gr.HTML) -> OverviewRefs:
 def load_slots(refs: OverviewRefs) -> dict:
     """Named Gradio components filled by the load packer."""
     return {
+        **usage_latency_panel.load_slots(refs.usage_latency),
         "overview_kpi_html": refs.overview_kpi_html,
         "session_detail_html": refs.session_detail_html,
         "issues_html": refs.issues_html,
@@ -405,8 +410,10 @@ def pack_load(session: LoadedSession | None = None, *, dark: bool = False, banne
     del banner
     fig = empty_plotly_fig()
     export_off = _export_off()
+    usage_reset = usage_latency_panel.pack_load(session)
     if session is None:
         return {
+            **usage_reset,
             "overview_kpi_html": gr.update(value="", visible=False),
             "session_detail_html": "",
             "issues_html": "",
@@ -452,6 +459,7 @@ def pack_load(session: LoadedSession | None = None, *, dark: bool = False, banne
     ch = build_chart_outputs(session, dark=dark)
     dg = build_diagnostics_outputs(session, dark=dark)
     return {
+        **usage_reset,
         "overview_kpi_html": gr.update(value=ov["kpi_html"], visible=True),
         "session_detail_html": ov["session_detail"],
         "issues_html": ov["issues_html"],

@@ -40,6 +40,7 @@ from .metrics import (
     compute_diagnostic_metrics,
     compute_health_verdict,
     compute_metrics,
+    session_wall_clock_seconds,
     wall_clock_fmt,
 )
 from .parser import step_token_segments, usable_token_count
@@ -189,7 +190,9 @@ class Analysis:
 
     @cached_property
     def wall_clock(self) -> str:
-        return wall_clock_fmt(self.metrics)[1]
+        timing = self.raw.get("timing")
+        seconds = session_wall_clock_seconds(self.steps, timing if isinstance(timing, dict) else None)
+        return wall_clock_fmt({"wall_clock": seconds})[1]
 
     @cached_property
     def step_analytics(self) -> list[dict]:

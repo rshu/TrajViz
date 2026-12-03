@@ -27,6 +27,7 @@ from .ui import (
     tasks_tab,
     trajectory_inspection,
     upload,
+    usage_latency_panel,
     views_tab,
     workflow_tab,
 )
@@ -184,6 +185,7 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
         comparison_tab.bind(comparison, shared, upload_refs)
         workflow_tab.bind(workflow, shared)
         execution_panel.bind(workflow.execution, shared, workflow.navigation_state, load_events)
+        usage_latency_panel.bind(overview.usage_latency, shared, workflow.navigation_state, load_events)
         tasks_tab.bind(tasks, shared, load_events)
         raw_tab.bind(raw, shared, load_events)
         views_tab.bind(views, shared, load_events)
@@ -415,6 +417,8 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
                     };
                     window.tvRequestWorkflowNavigation = function (kind, value, options) {
                         if ((kind !== 'position' && kind !== 'index') || !Number.isSafeInteger(value) || value < 0) return;
+                        const sourceEpoch = options?.sourceEpoch;
+                        if (sourceEpoch != null && (!sourceEpoch || window.__wfRetiredEpochs?.includes(sourceEpoch))) return;
                         const priorTab = window.tvOpenWorkflowTab();
                         const generation = (window.__tvWorkflowRequest || 0) + 1;
                         window.__tvWorkflowRequest = generation;
@@ -423,11 +427,11 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
                         function dispatch() {
                             if (generation !== window.__tvWorkflowRequest) return;
                             if (window.tvActiveMainTab() === 'Workflow'
-                                    && typeof window.tvNavigateWorkflow === 'function') {
-                                window.tvNavigateWorkflow(kind, value, opts);
-                            } else if (++attempts < 60) {
-                                setTimeout(dispatch, 50);
-                            }
+                                    && typeof window.tvNavigateWorkflow === 'function'
+                                    && (sourceEpoch == null || sourceEpoch === window.__wfNavigation?.epoch)
+                                    && window.tvNavigateWorkflow(kind, value, opts) !== false) return;
+                            if (sourceEpoch != null && window.__wfRetiredEpochs?.includes(sourceEpoch)) return;
+                            if (++attempts < 60) setTimeout(dispatch, 50);
                         }
                         dispatch();
                     };
@@ -576,11 +580,10 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
                             const match = /^#tv-(step|position)-(\\d+)$/.exec(a.getAttribute('href') || '');
                             if (!match) return;
                             e.preventDefault();
-                            const executionEpoch = a.getAttribute('data-execution-epoch');
-                            if (executionEpoch !== null &&
-                                (!executionEpoch || executionEpoch !== window.__wfNavigation?.epoch)) return;
+                            const sourceEpoch = a.getAttribute('data-execution-epoch') ??
+                                a.getAttribute('data-usage-latency-epoch');
                             window.tvRequestWorkflowNavigation(
-                                match[1] === 'step' ? 'index' : 'position', Number(match[2])
+                                match[1] === 'step' ? 'index' : 'position', Number(match[2]), {sourceEpoch}
                             );
                         };
                         document.addEventListener('click', window.__tvStepLinkHandler);

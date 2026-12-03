@@ -223,10 +223,11 @@ WORKFLOW_JS = r"""
                                 Object.keys(window.__wfPendingNavigation).forEach(function(key) {
                                     if (Number(key) < seq - 32) delete window.__wfPendingNavigation[key];
                                 });
-                                window.tvSetGradioText('#wf-navigation-request', JSON.stringify({
+                                var sent = window.tvSetGradioText('#wf-navigation-request', JSON.stringify({
                                     epoch: meta.epoch, kind: kind, value: value, request_id: seq
                                 }));
-                                return true;
+                                if (!sent) delete window.__wfPendingNavigation[seq];
+                                return Boolean(sent);
                             };
                             function selectCard(card, opts) {
                                 if (!card) return false;
