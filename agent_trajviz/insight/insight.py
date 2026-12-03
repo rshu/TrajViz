@@ -17,6 +17,7 @@ from .ui import (
     attribution_tab,
     awe_tab,
     comparison_tab,
+    execution_panel,
     overview_tab,
     patterns_tab,
     prompt_tab,
@@ -182,6 +183,7 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
         awe_tab.bind(awe, app, allow_server_paths=allow_server_paths, language=upload_refs.language)
         comparison_tab.bind(comparison, shared, upload_refs)
         workflow_tab.bind(workflow, shared)
+        execution_panel.bind(workflow.execution, shared, workflow.navigation_state, load_events)
         tasks_tab.bind(tasks, shared, load_events)
         raw_tab.bind(raw, shared, load_events)
         views_tab.bind(views, shared, load_events)
@@ -574,6 +576,9 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
                             const match = /^#tv-(step|position)-(\\d+)$/.exec(a.getAttribute('href') || '');
                             if (!match) return;
                             e.preventDefault();
+                            const executionEpoch = a.getAttribute('data-execution-epoch');
+                            if (executionEpoch !== null &&
+                                (!executionEpoch || executionEpoch !== window.__wfNavigation?.epoch)) return;
                             window.tvRequestWorkflowNavigation(
                                 match[1] === 'step' ? 'index' : 'position', Number(match[2])
                             );

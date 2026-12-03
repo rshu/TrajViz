@@ -16,6 +16,7 @@ from ..presenters.workflow import (
 from ..rendering import AGENT_ALL_FILTER, render_filter_chips, workflow_agent_chip_options
 from ..session import LoadedSession
 from ..workflow_navigation import resolve_navigation
+from . import execution_panel
 from .shared import SharedState, is_latest_run, safe_callback
 
 WORKFLOW_JS = r"""
@@ -355,10 +356,12 @@ class WorkflowRefs:
     reveal_step: gr.Button
     position: gr.Number
     go: gr.Button
+    execution: execution_panel.ExecutionRefs
 
 
 def layout() -> WorkflowRefs:
     with gr.TabItem("Workflow"):
+        execution = execution_panel.layout()
         with gr.Row(equal_height=True, elem_classes=["wf-toolbar"]):
             wf_toc_toggle = gr.Button("TOC", variant="secondary", scale=0, min_width=50)
             wf_view_mode = gr.Radio(
@@ -400,18 +403,20 @@ def layout() -> WorkflowRefs:
         wf_count_html, toc_html, workflow_html, detail_html, detail_store,
         navigation_state, navigation_request, previous_window, next_window,
         previous_step, next_step, reveal_step, position, go,
+        execution,
     )
 
 
 def load_slots(refs: WorkflowRefs) -> dict:
     """Named components filled atomically with each new load or clear."""
     return {
-        key: getattr(refs, key) for key in (
+        **execution_panel.load_slots(refs.execution),
+        **{key: getattr(refs, key) for key in (
             "wf_view_mode", "wf_filter_chips_html", "wf_filter_hidden", "wf_search",
             "wf_count_html", "toc_html", "workflow_html", "detail_store", "detail_html",
             "navigation_state", "navigation_request", "previous_window", "next_window",
             "previous_step", "next_step", "reveal_step", "position",
-        )
+        )},
     }
 
 
@@ -442,6 +447,7 @@ def pack_load(session: LoadedSession | None = None, *, dark: bool = False, banne
         center_selection=True,
     )
     return {
+        **execution_panel.pack_load(session),
         **_page_outputs(page), "wf_view_mode": "Cards", "wf_filter_chips_html": render_filter_chips(active, agent_options=options),
         "wf_filter_hidden": ",".join(active), "wf_search": "", "navigation_request": "",
     }

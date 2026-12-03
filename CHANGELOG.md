@@ -9,6 +9,9 @@ change the public API (the names exported from `agent_trajviz`).
 
 ### Added
 
+- Inspect recorded operations and delegation in Workflow or through the
+  `execution_evidence` view, with exact source links and timing coverage.
+
 - Navigate the full recording in Workflow with bounded step windows, details
   on demand, and exact links from evidence and the execution timeline.
 

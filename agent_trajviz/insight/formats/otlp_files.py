@@ -169,6 +169,15 @@ def _read_local_member(base: Path, name: PurePosixPath, budget: list[int], label
             os.close(descriptor)
 
 
+def _stamp_source_member(capture: OtlpCapture, member_id: str) -> None:
+    """Join decoded coordinates to the receipt for the same consumed buffer."""
+    for record in [*capture.spans, *capture.logs]:
+        sources = [record.get("source"), *record.get("sources", [])]
+        for source in sources:
+            if isinstance(source, dict):
+                source["member_id"] = member_id
+
+
 def _bundle_capture(manifest: dict, manifest_data: bytes, files: list[tuple[str, str, bytes]], *,
                     manifest_name: str = "<manifest>", container: str = "file") -> OtlpCapture:
     capture = OtlpCapture(raw={"manifest": manifest, "profile": manifest["profile"], "requests": [], "source_files": []})
@@ -186,8 +195,9 @@ def _bundle_capture(manifest: dict, manifest_data: bytes, files: list[tuple[str,
         capture.raw["source_files"].append(label)
         consumed.append((logical_name, data))
         member_name = label.split("!/", 1)[1] if container == "archive" and "!/" in label else logical_name
-        source_members.append(manifest_member(member_name, "data", data=data,
-                                              records=len(member.raw["requests"])))
+        source_member = manifest_member(member_name, "data", data=data, records=len(member.raw["requests"]))
+        source_members.append(source_member)
+        _stamp_source_member(member, source_member["id"])
         if len(capture.spans) + len(capture.logs) > MAX_RECORDS:
             raise _error("OTLP record limit exceeded", label, "size_limit")
     for name, data in sorted(consumed):
@@ -314,6 +324,7 @@ def read_otlp_capture(path: str | Path) -> OtlpCapture:
     stamp_file_import(capture.raw, format_id="otlp", source_path=str(source), source_sha=capture.sha256,
                       byte_size=len(data), payload=capture.raw["requests"],
                       adapter=builtin_adapter("otlp", dialect="claude_code"))
+    _stamp_source_member(capture, capture.raw["_import_manifest"]["members"][0]["id"])
     capture.raw["_input_files"] = [str(source.resolve())]
     return capture
 

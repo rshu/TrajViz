@@ -324,7 +324,8 @@ def decode_otlp_bytes(data: bytes, path: str = "<memory>") -> OtlpCapture:
 
 
 def _record_key(record: dict) -> str:
-    return json.dumps({key: value for key, value in record.items() if key not in ("source", "sources", "raw")},
+    return json.dumps({key: value for key, value in record.items()
+                       if key not in ("source", "sources", "raw", "_execution_identity_conflict")},
                       sort_keys=True, separators=(",", ":"), ensure_ascii=True)
 
 
@@ -343,6 +344,8 @@ def deduplicate_capture(capture: OtlpCapture) -> OtlpCapture:
                     "selected one canonical record without adding usage."
                 )
             chosen = span if key < old_key else old
+            if old_key != key or old.get("_execution_identity_conflict") or span.get("_execution_identity_conflict"):
+                chosen["_execution_identity_conflict"] = True
             chosen["sources"] = sorted(sources, key=lambda source: (source["path"], source["line"], source["index"]))
             spans[identity] = min(old_key, key), chosen
         else:

@@ -128,6 +128,12 @@ outcomes remain explicit; overnight guidance is advisory.
 steps, and open the selected step's details. Evidence links and the execution
 timeline can jump directly to a step.
 
+Open **Execution and delegation** in Workflow to trace tool calls, results,
+spans and available child-agent relationships back to their recorded steps.
+The `execution_evidence` view exposes the same bounded graph and its coverage
+through Python. Timestamp overlap and critical-path eligibility are reported
+separately.
+
 **Prompt Evolution** shows captured model requests and response-based transcript
 candidates:
 

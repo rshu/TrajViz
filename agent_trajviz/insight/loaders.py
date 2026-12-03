@@ -352,9 +352,11 @@ def _discard_native_evidence_claims(payload: object) -> None:
         for message in messages if isinstance(messages, list) else []:
             if not isinstance(message, dict):
                 continue
+            message.pop("_execution_evidence", None)
             info = message.get("info")
             if isinstance(info, dict):
                 info.pop("field_evidence", None)
+                info.pop("_execution_evidence", None)
             for part_key in ("parts", "content"):
                 parts = message.get(part_key)
                 for part in parts if isinstance(parts, list) else []:
@@ -363,6 +365,7 @@ def _discard_native_evidence_claims(payload: object) -> None:
                     state = part.get("state")
                     if isinstance(state, dict) and isinstance(state.get("metadata"), dict):
                         state["metadata"].pop("field_evidence", None)
+                        state["metadata"].pop("_execution_evidence", None)
 
 
 def _load_zip_trajectory(file_path: str, format_hint: str | None, source_sha: str,
@@ -527,6 +530,7 @@ _LOADER_STAMPED_KEYS = (
     "_source_file_sha256", "_source_merged_count",
     "_import_manifest", "_import_members", "_saved_import_report", "_adapter_declarations",
     "_import_child_positions",
+    "_execution_evidence",
 )
 
 

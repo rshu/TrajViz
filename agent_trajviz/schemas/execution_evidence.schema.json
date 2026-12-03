@@ -1,0 +1,1081 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Execution evidence",
+  "description": "Recorded operations, timing and delegation relations with exact source references and critical path coverage.",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 2
+    },
+    "id": {
+      "const": "execution_evidence"
+    },
+    "title": {
+      "type": "string"
+    },
+    "kind": {
+      "const": "table"
+    },
+    "description": {
+      "type": "string"
+    },
+    "availability": {
+      "type": "object"
+    },
+    "data": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "identity_scope": {
+          "const": "loaded_snapshot"
+        },
+        "scope": {
+          "$ref": "#/$defs/scope"
+        },
+        "window": {
+          "$ref": "#/$defs/window"
+        },
+        "contexts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/context"
+          },
+          "maxItems": 200
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/node"
+          },
+          "maxItems": 200
+        },
+        "relations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/relation"
+          },
+          "maxItems": 400
+        },
+        "branches": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/branch"
+          },
+          "maxItems": 200
+        },
+        "coverage": {
+          "$ref": "#/$defs/coverage"
+        },
+        "recorded_timestamp_overlaps": {
+          "$ref": "#/$defs/recorded_timestamp_overlaps"
+        },
+        "parallel_intervals": {
+          "$ref": "#/$defs/parallel_intervals"
+        },
+        "critical_path": {
+          "$ref": "#/$defs/critical_path"
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/finding"
+          }
+        }
+      },
+      "required": [
+        "schema_version",
+        "identity_scope",
+        "scope",
+        "window",
+        "contexts",
+        "nodes",
+        "relations",
+        "branches",
+        "coverage",
+        "recorded_timestamp_overlaps",
+        "parallel_intervals",
+        "critical_path",
+        "findings"
+      ]
+    }
+  },
+  "required": [
+    "schema_version",
+    "id",
+    "title",
+    "kind",
+    "description",
+    "data"
+  ],
+  "$defs": {
+    "source_ref": {
+      "type": "object",
+      "properties": {
+        "step_position": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "workflow_index": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "session_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "thread_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "message_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "raw_index": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "part_index": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "tool_call_index": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "call_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "member_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "trajectory_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "json_pointer": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "timing": {
+      "type": "object",
+      "properties": {
+        "start_ns": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        },
+        "end_ns": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        },
+        "duration_ns": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        },
+        "kind": {
+          "$ref": "#/$defs/timing_kind"
+        },
+        "evidence": {
+          "enum": [
+            "observed",
+            "derived",
+            "estimated",
+            "partial",
+            "unavailable",
+            "unknown"
+          ]
+        },
+        "clock_domain": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/source_ref"
+          }
+        }
+      },
+      "required": [
+        "start_ns",
+        "end_ns",
+        "duration_ns",
+        "kind",
+        "evidence",
+        "clock_domain",
+        "source_refs"
+      ]
+    },
+    "timing_kind": {
+      "enum": [
+        "instant",
+        "execution",
+        "permission_wait",
+        "inclusive_envelope",
+        "receipt_envelope",
+        "unknown"
+      ]
+    },
+    "node": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "context",
+            "step",
+            "tool_call",
+            "result",
+            "span"
+          ]
+        },
+        "context_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "label": {
+          "type": "string"
+        },
+        "source_ref": {
+          "$ref": "#/$defs/source_ref"
+        },
+        "source_ref_basis": {
+          "type": "string"
+        },
+        "timing": {
+          "$ref": "#/$defs/timing"
+        },
+        "participates_in_runtime": {
+          "type": "boolean"
+        },
+        "operation_status": {
+          "type": "string"
+        },
+        "native_span": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/native_span"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "context_id",
+        "label",
+        "source_ref",
+        "source_ref_basis",
+        "timing",
+        "participates_in_runtime",
+        "operation_status",
+        "native_span"
+      ]
+    },
+    "relation": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "from_node_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to_node_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target_context_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target_native_identity": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "resolution": {
+          "enum": [
+            "resolved",
+            "missing",
+            "ambiguous",
+            "external"
+          ]
+        },
+        "basis": {
+          "type": "string"
+        },
+        "source_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/source_ref"
+          }
+        },
+        "blocking_prerequisite": {
+          "const": false
+        },
+        "action": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "from_in_window": {
+          "type": "boolean"
+        },
+        "to_in_window": {
+          "type": "boolean"
+        },
+        "participates_in_runtime": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "from_node_id",
+        "to_node_id",
+        "target_context_id",
+        "target_native_identity",
+        "resolution",
+        "basis",
+        "source_refs",
+        "blocking_prerequisite",
+        "action",
+        "status",
+        "from_in_window",
+        "to_in_window",
+        "participates_in_runtime"
+      ]
+    },
+    "overlap_pair": {
+      "type": "object",
+      "properties": {
+        "left_node_id": {
+          "type": "string"
+        },
+        "right_node_id": {
+          "type": "string"
+        },
+        "start_ns": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        },
+        "end_ns": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        },
+        "duration_ns": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 18446744073709551615
+        },
+        "left_kind": {
+          "$ref": "#/$defs/timing_kind"
+        },
+        "right_kind": {
+          "$ref": "#/$defs/timing_kind"
+        },
+        "clock_qualified": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "left_node_id",
+        "right_node_id",
+        "start_ns",
+        "end_ns",
+        "duration_ns",
+        "left_kind",
+        "right_kind",
+        "clock_qualified"
+      ]
+    },
+    "recorded_timestamp_overlaps": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "enum": [
+            "available",
+            "unavailable"
+          ]
+        },
+        "basis": {
+          "const": "recorded_timestamp_ranges"
+        },
+        "clock_comparability": {
+          "enum": [
+            "unknown",
+            "mixed",
+            "qualified"
+          ]
+        },
+        "eligible_intervals": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total_pairs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "returned_pairs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "pairs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/overlap_pair"
+          },
+          "maxItems": 100
+        },
+        "reason_codes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "status",
+        "basis",
+        "clock_comparability",
+        "eligible_intervals",
+        "total_pairs",
+        "returned_pairs",
+        "truncated",
+        "pairs",
+        "reason_codes"
+      ]
+    },
+    "scope": {
+      "type": "object",
+      "properties": {
+        "total_steps": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "indexed_steps": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "index_complete": {
+          "type": "boolean"
+        },
+        "total_contexts": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total_nodes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total_relations": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "copied_context_rows": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "runtime_rows": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "capture_complete": {
+          "type": "null"
+        }
+      },
+      "required": [
+        "total_steps",
+        "indexed_steps",
+        "index_complete",
+        "total_contexts",
+        "total_nodes",
+        "total_relations",
+        "copied_context_rows",
+        "runtime_rows",
+        "capture_complete"
+      ]
+    },
+    "usage": {
+      "type": "object",
+      "properties": {
+        "tokens": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "known_steps": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unknown_steps": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cached_input": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "cached_known_steps": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cached_unknown_steps": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "copied_steps_excluded": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "basis": {
+          "const": "own_recorded_rows"
+        },
+        "status": {
+          "enum": [
+            "observed",
+            "derived",
+            "estimated",
+            "partial",
+            "unavailable",
+            "unknown"
+          ]
+        }
+      },
+      "required": [
+        "tokens",
+        "known_steps",
+        "unknown_steps",
+        "cached_input",
+        "cached_known_steps",
+        "cached_unknown_steps",
+        "copied_steps_excluded",
+        "basis",
+        "status"
+      ]
+    },
+    "native_span": {
+      "type": "object",
+      "properties": {
+        "trace_id": {
+          "type": "string"
+        },
+        "span_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "trace_id",
+        "span_id"
+      ]
+    },
+    "context": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "node_id": {
+          "type": "string"
+        },
+        "parent_context_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "identity_status": {
+          "type": "string"
+        },
+        "resolution_basis": {
+          "type": "string"
+        },
+        "source_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/source_ref"
+          }
+        },
+        "native_scope": {
+          "type": "object",
+          "properties": {
+            "session_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "thread_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "document_pointer": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "trajectory_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "session_id",
+            "thread_id",
+            "document_pointer",
+            "trajectory_id"
+          ]
+        },
+        "recorded_usage": {
+          "$ref": "#/$defs/usage"
+        },
+        "child_capture_status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "node_id",
+        "parent_context_id",
+        "identity_status",
+        "resolution_basis",
+        "source_refs",
+        "native_scope",
+        "recorded_usage",
+        "child_capture_status"
+      ]
+    },
+    "branch": {
+      "type": "object",
+      "properties": {
+        "context_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target_native_identity": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "launch_ref": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/source_ref"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "launch_resolution": {
+          "type": "string"
+        },
+        "child_capture_status": {
+          "type": "string"
+        },
+        "completion_observations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "relation_id": {
+                "type": "string"
+              },
+              "status": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "source_refs": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/source_ref"
+                }
+              }
+            },
+            "required": [
+              "relation_id",
+              "status",
+              "source_refs"
+            ]
+          },
+          "maxItems": 4
+        },
+        "missing_or_ambiguous_refs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "own_recorded_usage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/usage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "context_id",
+        "target_native_identity",
+        "launch_ref",
+        "launch_resolution",
+        "child_capture_status",
+        "completion_observations",
+        "missing_or_ambiguous_refs",
+        "own_recorded_usage"
+      ]
+    },
+    "coverage": {
+      "type": "object",
+      "properties": {
+        "identity": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "relations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "relation_resolution": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "timing": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "timing_evidence": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "clock_domains": {
+          "type": "object",
+          "properties": {
+            "qualified": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "unknown": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "qualified",
+            "unknown"
+          ]
+        },
+        "incomplete_reasons": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "code",
+              "count"
+            ]
+          }
+        },
+        "truncated": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "required": [
+        "identity",
+        "relations",
+        "relation_resolution",
+        "timing",
+        "timing_evidence",
+        "clock_domains",
+        "incomplete_reasons",
+        "truncated"
+      ]
+    },
+    "parallel_intervals": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "const": "unavailable"
+        },
+        "clock_domains": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 0
+        },
+        "pairs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/overlap_pair"
+          },
+          "maxItems": 0
+        },
+        "reason_codes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "status",
+        "clock_domains",
+        "pairs",
+        "reason_codes"
+      ]
+    },
+    "critical_path": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "const": "unavailable"
+        },
+        "duration_ns": {
+          "type": "null"
+        },
+        "node_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 0
+        },
+        "qualified_scope": {
+          "type": "null"
+        },
+        "reason_codes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "capture_complete": {
+          "type": "null"
+        }
+      },
+      "required": [
+        "status",
+        "duration_ns",
+        "node_ids",
+        "qualified_scope",
+        "reason_codes",
+        "capture_complete"
+      ]
+    },
+    "finding": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "severity": {
+          "enum": [
+            "warning",
+            "info"
+          ]
+        },
+        "node_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "source_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/source_ref"
+          }
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "code",
+        "severity",
+        "node_ids",
+        "source_refs",
+        "count"
+      ]
+    },
+    "window": {
+      "type": "object",
+      "properties": {
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "returned_nodes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "returned_relations": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "has_more": {
+          "type": "boolean"
+        },
+        "focus_position": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "focus_available": {
+          "type": "boolean"
+        },
+        "omitted_relation_count": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "offset",
+        "limit",
+        "returned_nodes",
+        "returned_relations",
+        "has_more",
+        "focus_position",
+        "focus_available",
+        "omitted_relation_count"
+      ]
+    }
+  }
+}

@@ -28,6 +28,7 @@ from .model import ImportReport, Step
 from .plugins import Format
 
 if TYPE_CHECKING:
+    from .insight.execution_evidence import ExecutionIndex
     from .views import View
 
 #: Supported formats: format id (as in :attr:`Trajectory.format`) -> display name.
@@ -50,10 +51,42 @@ def _plain(steps: list[Step]) -> list[dict[str, Any]]:
     return cast("list[dict[str, Any]]", steps)
 
 
-def _exported_steps(value: list[Any]) -> list[Step]:
+def _restore_execution_sidecar(record: dict[str, Any], fmt: str, location: str) -> dict[str, Any]:
+    if "_execution_evidence" not in record:
+        return record
+
+    from .insight.execution_capture import validate_execution_evidence
+
+    try:
+        evidence = validate_execution_evidence(record["_execution_evidence"])
+        if evidence["producer"] != fmt:
+            raise ValueError("Execution evidence producer differs from the trajectory format.")
+    except ValueError as exc:
+        raise ValueError(f"{location}: invalid execution evidence") from exc
+    return {**record, "_execution_evidence": evidence}
+
+
+def _restore_execution_records(
+    records: list[dict[str, Any]], fmt: str, location: str, *, parts: bool = False,
+) -> list[dict[str, Any]]:
+    restored = records
+    for index, record in enumerate(records):
+        if parts and record.get("type") not in ("tool", "tool_call"):
+            continue
+        metadata = record.get("metadata")
+        if isinstance(metadata, dict) and "_execution_evidence" in metadata:
+            metadata = _restore_execution_sidecar(metadata, fmt, f"{location} {index}")
+            if restored is records:
+                restored = records.copy()
+            restored[index] = {**record, "metadata": metadata}
+    return restored
+
+
+def _exported_steps(value: list[Any], fmt: str) -> list[Step]:
     """Validate normalized record containers without rewriting source evidence."""
     import math
 
+    restored = []
     for position, step in enumerate(value):
         prefix = f"invalid trajectory step {position}"
         if not isinstance(step, dict):
@@ -91,7 +124,13 @@ def _exported_steps(value: list[Any]) -> list[Step]:
                 raise ValueError(f"{prefix}: tool status must be a string")
             if "metadata" in call and not isinstance(call["metadata"], dict):
                 raise ValueError(f"{prefix}: tool metadata must be an object")
-    return cast("list[Step]", value)
+        step = _restore_execution_sidecar(step, fmt, prefix)
+        parts = _restore_execution_records(step["parts"], fmt, f"{prefix} part", parts=True)
+        calls = _restore_execution_records(step["tool_calls"], fmt, f"{prefix} tool call")
+        if parts is not step["parts"] or calls is not step["tool_calls"]:
+            step = {**step, "parts": parts, "tool_calls": calls}
+        restored.append(step)
+    return cast("list[Step]", restored)
 
 
 @dataclass(frozen=True, eq=False)
@@ -142,6 +181,12 @@ class Trajectory:
     def _analysis(self) -> Analysis:
         # The one orchestration of every analysis; views and properties share it.
         return Analysis(_plain(self.steps), self.raw, self.format)
+
+    @cached_property
+    def _execution_index(self) -> ExecutionIndex:
+        from .insight.execution_evidence import build_execution_index
+
+        return build_execution_index(self)
 
     @property
     def metrics(self) -> dict[str, Any]:
@@ -256,7 +301,7 @@ class Trajectory:
         fmt = data.get("format")
         if not isinstance(fmt, str) or not fmt:
             raise ValueError("not an agent-trajviz trajectory: no format")
-        steps = _exported_steps(data["steps"])
+        steps = _exported_steps(data["steps"], fmt)
         warnings = data.get("warnings")
         if warnings is not None and not isinstance(warnings, (list, tuple)):
             raise ValueError("not an agent-trajviz trajectory: warnings must be an array")
