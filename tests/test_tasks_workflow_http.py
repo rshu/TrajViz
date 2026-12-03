@@ -96,9 +96,11 @@ def tasks_dashboard():
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
-        app.launch(server_name="127.0.0.1", server_port=port, prevent_thread_lock=True,
-                   quiet=True, inbrowser=False, share=False)
         try:
+            # These tests check the live API. Gradio's extra HTML readiness probe
+            # can time out on a busy runner after the API is already serving.
+            app.launch(server_name="127.0.0.1", server_port=port, prevent_thread_lock=True,
+                       quiet=True, inbrowser=False, share=False, _frontend=False)
             yield app
         finally:
             app.close()
