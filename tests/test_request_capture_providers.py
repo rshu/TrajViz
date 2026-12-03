@@ -120,12 +120,13 @@ def test_saved_provider_body_pairs_survive_validated_capture_and_both_replays(pr
     assert first["body"]["parameters"]["temperature"] == 0
     if profile == OPENAI_RESPONSES:
         assert first["body"]["messages"] == [{"role": "user", "content": "Review a test fixture 中文."}]
-        assert first["response"] == {"response_id": "resp_fixture_1"}
+        assert first["response"] == {"response_id": "resp_fixture_1", "status": "completed"}
         assert second["body"]["parameters"]["previous_response_id"] == "resp_fixture_1"
         assert second["body"]["parameters"]["temperature"] is None
         assert second["body"]["messages"] == old["requests"][1]["request"]["input"]
         assert second["body"]["system"] == "Validate evidence before reporting."
-        assert second["response"] == {"response_id": "resp_fixture_2", "finish_reason": "max_output_tokens"}
+        assert second["response"] == {"response_id": "resp_fixture_2", "status": "incomplete",
+                                      "finish_reason": "max_output_tokens"}
     else:
         assert first["body"]["system"] == old["requests"][0]["request"]["system"]
         assert second["body"]["messages"] == old["requests"][1]["request"]["messages"]
@@ -169,6 +170,32 @@ def test_explicit_redaction_and_inert_literal_tool_schemas(profile):
     assert detail["tools"][0][settings_schema_key]["properties"]["api_key"] == {"type": "string"}
 
 
+def test_saved_responses_failure_status_survives_without_error_payload():
+    run = _run()
+    source = _document(OPENAI_RESPONSES, run)
+    response = source["requests"][0]["response"]
+    response.update(status="failed", output=[], error={"code": "local_error", "message": "omitted error detail"})
+    replay = run.with_request_capture(source)
+    expected = {"response_id": "resp_fixture_1", "status": "failed"}
+    assert replay.request_capture["requests"][0]["response"] == expected
+    snapshot = json.dumps(replay.to_dict())
+    assert "omitted error detail" not in snapshot
+    restored = tv.Trajectory.from_dict(json.loads(snapshot))
+    detail = restored.view("prompt_construction", request_id="client-1").data["selected_request"]
+    assert detail["response"] == expected
+
+
+def test_messages_continuation_reports_unavailable_provider_history():
+    run = _run()
+    source = _document(ANTHROPIC_MESSAGES, run)
+    source["requests"][1]["request"]["previous_message_id"] = "external_message"
+    detail = run.with_request_capture(source).view("prompt_construction", request_id="client-2").data["selected_request"]
+    assert set(detail["field_availability"].values()) == {"recorded"}
+    assert detail["evidence_quality"]["status"] == "partial"
+    assert detail["evidence_quality"]["content_complete"] is False
+    assert any("provider-side history" in item for item in detail["limitations"])
+
+
 @pytest.mark.parametrize("edit,code", [
     (lambda doc: doc.update(profile="not-a-profile"), "unsupported_request_capture_profile"),
     (lambda doc: doc.update(schema_version=2), "unsupported_request_capture_profile"),
@@ -188,6 +215,7 @@ def test_explicit_redaction_and_inert_literal_tool_schemas(profile):
     (lambda doc: doc["requests"][0]["request"].update(input=[{"type": "input_image", "image_url": "sensitive-marker"}]), "unsupported_provider_content"),
     (lambda doc: doc["requests"][0]["request"].update(tools=[{"type": "mcp", "server_url": "sensitive-marker"}]), "unsupported_provider_capture_fields"),
     (lambda doc: doc["requests"][0]["response"].update(object="chat.completion"), "invalid_provider_capture_shape"),
+    (lambda doc: doc["requests"][0]["response"].update(status=["failed"]), "invalid_provider_capture_shape"),
 ])
 def test_pairs_refuse_invalid_anchors_wrappers_transport_and_unsupported_bodies(edit, code):
     run = _run()
@@ -243,6 +271,9 @@ def test_served_provider_upload_selection_replay_and_detach(profile, served_prom
     assert attached[-1]["id"] == "client-2" and attached[-1]["step_position"] == 2
     assert 'data-tv-i18n="Request capture attached."' in attached[3]
     assert 'data-tv-i18n="Response ID"' in attached[7]
+    if profile == OPENAI_RESPONSES:
+        assert 'data-tv-i18n="Recorded response status"' in attached[7]
+        assert translate("Recorded response status", "zh-CN") == "记录中的响应状态"
     assert attached[2]["choices"][1][0] == "客户端请求记录"
     assert translate("Response ID", "zh-CN") == "响应 ID"
     expected = run.with_request_capture(_document(profile, run))

@@ -338,8 +338,8 @@ def _initialize(capture: RequestCapture, steps: Sequence[Mapping[str, Any]]) -> 
                 _check(params["model"] == row["model"], "conflicting_request_model")
         if "response" in row:
             response = row["response"]
-            _check(isinstance(response, dict) and not (set(response) - {"response_id", "status_code", "finish_reason"}))
-            for name in ("response_id", "finish_reason"):
+            _check(isinstance(response, dict) and not (set(response) - {"response_id", "status_code", "status", "finish_reason"}))
+            for name in ("response_id", "status", "finish_reason"):
                 if name in response:
                     _check(_identifier(response[name]))
             if "status_code" in response:

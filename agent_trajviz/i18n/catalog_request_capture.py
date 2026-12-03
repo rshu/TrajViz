@@ -35,6 +35,7 @@ ZH_CN = {
     "Request parameters": "请求参数",
     "Request ID": "请求 ID",
     "Response ID": "响应 ID",
+    "Recorded response status": "记录中的响应状态",
     "Recorded finish reason": "记录中的结束原因",
     "Capture ID": "采集 ID",
     "Request capture SHA-256": "请求记录 SHA-256",

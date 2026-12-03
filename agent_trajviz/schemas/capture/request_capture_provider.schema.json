@@ -147,6 +147,7 @@
       "properties": {
         "id": {"$ref": "#/$defs/id"},
         "object": {"const": "response"},
+        "status": {"anyOf": [{"$ref": "#/$defs/id"}, {"type": "null"}]},
         "output": {"$ref": "#/$defs/objects"},
         "incomplete_details": {
           "type": ["object", "null"],

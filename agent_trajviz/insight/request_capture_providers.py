@@ -189,11 +189,16 @@ def _response(value, *, openai: bool) -> dict:
         _objects(value.get("output"))
         details = value.get("incomplete_details")
         reason = None if details is None else _shape(details, optional={"reason"}).get("reason")
+        status = value.get("status")
     else:
         _check(value.get("type") == "message" and value.get("role") == "assistant", "invalid_provider_capture_shape")
         _objects(value.get("content"))
         reason = value.get("stop_reason")
+        status = None
     result = {"response_id": value["id"]}
+    if status is not None:
+        _check(_identifier(status), "invalid_provider_capture_shape")
+        result["status"] = status
     if reason is not None:
         _check(_identifier(reason), "invalid_provider_capture_shape")
         result["finish_reason"] = reason

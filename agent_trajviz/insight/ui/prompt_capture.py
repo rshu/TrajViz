@@ -150,7 +150,8 @@ def provenance_html(detail: Mapping[str, Any]) -> str:
     response = detail.get("response")
     response = response if isinstance(response, Mapping) else {}
     for value, label in ((source.get("capture_id"), "Capture ID"), (detail.get("id"), "Request ID"),
-                         (response.get("response_id"), "Response ID"), (response.get("finish_reason"), "Recorded finish reason"),
+                         (response.get("response_id"), "Response ID"), (response.get("status"), "Recorded response status"),
+                         (response.get("finish_reason"), "Recorded finish reason"),
                          (source.get("capture_sha256"), "Request capture SHA-256"), (detail.get("provider"), "Recorded provider")):
         if isinstance(value, str):
             parts.append("<dt>" + text(label) + "</dt><dd><code>" + html.escape(value[:512]) + "</code></dd>")

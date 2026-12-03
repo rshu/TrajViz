@@ -1146,6 +1146,9 @@
                 "response_id": {
                   "type": "string"
                 },
+                "status": {
+                  "type": "string"
+                },
                 "status_code": {
                   "type": "integer",
                   "minimum": 100,

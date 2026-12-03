@@ -73,7 +73,12 @@ def inspect_captured(capture: RequestCapture | None, steps: list[dict], request_
         body = _plain(recorded["body"])
         summary = catalog[identifier]
         omitted = summary["omitted_fields"]
-        referenced_context = recorded.get("provider") == "openai" and bool(body.get("parameters", {}).get("previous_response_id"))
+        parameters = body.get("parameters", {})
+        provider = recorded.get("provider")
+        referenced_context = (
+            provider == "openai" and bool(parameters.get("previous_response_id"))
+            or provider == "anthropic" and bool(parameters.get("previous_message_id"))
+        )
         limitations = list(_LIMITATIONS)
         if referenced_context:
             limitations.append("The saved request refers to provider-side history whose content is unavailable here.")
