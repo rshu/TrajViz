@@ -881,8 +881,12 @@ def bind(
         values = label_review_panel.pack_load(run, labels)
         return tuple(values[key] for key in label_review_panel.LabelReviewRefs.__dataclass_fields__)
 
-    def do_load_labels(upload_obj, dark=False, run=None):
+    def do_load_labels(upload_obj, dark=False, run=None, request: gr.Request | None = None):
         """Load a validated sidecar and update its status and charts."""
+        session_hash = getattr(request, "session_hash", None)
+        skipped = (gr.skip(),) * (len(label_outputs) + len(review_outputs))
+        if not is_latest_run(session_hash, run):
+            return skipped
         file_path = (upload_obj if isinstance(upload_obj, str) else upload_obj.name) if upload_obj is not None else None
         empty = _empty_label_fig
 
@@ -896,15 +900,20 @@ def bind(
             labels = load_labeled_json(file_path)
             payload = build_label_ui_payload_from_data(labels, dark=bool(dark), run=run)
         except Exception as exc:
+            if not is_latest_run(session_hash, run):
+                return skipped
             error = ("<div role='alert' style='padding:0.5em;color:#dc2626;'>"
                      + text("Labels could not be loaded: {detail}", detail=str(exc)) + "</div>")
             return no_charts(error, error)
 
         status = f'<div class="overview-labels-ready">{payload["status_html"]}</div>'
+        review = review_outputs_for(run, labels)
+        if not is_latest_run(session_hash, run):
+            return skipped
         return (payload["badge_html"], status, gr.update(visible=True),
                 payload["phase_count_fig"], payload["action_count_fig"], gr.update(visible=True),
                 payload["phase_duration_fig"], payload["action_duration_fig"], gr.update(visible=True),
-                payload["timeline_fig"], *review_outputs_for(run, labels))
+                payload["timeline_fig"], *review)
 
     label_outputs = [
         upload.label_badge_html,
