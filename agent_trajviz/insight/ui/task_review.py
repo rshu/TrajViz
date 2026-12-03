@@ -328,14 +328,14 @@ def bind(refs: ReviewRefs, shared, task_refs, *, export, load_events=(), languag
                 if action == "restore_revision":
                     selection = state["revision_selection"]
                     if selection is None or value != selection[1]:
-                        raise TaskReviewHistoryError("task_review_revision_preview_required")
+                        raise ValueError("task_review_revision_preview_required")
                     restored = history_panel.restore(run, journal, selection, reviewer=reviewer, reason=reason)
                     message = "The selected revision is already applied." if restored is journal else "Task revision restored."
                     journal = restored
                 elif action == "apply_history":
                     staged = state["staged_history"]
                     if staged is None or value != staged[0]:
-                        raise TaskReviewHistoryError("task_review_history_preview_required")
+                        raise ValueError("task_review_history_preview_required")
                     journal = validate_task_review_history_import(run, staged[1], previous=journal, expected_kind="definitions")
                     message = "Task history applied."
                 else:
