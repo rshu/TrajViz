@@ -9,6 +9,9 @@ change the public API (the names exported from `agent_trajviz`).
 
 ### Added
 
+- Inspect recorded repository changes and verification evidence with exact
+  Workflow and request references.
+
 - Review explicit task groups while preserving each recorded request unit
   and reconciling its usage and evidence.
 

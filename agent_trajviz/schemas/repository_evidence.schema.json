@@ -1,0 +1,1089 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Repository and verification evidence",
+  "description": "Recorded changes and tests with exact Workflow references, request ownership and explicit verification lineage.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "id",
+    "title",
+    "kind",
+    "description",
+    "data"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 2
+    },
+    "id": {
+      "const": "repository_evidence"
+    },
+    "title": {
+      "type": "string"
+    },
+    "kind": {
+      "const": "summary"
+    },
+    "description": {
+      "type": "string"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "schema_version",
+        "source",
+        "changes",
+        "verification",
+        "window"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "source": {
+          "$ref": "#/$defs/source"
+        },
+        "changes": {
+          "type": "object",
+          "required": [
+            "schema_version",
+            "rows",
+            "coverage",
+            "limitations"
+          ],
+          "properties": {
+            "schema_version": {
+              "const": 1
+            },
+            "rows": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/change"
+              },
+              "maxItems": 200
+            },
+            "coverage": {
+              "$ref": "#/$defs/change_coverage"
+            },
+            "limitations": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "verification": {
+          "type": "object",
+          "required": [
+            "schema_version",
+            "rows",
+            "coverage",
+            "limitations",
+            "scope"
+          ],
+          "properties": {
+            "schema_version": {
+              "const": 1
+            },
+            "rows": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/verification"
+              },
+              "maxItems": 200
+            },
+            "coverage": {
+              "$ref": "#/$defs/verification_coverage"
+            },
+            "limitations": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "scope": {
+              "$ref": "#/$defs/verification_scope"
+            }
+          }
+        },
+        "window": {
+          "$ref": "#/$defs/window"
+        }
+      }
+    },
+    "availability": {
+      "type": "object"
+    }
+  },
+  "$defs": {
+    "source": {
+      "type": "object",
+      "required": [
+        "format",
+        "name",
+        "sha256",
+        "identity_basis"
+      ],
+      "properties": {
+        "format": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "identity_basis": {
+          "const": "loaded_snapshot"
+        }
+      }
+    },
+    "source_ref": {
+      "type": "object",
+      "required": [
+        "step_position",
+        "workflow_index",
+        "session_id",
+        "thread_id",
+        "message_id",
+        "raw_index",
+        "part_index",
+        "tool_call_index",
+        "call_id"
+      ],
+      "properties": {
+        "step_position": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "workflow_index": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "session_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "thread_id": {
+          "type": "string"
+        },
+        "message_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "raw_index": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "part_index": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "tool_call_index": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "call_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "trajectory_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "json_pointer": {
+          "type": "string"
+        },
+        "member_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "task": {
+      "type": "object",
+      "required": [
+        "id",
+        "stable_id",
+        "prompt_ref"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "stable_id": {
+          "type": "string"
+        },
+        "prompt_ref": {
+          "$ref": "#/$defs/source_ref"
+        }
+      }
+    },
+    "fragment": {
+      "type": "object",
+      "required": [
+        "path",
+        "kind",
+        "old_text",
+        "new_text",
+        "old_sha256",
+        "new_sha256",
+        "complete",
+        "preview_truncated",
+        "old_start",
+        "old_count",
+        "new_start",
+        "new_count",
+        "inverse_of_row_id"
+      ],
+      "properties": {
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "enum": [
+            "replace",
+            "write",
+            "patch_hunk"
+          ]
+        },
+        "old_text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "new_text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "old_sha256": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "new_sha256": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "preview_truncated": {
+          "type": "boolean"
+        },
+        "old_start": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "old_count": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "new_start": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "new_count": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "inverse_of_row_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "change": {
+      "type": "object",
+      "required": [
+        "id",
+        "source_ref",
+        "result_source_ref",
+        "task",
+        "action",
+        "status",
+        "tool_name",
+        "paths",
+        "paths_truncated",
+        "result_available",
+        "workspace_scope",
+        "fragments",
+        "fragments_truncated",
+        "inverse_fragment_of",
+        "renames",
+        "revision_status",
+        "state_status"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "source_ref": {
+          "$ref": "#/$defs/source_ref"
+        },
+        "result_source_ref": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/source_ref"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "task": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/task"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "action": {
+          "enum": [
+            "edit",
+            "write",
+            "patch"
+          ]
+        },
+        "status": {
+          "enum": [
+            "succeeded",
+            "failed",
+            "unknown"
+          ]
+        },
+        "tool_name": {
+          "type": "string"
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 32
+        },
+        "paths_truncated": {
+          "type": "boolean"
+        },
+        "result_available": {
+          "type": "boolean"
+        },
+        "workspace_scope": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fragments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fragment"
+          },
+          "maxItems": 16
+        },
+        "fragments_truncated": {
+          "type": "boolean"
+        },
+        "inverse_fragment_of": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "renames": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "from_path",
+              "to_path",
+              "basis"
+            ],
+            "properties": {
+              "from_path": {
+                "type": "string"
+              },
+              "to_path": {
+                "type": "string"
+              },
+              "basis": {
+                "enum": [
+                  "recorded_patch_move"
+                ]
+              }
+            }
+          }
+        },
+        "revision_status": {
+          "enum": [
+            "not_recorded"
+          ]
+        },
+        "state_status": {
+          "enum": [
+            "not_established"
+          ]
+        }
+      }
+    },
+    "process": {
+      "type": "object",
+      "required": [
+        "exit_code",
+        "status",
+        "recorded_status"
+      ],
+      "properties": {
+        "exit_code": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "enum": [
+            "zero_exit",
+            "nonzero_exit",
+            "unknown"
+          ]
+        },
+        "recorded_status": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "test_summary": {
+      "type": "object",
+      "required": [
+        "status",
+        "runner",
+        "counts",
+        "reason"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "reported",
+            "unknown"
+          ]
+        },
+        "runner": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "counts": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "typed_tests": {
+      "type": "object",
+      "required": [
+        "status",
+        "complete",
+        "results",
+        "total_results",
+        "truncated_results",
+        "reason",
+        "conflicts"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "recorded",
+            "unknown"
+          ]
+        },
+        "complete": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "results": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "test_id",
+              "status"
+            ],
+            "properties": {
+              "test_id": {
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "passed",
+                  "failed",
+                  "skipped",
+                  "error",
+                  "not_run"
+                ]
+              }
+            }
+          }
+        },
+        "total_results": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "truncated_results": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "conflicts": {
+          "type": "array"
+        }
+      }
+    },
+    "verification_state": {
+      "type": "object",
+      "required": [
+        "status",
+        "records",
+        "conflicts"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "recorded",
+            "not_recorded",
+            "conflicting",
+            "invalid"
+          ]
+        },
+        "records": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "source",
+              "fields",
+              "source_refs"
+            ],
+            "properties": {
+              "source": {
+                "enum": [
+                  "call",
+                  "result"
+                ]
+              },
+              "fields": {
+                "type": "object"
+              },
+              "source_refs": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/source_ref"
+                }
+              }
+            }
+          }
+        },
+        "conflicts": {
+          "type": "array"
+        }
+      }
+    },
+    "revision_binding": {
+      "type": "object",
+      "required": [
+        "status",
+        "revision",
+        "basis",
+        "reason_codes"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "recorded_clean_revision",
+            "unavailable",
+            "conflicting"
+          ]
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "basis": {
+          "enum": [
+            "same_operation_state",
+            "unavailable"
+          ]
+        },
+        "reason_codes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "verification": {
+      "type": "object",
+      "required": [
+        "id",
+        "source_ref",
+        "result_source_ref",
+        "task",
+        "command",
+        "linkage",
+        "process",
+        "summary",
+        "typed_tests",
+        "verification_state",
+        "revision_binding",
+        "independent_artifact",
+        "official_result",
+        "reason_codes",
+        "source_refs"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "source_ref": {
+          "$ref": "#/$defs/source_ref"
+        },
+        "result_source_ref": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/source_ref"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "task": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/task"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "command": {
+          "type": "string"
+        },
+        "linkage": {
+          "type": "string"
+        },
+        "process": {
+          "$ref": "#/$defs/process"
+        },
+        "summary": {
+          "$ref": "#/$defs/test_summary"
+        },
+        "typed_tests": {
+          "$ref": "#/$defs/typed_tests"
+        },
+        "verification_state": {
+          "$ref": "#/$defs/verification_state"
+        },
+        "revision_binding": {
+          "$ref": "#/$defs/revision_binding"
+        },
+        "independent_artifact": {
+          "type": "object",
+          "required": [
+            "status",
+            "source_refs"
+          ],
+          "properties": {
+            "status": {
+              "enum": [
+                "not_supplied"
+              ]
+            },
+            "source_refs": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/source_ref"
+              }
+            }
+          }
+        },
+        "official_result": {
+          "type": "object",
+          "required": [
+            "status",
+            "basis"
+          ],
+          "properties": {
+            "status": {
+              "enum": [
+                "not_established"
+              ]
+            },
+            "basis": {
+              "const": "recorded_evidence_only"
+            }
+          }
+        },
+        "reason_codes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "source_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/source_ref"
+          }
+        }
+      }
+    },
+    "window": {
+      "type": "object",
+      "required": [
+        "offset",
+        "limit",
+        "total_changes",
+        "total_tests",
+        "next_offset"
+      ],
+      "properties": {
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "total_changes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total_tests": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "change_coverage": {
+      "type": "object",
+      "required": [
+        "source_steps",
+        "change_attempts",
+        "returned_rows",
+        "fragment_pairs",
+        "hunks",
+        "rename_assertions",
+        "succeeded",
+        "failed",
+        "unknown",
+        "copied_steps_excluded",
+        "rows_truncated",
+        "unavailable"
+      ],
+      "properties": {
+        "source_steps": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "change_attempts": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "returned_rows": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "fragment_pairs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "hunks": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "rename_assertions": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "succeeded": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unknown": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "copied_steps_excluded": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "rows_truncated": {
+          "type": "boolean"
+        },
+        "unavailable": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "verification_coverage": {
+      "type": "object",
+      "required": [
+        "test_runs",
+        "matched_results",
+        "missing_results",
+        "recorded_states",
+        "typed_test_runs",
+        "revision_bound_runs",
+        "unknown_revision_runs",
+        "conflicting_runs"
+      ],
+      "properties": {
+        "test_runs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "matched_results": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "missing_results": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "recorded_states": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "typed_test_runs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "revision_bound_runs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unknown_revision_runs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "conflicting_runs": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "verification_scope": {
+      "type": "object",
+      "required": [
+        "total_source_steps",
+        "copied_steps_excluded",
+        "total_rows",
+        "returned_rows",
+        "rows_truncated"
+      ],
+      "properties": {
+        "total_source_steps": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "copied_steps_excluded": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total_rows": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "returned_rows": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "rows_truncated": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

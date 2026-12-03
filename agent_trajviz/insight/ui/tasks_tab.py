@@ -14,7 +14,7 @@ from ..._fileio import write_json_atomic
 from ...i18n import paired_text
 from ..session import LoadedSession
 from .shared import SharedState, is_latest_run
-from . import task_review
+from . import repository_evidence_panel, task_review
 from .upload import (
     _TEMP_TASKS_EXPORT_PREFIX,
     _export_off,
@@ -54,27 +54,31 @@ class TasksRefs:
     result_html: gr.HTML
     export_btn: gr.DownloadButton
     review: task_review.ReviewRefs | None = None
+    repository: repository_evidence_panel.RepositoryEvidenceRefs | None = None
 
 
 def layout() -> TasksRefs:
     with gr.Tab("Tasks", elem_id="session-tasks"):
         review = task_review.layout()
+        repository = repository_evidence_panel.layout()
         export = gr.DownloadButton(
             label="Download task evidence JSON", interactive=False, size="sm", scale=0,
             elem_id="session-tasks-export",
         )
         result = gr.HTML(_EMPTY, elem_id="session-tasks-report")
-    return TasksRefs(result, export, review)
+    return TasksRefs(result, export, review, repository)
 
 
 def load_slots(refs: TasksRefs) -> dict:
     return {"session_tasks_html": refs.result_html, "session_tasks_export": refs.export_btn,
-            **(task_review.load_slots(refs.review) if refs.review is not None else {})}
+            **(task_review.load_slots(refs.review) if refs.review is not None else {}),
+            **(repository_evidence_panel.load_slots(refs.repository) if refs.repository is not None else {})}
 
 
 def pack_load(session: LoadedSession | None = None, *, dark: bool = False, banner: str = "") -> dict:
     del dark, banner
-    result = {"session_tasks_html": _EMPTY, "session_tasks_export": _export_off(), **task_review.pack_load()}
+    result = {"session_tasks_html": _EMPTY, "session_tasks_export": _export_off(), **task_review.pack_load(),
+              **repository_evidence_panel.pack_load(enabled=bool(session and session.run and session.run.steps))}
     if session is None or session.run is None:
         return result
     from ..presenters.tasks import build_tasks_html
@@ -120,6 +124,8 @@ _stage_tasks_download = prepare_tasks_download
 
 def bind(refs: TasksRefs, shared: SharedState, load_events, *, language=None) -> None:
     download = _stage_tasks_download
+    if refs.repository is not None:
+        repository_evidence_panel.bind(refs.repository, shared)
     if refs.review is not None:
         task_review.bind(refs.review, shared, refs, export=download, load_events=load_events, language=language)
 

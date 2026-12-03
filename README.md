@@ -138,6 +138,12 @@ to restore the grouping. Python accepts a pinned definition document through
 prepare a definition file for the same recorded ownership. Export with
 `include_raw=True` when native launch links are needed to recover ownership.
 
+Open **Repository and verification** in Tasks to inspect recorded edits,
+patch fragments, and tests at their original Workflow positions. Compatible
+recorded clean-workspace state can link a test to a revision. The report keeps
+process exits, test records, and independent outcomes distinct. Use
+`run.view("repository_evidence")` for the paged JSON data.
+
 In **Overview → Summary → Usage and latency**, inspect captured token subtotals
 and coverage by task, context or operation. The view keeps estimates and
 overlapping timing categories separate and links each measurement to its
