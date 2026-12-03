@@ -350,6 +350,9 @@
             "null"
           ]
         },
+        "member_id": {
+          "type": "string"
+        },
         "trajectory_id": {
           "type": [
             "string",
