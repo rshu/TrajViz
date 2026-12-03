@@ -2,13 +2,18 @@
 from __future__ import annotations
 
 import copy
+from dataclasses import replace
+from pathlib import Path
 from unittest.mock import patch
+import zipfile
 
 import pytest
 
 import agent_trajviz as tv
 from agent_trajviz.insight import label_review as review
 from agent_trajviz.insight.labels import aggregate_labels
+from agent_trajviz.insight.presenters.label_ui import build_label_ui_payload_from_data, validate_labels_for_run
+from agent_trajviz.insight.review_notes import review_snapshot_sha256
 from agent_trajviz.labeling.taxonomy import DEFAULT_TAXONOMY, load_taxonomy
 
 TIME = "2026-12-02T12:34:56Z"
@@ -148,6 +153,51 @@ def test_duplicate_indices_require_explicit_consistent_canonical_position():
     assert revise(run, labels, position=2).to_dict()["corrections"][0]["step_position"] == 2
 
 
+def test_explicit_positions_render_distinct_rows_and_keep_baseline_indices():
+    run, labels = fixture(3)
+    for step in run.steps:
+        step["index"] = 7
+    labels["steps"] = [
+        {"step_position": 1, "phase": "understand", "action": "code_reading", "duration_s": 1},
+        {"step_position": 2, "index": 7, "phase": "understand", "action": "file_discovery", "duration_s": 1},
+    ]
+    baseline = copy.deepcopy(labels)
+    charts = build_label_ui_payload_from_data(labels, run=run)
+    assert {point for series in charts["timeline_fig"].data for point in series.y if point is not None} == {0, 1, 2}
+    applied = review.apply_label_review(run, labels, revise(run, labels, position=1))
+    assert applied["steps"][0]["action"] == "validation_run" and applied["steps"][1] == labels["steps"][1]
+    assert labels == baseline and all(step["index"] == 7 for step in run.steps)
+
+
+def test_legacy_opencode_raw_index_is_scoped_to_the_resolved_step():
+    run, labels = fixture(3)
+    run = replace(run, sha256="a" * 64)
+    run.steps[1].update(raw_index=10, _opencode_legacy_raw_index=1)
+    assert review.label_review_baseline(run, labels)["rows"][1]["editable"]
+    validate_labels_for_run(labels, run)
+    replay = tv.Trajectory.from_dict(run.to_dict())
+    assert review.label_review_baseline(replay, labels)["rows"][1]["editable"]
+    assert not review.label_review_baseline(replace(run, format="custom"), labels)["rows"][1]["editable"]
+    assert not review.label_review_baseline(replace(run, sha256=None), labels)["rows"][1]["editable"]
+    labels["steps"][1]["raw_index"] = labels["steps"][2]["raw_index"]
+    assert not review.label_review_baseline(run, labels)["rows"][1]["editable"]
+    with pytest.raises(ValueError, match="do not match"):
+        validate_labels_for_run(labels, run)
+
+
+def test_executor_alias_and_preview_are_checked_against_source():
+    run, labels = fixture(3)
+    run.steps[1].update(agent="", agent_id="compatible-fallback", text_preview="Tool call preview.")
+    labels["steps"][1].update(agent="compatible-fallback", executor_id="compatible-fallback", text_preview="Tool call")
+    assert review.label_review_baseline(run, labels)["rows"][1]["editable"]
+    for identity, value in (("executor_id", "other executor"), ("text_preview", "Different recording.")):
+        changed = copy.deepcopy(labels)
+        changed["steps"][1][identity] = value
+        assert not review.label_review_baseline(run, changed)["rows"][1]["editable"]
+        with pytest.raises(ValueError, match="do not match"):
+            validate_labels_for_run(changed, run)
+
+
 @pytest.mark.parametrize("claim,value", [("index", 999), ("raw_index", 999), ("role", "user"),
     ("session_id", "foreign"), ("message_id", "foreign"), ("thread_id", "foreign"),
     ("model_id", "foreign"), ("agent", "foreign")])
@@ -165,6 +215,15 @@ def test_boolean_raw_coordinate_is_not_equal_to_an_integer_source_identity():
     labels["steps"][1]["raw_index"] = True
     assert run.steps[1]["raw_index"] == 1
     assert not review.label_review_baseline(run, labels)["rows"][1]["editable"]
+
+
+def test_unrelated_row_cannot_declare_a_new_custom_assistant_label():
+    run, labels = fixture(3)
+    labels["steps"][0].update(phase="custom", action="other-session")
+    with pytest.raises(review.LabelReviewError) as error:
+        review.revise_label_review(run, labels, review.create_label_review(run, labels), step_position=1,
+            reviewer="Local", timestamp=TIME, phase="custom", action="other-session", rationale="Reviewed.")
+    assert error.value.code == "invalid_label_review_label"
 
 
 def test_duplicate_label_records_do_not_have_a_first_or_last_winner():
@@ -295,6 +354,56 @@ def test_byte_reader_uses_strict_bounded_json(body):
     run, labels = fixture()
     with pytest.raises(review.LabelReviewError):
         review.read_label_review(run, labels, body)
+
+
+def test_imported_revision_cannot_withdraw_twice():
+    run, labels = fixture()
+    doc = revise(run, labels)
+    withdrawn = review.revise_label_review(run, labels, doc, step_position=100, reviewer="Local", timestamp=TIME,
+                                          withdraw=True).to_dict()
+    revisions = withdrawn["corrections"][0]["revisions"]
+    revisions.append({**revisions[-1], "revision": 3, "parent_sha256": review._digest(revisions[-1])})
+    with pytest.raises(review.LabelReviewError) as error:
+        review.validate_label_review_import(run, labels, withdrawn, previous=doc)
+    assert error.value.code == "invalid_label_review_revision"
+
+
+def test_timeline_backfill_does_not_change_the_original_baseline_pin():
+    run, labels = fixture(3)
+    labels["steps"] = [labels["steps"][2]]
+    labels["steps"][0].update(duration_s=None, time_created_ms=100)
+    run.raw["timing"] = {"finished_at": "1970-01-01T00:00:02.500Z"}
+    original = copy.deepcopy(labels)
+    journal = revise(run, labels, position=2)
+    assert aggregate_labels(labels, trajectory=run)["steps"][-1]["duration_s"] == 2.4
+    build_label_ui_payload_from_data(labels, run=run)
+    assert labels == original
+    assert review.validate_label_review(run, labels, journal).sha256 == journal.sha256
+
+
+def test_native_claude_review_reopens_from_zip_and_legacy_pin_stays_exact(tmp_path):
+    source = Path(__file__).parent / "fixtures/claude_current/session-current.jsonl"
+    run = tv.load(source)
+    position, step = next((pos, step) for pos, step in enumerate(run.steps)
+                          if step["role"] == "assistant" and step.get("text_preview"))
+    labels = {"taxonomy_version": "v1", "steps": [
+        {"index": step["index"], "phase": "understand", "action": "code_reading"},
+    ]}
+    journal = revise(run, labels, position=position)
+    old_document = journal.to_dict()
+    old_document["source"]["snapshot_sha256"] = review_snapshot_sha256(run)
+    archive = tmp_path / "native.zip"
+    with zipfile.ZipFile(archive, "w") as zipped:
+        zipped.write(source, f"alternate/{source.name}")
+        for child in sorted((source.parent / source.stem / "subagents").glob("*.jsonl")):
+            zipped.write(child, f"alternate/{source.stem}/subagents/{child.name}")
+    replay = tv.load(archive, format="claude_code")
+    assert review_snapshot_sha256(run) != review_snapshot_sha256(replay)
+    assert review.validate_label_review(replay, labels, journal).sha256 == journal.sha256
+    assert review.validate_label_review(run, labels, old_document).to_dict() == old_document
+    with pytest.raises(review.LabelReviewError) as error:
+        review.validate_label_review(replay, labels, old_document)
+    assert error.value.code == "label_review_source_mismatch"
 
 
 def test_source_free_replay_has_no_file_network_provider_or_command_side_effects():

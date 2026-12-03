@@ -16,8 +16,12 @@ from typing import TYPE_CHECKING, Any, cast
 from .._analysis_bundle_archive import BundleArchiveError, decode_bundle_json
 from .._json_contracts import copy_json
 from ..errors import TrajVizError
+from .labels import _label_identity_conflict, _label_position, _step_positions
 from .native_evidence import is_copied_context, is_deterministic_step
-from .review_notes import ReviewNotesError, _digest, _freeze, _plain, _sha, _text, _timestamp, review_snapshot_sha256
+from .review_notes import (
+    ReviewNotesError, _digest, _freeze, _plain, _portable_review_snapshot_sha256, _sha, _text, _timestamp,
+    _use_opencode_review_coordinates, review_snapshot_sha256,
+)
 
 if TYPE_CHECKING:
     from ..api import Trajectory
@@ -84,43 +88,26 @@ def _baseline(run: Trajectory, labels: Mapping[str, Any]) -> tuple[dict[str, Any
                          max_bytes=MAX_BASELINE_BYTES, max_nodes=MAX_BASELINE_NODES, max_depth=24)
         # Reject invalid Unicode before hashing or returning recorded fields.
         encoded = json.dumps(data, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
-        source_pin = review_snapshot_sha256(run)
+        source_pin = _portable_review_snapshot_sha256(run)
     except (TypeError, ValueError, OverflowError, RecursionError, UnicodeError, ReviewNotesError):
         raise LabelReviewError("label_baseline_limit") from None
     _check(isinstance(data, dict) and isinstance(data.get("steps"), list)
            and len(data["steps"]) <= MAX_STEPS and _label(data.get("taxonomy_version")), "invalid_label_baseline")
     _check(len(encoded) <= MAX_BASELINE_BYTES, "label_baseline_limit")
     source = {"snapshot_sha256": source_pin, "step_count": len(run.steps), "baseline_sha256": _digest(data)}
-    indices: dict[int, list[int]] = {}
-    for step_position, step in enumerate(run.steps):
-        if type(step.get("index")) is int:
-            indices.setdefault(step["index"], []).append(step_position)
+    indices = _step_positions(run.steps)
+    opencode_coordinates = _use_opencode_review_coordinates(run)
     rows: list[dict[str, Any]] = []
     for label_index, record in enumerate(data["steps"]):
         _check(isinstance(record, dict), "invalid_label_baseline")
-        reasons: list[str] = []
-        position: int | None = None
+        position, coordinate_error = _label_position(record, run.steps, indices)
+        reasons = [coordinate_error] if coordinate_error is not None else []
         index = record.get("index")
-        if "step_position" in record:
-            candidate = record["step_position"]
-            if type(candidate) is int and 0 <= candidate < len(run.steps):
-                position = candidate
-                if "index" in record and (type(index) is not int or index != run.steps[position].get("index")):
-                    reasons.append("step_index_conflict")
-            else:
-                reasons.append("invalid_step_position")
-        elif type(index) is int and len(indices.get(index, ())) == 1:
-            position = indices[index][0]
-        else:
-            reasons.append("ambiguous_step_index" if type(index) is int and index in indices else "invalid_step_index")
         if position is not None:
             step = run.steps[position]
             if step.get("role") != "assistant":
                 reasons.append("not_assistant_step")
-            for key in ("role", "raw_index", "session_id", "message_id", "thread_id", "model_id", "agent"):
-                if key in record and record[key] not in (None, "") and record[key] != step.get(key):
-                    reasons.append("source_identity_conflict")
-            if "raw_index" in record and record["raw_index"] is not None and type(record["raw_index"]) is not int:
+            if _label_identity_conflict(record, step, opencode_coordinates=opencode_coordinates):
                 reasons.append("source_identity_conflict")
             parts = step.get("parts")
             if not _visible(step) or isinstance(parts, (list, tuple)) and parts and not any(
@@ -186,6 +173,7 @@ def _document(value: Mapping[str, Any]) -> dict[str, Any]:
         total += len(revisions)
         _check(total <= MAX_REVISIONS, "label_review_limit")
         parent = None
+        prior_withdrawal = True
         for number, revision in enumerate(revisions, 1):
             common = {"revision", "parent_sha256", "state", "reviewer", "timestamp"}
             _check(isinstance(revision, dict))
@@ -194,7 +182,8 @@ def _document(value: Mapping[str, Any]) -> dict[str, Any]:
             _check(type(revision["revision"]) is int and revision["revision"] == number
                    and revision["parent_sha256"] == parent, "invalid_label_review_revision")
             _check(isinstance(revision["state"], str) and revision["state"] in {"current", "withdrawn"}
-                   and (number > 1 or current))
+                   and (current or not prior_withdrawal), "invalid_label_review_revision")
+            prior_withdrawal = not current
             _check(_text(revision["reviewer"], 128) and revision["reviewer"] == revision["reviewer"].strip()
                    and _timestamp(revision["timestamp"]))
             if current:
@@ -232,12 +221,22 @@ class LabelReview:
         return self
 
 
-def _validate(source: Mapping[str, Any], rows: list[dict[str, Any]], value: LabelReview | Mapping[str, Any]) -> LabelReview:
+def _validate(run: Trajectory, source: Mapping[str, Any], rows: list[dict[str, Any]],
+              value: LabelReview | Mapping[str, Any]) -> LabelReview:
     review = value if isinstance(value, LabelReview) else LabelReview(value)
-    _check(review.document["source"] == source, "label_review_source_mismatch")
+    pin = review.document["source"]
+    _check(pin["step_count"] == source["step_count"] and pin["baseline_sha256"] == source["baseline_sha256"],
+           "label_review_source_mismatch")
+    if pin["snapshot_sha256"] != source["snapshot_sha256"]:
+        # Journals from before portable pins still require an exact source match.
+        try:
+            exact = review_snapshot_sha256(run)
+        except ReviewNotesError:
+            raise LabelReviewError("label_baseline_limit") from None
+        _check(pin["snapshot_sha256"] == exact, "label_review_source_mismatch")
     editable = {row["step_position"] for row in rows if row["editable"]}
     pairs = V1_LABEL_PAIRS | {("unknown", "unknown")} | {
-        (row["phase"], row["action"]) for row in rows if _label(row["phase"]) and _label(row["action"])}
+        (row["phase"], row["action"]) for row in rows if row["editable"]}
     pairs -= {("user", "user_prompt")}
     for correction in review.document["corrections"]:
         _check(correction["step_position"] in editable, "unreviewable_label_row")
@@ -256,7 +255,7 @@ def create_label_review(run: Trajectory, labels: Mapping[str, Any]) -> LabelRevi
 def validate_label_review(run: Trajectory, labels: Mapping[str, Any], doc: LabelReview | Mapping[str, Any]) -> LabelReview:
     """Validate every correction against the exact source and editable baseline."""
     source, rows, _data = _baseline(run, labels)
-    return _validate(source, rows, doc)
+    return _validate(run, source, rows, doc)
 
 
 def read_label_review(run: Trajectory, labels: Mapping[str, Any], data: bytes) -> LabelReview:
@@ -275,7 +274,7 @@ def revise_label_review(
 ) -> LabelReview:
     """Append one reviewer revision or a body-free withdrawal, without mutation."""
     source, rows, _data = _baseline(run, labels)
-    previous = _validate(source, rows, doc)
+    previous = _validate(run, source, rows, doc)
     if expected_document_sha256 is not None:
         _check(_sha(expected_document_sha256) and previous.sha256 == expected_document_sha256,
                "label_review_revision_conflict")
@@ -298,13 +297,13 @@ def revise_label_review(
         revision.update(phase=phase, action=action, rationale=rationale)
     revisions.append(revision)
     data["corrections"].sort(key=lambda row: row["step_position"])
-    return _validate(source, rows, data)
+    return _validate(run, source, rows, data)
 
 
 def apply_label_review(run: Trajectory, labels: Mapping[str, Any], doc: LabelReview | Mapping[str, Any]) -> dict[str, Any]:
     """Copy the baseline and change only phase/action for current corrections."""
     source, rows, data = _baseline(run, labels)
-    review = _validate(source, rows, doc)
+    review = _validate(run, source, rows, doc)
     positions = {row["step_position"]: row["label_index"] for row in rows if row["editable"]}
     for correction in review.document["corrections"]:
         head = correction["revisions"][-1]
@@ -320,10 +319,10 @@ def validate_label_review_import(
 ) -> LabelReview:
     """Accept only an extension that preserves every already-applied revision."""
     source, rows, _data = _baseline(run, labels)
-    selected = _validate(source, rows, doc)
+    selected = _validate(run, source, rows, doc)
     if previous is None:
         return selected
-    prior = _validate(source, rows, previous)
+    prior = _validate(run, source, rows, previous)
     new = {row["step_position"]: row for row in selected.to_dict()["corrections"]}
     for old in prior.to_dict()["corrections"]:
         candidate = new.get(old["step_position"])

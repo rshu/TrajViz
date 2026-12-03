@@ -2,6 +2,8 @@
 
 import json
 import os
+from collections.abc import Mapping, Sequence
+from typing import Any
 
 
 def load_labeled_json(path: str) -> dict:
@@ -19,6 +21,55 @@ def load_labeled_json(path: str) -> dict:
     # trajectory file if the baked-in trajectory_file path is stale.
     data["_labeled_path"] = os.path.abspath(path)
     return data
+
+
+def _step_positions(steps: Sequence[Mapping[str, Any]]) -> dict[int, list[int]]:
+    positions: dict[int, list[int]] = {}
+    for position, step in enumerate(steps):
+        index = step.get("index")
+        if type(index) is int:
+            positions.setdefault(index, []).append(position)
+    return positions
+
+
+def _label_position(record, steps, positions) -> tuple[int | None, str | None]:
+    index = record.get("index")
+    if "step_position" in record:
+        position = record["step_position"]
+        if type(position) is not int or not 0 <= position < len(steps):
+            return None, "invalid_step_position"
+        source_index = steps[position].get("index")
+        if "index" in record and (type(index) is not int or type(source_index) is not int or index != source_index):
+            return position, "step_index_conflict"
+        return position, None
+    matches = positions.get(index, ()) if type(index) is int else ()
+    if len(matches) == 1:
+        return matches[0], None
+    return None, "ambiguous_step_index" if matches else "invalid_step_index"
+
+
+def _label_identity_conflict(record, step, *, opencode_coordinates: bool, partial_source: bool = False) -> bool:
+    for key in ("role", "session_id", "message_id", "thread_id", "model_id"):
+        if (record.get(key) not in (None, "") and (not partial_source or key in step)
+                and record[key] != step.get(key)):
+            return True
+    executor = step.get("agent") or step.get("agent_id")
+    if not partial_source or "agent" in step or "agent_id" in step:
+        if any(record.get(key) not in (None, "") and record[key] != executor for key in ("agent", "executor_id")):
+            return True
+    raw_index = record.get("raw_index")
+    if raw_index is not None and (not partial_source or "raw_index" in step):
+        if type(raw_index) is not int:
+            return True
+        legacy = step.get("_opencode_legacy_raw_index") if opencode_coordinates else None
+        if not any(type(value) is int and value == raw_index for value in (step.get("raw_index"), legacy)):
+            return True
+    preview = record.get("text_preview")
+    if preview not in (None, "") and (not partial_source or "text_preview" in step):
+        source_text = step.get("text_preview")
+        if not (isinstance(preview, str) and isinstance(source_text, str) and source_text.startswith(preview)):
+            return True
+    return False
 
 
 # Default for ``aggregate_labels(trajectory=...)``: recover a v1 sidecar's user
@@ -186,7 +237,7 @@ def aggregate_labels(data: dict, *, _input_files: list[str] | None = None, traje
         if not last.get("duration_s"):
             start_ms = last.get("time_created_ms")
             if isinstance(start_ms, (int, float)) and session_end_ms > start_ms:
-                last["duration_s"] = round((session_end_ms - start_ms) / 1000.0, 2)
+                timeline_steps[-1] = {**last, "duration_s": round((session_end_ms - start_ms) / 1000.0, 2)}
 
     return {
         "total": total,
