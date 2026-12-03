@@ -148,6 +148,12 @@ class _OpenCalls(ast.NodeVisitor):
         self.generic_visit(node)
 
 
+def _opens_in_memory_image(node: ast.Call, keywords: set[str | None]) -> bool:
+    # Pillow decodes a binary stream here. There is no text file or locale.
+    return ("formats" in keywords and bool(node.args) and isinstance(node.args[0], ast.Call)
+            and ast.unparse(node.args[0].func) == "io.BytesIO")
+
+
 def _text_io_without_encoding(path: Path) -> list[str]:
     found = []
     calls = _OpenCalls()
@@ -163,7 +169,7 @@ def _text_io_without_encoding(path: Path) -> list[str]:
                 continue
             found.append(f"{path.relative_to(PACKAGE.parent)}:{node.lineno} {name}()")
         elif name == "open":
-            if isinstance(func, ast.Attribute) and (receiver == "domain"
+            if isinstance(func, ast.Attribute) and (_opens_in_memory_image(node, keywords) or receiver == "domain"
                     or not receiver and bool(keywords & _DOMAIN_OPEN_OPTIONS)
                     or receiver != "path" and ast.unparse(func.value) in _NOT_FILE_OPENERS):
                 continue
@@ -196,7 +202,10 @@ class TextEncodingTests(unittest.TestCase):
         cases = {"open('blob')": 1, "open('blob', 'rb')": 0,
                  "path.open('rb')": 0, "path.open('r')": 1,
                  "path.open(mode='rb')": 0, "path.open(encoding='utf-8')": 0,
-                 "archive.open(member)": 0}
+                 "archive.open(member)": 0,
+                 "decoder.open(io.BytesIO(png), formats=['PNG'])": 0,
+                 "decoder.open(io.StringIO(text), formats=['PNG'])": 1,
+                 "decoder.open('file.txt', formats=['PNG'])": 1}
         self._check_sources(cases)
 
     def test_known_domain_open_apis_use_scoped_types_and_factories(self):

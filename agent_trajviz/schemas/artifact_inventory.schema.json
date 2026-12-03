@@ -1,0 +1,603 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Artifact references",
+  "description": "Recorded media and file references with exact Workflow positions and availability.",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 2
+    },
+    "id": {
+      "const": "artifact_inventory"
+    },
+    "title": {
+      "type": "string"
+    },
+    "kind": {
+      "const": "table"
+    },
+    "description": {
+      "type": "string"
+    },
+    "data": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "scope": {
+          "$ref": "#/$defs/scope"
+        },
+        "coverage": {
+          "$ref": "#/$defs/coverage"
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/row"
+          },
+          "maxItems": 100
+        },
+        "selected": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/row"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lookup": {
+          "$ref": "#/$defs/lookup"
+        },
+        "window": {
+          "$ref": "#/$defs/window"
+        },
+        "limits": {
+          "$ref": "#/$defs/limits"
+        },
+        "limitations": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 4
+        }
+      },
+      "required": [
+        "schema_version",
+        "scope",
+        "coverage",
+        "rows",
+        "selected",
+        "lookup",
+        "window",
+        "limits",
+        "limitations"
+      ],
+      "additionalProperties": false
+    },
+    "availability": {
+      "type": "object"
+    }
+  },
+  "required": [
+    "schema_version",
+    "id",
+    "title",
+    "kind",
+    "description",
+    "data"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "source_ref": {
+      "type": "object",
+      "properties": {
+        "step_position": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "workflow_index": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "session_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 4096
+        },
+        "thread_id": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "message_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 4096
+        },
+        "raw_index": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "part_index": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tool_call_index": {
+          "type": "null"
+        },
+        "call_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 4096
+        },
+        "member_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 4096
+        },
+        "trajectory_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 4096
+        },
+        "json_pointer": {
+          "type": "string",
+          "maxLength": 4096,
+          "pattern": "^(?:/(?:[^~]|~[01])*)?$"
+        }
+      },
+      "required": [
+        "step_position",
+        "workflow_index",
+        "session_id",
+        "thread_id",
+        "message_id",
+        "raw_index",
+        "part_index",
+        "tool_call_index",
+        "call_id",
+        "member_id"
+      ],
+      "additionalProperties": false
+    },
+    "scope": {
+      "type": "object",
+      "properties": {
+        "snapshot_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "format": {
+          "type": "string"
+        },
+        "total_source_steps": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "indexed_steps": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total_source_parts": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "indexed_parts": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "indexed_content_items": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total_references": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "index_complete": {
+          "type": "boolean"
+        },
+        "capture_complete": {
+          "type": "null"
+        },
+        "adapter_coverage": {
+          "const": "recognized_normalized_parts_only"
+        }
+      },
+      "required": [
+        "snapshot_sha256",
+        "format",
+        "total_source_steps",
+        "indexed_steps",
+        "total_source_parts",
+        "indexed_parts",
+        "indexed_content_items",
+        "total_references",
+        "index_complete",
+        "capture_complete",
+        "adapter_coverage"
+      ],
+      "additionalProperties": false
+    },
+    "coverage": {
+      "type": "object",
+      "properties": {
+        "by_kind": {
+          "type": "object",
+          "properties": {
+            "image": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "audio": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "video": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "file": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "image",
+            "audio",
+            "video",
+            "file"
+          ],
+          "additionalProperties": false
+        },
+        "by_observability": {
+          "type": "object",
+          "properties": {
+            "recorded": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "redacted": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "hidden": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "unknown": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "recorded",
+            "redacted",
+            "hidden",
+            "unknown"
+          ],
+          "additionalProperties": false
+        },
+        "by_reference_detail": {
+          "type": "object",
+          "properties": {
+            "declared_reference": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "presence_only": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "not_retained": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "declared_reference",
+            "presence_only",
+            "not_retained"
+          ],
+          "additionalProperties": false
+        },
+        "steps_with_references": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "fields_truncated": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unindexed_steps": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unindexed_parts": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "content_items_limited": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "by_kind",
+        "by_observability",
+        "by_reference_detail",
+        "steps_with_references",
+        "fields_truncated",
+        "unindexed_steps",
+        "unindexed_parts",
+        "content_items_limited"
+      ],
+      "additionalProperties": false
+    },
+    "row": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^artifact:[0-9a-f]{32}$"
+        },
+        "kind": {
+          "enum": [
+            "image",
+            "audio",
+            "video",
+            "file"
+          ]
+        },
+        "source_ref": {
+          "$ref": "#/$defs/source_ref"
+        },
+        "source_ref_basis": {
+          "enum": [
+            "canonical_part",
+            "opencode_file",
+            "atif_content",
+            "atif_observation",
+            "codex_presence",
+            "pi_image_marker"
+          ]
+        },
+        "content_index": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "observability": {
+          "enum": [
+            "recorded",
+            "redacted",
+            "hidden",
+            "unknown"
+          ]
+        },
+        "reference_detail": {
+          "enum": [
+            "declared_reference",
+            "presence_only",
+            "not_retained"
+          ]
+        },
+        "availability": {
+          "enum": [
+            "reference_only",
+            "redacted",
+            "hidden",
+            "unknown"
+          ]
+        },
+        "declared_mime": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 512
+        },
+        "declared_locator": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 4096
+        },
+        "declared_duration_s": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "recorded_hash": {
+          "type": "null"
+        },
+        "truncated_fields": {
+          "type": "object",
+          "properties": {
+            "declared_mime": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "declared_locator": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false
+        },
+        "reason_codes": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "referenced_bytes_not_selected",
+              "inline_payload_not_retained",
+              "source_redacted",
+              "source_hidden",
+              "source_observability_unknown",
+              "normalized_presence_only",
+              "declaration_preview_limited"
+            ]
+          },
+          "maxItems": 4
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "source_ref",
+        "source_ref_basis",
+        "content_index",
+        "observability",
+        "reference_detail",
+        "availability",
+        "declared_mime",
+        "declared_locator",
+        "declared_duration_s",
+        "recorded_hash",
+        "truncated_fields",
+        "reason_codes"
+      ],
+      "additionalProperties": false
+    },
+    "window": {
+      "type": "object",
+      "properties": {
+        "step_position": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "returned": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "has_more": {
+          "type": "boolean"
+        },
+        "next_offset": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        }
+      },
+      "required": [
+        "step_position",
+        "offset",
+        "limit",
+        "returned",
+        "total",
+        "has_more",
+        "next_offset"
+      ],
+      "additionalProperties": false
+    },
+    "lookup": {
+      "type": "object",
+      "properties": {
+        "reference_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 128
+        },
+        "status": {
+          "enum": [
+            "not_requested",
+            "found",
+            "not_found",
+            "unknown_due_to_index_limit"
+          ]
+        }
+      },
+      "required": [
+        "reference_id",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "limits": {
+      "type": "object",
+      "properties": {
+        "max_steps": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_parts": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_content_items": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_references": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_page": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_locator_characters": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_mime_characters": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "max_steps",
+        "max_parts",
+        "max_content_items",
+        "max_references",
+        "max_page",
+        "max_locator_characters",
+        "max_mime_characters"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

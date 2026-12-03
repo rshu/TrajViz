@@ -186,6 +186,11 @@ Use `tv.pricing_schemas()` for the input formats.
 steps, and open the selected step's details. Evidence links and the execution
 timeline can jump directly to a step.
 
+In **Workflow → Artifacts**, find recorded image, audio, video, and file
+references at their original steps. Select a local PNG, JPEG, or UTF-8 text
+file to preview it alongside a reference. Python exposes the recorded inventory
+through `run.view("artifact_inventory")`.
+
 In **Workflow → Review notes**, attach a note to the selected step, inspect its
 history, and download or reopen the review JSON for the exact recording.
 Reviewer aliases are locally declared. Withdrawal keeps prior note revisions.
