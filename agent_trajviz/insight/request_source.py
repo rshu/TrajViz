@@ -67,7 +67,7 @@ def _source_value(step: Mapping[str, Any], parts: tuple[str, ...]) -> tuple[Any,
         # by the generic stamper. Require the provider's source availability.
         metadata = record.get("metadata")
         telemetry = metadata.get("_otel") if isinstance(metadata, dict) else None
-        if isinstance(telemetry, dict):
+        if isinstance(telemetry, dict) and telemetry.get("profile") != "claude_code":
             fields = telemetry.get("fields")
             _check(isinstance(fields, dict) and fields.get(field) == "observed", "ineligible_source_binding_value")
         value = _lookup(record, (key,))

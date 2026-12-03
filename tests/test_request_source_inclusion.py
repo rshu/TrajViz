@@ -14,6 +14,7 @@ import pytest
 import agent_trajviz as tv
 from agent_trajviz.i18n import translate
 from agent_trajviz.insight import request_source
+from agent_trajviz.insight.native_evidence import field_evidence, get_field_evidence
 from test_prompt_browser_regressions import _function, _load_http, served_prompt_app as served_prompt_app
 from test_request_capture_providers import ANTHROPIC_MESSAGES, OPENAI_RESPONSES, _document as provider_document, _queue
 from test_request_capture_ui import _upload_capture
@@ -162,14 +163,29 @@ def test_hidden_redacted_and_reconstructed_parts_do_not_certify_origin(part_patc
     assert caught.value.code == "ineligible_source_binding_value"
 
 
-def test_recorded_output_presence_wins_over_legacy_telemetry_placeholders():
+def test_unavailable_legacy_telemetry_output_cannot_verify_source_inclusion():
     steps = _steps()
-    steps[1]["tool_calls"][0]["metadata"] = {"_otel": {"fields": {"tool_outputs": "unavailable"}}}
+    steps[1]["tool_calls"][0]["metadata"] = {
+        "_otel": {"fields": {"tool_outputs": "unavailable"}},
+        "field_evidence": {"tool_outputs": field_evidence("observed", basis="otlp.captured_field")},
+    }
     run = _run(steps)
-    assert run.steps[1]["tool_calls"][0]["metadata"]["field_evidence"]["tool_outputs"]["status"] == "observed"
+    assert get_field_evidence(run.steps[1]["tool_calls"][0], "tool_outputs", tool=True)["status"] == "observed"
     with pytest.raises(tv.RequestCaptureError) as caught:
         run.with_request_capture(_capture(run))
     assert caught.value.code == "ineligible_source_binding_value"
+
+
+def test_qualified_telemetry_field_supersedes_a_legacy_presence_flag():
+    steps = _steps()
+    steps[1]["tool_calls"][0]["metadata"] = {"_otel": {
+        "profile": "claude_code",
+        "fields": {"tool_outputs": "unavailable", "tool_inputs": "observed"},
+        "field_evidence": {"tool_outputs": field_evidence("observed", basis="otlp.captured_field")},
+    }}
+    run = _run(steps)
+    attached = run.with_request_capture(_capture(run))
+    assert any(row["source_pointer"] == "/tool_calls/0/output" for row in _detail(attached)["source_bindings"])
 
 
 def test_known_clock_conflict_and_json_type_mismatch_are_rejected():
