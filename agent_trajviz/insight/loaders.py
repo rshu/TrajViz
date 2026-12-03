@@ -363,7 +363,7 @@ def _apply_format(payload: Any, fmt: str, *, source_path: str | None = None) -> 
     if fmt == "cursor":
         return _convert_cursor_to_internal(payload)
     if fmt == "opencode":
-        return _convert_opencode_metadata(payload, capture_charges=True)
+        return _convert_opencode_metadata(payload, capture_charges=True, source_coordinates=True)
     return {"_error": f"Unknown trajectory format: {fmt}"}
 
 
@@ -388,6 +388,7 @@ def _discard_native_evidence_claims(payload: object) -> None:
             if isinstance(info, dict):
                 info.pop("field_evidence", None)
                 info.pop("_opencode_native_record", None)
+                info.pop("_opencode_content_positions", None)
                 info.pop("_opencode_legacy_raw_index", None)
                 info.pop("_execution_evidence", None)
                 info.pop("_charge_evidence", None)

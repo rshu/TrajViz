@@ -121,7 +121,9 @@ def _parts_from_flat_message(message: dict) -> list:
     return []
 
 
-def _flat_message_to_internal(message: dict, session_id: str, *, raw_index: int = 0, capture_charges: bool = False) -> dict:
+def _flat_message_to_internal(
+    message: dict, session_id: str, *, raw_index: int = 0, capture_charges: bool = False, source_coordinates: bool = False,
+) -> dict:
     metadata = message.get("metadata") if isinstance(message.get("metadata"), dict) else {}
     kind = message["type"]
     model_id, provider_id = _flat_model_ids(message, metadata)
@@ -160,10 +162,17 @@ def _flat_message_to_internal(message: dict, session_id: str, *, raw_index: int 
         identity = capture_opencode_pricing(message, raw_index=raw_index, basis="opencode.desktop_model")
         if identity is not None:
             info["_pricing_identity"] = identity
+    if source_coordinates:
+        info.update(rawIndex=raw_index, _opencode_native_record="desktop")
+        content = message.get("content")
+        if isinstance(content, list):
+            info["_opencode_content_positions"] = [index for index, part in enumerate(content) if isinstance(part, dict)]
     return {"info": info, "parts": _parts_from_flat_message(message)}
 
 
-def _normalize_flat_opencode_messages(raw: dict, *, capture_charges: bool = False) -> None:
+def _normalize_flat_opencode_messages(
+    raw: dict, *, capture_charges: bool = False, source_coordinates: bool = False,
+) -> None:
     """Rewrite a desktop session export into the consolidator's message shape.
 
     No-op for exports that already use ``info`` + ``parts``. ``idle`` rows are
@@ -185,7 +194,9 @@ def _normalize_flat_opencode_messages(raw: dict, *, capture_charges: bool = Fals
             continue
         if message.get("type") == "idle":
             continue
-        normalized.append(_flat_message_to_internal(message, session_id, raw_index=raw_index, capture_charges=capture_charges))
+        normalized.append(_flat_message_to_internal(
+            message, session_id, raw_index=raw_index, capture_charges=capture_charges, source_coordinates=source_coordinates,
+        ))
     raw["messages"] = normalized
 
 
@@ -236,7 +247,9 @@ def _opencode_token_value(value: object) -> int | float:
     return value
 
 
-def _convert_opencode_metadata(raw: dict, *, capture_charges: bool = False) -> dict:
+def _convert_opencode_metadata(
+    raw: dict, *, capture_charges: bool = False, source_coordinates: bool = False,
+) -> dict:
     """Populate metadata, timing, and output keys from OpenCode info structure.
 
     Mutates *raw* in place so that compute_metrics() and the session-detail
@@ -252,6 +265,13 @@ def _convert_opencode_metadata(raw: dict, *, capture_charges: bool = False) -> d
     if isinstance(original_messages, list) and not native_v2:
         for index, message in enumerate(original_messages):
             if isinstance(message, dict) and isinstance(message.get("info"), dict):
+                message_info = message["info"]
+                raw_index = message_info.get("rawIndex")
+                # Other wrappers can carry coordinates in a separate source.
+                # Only unambiguous records point into this file's messages.
+                if (source_coordinates and not (type(raw_index) is int and raw_index >= 0)
+                        and not as_text(message_info.get("sourcePath"))):
+                    message_info.update(rawIndex=index, _opencode_native_record="wrapped")
                 if not capture_charges:
                     message["info"].pop("_charge_evidence", None)
                 elif not is_converter_charge_evidence(message["info"].get("_charge_evidence")):
@@ -271,7 +291,7 @@ def _convert_opencode_metadata(raw: dict, *, capture_charges: bool = False) -> d
     if not isinstance(info, dict):
         return raw
 
-    _normalize_flat_opencode_messages(raw, capture_charges=capture_charges)
+    _normalize_flat_opencode_messages(raw, capture_charges=capture_charges, source_coordinates=source_coordinates)
 
     time_info = info.get("time", {}) if isinstance(info.get("time"), dict) else {}
     created_ms = time_info.get("created")

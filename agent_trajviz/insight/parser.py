@@ -183,7 +183,9 @@ def _retained_visibility(value: Mapping[str, Any]) -> dict:
     return flags
 
 
-def _parse_parts(parts_raw: list, *, opencode_wrapped_index: int | None = None) -> tuple[list, list, int, bool, str]:
+def _parse_parts(
+    parts_raw: list, *, opencode_part_source: tuple[int, str, list[int] | None] | None = None,
+) -> tuple[list, list, int, bool, str]:
     """Parse raw parts into structured parts, tool calls, error count, reasoning flag, and preview."""
     from .tool_failure import tool_call_failed
 
@@ -275,9 +277,11 @@ def _parse_parts(parts_raw: list, *, opencode_wrapped_index: int | None = None) 
             fields = capture_tool_fields(source_call, format_id="message_record")
             if isinstance(metadata.get("field_evidence"), dict):
                 fields.update(metadata["field_evidence"])
-            if opencode_wrapped_index is not None:
-                ref = {"raw_index": opencode_wrapped_index, "part_index": part_index,
-                       "json_pointer": f"/messages/{opencode_wrapped_index}/parts/{part_index}"}
+            if opencode_part_source is not None:
+                raw_index, part_key, source_positions = opencode_part_source
+                native_part = part_index if source_positions is None else source_positions[part_index]
+                ref = {"raw_index": raw_index, "part_index": native_part,
+                       "json_pointer": f"/messages/{raw_index}/{part_key}/{native_part}"}
                 for evidence in fields.values():
                     evidence["source_refs"] = [dict(ref)]
             metadata["field_evidence"] = fields
@@ -696,11 +700,16 @@ def parse_steps(raw: dict) -> list[dict]:
         source_index = info.get("rawIndex")
         native_record = info.get("_opencode_native_record")
         opencode_index = source_index if (
-            native_record in ("typed", "wrapped") and type(source_index) is int and source_index >= 0
+            native_record in ("typed", "wrapped", "desktop") and type(source_index) is int and source_index >= 0
         ) else None
-        parts, tool_calls, errors, has_reasoning, text_preview = _parse_parts(
-            raw_parts, opencode_wrapped_index=opencode_index if native_record == "wrapped" else None,
-        )
+        part_source = None
+        if opencode_index is not None and native_record == "wrapped":
+            part_source = (opencode_index, "parts", None)
+        if opencode_index is not None and native_record == "desktop":
+            positions = info.get("_opencode_content_positions")
+            if isinstance(positions, list) and len(positions) == len(raw_parts):
+                part_source = (opencode_index, "content", positions)
+        parts, tool_calls, errors, has_reasoning, text_preview = _parse_parts(raw_parts, opencode_part_source=part_source)
 
         from .native_evidence import capture_step_fields, field_evidence
 
@@ -916,7 +925,8 @@ def _fill_missing_last_step_duration(steps: list[dict], raw: dict) -> None:
     # OpenCode's open step-start without a finish is positive evidence that
     # the response is unfinished. A session/DB write clock is not its end.
     incomplete = raw.get("_opencode_incomplete_indices")
-    if isinstance(incomplete, list) and last.get("raw_index") in incomplete:
+    previous_index = last.get("_opencode_legacy_raw_index", last.get("raw_index"))
+    if isinstance(incomplete, list) and previous_index in incomplete:
         return
     if last.get("duration") is not None:
         return

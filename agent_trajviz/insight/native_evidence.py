@@ -207,10 +207,12 @@ def _member_id(step: dict, raw: dict | None) -> str | None:
     members = manifest.get("members", []) if isinstance(manifest, dict) else []
     members = [member for member in members if isinstance(member, dict) and isinstance(member.get("id"), str)
                and member.get("status") == "included" and member.get("role") != "container"]
-    # A consolidated OpenCode v2 export stores child and root records in the
-    # same physical source buffer, even when their session IDs differ.
-    if (raw or {}).get("_source_format") == "opencode" and (raw or {}).get("_opencode_v2") is True and len(members) == 1:
-        return _identity(members[0]["id"])
+    # The adapter records this pointer only for a message in the loaded
+    # buffer. Consolidated child messages share that buffer with the root.
+    if (raw or {}).get("_source_format") == "opencode" and len(members) == 1:
+        pointer = f"/messages/{step.get('raw_index')}"
+        if any(ref.get("json_pointer") == pointer for ref in get_field_evidence(step, "text")["source_refs"]):
+            return _identity(members[0]["id"])
     source = step.get("source_path")
     session = _identity(step.get("session_id"))
     candidates = []
