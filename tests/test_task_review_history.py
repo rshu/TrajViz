@@ -150,6 +150,29 @@ def test_import_revalidates_every_historical_snapshot_with_original_owner(kind):
     assert err.value.code == "task_review_history_snapshot_mismatch"
 
 
+@pytest.mark.parametrize(("kind", "field"), [("definitions", "groups"), ("intents", "segments")])
+def test_direct_history_constructor_requires_closed_results_and_safe_unicode(kind, field):
+    run = mixed_recording()
+    empty = history.create_task_review_history(run, kind=kind)
+    edited = _edit(run, empty)
+    first = history.append_task_review_revision(run, empty, result=edited, **PROVENANCE)
+    for target in ("baseline", "revision"):
+        for invalid_text in ("PRIVATE_ONLY_PROBE", "\ud800"):
+            doc = first.to_dict()
+            if target == "baseline":
+                doc["baseline"] = copy.deepcopy(edited)
+                value = doc["baseline"]
+            else:
+                value = doc["revisions"][0]["result"]
+            value[field][0]["raw_prompt"] = invalid_text
+            if target == "baseline":
+                doc["revisions"][0]["parent_sha256"] = _digest(doc["baseline"])
+            with pytest.raises(history.TaskReviewHistoryError) as err:
+                history.TaskReviewHistory(doc)
+            assert err.value.code == "invalid_task_review_history_result"
+            assert "PRIVATE_ONLY_PROBE" not in str(err.value)
+
+
 @pytest.mark.parametrize("kind", ["definitions", "intents"])
 def test_conflicting_edits_and_invalid_metadata_do_not_change_head(kind):
     run = mixed_recording()

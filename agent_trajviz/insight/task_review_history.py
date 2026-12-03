@@ -13,8 +13,14 @@ from .._analysis_bundle_archive import BundleArchiveError, decode_bundle_json
 from .._json_contracts import copy_json
 from ..errors import TrajVizError
 from .review_notes import _digest, _freeze, _plain, _sha, _text, _timestamp
-from .task_definitions import MAX_STEPS, task_definitions_snapshot_sha256, validate_task_definitions
-from .task_intents import TYPE as INTENTS_TYPE, TaskIntents, _context as _intent_context, _validate as _validate_intents
+from .task_definitions import MAX_STEPS, _document as _definition_document, task_definitions_snapshot_sha256, validate_task_definitions
+from .task_intents import (
+    TYPE as INTENTS_TYPE,
+    TaskIntents,
+    _context as _intent_context,
+    _document as _intent_document,
+    _validate as _validate_intents,
+)
 from .tasks import build_task_usage_ledger
 
 if TYPE_CHECKING:
@@ -60,7 +66,7 @@ def _metadata(reviewer: Any, timestamp: Any, reason: Any) -> None:
     _check(_text(reason, 4096, multiline=True), "invalid_task_review_history_reason")
 
 
-def _snapshot_envelope(value: Any, kind: str, source: Mapping[str, Any]) -> None:
+def _snapshot(value: Any, kind: str, source: Mapping[str, Any]) -> None:
     _check(isinstance(value, dict) and set(value) == {"type", "schema_version", "source", _FIELDS[kind]}
            and value["type"] == _TYPES[kind] and type(value["schema_version"]) is int
            and value["schema_version"] == 1 and isinstance(value[_FIELDS[kind]], list),
@@ -68,6 +74,11 @@ def _snapshot_envelope(value: Any, kind: str, source: Mapping[str, Any]) -> None
     pin = value["source"]
     _check(isinstance(pin, dict) and set(pin) == {"snapshot_sha256", "step_count"}
            and type(pin["step_count"]) is int and pin == source, "task_review_history_snapshot_mismatch")
+    validator = _definition_document if kind == "definitions" else _intent_document
+    try:
+        validator(value)
+    except (TypeError, ValueError, KeyError):
+        raise TaskReviewHistoryError("invalid_task_review_history_result") from None
 
 
 def _document(value: Any) -> dict[str, Any]:
@@ -86,7 +97,7 @@ def _document(value: Any) -> dict[str, Any]:
            and _sha(source["snapshot_sha256"]) and type(source["step_count"]) is int
            and 0 <= source["step_count"] <= MAX_STEPS, "task_review_history_snapshot_mismatch")
     previous = data["baseline"]
-    _snapshot_envelope(previous, kind, source)
+    _snapshot(previous, kind, source)
     parent = _digest(previous)
     entries = data["revisions"]
     _check(isinstance(entries, list) and len(entries) <= MAX_REVISIONS, "task_review_history_limit")
@@ -97,7 +108,7 @@ def _document(value: Any) -> dict[str, Any]:
                and entry["parent_sha256"] == parent, "invalid_task_review_history_revision")
         _metadata(entry["reviewer"], entry["timestamp"], entry["reason"])
         result = entry["result"]
-        _snapshot_envelope(result, kind, source)
+        _snapshot(result, kind, source)
         _check(result != previous, "invalid_task_review_history_revision")
         previous, parent = result, _digest(entry)
     return cast("dict[str, Any]", data)
@@ -105,7 +116,7 @@ def _document(value: Any) -> dict[str, Any]:
 
 @dataclass(frozen=True)
 class TaskReviewHistory:
-    """Immutable revision history whose task membership is verified against the loaded recording."""
+    """Immutable revision history that can be validated against a loaded recording."""
 
     document: Mapping[str, Any] = field(repr=False)
     sha256: str = field(init=False)
