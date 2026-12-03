@@ -9,7 +9,7 @@ import fnmatch
 from dataclasses import dataclass, field
 
 _GIT_RE = re.compile(r"^diff --git a/(.+?) b/(.+)$")
-_HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+\d+(?:,(\d+))? @@(.*)$")
+_HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$")
 _DEFCLASS_RE = re.compile(r"\b(?:def|class)\s+([A-Za-z_]\w*)")
 
 
@@ -158,11 +158,13 @@ def parse_unified_diff(text: str) -> list[FileDiff]:
             if mh:
                 old_start = int(mh.group(1))
                 rem_old = int(mh.group(2)) if mh.group(2) is not None else 1
-                rem_new = int(mh.group(3)) if mh.group(3) is not None else 1
+                new_start = int(mh.group(3)) if len(mh.group(3)) <= 9 else None
+                rem_new = int(mh.group(4)) if mh.group(4) is not None else 1
                 cur.hunks.append((old_start, rem_old))
-                hunk = {"old_start": old_start, "old": [], "new": [], "complete": False, "valid": True}
+                hunk = {"old_start": old_start, "new_start": new_start, "old": [], "new": [],
+                        "complete": False, "valid": True}
                 cur.hunk_contents.append(hunk)
-                cur.symbols.update(_DEFCLASS_RE.findall(mh.group(4)))
+                cur.symbols.update(_DEFCLASS_RE.findall(mh.group(5)))
                 expect_headers = False
             else:
                 cur.invalid_hunks += 1

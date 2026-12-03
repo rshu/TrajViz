@@ -387,10 +387,14 @@ _SHELL_PATCH = ("*** Begin Patch\n*** Update File: src/app.py\n*** Move to: src/
     _exec(f"apply_patch <<'PATCH'\n{_SHELL_PATCH}PATCH\n"),
 ], ids=["custom-tool", "shell-argv", "shell-argv-alias", "bash-heredoc", "zsh-heredoc", "exec-heredoc"])
 def test_codex_shell_apply_patch_forms_keep_patch_content(tmp_path, call):
-    report = build_repository_evolution(_codex_call(tmp_path, call))
+    run = _codex_call(tmp_path, call)
+    report = build_repository_evolution(run)
     row, = report["rows"]
     assert row["action"] == "patch" and row["status"] == "succeeded"
     assert row["paths"] == ["src/app.py", "src/main.py", "tests/test_app.py"]
+    lineage = run.view("repository_lineage").data
+    assert lineage["coverage"]["hunk"] == 2 and lineage["coverage"]["rename"] == 1
+    assert all(item["source_ref"]["step_position"] == row["source_ref"]["step_position"] for item in lineage["rows"])
     assert _fragments(row) == [("patch_hunk", "src/app.py", "old", "new", True),
                                ("patch_hunk", "tests/test_app.py", "", "assert True", True)]
     assert row["renames"] == [{"from_path": "src/app.py", "to_path": "src/main.py", "basis": "recorded_patch_move"}]
@@ -425,9 +429,12 @@ def test_quoted_single_quotes_round_trip_exactly(tmp_path, call):
 ], ids=["plain", "parameter", "command-substitution", "backslash", "dash-without-tabs", "dash-strips-tabs"])
 def test_unquoted_heredoc_with_expansion_is_not_complete(tmp_path, operator, line, complete):
     script = f"apply_patch {operator}\n*** Begin Patch\n*** Update File: src/app.py\n@@\n-x = 0\n{line}\n*** End Patch\nPATCH\n"
-    row, = build_repository_evolution(_codex_call(tmp_path, _exec(script)))["rows"]
+    run = _codex_call(tmp_path, _exec(script))
+    row, = build_repository_evolution(run)["rows"]
     assert row["action"] == "patch"
     assert _fragments(row) == [("patch_hunk", "src/app.py", "x = 0", line.lstrip("\t")[1:], complete)]
+    [lineage_row] = run.view("repository_lineage").data["rows"]
+    assert lineage_row["hunk"]["complete"] is complete
 
 
 # Anything beyond one apply_patch invocation keeps today's opaque write row.

@@ -27,6 +27,7 @@ from .repository_evolution import (
     _conflicting_receipt_identity,
     _fragment,
     _patch,
+    _recorded_patch,
     _ref,
     _scope,
     json_bytes,
@@ -59,7 +60,6 @@ _GIT_CHANGE_SUMMARY = re.compile(
     r" [1-9][0-9]* files? changed(?:, [1-9][0-9]* insertions?\(\+\))?(?:, [1-9][0-9]* deletions?\(-\))?"
 )
 _SHELL_TOOLS = {"bash", "shell", "exec_command"}
-_HUNK_RANGE = re.compile(r"^@@ -(\d{1,9})(?:,(\d{1,9}))? \+(\d{1,9})(?:,(\d{1,9}))? @@(?:.*)$")
 _GIT_HEADER = re.compile(r"^diff --git a/([^\s\\\"]+) b/([^\s\\\"]+)$")
 
 
@@ -247,21 +247,13 @@ def _git_renames(lines: list[str]) -> list[dict[str, str]]:
     return renames
 
 
-def _recorded_patch(body: str) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
-    fragments, renames = _patch(body)
-    lines = body.splitlines()
-    ranges = [_HUNK_RANGE.fullmatch(line) for line in lines if line.startswith("@@")]
-    if len(ranges) == len(fragments):
-        for match, fragment in zip(ranges, fragments, strict=True):
-            if match is None or not fragment["complete"]:
-                continue
-            old_start, old_count, new_start, new_count = (int(item) if item is not None else 1 for item in match.groups())
-            if (old_count and not old_start) or (new_count and not new_start):
-                fragment.update(complete=False, old_start=None, old_count=None, new_count=None)
-            elif (old_start, old_count, new_count) == (fragment["old_start"], fragment["old_count"], fragment["new_count"]):
-                fragment["new_start"] = new_start
-    git_renames = [] if body.lstrip().startswith("*** Begin Patch") else _git_renames(lines)
-    return fragments, [*renames, *git_renames]
+def _lineage_patch(body: str, *, exact: bool) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
+    fragments, renames = _patch(body, exact=exact, include_new_ranges=True)
+    if not exact:
+        return fragments, []
+    if not body.lstrip().startswith("*** Begin Patch"):
+        renames.extend(_git_renames(body.splitlines()))
+    return fragments, renames
 
 
 def _preimage_id(fragment: dict[str, Any], path: str, version: tuple[str, str] | None) -> str | None:
@@ -380,20 +372,21 @@ def build_repository_lineage(run: Trajectory, *, offset: int = 0, limit: int = 1
                 add("hunk", "claude_code_structured_patch", path,
                     hunk={**fragment, "before_version_id": _preimage_id(fragment, path, original)})
 
-        patch, patch_conflict = _alias(arguments, ("patch", "patchText", "input"))
+        _, patch_conflict = _alias(arguments, ("patch", "patchText", "input"))
         patch_call = name.rsplit(".", 1)[-1] in {"apply_patch", "patch"}
         if patch_conflict and (patch_call or call.canonical_action in {EDIT, WRITE}):
             inverse_pairs.clear()
             unavailable.add("conflicting_patch_aliases")
             continue
-        if (patch is not None and (patch_call or call.canonical_action in {EDIT, WRITE})
-                and patch[:128].lstrip().startswith(("*** Begin Patch", "diff --git ", "--- "))):
+        body = _recorded_patch(arguments) if patch_call or call.canonical_action in {EDIT, WRITE} else None
+        if body is not None:
+            patch, exact = body
             inverse_pairs.clear()
             if not _small_text(patch):
                 unavailable.add("patch_limit")
                 continue
             try:
-                fragments, renames = _recorded_patch(patch)
+                fragments, renames = _lineage_patch(patch, exact=exact)
             except (ValueError, OverflowError):
                 unavailable.add("invalid_patch")
                 continue

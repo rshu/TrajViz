@@ -206,6 +206,9 @@ def test_exact_new_range_survives_a_short_preceding_hunk():
     first, second = [row["hunk"] for row in lineage.build_repository_lineage(run)["rows"]]
     assert not first["complete"] and first["new_start"] is None
     assert second["complete"] and second["new_start"] == 15
+    malformed_header = good.replace("@@ -7", "@@ invalid @@\n@@ -7")
+    [row] = lineage.build_repository_lineage(_scope(_step(_tool("apply_patch", {"patch": malformed_header}))))["rows"]
+    assert row["hunk"]["old_start"] == 7 and row["hunk"]["new_start"] == 15
     impossible = good.replace("@@ -7 +15 @@", "@@ -0,1 +0,1 @@")
     run = _scope(_step(_tool("apply_patch", {"patch": impossible})))
     [row] = lineage.build_repository_lineage(run)["rows"]
