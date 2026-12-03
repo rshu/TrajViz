@@ -385,6 +385,47 @@ def _step(document: dict, native: dict, index: int, source_path: str, unsupporte
     return row
 
 
+def _launch_order(documents: list[dict], launches: dict[str, set], referenced: dict[str, str],
+                  rows: list[dict]) -> list[dict]:
+    """Splice each referenced child's rows in after the row that places it.
+
+    A child with a unique recorded launch follows its launching row. Any
+    other referenced child (no call ID, several calls or several rows)
+    follows its parent's first referencing row, as its trajectory existed by
+    then; placement claims no launch. Siblings placed at one row keep their
+    embedded order. A child its parent never references has no recorded
+    position, so it still follows all rows of its parent document. Each
+    subtree stays contiguous, so a step window that truncates the list drops
+    the latest recorded work rather than every delegated document.
+    Timestamps are optional in ATIF and cannot place untimed rows.
+    """
+    placed, trailing = defaultdict(list), defaultdict(list)
+    for document in documents[1:]:
+        launch = launches.get(document["pointer"], set())
+        anchor = next(iter(launch))[1] if len(launch) == 1 else referenced.get(document["pointer"])
+        if anchor is not None:
+            placed[anchor].append(document)
+        else:
+            trailing[document["parent_pointer"]].append(document)
+    ordered = []
+
+    def emit(document: dict) -> None:  # Recursion is bounded by MAX_EMBEDDED_DEPTH.
+        for row in document["rows"]:
+            ordered.append(row)
+            for child in placed.get(row["id"], ()):
+                emit(child)
+        for child in trailing.get(document["pointer"], ()):
+            emit(child)
+
+    emit(documents[0])
+    # A launch or reference always names a row of the child's parent
+    # document; keep the document order if that ever fails to place every
+    # row exactly once.
+    if len(ordered) != len(rows) or {id(row) for row in ordered} != {id(row) for row in rows}:
+        return rows
+    return ordered
+
+
 def _convert(raw: Any, source_path: str) -> dict:
     unsupported: set[str] = set()
     warnings: set[str] = set()
@@ -470,12 +511,14 @@ def _convert(raw: Any, source_path: str) -> dict:
             document["rows"].append(row)
             rows.append(row)
     launches = defaultdict(set)
+    referenced: dict[str, str] = {}
     for document in documents:
         for reference, row, call_id, _reference_pointer in document["references"]:
             child = document["children"].get(reference.get("trajectory_id"))
             if child is None:
                 warnings.add("Some ATIF child references are unresolved or external; no referenced path was opened.")
                 continue
+            referenced.setdefault(child["pointer"], row["id"])  # References are recorded in row order.
             if call_id is not None:
                 launches[child["pointer"]].add((document["pointer"], row["id"], row["message_id"], call_id))
     for document in documents:
@@ -488,6 +531,7 @@ def _convert(raw: Any, source_path: str) -> dict:
                                     launch_parent_message_id=parent_message_id, launch_parent_step_id=parent_id)
         elif len(launch) > 1:
             warnings.add("An ATIF child has multiple possible launch calls; its task ownership is left unresolved.")
+    rows = _launch_order(documents, launches, referenced, rows)
     if unsupported:
         warnings.add("Unrecognized ATIF fields are retained in the source document and are not treated as runtime evidence.")
     if any(document["native"].get("continued_trajectory_ref") is not None for document in documents):

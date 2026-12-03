@@ -101,8 +101,12 @@ def test_atif_execution_timeline_excludes_copied_history_before_selecting_origin
                for reference in recorded.customdata)
     assert all(reference["native_step_id"] == long_run.steps[reference["workflow_index"]]["_atif"]["native_step_id"]
                for reference in recorded.customdata)
-    assert not ({0, 1, 128} & {reference["workflow_index"] for reference in recorded.customdata})
-    assert {3, 45, 61} <= {reference["workflow_index"] for reference in recorded.customdata}
+    copied = {step["index"] for step in long_run.steps if step["_atif"]["is_copied_context"]}
+    dispatch_and_system = {step["index"] for step in long_run.steps
+                           if step["role"] == "system" or step["_atif"]["llm_call_count"] == 0}
+    assert len(copied) == len(dispatch_and_system) == 3
+    assert not (copied & {reference["workflow_index"] for reference in recorded.customdata})
+    assert dispatch_and_system <= {reference["workflow_index"] for reference in recorded.customdata}
     assert all(step["duration"] is None for step in long_run.steps)
     assert long_run.metrics["wall_clock"] == 125
     assert long_run.steps[0]["time_created_ms"] < 1767225600000

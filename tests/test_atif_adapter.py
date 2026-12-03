@@ -109,13 +109,84 @@ def test_embedded_session_ids_are_not_document_ids_and_only_explicit_calls_creat
         {"source_call_id": "call-1", "subagent_trajectory_ref": [{"trajectory_id": "b"}]},
     ]}), session_id="same-run", trajectory_id="root", subagent_trajectories=children)
     _, steps = imported(raw)
-    root, a, b = steps
+    root, b, a = steps  # The launched child follows its launching row.
     assert root["session_id"] == a["session_id"] == b["session_id"] == "same-run"
     assert a["agent"] != b["agent"] and a["thread_id"] != b["thread_id"]
     assert "parent_agent_id" in a and a["parent_agent_id"] == ""
     assert "_spawn_call_id" not in a and b["_spawn_call_id"] == "call-1"
     assert b["parent_id"] == root["id"]
     assert b["field_evidence"]["text"]["source_refs"][0]["json_pointer"] == "/subagent_trajectories/1/steps/0/message"
+
+
+def test_embedded_children_follow_their_unique_launch_row():
+    def launch(position, *children):
+        return agent_step(position, tool_calls=[tool(f"launch-{child}") for child in children], observation={
+            "results": [{"source_call_id": f"launch-{child}", "subagent_trajectory_ref": [{"trajectory_id": child}]}
+                        for child in children]})
+
+    grandchild = document(agent_step(), agent_step(2), trajectory_id="g")
+    launched = document(launch(1, "g"), agent_step(2), trajectory_id="b", subagent_trajectories=[grandchild])
+    raw = document({"step_id": 1, "source": "user", "message": "Delegate the review"}, launch(2, "b", "c"),
+                   agent_step(3), trajectory_id="root", subagent_trajectories=[
+                       document(agent_step(), agent_step(2), trajectory_id="a"), launched,
+                       document(agent_step(), trajectory_id="c")])
+    converted, steps = imported(raw)
+    # Truncating the flattened rows must drop the latest work, not every
+    # delegated document: a launched child follows its launching row.
+    assert [f"{step['_atif']['trajectory_id']}:{step['_atif']['native_step_id']}" for step in steps] == [
+        "root:1", "root:2", "b:1", "g:1", "g:2", "b:2", "c:1", "root:3", "a:1", "a:2"]
+    assert [step["index"] for step in steps] == list(range(10))
+    expected = {(entry["document_pointer"], number) for entry in converted["_atif_documents"]
+                for number in range(1, entry["steps"] + 1)}
+    assert sorted((step["_atif"]["document_pointer"], step["_atif"]["native_step_id"]) for step in steps) == sorted(expected)
+    for step in steps:
+        assert step["raw_index"] == step["_atif"]["native_step_id"] - 1
+        assert step["_atif"]["step_pointer"] == f"{step['_atif']['document_pointer']}/steps/{step['raw_index']}"
+    by_identity = {step["_atif"]["trajectory_id"]: step for step in steps}
+    assert by_identity["b"]["parent_id"] == by_identity["c"]["parent_id"] == "atif:root:step:2"
+    assert by_identity["g"]["parent_id"] == "atif:/subagent_trajectories/1:step:1"
+    assert "_spawn_call_id" not in by_identity["a"]
+
+
+def test_children_without_a_unique_call_link_follow_their_first_referencing_row():
+    def referencing(position, child, *call_ids, linked=True):
+        return agent_step(position, tool_calls=[tool(identity) for identity in call_ids], observation={"results": [
+            {"subagent_trajectory_ref": [{"trajectory_id": child}], **({"source_call_id": identity} if linked else {})}
+            for identity in call_ids]})
+
+    raw = document({"step_id": 1, "source": "user", "message": "Delegate the reviews"},
+                   referencing(2, "unlinked", "launch", linked=False), referencing(3, "twice", "first", "second"),
+                   referencing(4, "repeated", "early"), agent_step(5), referencing(6, "repeated", "late"), agent_step(7),
+                   trajectory_id="root", subagent_trajectories=[
+                       document(agent_step(), trajectory_id=identity)
+                       for identity in ("unreferenced", "unlinked", "twice", "repeated")])
+    converted, steps = imported(raw)
+    # A recorded reference places a child even when no single call owns it,
+    # so a step window keeps early delegated work. Only a child its parent
+    # never references has no recorded position and still trails.
+    assert [f"{step['_atif']['trajectory_id']}:{step['_atif']['native_step_id']}" for step in steps] == [
+        "root:1", "root:2", "unlinked:1", "root:3", "twice:1", "root:4", "repeated:1", "root:5", "root:6", "root:7",
+        "unreferenced:1"]
+    assert [step["index"] for step in steps] == list(range(11))
+    # Placement claims no launch: ownership still needs one call-linked launch.
+    children = [step for step in steps if step["is_sub_agent"]]
+    assert len(children) == 4
+    assert not any("_spawn_call_id" in step or step.get("parent_id") for step in children)
+    assert not any("launch_parent_step_id" in step["_atif"] for step in children)
+    assert any("multiple possible launch" in warning for warning in converted["_load_warnings"])
+
+
+def test_a_unique_launch_places_its_child_despite_an_earlier_unlinked_reference():
+    reference = {"subagent_trajectory_ref": [{"trajectory_id": "child"}]}
+    raw = document(agent_step(1, observation={"results": [reference]}), agent_step(2),
+                   agent_step(3, tool_calls=[tool("launch")], observation={"results": [
+                       {"source_call_id": "launch", **reference}]}), agent_step(4),
+                   trajectory_id="root", subagent_trajectories=[document(agent_step(), trajectory_id="child")])
+    _, steps = imported(raw)
+    assert [f"{step['_atif']['trajectory_id']}:{step['_atif']['native_step_id']}" for step in steps] == [
+        "root:1", "root:2", "root:3", "child:1", "root:4"]
+    # The child follows the row that owns it, so its launch link points back.
+    assert steps[3]["parent_id"] == steps[2]["id"] and steps[3]["_spawn_call_id"] == "launch"
 
 
 def test_ambiguous_child_launches_remain_unassigned_and_repeated_identical_refs_are_safe():
@@ -130,7 +201,8 @@ def test_ambiguous_child_launches_remain_unassigned_and_repeated_identical_refs_
         {"source_call_id": "call-2", "subagent_trajectory_ref": refs},
     ]}))
     converted, steps = imported(raw)
-    assert "_spawn_call_id" not in steps[-1]
+    [step] = [step for step in steps if step["is_sub_agent"]]
+    assert "_spawn_call_id" not in step and not step.get("parent_id")
     assert any("multiple possible launch" in warning for warning in converted["_load_warnings"])
 
 

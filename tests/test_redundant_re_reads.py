@@ -139,6 +139,37 @@ class DetectRedundantReReadsTests(unittest.TestCase):
         ]
         self.assertEqual(detect_redundant_re_reads(steps), [])
 
+    def test_atif_documents_sharing_a_session_keep_separate_read_contexts(self):
+        # Embedded ATIF documents can share one run-wide session id, yet each
+        # holds its own context. A delegated reviewer's reads neither make the
+        # parent's later read redundant nor depend on the parent's reads.
+        child = "/subagent_trajectories/0"
+        steps = [
+            _step(1, [_read()], session_id="shared", _atif={"document_pointer": ""}),
+            _step(2, [_write()], session_id="shared", _atif={"document_pointer": ""}),
+            _step(3, [_read()], session_id="shared", _atif={"document_pointer": child}),
+            _step(4, [_read()], session_id="shared", _atif={"document_pointer": child}),
+            _step(5, [_read()], session_id="shared", _atif={"document_pointer": ""}),
+            _step(6, [_read()], session_id="shared", _atif={"document_pointer": child + "/subagent_trajectories/0"}),
+        ]
+        self.assertEqual(
+            detect_redundant_re_reads(steps),
+            [{"path": "src/app.py", "count": 1, "steps": [4]}],
+        )
+
+    def test_a_write_in_any_atif_document_justifies_re_reads_in_the_others(self):
+        # All documents of one ATIF import act on one recorded workspace, so a
+        # child's write stales the parent's read whatever their session ids.
+        rewrite = {"tool_name": "bash", "status": "completed", "input": {"command": "git apply"}, "output": ""}
+        for session, call in (("shared", _write()), ("child-session", _write()), ("child-session", rewrite)):
+            steps = [
+                _step(1, [_read()], session_id="shared", _atif={"document_pointer": ""}),
+                _step(2, [call], session_id=session, _atif={"document_pointer": "/subagent_trajectories/0"}),
+                _step(3, [_read()], session_id="shared", _atif={"document_pointer": ""}),
+            ]
+            with self.subTest(session=session, tool=call["tool_name"]):
+                self.assertEqual(detect_redundant_re_reads(steps), [])
+
     def test_single_read_is_never_flagged(self):
         steps = [_step(1, [_read()])]
         self.assertEqual(detect_redundant_re_reads(steps), [])

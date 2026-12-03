@@ -628,8 +628,10 @@ def build_message_metrics(steps: list[dict]) -> list[dict]:
         # An explicit request/tool join establishes provenance, not nested
         # timing. A tool's execution may start after this model span ends.
         row["tool_time_share"] = None
+        sidecar = step.get("field_evidence")
         row["availability"] = (dict(step["_otel"].get("fields", {})) if is_otel_step(step) else {
-            field: entry.get("status", "unknown") for field, entry in step.get("field_evidence", {}).items()
+            field: get_field_evidence(step, field)["status"]
+            for field in (sidecar if isinstance(sidecar, dict) else ()) if isinstance(field, str)
         })
     return rows
 
