@@ -12,15 +12,17 @@ import gradio as gr
 
 from ...i18n import text, translate
 from ..presenters import review_notes as present
-from ..review_notes import (_text, build_review_notes, create_review_notes, read_review_notes_file, revise_review_note,
+from ..review_notes import (ReviewNotesError, _text, build_review_notes, create_review_notes, read_review_notes_file, revise_review_note,
                             validate_review_notes, validate_review_notes_import)
 from .shared import is_latest_run
 
 _PAGE = 20
 _FAILED = "The notes could not be updated. Review the source, alias, note and revision history."
 # Refusals the reviewer can correct in a named field; anything else stays generic.
+_SOURCE_CHANGED = "The current recording or its step anchors differ. Load the recording used to save this notebook."
 _REFUSALS = {"invalid_alias": "Enter a local reviewer alias of up to 128 printable characters.",
-             "target_changed": "The selected Workflow step changed after the preview. Preview the note again."}
+             "target_changed": "The selected Workflow step changed after the preview. Preview the note again.",
+             "review_snapshot_mismatch": _SOURCE_CHANGED, "review_step_mismatch": _SOURCE_CHANGED}
 DOWNLOAD_JS = """(payload) => {
  if (typeof payload !== 'string' || !payload) return;
  const url = URL.createObjectURL(new Blob([payload], {type:'application/json;charset=utf-8'}));
@@ -258,7 +260,8 @@ def bind(refs: NotesRefs, shared, navigation, *, language=None, load_events=()):
             else:
                 return pack({})
         except Exception as exc:
-            values = {"status": present.status(_REFUSALS.get(str(exc), _FAILED) if type(exc) is ValueError else _FAILED)}
+            code = exc.code if isinstance(exc, ReviewNotesError) else str(exc) if type(exc) is ValueError else ""
+            values = {"status": present.status(_REFUSALS.get(code, _FAILED))}
             if action == "upload":
                 values["upload"] = None
         if "state" in values:

@@ -172,6 +172,21 @@ def test_rejected_upload_preserves_populated_draft_applied_payload_and_editor(ed
     assert json.loads(saved["payload"])["notes"][0]["revisions"][-1]["body"] == "Unapplied populated draft"
 
 
+def test_import_names_a_source_binding_mismatch(editor, tmp_path):
+    from agent_trajviz.insight.review_notes import create_review_notes
+
+    notebook = create_review_notes(source(), review_id="different-recording")
+    selected = tmp_path / "review.json"
+    selected.write_text(json.dumps(notebook.to_dict()), encoding="utf-8")
+    run = source()
+    run.steps[0]["text_preview"] = "Different recorded user prompt"
+    state, navigation, _request = start(run)
+    rejected = call(editor, "review_notes_upload", run, state, navigation, gr.Request(), str(selected))
+    assert "The current recording or its step anchors differ." in rejected["status"]
+    assert rejected["state"] == gr.skip()
+    assert rejected["apply_import"] == gr.skip()
+
+
 def test_import_is_explicit_and_same_notebook_forks_do_not_replace_notes(editor, tmp_path):
     run = source()
     state, nav, _req = start(run)
