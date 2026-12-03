@@ -21,6 +21,7 @@ from agent_trajviz.insight.presenters.workflow import build_workflow_page, bound
 from agent_trajviz.insight.ui import workflow_tab
 from agent_trajviz.insight.ui.shared import SharedState, record_latest_run
 from test_tasks_workflow_http import _call, _load as _http_load, tasks_dashboard as tasks_dashboard
+from test_workflow_keyboard_js import navigation_js as navigation_js
 
 
 def make_run(count=2105):
@@ -387,18 +388,18 @@ class _ElementTree(HTMLParser):
 
 
 # Elements built from _ElementTree with closest/querySelector over simple
-# selectors (tag, #id, .class, [attr], [attr="value"], descendant, comma lists).
+# selectors (tag, #id, .class, [attr], [attr="value"], [attr^="prefix"], descendants, comma lists).
 # Anything else throws, so a guard the stand-in cannot evaluate fails loudly.
 _NODE_DOM = r"""
 function compound(text) {
   const parsed = {tag: null, id: null, classes: [], attributes: []};
-  const token = /([a-z][\w-]*)|#([\w-]+)|\.([\w-]+)|\[([\w-]+)(?:=(?:"([^"]*)"|'([^']*)'))?\]/giy;
+  const token = /([a-z][\w-]*)|#([\w-]+)|\.([\w-]+)|\[([\w-]+)(?:(\^?=)(?:"([^"]*)"|'([^']*)'))?\]/giy;
   let match;
   while (token.lastIndex < text.length && (match = token.exec(text))) {
     if (match[1]) parsed.tag = match[1].toLowerCase();
     else if (match[2]) parsed.id = match[2];
     else if (match[3]) parsed.classes.push(match[3]);
-    else parsed.attributes.push([match[4], match[5] ?? match[6]]);
+    else parsed.attributes.push([match[4], match[5], match[6] ?? match[7]]);
   }
   if (!text || token.lastIndex !== text.length) throw new Error('Unsupported selector: ' + text);
   return parsed;
@@ -407,8 +408,12 @@ function matchesCompound(element, part) {
   const classes = (element.getAttribute('class') || '').split(/\s+/);
   return (!part.tag || element.tag === part.tag) && (!part.id || element.getAttribute('id') === part.id)
     && part.classes.every(name => classes.includes(name))
-    && part.attributes.every(([name, value]) => value === undefined
-      ? element.getAttribute(name) !== null : element.getAttribute(name) === value);
+    && part.attributes.every(([name, operator, value]) => {
+      const actual = element.getAttribute(name);
+      if (operator === '=') return actual === value;
+      if (operator === '^=') return actual !== null && actual.startsWith(value);
+      return actual !== null;
+    });
 }
 function matchesSelector(element, selector) {
   return selector.split(',').some(alternative => {
@@ -464,13 +469,15 @@ class Element {
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js executes the shipped selection bridge")
-def test_spawn_chip_click_does_not_select_its_card():
+def test_spawn_chip_click_does_not_select_its_card(navigation_js):
     """The in-card "spawned by #N" chip opens the spawning step, not the sub-agent card around it."""
     run = tv.load(Path(__file__).parent / "fixtures/claude_current/session-current.jsonl")
     loaded = _load(run)
     tree = _ElementTree(f"<div id='wf-detail-store'>{loaded['detail_store']}</div>{loaded['workflow_html']}").root
     source = workflow_tab.WORKFLOW_JS.split("/* Server-owned selection:", 1)[1]
     source = source[source.index("window.__wfPendingNavigation"):]
+    links = navigation_js.split("if (!window.__tvStepLinkHandler)", 1)[1].split("/* __TV_MAIN_TAB_KEYS_BEGIN__ */", 1)[0]
+    links = "if (!window.__tvStepLinkHandler)" + links
     script = r"""
 const assert = require('node:assert/strict');
 """ + _NODE_DOM + "const body = new Element(" + json.dumps(tree) + r""");
@@ -485,15 +492,15 @@ const document = {
 const history = {state: null, pushState() {}, replaceState() {}};
 const window = {location: {hash: '', pathname: '/', search: ''}, tvActiveMainTab: () => 'Workflow',
   tvSetGradioText: (selector, text) => messages.push(JSON.parse(text)),
-  // With Workflow open, the app's tvGotoWorkflowStep reaches tvNavigateWorkflow synchronously.
-  tvGotoWorkflowStep: (index, options) => window.tvNavigateWorkflow('index', index, options || {})};
+  // For an open Workflow, the dashboard link request reaches the mounted bridge.
+  tvRequestWorkflowNavigation: (kind, value, options) => window.tvNavigateWorkflow(kind, value, options)};
 class MutationObserver { observe() {} }
 class CustomEvent { constructor(type, options) { this.type = type; this.detail = options.detail; } }
 function setTimeout() {}
-""" + source + r"""
+""" + source + links + r"""
 function click(target) {
   // Target and bubble phases: inline handlers from the target up, then document listeners.
-  const event = {target, stopped: false, stopPropagation() { this.stopped = true; }, preventDefault() {}};
+  const event = {target, detail: 1, stopped: false, stopPropagation() { this.stopped = true; }, preventDefault() {}};
   for (let node = target; node && !event.stopped; node = node.parentElement) {
     const handler = node.getAttribute('onclick');
     if (handler) new Function('event', handler).call(node, event);
@@ -503,9 +510,9 @@ function click(target) {
 const sent = () => messages.splice(0).map(message => [message.kind, message.value]);
 const card = body.querySelector('.wf-card[data-step-position="2"]');
 const chip = card.querySelector('.insight-step-link');
-assert.match(chip.getAttribute('onclick'), /tvGotoWorkflowStep\(1\)/);
+assert.equal(chip.getAttribute('href'), '#tv-position-1');
 click(chip);
-assert.deepEqual(sent(), [['index', 1]]);
+assert.deepEqual(sent(), [['position', 1]]);
 click(card.querySelector('.wf-preview'));
 assert.deepEqual(sent(), [['position', 2]]);
 """

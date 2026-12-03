@@ -11,6 +11,7 @@ import pytest
 
 import agent_trajviz as tv
 from agent_trajviz.insight.formats.opencode_v2 import FOREGROUND_SUBAGENT_JOIN, FOREGROUND_SUBAGENT_RESUME
+from agent_trajviz.insight.rendering import render_workflow_html
 from test_opencode_native_joins import _family, _load_native
 from test_tasks_workflow_http import _call, _load, tasks_dashboard as tasks_dashboard
 
@@ -162,6 +163,14 @@ def test_resume_needs_independent_parent_and_an_earlier_distinct_receipt(tmp_pat
                for edge in run.view("execution_evidence").data["relations"] if edge["kind"] == "spawns"
                for ref in edge["source_refs"])
     assert all(row["source_ref"].get("call_id") != "call_continue" for row in run.view("wait_accounting").data["waits"])
+
+
+def test_follow_up_only_workflow_does_not_suggest_the_resume_as_a_launch(tmp_path):
+    run, _ = _load_native(tmp_path, _continued_family())
+    tail = run.steps[4:]
+    before = render_workflow_html(tail)
+    assert any(row["is_sub_agent"] for row in tail)
+    assert "spawned by" not in before and "Possible launch" not in before
 
 
 @pytest.mark.parametrize(("position", "path", "value", "original_edges"), [
