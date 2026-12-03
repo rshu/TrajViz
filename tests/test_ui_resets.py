@@ -125,22 +125,24 @@ class SingleLoadPathTests(unittest.TestCase):
         self.assertEqual({bf.trigger_after for bf in exports}, entries)
         self.assertEqual(len(exports), len(entries), "each load prepares one HTML report")
 
-    def test_the_load_resets_are_registered_once_each(self):
+    def test_the_reference_reset_is_registered_once_for_each_load(self):
         app, cfg = _app()
         load_btn = _component_id(cfg, "button", "value", _LOAD_BUTTON_LABEL)
         entries = _load_entry_ids(app)
-        by_name: dict[str, list] = {}
-        for bf in _fns(app):
-            name = getattr(bf.fn, "__name__", "")
-            if name in ("_reset_labels", "_clear_attribution"):
-                by_name.setdefault(name, []).append(bf)
-        for name in ("_reset_labels", "_clear_attribution"):
-            with self.subTest(reset=name):
-                bound = by_name.get(name, [])
-                self.assertEqual({bf.trigger_after for bf in bound}, entries)
-                self.assertEqual(len(bound), len(entries), f"{name} must run once per load")
-                for reset in bound:
-                    self.assertNotIn((load_btn, "click"), list(reset.targets))
+        bound = [bf for bf in _fns(app) if getattr(bf.fn, "__name__", "") == "_clear_attribution"]
+        self.assertEqual({bf.trigger_after for bf in bound}, entries)
+        self.assertEqual(len(bound), len(entries))
+        for reset in bound:
+            self.assertNotIn((load_btn, "click"), list(reset.targets))
+
+    def test_trajectory_load_resets_label_upload_and_review_in_the_same_response(self):
+        app, cfg = _app()
+        labels = _component_id(cfg, "file", "label", "Labels (optional)")
+        for entry in _load_entry_ids(app):
+            outputs = app.fns[entry].outputs
+            self.assertIn(labels, [component._id for component in outputs])
+            self.assertIn("label-review-inspect", [getattr(component, "elem_id", None) for component in outputs])
+        self.assertFalse(any(getattr(bf.fn, "__name__", "") == "_reset_labels" for bf in _fns(app)))
 
     def test_optional_reference_clear_and_identity_refresh_follow_the_single_load_in_order(self):
         app, cfg = _app()

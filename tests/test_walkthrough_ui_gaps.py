@@ -4,12 +4,14 @@ from __future__ import annotations
 import json
 from unittest.mock import patch
 
+import gradio as gr
 import pytest
 
 import agent_trajviz as tv
 from agent_trajviz.insight.insight import build_ui
-from agent_trajviz.insight.presenters.label_ui import validate_labels_for_run
+from agent_trajviz.insight.presenters.label_ui import build_label_ui_payload_from_data, validate_labels_for_run
 from agent_trajviz.insight.ui import upload
+from agent_trajviz.insight.ui.shared import record_latest_run
 
 
 def _run():
@@ -142,7 +144,29 @@ def test_label_actions_leave_trajectory_warnings_to_the_trajectory_loader(app):
     loader = _handler(app, "_do_load")
     warning_summary = next(component for component in loader.outputs
                           if getattr(component, "elem_id", None) == "trajectory-warning-summary")
-    for action in ("do_load_labels", "_reset_labels"):
-        handler = _handler(app, action)
-        assert warning_summary not in handler.inputs
-        assert warning_summary not in handler.outputs
+    handler = _handler(app, "do_load_labels")
+    assert warning_summary not in handler.inputs
+    assert warning_summary not in handler.outputs
+
+
+def test_superseded_label_upload_cannot_replace_the_current_charts(app, tmp_path):
+    labels = tmp_path / "old-labels.json"
+    labels.write_text(json.dumps({"taxonomy_version": "v1", "steps": [{
+        "index": 1, "phase": "understand", "action": "code_reading",
+    }]}))
+    previous, current = _run(), _run()
+    request = gr.Request(session_hash="label-replacement-during-render")
+    handler = _handler(app, "do_load_labels")
+
+    def switch_after_render(*args, **kwargs):
+        payload = build_label_ui_payload_from_data(*args, **kwargs)
+        record_latest_run(request.session_hash, current)
+        return payload
+
+    record_latest_run(request.session_hash, previous)
+    try:
+        with patch("agent_trajviz.insight.ui.overview_tab.build_label_ui_payload_from_data", side_effect=switch_after_render):
+            assert handler.fn(str(labels), False, previous, request) == (gr.skip(),) * len(handler.outputs)
+        assert "Labels loaded" in handler.fn(str(labels), False, current, request)[0]
+    finally:
+        record_latest_run(request.session_hash, None)

@@ -1,0 +1,188 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:agent-trajviz:review:label-review:1",
+  "title": "Step label review",
+  "description": "Source-bound human corrections to imported phase and action labels.",
+  "type": "object",
+  "required": [
+    "type",
+    "schema_version",
+    "source",
+    "corrections"
+  ],
+  "properties": {
+    "type": {
+      "const": "agent-trajviz-label-review"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "source": {
+      "type": "object",
+      "required": [
+        "snapshot_sha256",
+        "step_count",
+        "baseline_sha256"
+      ],
+      "properties": {
+        "snapshot_sha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "step_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "baseline_sha256": {
+          "$ref": "#/$defs/digest"
+        }
+      },
+      "additionalProperties": false
+    },
+    "corrections": {
+      "type": "array",
+      "minItems": 0,
+      "maxItems": 500,
+      "items": {
+        "$ref": "#/$defs/correction"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "digest": {
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 64,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "correction": {
+      "type": "object",
+      "required": [
+        "step_position",
+        "revisions"
+      ],
+      "properties": {
+        "step_position": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 99999
+        },
+        "revisions": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/current"
+              },
+              {
+                "$ref": "#/$defs/withdrawn"
+              }
+            ]
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "current": {
+      "type": "object",
+      "required": [
+        "revision",
+        "parent_sha256",
+        "reviewer",
+        "timestamp",
+        "state",
+        "phase",
+        "action",
+        "rationale"
+      ],
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "parent_sha256": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/digest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reviewer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "timestamp": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "state": {
+          "const": "current"
+        },
+        "phase": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "action": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "rationale": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        }
+      },
+      "additionalProperties": false
+    },
+    "withdrawn": {
+      "type": "object",
+      "required": [
+        "revision",
+        "parent_sha256",
+        "reviewer",
+        "timestamp",
+        "state"
+      ],
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "parent_sha256": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/digest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reviewer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "timestamp": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "state": {
+          "const": "withdrawn"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

@@ -50,6 +50,8 @@ class ApiSurfaceTests(unittest.TestCase):
             "review_extract_schema", "MaskedReplay", "MaskedReplayError", "prepare_masked_replay",
             "TaskIntents", "TaskIntentsError", "build_task_intent_review", "create_task_intents", "read_task_intents",
             "remove_task_intent_segment", "save_task_intent_segment", "task_intents_schema", "validate_task_intents",
+            "LabelReview", "LabelReviewError", "apply_label_review", "create_label_review", "label_review_baseline",
+            "label_review_schema", "read_label_review", "revise_label_review", "validate_label_review", "validate_label_review_import",
             "EvaluatorReportError", "inspect_swebench_report", "link_swebench_report", "swebench_result_receipt_schema",
             "WorkflowBookmarks", "WorkflowBookmarksError", "create_workflow_bookmarks", "read_workflow_bookmarks",
             "remove_workflow_bookmark", "save_workflow_bookmark", "validate_workflow_bookmarks", "workflow_bookmarks_schema",
@@ -89,6 +91,18 @@ class ApiSurfaceTests(unittest.TestCase):
                                            "segment_id: 'str') -> 'TaskIntents'",
             "build_task_intent_review": "(run: 'Trajectory', doc: 'TaskIntents | Mapping[str, Any]') -> 'dict[str, Any]'",
             "task_intents_schema": "() -> 'dict[str, Any]'",
+            "label_review_baseline": "(run: 'Trajectory', labels: 'Mapping[str, Any]') -> 'dict[str, Any]'",
+            "create_label_review": "(run: 'Trajectory', labels: 'Mapping[str, Any]') -> 'LabelReview'",
+            "label_review_schema": "() -> 'dict[str, Any]'",
+            "read_label_review": "(run: 'Trajectory', labels: 'Mapping[str, Any]', data: 'bytes') -> 'LabelReview'",
+            "apply_label_review": "(run: 'Trajectory', labels: 'Mapping[str, Any]', doc: 'LabelReview | Mapping[str, Any]') -> 'dict[str, Any]'",
+            "revise_label_review": "(run: 'Trajectory', labels: 'Mapping[str, Any]', doc: 'LabelReview | Mapping[str, Any]', *, "
+                                   "step_position: 'int', reviewer: 'str', timestamp: 'str', phase: 'str | None' = None, "
+                                   "action: 'str | None' = None, rationale: 'str | None' = None, withdraw: 'bool' = False, "
+                                   "expected_document_sha256: 'str | None' = None) -> 'LabelReview'",
+            "validate_label_review": "(run: 'Trajectory', labels: 'Mapping[str, Any]', doc: 'LabelReview | Mapping[str, Any]') -> 'LabelReview'",
+            "validate_label_review_import": "(run: 'Trajectory', labels: 'Mapping[str, Any]', doc: 'LabelReview | Mapping[str, Any]', "
+                                            "previous: 'LabelReview | Mapping[str, Any] | None' = None) -> 'LabelReview'",
             "inspect_swebench_report": "(data: 'bytes') -> 'dict[str, Any]'",
             "link_swebench_report": "(run: 'Trajectory', data: 'bytes') -> 'dict[str, Any]'",
             "swebench_result_receipt_schema": "() -> 'dict[str, Any]'",
@@ -137,7 +151,8 @@ class ApiSurfaceTests(unittest.TestCase):
             self.assertTrue(hasattr(tv.Trajectory, member), member)
 
     def test_every_error_is_a_trajviz_error(self):
-        for error in (tv.LoadError, tv.ReportError, tv.MissingExtraError, tv.PluginError, tv.RequestCaptureError, tv.TaskDefinitionsError):
+        for error in (tv.LoadError, tv.ReportError, tv.MissingExtraError, tv.PluginError, tv.RequestCaptureError,
+                      tv.TaskDefinitionsError, tv.LabelReviewError):
             self.assertTrue(issubclass(error, tv.TrajVizError), error)
         self.assertTrue(issubclass(tv.MissingExtraError, ImportError))
         self.assertTrue(issubclass(tv.ReportError, ValueError))

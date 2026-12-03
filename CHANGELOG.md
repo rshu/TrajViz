@@ -9,6 +9,9 @@ change the public API (the names exported from `agent_trajviz`).
 
 ### Added
 
+- Review imported step labels at exact Workflow positions, with revision
+  history, original and reviewed charts, and offline JSON replay.
+
 - Record explicitly selected, completed provider exchanges as a validated
   request capture bound to an exact trajectory.
 

@@ -19,6 +19,7 @@ from ...i18n.ui import language_selector
 from ..presenters.overview import load_warnings_html
 from ..report import ReportError, write_report_file
 from ..session import LoadedSession
+from .local_artifact_upload import LocalArtifactUpload
 from .shared import SharedState, drop_latest_run, format_choices
 
 logger = logging.getLogger(__name__)
@@ -82,7 +83,7 @@ def _input_fields() -> dict[str, Any]:
                     interactive=False,
                 )
         with gr.Column(scale=2, min_width=200):
-            label_file_upload = gr.File(
+            label_file_upload = LocalArtifactUpload(
                 label="Labels (optional)",
                 file_types=[".json"],
                 height=96,
@@ -137,6 +138,8 @@ def load_slots(refs: UploadRefs) -> dict:
         "upload_accordion": refs.upload_accordion,
         "summary_banner": refs.summary_banner,
         "export_btn": refs.export_btn,
+        "label_file_upload": refs.label_file_upload,
+        "label_badge_html": refs.label_badge_html,
     }
 
 
@@ -151,10 +154,11 @@ _TEMP_REVIEW_EXTRACT_PREFIX = "trajviz-review-extract-"
 _TEMP_BOOKMARKS_PREFIX = "trajviz-workflow-bookmarks-"
 _TEMP_TASK_INTENTS_PREFIX = "trajviz-task-intents-"
 _TEMP_MASKED_REPLAY_PREFIX = "trajviz-masked-replay-"
+_TEMP_LABEL_REVIEW_PREFIX = "trajviz-label-review-"
 _TEMP_EXPORT_PREFIXES = (_TEMP_EXPORT_PREFIX, _TEMP_ISSUES_EXPORT_PREFIX, _TEMP_TASKS_EXPORT_PREFIX,
                          _TEMP_TRAJECTORY_EXPORT_PREFIX, _TEMP_IMPORT_REPORT_PREFIX, _TEMP_WAIT_EXPORT_PREFIX, _TEMP_ANALYSIS_BUNDLE_PREFIX,
                          _TEMP_REVIEW_EXTRACT_PREFIX, _TEMP_BOOKMARKS_PREFIX, _TEMP_TASK_INTENTS_PREFIX,
-                         _TEMP_MASKED_REPLAY_PREFIX)
+                         _TEMP_MASKED_REPLAY_PREFIX, _TEMP_LABEL_REVIEW_PREFIX)
 _EXPORT_KIND_BY_PREFIX = {
     _TEMP_EXPORT_PREFIX: "report",
     _TEMP_ISSUES_EXPORT_PREFIX: "issues",
@@ -167,6 +171,7 @@ _EXPORT_KIND_BY_PREFIX = {
     _TEMP_BOOKMARKS_PREFIX: "workflow_bookmarks",
     _TEMP_TASK_INTENTS_PREFIX: "task_intents",
     _TEMP_MASKED_REPLAY_PREFIX: "masked_replay",
+    _TEMP_LABEL_REVIEW_PREFIX: "label_review",
 }
 # Keyed by (Gradio session hash, export kind). One process serves every viewer;
 # replacing an export of the same kind deletes only that kind's previous dir so
@@ -342,9 +347,11 @@ def pack_load(session: LoadedSession | None = None, *, dark: bool = False, banne
     """
     del dark
     export_off = _export_off()
+    label_reset = {"label_file_upload": gr.update(value=None), "label_badge_html": ""}
     if session is None:
         has_banner = bool(banner)
         return {
+            **label_reset,
             "summary_area": gr.update(visible=has_banner),
             "upload_accordion": gr.update(),
             "summary_banner": gr.update(value=f'<div class="summary-banner">{banner}</div>' if has_banner else "", visible=has_banner),
@@ -356,6 +363,7 @@ def pack_load(session: LoadedSession | None = None, *, dark: bool = False, banne
     # sight, and `report.py` repeats the same strip in the exported header.
     # Kept visible after load so label badges can appear (badge HTML starts hidden).
     return {
+        **label_reset,
         # Label callbacks reveal this parent when their own badge has content.
         "summary_area": gr.update(visible=bool(warnings.strip())),
         "upload_accordion": gr.update(),

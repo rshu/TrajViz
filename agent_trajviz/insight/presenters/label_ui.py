@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+from types import SimpleNamespace
 
 from ...i18n import text as ui_text
 from ...i18n.label_names import label_attrs, label_text
@@ -13,8 +14,9 @@ from ..charts import (
     build_label_phase_duration_chart,
     build_label_timeline_chart,
 )
-from ..labels import aggregate_labels, load_labeled_json
+from ..labels import _label_identity_conflict, _label_position, _step_positions, aggregate_labels, load_labeled_json
 from ..palette import LABEL_PHASE_COLORS
+from ..review_notes import _use_opencode_review_coordinates
 
 
 def _phase_chip_foreground(phase: str) -> str:
@@ -24,26 +26,45 @@ def _phase_chip_foreground(phase: str) -> str:
 
 def validate_labels_for_run(data: dict, run) -> None:
     """Reject contradictory identity evidence; sparse and legacy sidecars remain valid."""
-    if run is None:
-        return
-    steps = {step["index"]: step for step in run.steps}
-    seen = set()
+    if run is not None:
+        _label_positions_for_run(data, run, _step_positions(run.steps))
+
+
+def _label_positions_for_run(data, run, indices) -> list[int]:
+    positions: list[int] = []
+    seen: set[int] = set()
+    partial_source = getattr(run, "format", None) is None
+    opencode_coordinates = not partial_source and _use_opencode_review_coordinates(run)
     for record in data.get("steps", []):
         if not isinstance(record, dict):
             raise ValueError("Label records must be objects.")
-        index = record.get("index")
-        if not isinstance(index, int) or isinstance(index, bool) or index not in steps:
-            raise ValueError("Labels contain an index absent from the loaded trajectory.")
-        if index in seen:
-            raise ValueError("Labels contain duplicate step indices.")
-        seen.add(index)
-        step = steps[index]
-        if record.get("role") and record["role"] != step.get("role"):
-            raise ValueError("Label roles do not match the loaded trajectory.")
-        if "raw_index" in record and "raw_index" in step and record["raw_index"] != step["raw_index"]:
-            raise ValueError("Label source indices do not match the loaded trajectory.")
-        if record.get("session_id") and step.get("session_id") and record["session_id"] != step["session_id"]:
-            raise ValueError("Labels belong to a different captured session.")
+        position, error = _label_position(record, run.steps, indices)
+        if position is None or error is not None:
+            raise ValueError("Label coordinates do not match a unique step in the loaded trajectory.")
+        if position in seen:
+            raise ValueError("Labels contain duplicate step positions.")
+        if _label_identity_conflict(record, run.steps[position], opencode_coordinates=opencode_coordinates,
+                                    partial_source=partial_source):
+            raise ValueError("Label source identities do not match the loaded trajectory.")
+        seen.add(position)
+        positions.append(position)
+    return positions
+
+
+def _label_chart_inputs(data: dict, run):
+    if run is None:
+        return data, None
+    indices = _step_positions(run.steps)
+    positions = _label_positions_for_run(data, run, indices)
+    steps = run.steps
+    if len(indices) != len(steps):
+        # The timeline needs unique row coordinates, even for recordings with
+        # repeated source indices. Use positions for all rows in that case.
+        steps = [{**step, "index": position} for position, step in enumerate(steps)]
+        run = SimpleNamespace(steps=steps, raw=getattr(run, "raw", {}))
+    rows = [{**row, "index": steps[position]["index"], "role": steps[position]["role"]}
+            for row, position in zip(data.get("steps", []), positions, strict=True)]
+    return {**data, "steps": rows}, run
 
 
 def _label_provenance_html(data: dict) -> str:
@@ -122,8 +143,12 @@ def _label_coverage(data: dict, agg: dict, run=None, *, marked: bool = False) ->
 
 def build_label_ui_payload(file_path: str, dark: bool = False, *, run=None) -> dict:
     """Build UI-facing label payload for a *_labeled.json label file."""
-    data = load_labeled_json(file_path)
-    validate_labels_for_run(data, run)
+    return build_label_ui_payload_from_data(load_labeled_json(file_path), dark, run=run)
+
+
+def build_label_ui_payload_from_data(data: dict, dark: bool = False, *, run=None) -> dict:
+    """Render a loaded original or reviewed label document."""
+    data, run = _label_chart_inputs(data, run)
     # The sidecar is an upload: take user turns from the loaded run, never from
     # a ``trajectory_file`` path it names on this server.
     agg = aggregate_labels(data, trajectory=run)
