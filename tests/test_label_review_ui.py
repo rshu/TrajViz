@@ -332,11 +332,8 @@ def test_actual_http_replacement_resets_editor_and_old_review_cannot_attach(task
         return _http_event(app, client, name, values)
 
     def load():
-        event("_do_load", {"Trajectory (.json / .jsonl / .zstd / .zip)": _upload(client, source_path),
-                           "Format": "", "Captured session": None})
-        # The browser dispatches this existing post-load dependency. Exercise
-        # it through the same HTTP transport rather than calling the function.
-        return event("_reset_labels")
+        return event("_do_load", {"Trajectory (.json / .jsonl / .zstd / .zip)": _upload(client, source_path),
+                                  "Format": "", "Captured session": None})
 
     load()
     event("do_load_labels", {"Labels (optional)": _upload(client, labels_path)})

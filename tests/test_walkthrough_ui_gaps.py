@@ -144,10 +144,9 @@ def test_label_actions_leave_trajectory_warnings_to_the_trajectory_loader(app):
     loader = _handler(app, "_do_load")
     warning_summary = next(component for component in loader.outputs
                           if getattr(component, "elem_id", None) == "trajectory-warning-summary")
-    for action in ("do_load_labels", "_reset_labels"):
-        handler = _handler(app, action)
-        assert warning_summary not in handler.inputs
-        assert warning_summary not in handler.outputs
+    handler = _handler(app, "do_load_labels")
+    assert warning_summary not in handler.inputs
+    assert warning_summary not in handler.outputs
 
 
 def test_superseded_label_upload_cannot_replace_the_current_charts(app, tmp_path):

@@ -138,6 +138,8 @@ def load_slots(refs: UploadRefs) -> dict:
         "upload_accordion": refs.upload_accordion,
         "summary_banner": refs.summary_banner,
         "export_btn": refs.export_btn,
+        "label_file_upload": refs.label_file_upload,
+        "label_badge_html": refs.label_badge_html,
     }
 
 
@@ -345,9 +347,11 @@ def pack_load(session: LoadedSession | None = None, *, dark: bool = False, banne
     """
     del dark
     export_off = _export_off()
+    label_reset = {"label_file_upload": gr.update(value=None), "label_badge_html": ""}
     if session is None:
         has_banner = bool(banner)
         return {
+            **label_reset,
             "summary_area": gr.update(visible=has_banner),
             "upload_accordion": gr.update(),
             "summary_banner": gr.update(value=f'<div class="summary-banner">{banner}</div>' if has_banner else "", visible=has_banner),
@@ -359,6 +363,7 @@ def pack_load(session: LoadedSession | None = None, *, dark: bool = False, banne
     # sight, and `report.py` repeats the same strip in the exported header.
     # Kept visible after load so label badges can appear (badge HTML starts hidden).
     return {
+        **label_reset,
         # Label callbacks reveal this parent when their own badge has content.
         "summary_area": gr.update(visible=bool(warnings.strip())),
         "upload_accordion": gr.update(),

@@ -458,6 +458,17 @@ def load_slots(refs: OverviewRefs) -> dict:
         "plan_timeline_chart": refs.plan_timeline_chart,
         "hotspots_md": refs.hotspots_md,
         "per_message_md": refs.per_message_md,
+        "label_status_html": refs.label_status_html,
+        "label_charts_row1": refs.label_charts_row1,
+        "label_phase_count_chart": refs.label_phase_count_chart,
+        "label_action_count_chart": refs.label_action_count_chart,
+        "label_charts_row2": refs.label_charts_row2,
+        "label_phase_dur_chart": refs.label_phase_dur_chart,
+        "label_action_dur_chart": refs.label_action_dur_chart,
+        "label_timeline_row": refs.label_timeline_row,
+        "label_timeline_chart": refs.label_timeline_chart,
+        **{f"label_review_{name}": getattr(refs.label_review, name)
+           for name in label_review_panel.LabelReviewRefs.__dataclass_fields__},
     }
 
 
@@ -469,7 +480,14 @@ def pack_load(session: LoadedSession | None = None, *, dark: bool = False, banne
     evidence_enabled = bool(session and session.run and session.run.steps)
     view_resets = {**usage_latency_panel.pack_load(session), **charges_panel.pack_load(),
                    **workflow_diagnostics_panel.pack_load(enabled=evidence_enabled),
-                   **recommendation_panel.pack_load(enabled=evidence_enabled)}
+                   **recommendation_panel.pack_load(enabled=evidence_enabled),
+                   "label_status_html": _LABEL_UPLOAD_HINT,
+                   "label_charts_row1": gr.update(visible=False),
+                   "label_phase_count_chart": fig, "label_action_count_chart": fig,
+                   "label_charts_row2": gr.update(visible=False),
+                   "label_phase_dur_chart": fig, "label_action_dur_chart": fig,
+                   "label_timeline_row": gr.update(visible=False), "label_timeline_chart": fig,
+                   **{f"label_review_{name}": value for name, value in label_review_panel.pack_load().items()}}
     if session is None:
         return {
             **view_resets,
@@ -933,7 +951,8 @@ def bind(
         inputs=label_inputs,
         outputs=[*label_outputs, *review_outputs], concurrency_id="label-review",
     )
-    label_uploaded = upload.label_file_upload.change(
+    label_uploaded = gr.on(
+        [upload.label_file_upload.upload, upload.label_file_upload.clear],
         fn=do_load_labels,
         inputs=label_inputs,
         outputs=[*label_outputs, *review_outputs], concurrency_id="label-review",
@@ -943,30 +962,4 @@ def bind(
          refs.label_phase_dur_chart, refs.label_action_dur_chart, refs.label_timeline_chart],
         ("badge_html", "status_html", "phase_count_fig", "action_count_fig", "phase_duration_fig",
          "action_duration_fig", "timeline_fig"), (*load_events, label_clicked, label_uploaded), language=language)
-
-    def _reset_labels():
-        empty = _empty_label_fig
-        return (
-            "",
-            _LABEL_UPLOAD_HINT,
-            gr.update(visible=False),
-            empty,
-            empty,
-            gr.update(visible=False),
-            empty,
-            empty,
-            gr.update(visible=False),
-            empty,
-            *review_outputs_for(),
-            gr.update(value=None),
-        )
-
-    # One trigger only: choosing a trajectory re-clicks Load in the browser
-    # rather than running a second load (see `load.bind_load`).
-    _reset_outputs = label_outputs + review_outputs + [upload.label_file_upload]
-    if load_events:
-        for event in load_events:
-            event.then(fn=_reset_labels, inputs=None, outputs=_reset_outputs)
-    else:
-        upload.load_btn.click(fn=_reset_labels, inputs=None, outputs=_reset_outputs)
     return (judge_dependency,)
