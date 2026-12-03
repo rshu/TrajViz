@@ -10,6 +10,7 @@ from .._json_contracts import copy_json
 from ..errors import TrajVizError
 from .execution_evidence import _reference
 from .native_evidence import get_field_evidence, is_copied_context, is_deterministic_step
+from .review_notes import _review_row, _review_source, _use_opencode_review_coordinates
 from .task_evidence import evidence_context
 from .tasks import build_task_usage_ledger
 from .verification_lineage import build_verification_lineage
@@ -22,6 +23,7 @@ _KIND = "agent-trajviz-recommendation-experiment"
 _FIELDS = {"type", "schema_version", "proposal_id", "baseline_snapshot_sha256", "candidate_snapshot_sha256",
            "baseline_verification_id", "candidate_verification_id", "candidate_intervention_position"}
 _SHA = re.compile(r"[0-9a-f]{64}\Z")
+_UNAVAILABLE = frozenset({"blocked", "encrypted", "hidden", "partial", "redacted", "unavailable", "unknown"})
 
 
 class RecommendationExperimentError(TrajVizError, ValueError):
@@ -76,7 +78,64 @@ def _decode(value: Mapping[str, Any]) -> dict[str, Any]:
     return cast("dict[str, Any]", data)
 
 
-def _observed_check(run: Trajectory, identifier: str) -> dict[str, Any]:
+def _same_recording(run: Trajectory, candidate: Trajectory) -> bool:
+    """Recognize identical evidence even when a copy has a different source wrapper."""
+    if isinstance(run.sha256, str) and _SHA.fullmatch(run.sha256) and run.sha256 == candidate.sha256:
+        return True
+    members = _review_source(run)
+    if isinstance(members, list) and members == _review_source(candidate):
+        return True
+    if len(run.steps) != len(candidate.steps):
+        return False
+    left_native = _use_opencode_review_coordinates(run)
+    right_native = _use_opencode_review_coordinates(candidate)
+    return all(
+        _review_row(left, portable=True, opencode_coordinates=left_native)
+        == _review_row(right, portable=True, opencode_coordinates=right_native)
+        for left, right in zip(run.steps, candidate.steps, strict=True)
+    )
+
+
+def _unavailable(record: Mapping[str, Any]) -> bool:
+    metadata = record.get("metadata")
+    for owner in (record, metadata) if isinstance(metadata, Mapping) else (record,):
+        state = owner.get("observability")
+        if (isinstance(state, str) and state in _UNAVAILABLE
+                or any(owner.get(key) is True for key in ("blocked", "hidden", "redacted", "encrypted"))):
+            return True
+    return False
+
+
+def _check_source_reference(
+    run: Trajectory, reference: Mapping[str, Any], fields: tuple[str, ...] = (),
+) -> tuple[str, str, str] | None:
+    position = reference.get("step_position")
+    _check(type(position) is int and 0 <= position < len(run.steps), "check_source_mismatch")
+    step = run.steps[position]
+    _check(not (_unavailable(step) or is_copied_context(step) or is_deterministic_step(step)), "check_outcome_unavailable")
+    session_id = step.get("session_id")
+    references = [reference]
+    call_id = None
+    slot = reference.get("tool_call_index")
+    if slot is not None:
+        calls = step.get("tool_calls") or []
+        _check(type(slot) is int and 0 <= slot < len(calls), "check_source_mismatch")
+        tool = calls[slot]
+        _check(isinstance(tool, dict) and not _unavailable(tool), "check_outcome_unavailable")
+        call_id = tool.get("tool_id") or tool.get("id")
+        references.extend(
+            ref for field in fields for ref in get_field_evidence(tool, field, tool=True)["source_refs"]
+        )
+    for ref in references:
+        _check(not (session_id and ref.get("session_id") and session_id != ref["session_id"])
+               and not (call_id and ref.get("call_id") and call_id != ref["call_id"]), "check_source_mismatch")
+    if isinstance(session_id, str) and session_id and isinstance(call_id, str) and call_id:
+        thread = step.get("thread_id") or (step.get("agent") if step.get("is_sub_agent") else "")
+        return session_id, thread if isinstance(thread, str) else "", call_id
+    return None
+
+
+def _observed_check(run: Trajectory, identifier: str) -> tuple[dict[str, Any], set[tuple[str, str, str]]]:
     matches: list[dict[str, Any]] = [row for row in build_verification_lineage(run)["rows"] if row["id"] == identifier]
     _check(len(matches) == 1, "check_missing_or_ambiguous")
     check = matches[0]
@@ -89,7 +148,17 @@ def _observed_check(run: Trajectory, identifier: str) -> dict[str, Any]:
     result = check["result_source_ref"]["step_position"]
     _check(type(call) is int and type(result) is int and 0 <= call <= result < len(run.steps),
            "check_outcome_unavailable")
-    return check
+    call_identity = _check_source_reference(run, check["source_ref"], ("tool_inputs",))
+    result_identity = _check_source_reference(run, check["result_source_ref"], ("tool_outcomes", "tool_outputs"))
+    for ref in check["source_refs"]:
+        _check_source_reference(run, ref)
+    return check, {identity for identity in (call_identity, result_identity) if identity is not None}
+
+
+def _repository_identity(check: Mapping[str, Any]) -> str | None:
+    state = check["verification_state"]
+    _check(state["status"] not in {"invalid", "conflicting"}, "check_context_mismatch")
+    return next((record["fields"]["repository_id"] for record in state["records"] if "repository_id" in record["fields"]), None)
 
 
 def _request(run: Trajectory, positions: set[int]) -> tuple[str, ...]:
@@ -103,8 +172,10 @@ def _request(run: Trajectory, positions: set[int]) -> tuple[str, ...]:
     parts = prompt.get("parts") or []
     fragments = tuple(part["text"] for part in parts if isinstance(part, Mapping)
                       and part.get("type") == "text" and isinstance(part.get("text"), str)
-                      and not part.get("synthetic") and not (part.get("metadata") or {}).get("derived_from_text_preview"))
-    _check(bool(fragments) and len(fragments) == len(parts) and sum(map(len, fragments)) <= 65_536
+                      and not _unavailable(part) and not part.get("synthetic")
+                      and not (isinstance(part.get("metadata"), Mapping) and part["metadata"].get("derived_from_text_preview")))
+    _check(not _unavailable(prompt) and not is_copied_context(prompt) and len(fragments) == len(parts)
+           and sum(map(len, fragments)) <= 65_536 and any(fragment.strip() for fragment in fragments)
            and get_field_evidence(cast("dict[str, Any]", prompt), "text")["status"] == "observed",
            "request_text_unavailable")
     return fragments
@@ -121,13 +192,17 @@ def resolve_recommendation_experiment(
     _check(receipt["baseline_snapshot_sha256"] != receipt["candidate_snapshot_sha256"]
            and receipt["baseline_snapshot_sha256"] == snapshot
            and receipt["candidate_snapshot_sha256"] == _snapshot(candidate), "snapshot_mismatch")
+    _check(not _same_recording(run, candidate), "snapshot_mismatch")
     matches = [finding for finding in diagnostic["rows"]
                if finding["kind"] in _RULES and _proposal(finding, snapshot)["id"] == receipt["proposal_id"]]
     _check(len(matches) == 1, "proposal_missing_or_changed")
     finding = matches[0]
-    before = _observed_check(run, receipt["baseline_verification_id"])
-    after = _observed_check(candidate, receipt["candidate_verification_id"])
+    before, before_calls = _observed_check(run, receipt["baseline_verification_id"])
+    after, after_calls = _observed_check(candidate, receipt["candidate_verification_id"])
+    _check(before_calls.isdisjoint(after_calls), "snapshot_mismatch")
     _check(0 < len(before["command"]) < 8192 and before["command"] == after["command"], "check_command_mismatch")
+    before_repo, after_repo = _repository_identity(before), _repository_identity(after)
+    _check(not (before_repo and after_repo and before_repo != after_repo), "check_context_mismatch")
 
     intervention = receipt["candidate_intervention_position"]
     before_position = before["source_ref"]["step_position"]
@@ -135,11 +210,13 @@ def resolve_recommendation_experiment(
     _check(finding["last_position"] < before_position and intervention < after_position < len(candidate.steps),
            "recorded_order_mismatch")
     step = cast("dict[str, Any]", candidate.steps[intervention])
-    observed_text = bool(step.get("text_preview")) and get_field_evidence(step, "text")["status"] == "observed"
-    observed_tool = any(isinstance(tool, dict) and get_field_evidence(tool, "tool_inputs", tool=True)["status"] == "observed"
+    observed_text = (bool(step.get("text_preview")) and get_field_evidence(step, "text")["status"] == "observed"
+                     and not any(isinstance(part, Mapping) and _unavailable(part) for part in step.get("parts") or ()))
+    observed_tool = any(isinstance(tool, dict) and not _unavailable(tool)
+                        and get_field_evidence(tool, "tool_inputs", tool=True)["status"] == "observed"
                         for tool in step.get("tool_calls") or ())
     _check(step.get("role") == "assistant" and not is_copied_context(step) and not is_deterministic_step(step)
-           and (observed_text or observed_tool), "intervention_step_unavailable")
+           and not _unavailable(step) and (observed_text or observed_tool), "intervention_step_unavailable")
     before_request = _request(run, {finding["first_position"], finding["last_position"], before_position,
                                     before["result_source_ref"]["step_position"]})
     after_request = _request(candidate, {intervention, after_position, after["result_source_ref"]["step_position"]})
