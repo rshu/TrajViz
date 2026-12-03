@@ -46,6 +46,8 @@ class Run:
     def with_request_capture(self, value):
         return Run(value)
     def view(self, name, **kwargs):
+        if name == "context_lifetime":
+            return SimpleNamespace(data={"available": False})
         assert name == "prompt_construction"
         self.calls.append(kwargs)
         source = kwargs.get("evidence_source", "auto")
@@ -293,12 +295,15 @@ def test_served_capture_attachment_modes_language_detach_and_client_isolation(se
     attached = _session_callback(app, first, "capture_attach", file=uploaded)
     assert attached[0] is None and attached[-1]["id"] == "second"
     assert "Request capture attached." in attached[3] and "controlled-ui-client" in attached[7]
+    assert "Context diagnostics" in attached[9] and "Recorded content lifetime" in attached[9]
+    assert "#tv-position-1" in attached[9]
     native = _session_callback(app, first, "capture_source", source="trajectory")
-    assert native[-1]["scope"] == "trajectory_estimate"
+    assert native[-1]["scope"] == "trajectory_estimate" and "Context diagnostics" not in native[9]
     captured = _session_callback(app, first, "capture_source", source="captured")
     chinese = _session_callback(app, first, "on_prompt_select", selection=captured[-1]["id"], source="captured", language="zh-CN")
     assert chinese[-1]["id"] == "second" and chinese[-1]["messages"][0]["content"] == "Original Settings 文本"
     assert chinese[2]["choices"][1][0] == "客户端请求记录"
+    assert translate("Context diagnostics", "zh-CN") == "上下文诊断"
     isolated = _session_callback(app, second, "on_prompt_select")
     assert isolated[-1]["scope"] == "trajectory_estimate"
     detached = _session_callback(app, first, "capture_detach")

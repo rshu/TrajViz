@@ -179,7 +179,14 @@ class SeriesTests(unittest.TestCase):
             _step(5, session_id="s", summary=True, tokens=_tokens(total=15_000, inp=15_000)),
         ]
         points = context_pressure_series(steps)["agents"][0]["points"]
-        for p in points:
+        first = [p for p in points if p["step"] == 1]
+        second = [p for p in points if p["step"] == 4]
+        self.assertEqual([(p["occupancy"], p["local_turn"]) for p in first], [(100_000, 1), (20_000, 2)])
+        self.assertEqual([(p["occupancy"], p["local_turn"]) for p in second], [(90_000, 3), (15_000, 4)])
+        for p in first + second:
+            self.assertIsNone(p["fresh"], p)
+            self.assertIsNone(p["cache_read"], p)
+        for p in (row for row in points if row["step"] not in {1, 4}):
             self.assertEqual(p["fresh"] + p["cache_read"], p["occupancy"], p)
 
 

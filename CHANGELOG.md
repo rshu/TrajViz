@@ -9,6 +9,9 @@ change the public API (the names exported from `agent_trajviz`).
 
 ### Added
 
+- Review exact content presence and attributable compaction checkpoints in
+  saved client request chains.
+
 - Attach saved client request JSON in Prompt Evolution and compare recorded
   settings and content along explicit request lineages.
 
@@ -46,6 +49,9 @@ change the public API (the names exported from `agent_trajviz`).
   retaining existing iterable parser callbacks.
 
 ### Fixed
+
+- Preserve context occupancy when its fresh-input and cache-read split was
+  unavailable. Keep unattributed content separate from known sources.
 
 - Preserve recorded session timing in lightweight exports and display unavailable
   wall-clock timing independently of measured zero.

@@ -159,12 +159,14 @@
                       ],
                       "properties": {
                         "cache_read": {
+                          "description": "Same-request cache-read component. Null when occupancy is a separate snapshot or cache use is not recorded.",
                           "type": [
                             "integer",
                             "null"
                           ]
                         },
                         "fresh": {
+                          "description": "Same-request fresh prompt component. Null when the request decomposition is not recorded.",
                           "type": [
                             "integer",
                             "null"

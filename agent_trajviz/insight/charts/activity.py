@@ -498,6 +498,7 @@ def build_context_pressure_chart(
         return fig
 
     fig = go.Figure()
+    occupancy_hover_labels = {}
     single = len(agents) == 1
     color_map = _pressure_series_colors(agents)
     y_max = 0
@@ -514,6 +515,9 @@ def build_context_pressure_chart(
         xs = [p["step"] for p in points]
         fresh = [p["fresh"] for p in points]
         cache = [p["cache_read"] for p in points]
+        # Plotly stackgroup fills missing values as zero. Use independent
+        # gapped component lines when the recording lacks any decomposition.
+        complete_components = all(f is not None and c is not None for f, c in zip(fresh, cache, strict=False))
         occ = [p["occupancy"] for p in points]
         turns = [p["local_turn"] for p in points]
         pct_suffix = []
@@ -527,10 +531,12 @@ def build_context_pressure_chart(
                 x=xs,
                 y=fresh,
                 name="Fresh input",
-                mode="lines",
+                showlegend=any(value is not None for value in fresh),
+                mode="lines" if complete_components else "lines+markers",
                 line=dict(width=0.5, color=TOKEN_COLORS["fresh_input"]),
-                stackgroup="occ",
-                fillcolor="rgba(59,130,246,0.35)",
+                stackgroup="occ" if complete_components else None,
+                fillcolor="rgba(59,130,246,0.35)" if complete_components else None,
+                connectgaps=False,
                 hovertemplate=("Step %{x}<br>Turn %{customdata}<br>Fresh: %{y:,}<extra></extra>"),
                 customdata=turns,
                 legendgroup="tokens",
@@ -541,18 +547,21 @@ def build_context_pressure_chart(
                 x=xs,
                 y=cache,
                 name="Cache read",
-                mode="lines",
+                showlegend=any(value is not None for value in cache),
+                mode="lines" if complete_components else "lines+markers",
                 line=dict(width=0.5, color=TOKEN_COLORS["cache_read"]),
-                stackgroup="occ",
-                fillcolor="rgba(52,211,153,0.35)",
+                stackgroup="occ" if complete_components else None,
+                fillcolor="rgba(52,211,153,0.35)" if complete_components else None,
+                connectgaps=False,
                 hovertemplate=("Step %{x}<br>Turn %{customdata}<br>Cache read: %{y:,}<extra></extra>"),
                 customdata=turns,
                 legendgroup="tokens",
             )
         )
         hover = [
-            f"{agent['label']}<br>Step {x}<br>Turn {turn}<br>Occupancy: {o:,}{pct}"
-            for x, turn, o, pct in zip(xs, turns, occ, pct_suffix, strict=False)
+            f"{agent['label']}<br>Step {x}<br>Turn {turn}<br>Occupancy: {o:,}"
+            f"<br>Fresh: {_context_component_label(f)}<br>Cache read: {_context_component_label(c)}{pct}"
+            for x, turn, o, f, c, pct in zip(xs, turns, occ, fresh, cache, pct_suffix, strict=False)
         ]
         fig.add_trace(
             go.Scatter(
@@ -567,6 +576,9 @@ def build_context_pressure_chart(
                 legendgroup=agent.get("agent_id", ""),
             )
         )
+        occupancy_hover_labels[len(fig.data) - 1] = {"hovertext": [
+            _context_hover_label(agent["label"], p, window_limit) for p in points
+        ]}
     else:
         for agent in agents:
             points = agent.get("points") or []
@@ -590,8 +602,8 @@ def build_context_pressure_chart(
                     pct = f"<br>Pressure: {100.0 * o / window_limit:.1f}%"
                 hover.append(
                     f"{agent['label']}<br>Step {x}<br>Turn {turn}"
-                    f"<br>Occupancy: {o:,}<br>Fresh: {p['fresh']:,}"
-                    f"<br>Cache: {p['cache_read']:,}{pct}"
+                    f"<br>Occupancy: {o:,}<br>Fresh: {_context_component_label(p['fresh'])}"
+                    f"<br>Cache read: {_context_component_label(p['cache_read'])}{pct}"
                 )
             fig.add_trace(
                 go.Scatter(
@@ -606,6 +618,9 @@ def build_context_pressure_chart(
                     legendgroup=agent_id,
                 )
             )
+            occupancy_hover_labels[len(fig.data) - 1] = {"hovertext": [
+                _context_hover_label(agent["label"], p, window_limit) for p in points
+            ]}
 
     _add_compaction_markers(
         fig,
@@ -661,7 +676,26 @@ def build_context_pressure_chart(
         localize_figure(fig, layout_text={
             "title.text": ("Context Window Pressure — {agent}", {"agent": agents[0]["label"]})
         })
+    localize_figure(fig, trace_labels=occupancy_hover_labels)
     return fig
+
+
+def _context_component_label(value: int | None) -> str:
+    return "Not recorded" if value is None else f"{value:,}"
+
+
+def _context_hover_label(agent: str, point: dict, window_limit: int | None) -> dict:
+    labels = {key: "Not recorded" if point[field] is None else {"literal": f"{point[field]:,}"}
+              for key, field in (("fresh", "fresh"), ("cache", "cache_read"))}
+    labels["pressure"] = ({"template": "<br>Pressure: {value}%", "params": {
+        "value": f"{100.0 * point['occupancy'] / window_limit:.1f}"}}
+        if isinstance(window_limit, (int, float)) and window_limit > 0 else {"literal": ""})
+    return {
+        "template": "{agent}<br>Step {step}<br>Turn {turn}<br>Occupancy: {occupancy}<br>Fresh: {fresh}<br>Cache read: {cache}{pressure}",
+        "params": {"agent": agent, "step": point["step"], "turn": point["local_turn"],
+                   "occupancy": f"{point['occupancy']:,}"},
+        "labels": labels,
+    }
 
 
 def _add_snapshot_marker(

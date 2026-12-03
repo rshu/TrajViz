@@ -177,6 +177,12 @@ JSON with `run.with_request_capture(capture)`. Use
 with `run.with_request_capture(None)` before sharing an export without captured
 request content.
 
+Open **Context diagnostics** in the captured request’s **Changes** view to
+see exact content retained, removed, or added and any recorded compaction
+checkpoints between the two requests. The `context_lifetime` view reports
+where visible components occur along the saved request chain. Omitted fields
+break continuity, and counts describe exact recorded content only.
+
 Categories describe content independently of message roles: system prompt, tool
 definitions, rules, skills, MCP, subagent definitions, summarized conversation,
 conversation, tool outputs, and unattributed content. Classification inferred from

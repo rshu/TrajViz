@@ -28,7 +28,10 @@ def test_dynamic_title_parameters_are_escaped_without_modifying_data():
     occupancy = next(trace for trace in figure.data if trace.name == "Occupancy")
     assert list(occupancy.x) == [7]
     assert list(occupancy.y) == [1000]
-    assert occupancy.hovertext[0].startswith(_AGENT + "<br>")
+    assert occupancy.hovertext[0].startswith(html.escape(_AGENT) + "<br>")
+    trace_index = str(list(figure.data).index(occupancy))
+    localized_hover = figure.layout.meta["tv_i18n"]["trace_labels"][trace_index]["hovertext"][0]
+    assert localized_hover["params"]["agent"] == html.escape(_AGENT)
     chrome = figure.layout.meta["tv_i18n"]["layout"]["title.text"]
     assert chrome == {"template": _TITLE, "params": {"agent": html.escape(_AGENT)}}
     assert figure.layout.title.text == "Context Window Pressure — " + html.escape(_AGENT)
