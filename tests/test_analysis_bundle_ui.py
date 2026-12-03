@@ -215,6 +215,7 @@ def test_real_download_matches_preview_and_option_changes_disarm_it(tasks_dashbo
     response.raise_for_status()
     assert tv.read_analysis_bundle(response.content).notes.to_dict() == json.loads(saved["review-notes-payload"])
     assert "Included only by explicit choice" not in selected["analysis-bundle-export-preview"]
+    assert 'data-bundle-choices="0001"' in selected["analysis-bundle-export-preview"]
     assert ATTACHED_CAPTURES not in selected["analysis-bundle-export-preview"]
     changed = _session_review(app, client, "bundle_options_changed")
     assert changed["analysis-bundle-download"]["interactive"] is False
@@ -240,6 +241,9 @@ def test_changing_options_revokes_the_old_bundle_and_a_pending_export(tasks_dash
     assert callbacks["preview_bundle_export"].queue
     for name in ("bundle_options_changed", "applied_notes_changed", "loaded_source_changed"):
         assert callbacks[name].queue is False
+    [options_event] = [fn for fn in app.fns.values() if fn.name == "bundle_options_changed"]
+    assert options_event.trigger_mode == "always_last"
+    assert len(options_event.targets) == 4
 
     started, resume = Event(), Event()
     if phase == "other-browser":

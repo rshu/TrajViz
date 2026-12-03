@@ -35,6 +35,32 @@ _SAVED_CAPTURES = ("Uses only captures saved in the loaded trajectory. Captures 
                    "Workflow or Prompt Evolution do not change the bundle.")
 
 
+_DOWNLOAD_GUARD = """
+() => {
+    if (window.__tvBundleDownloadGuard) return;
+    window.__tvBundleDownloadGuard = true;
+    const download = '#analysis-bundle-download';
+    const checkboxes = '#analysis-bundle-options input[type="checkbox"]';
+    const staleSelection = () => {
+        const preview = document.querySelector('#analysis-bundle-export-preview [data-bundle-choices]');
+        const choices = Array.from(document.querySelectorAll(checkboxes), box => box.checked ? '1' : '0').join('');
+        return !preview || preview.dataset.bundleChoices !== choices;
+    };
+    document.addEventListener('input', (event) => {
+        if (!event.target.matches?.(checkboxes) || !staleSelection()) return;
+        const element = document.querySelector(download);
+        const button = element?.matches('button') ? element : element?.querySelector('button');
+        if (button) button.disabled = true;
+    }, true);
+    document.addEventListener('click', (event) => {
+        if (!event.target.closest?.(download) || !staleSelection()) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+    }, true);
+}
+"""
+
+
 class _BundleExportState:
     def __init__(self) -> None:
         self.revision = 0
@@ -69,7 +95,7 @@ class BundleRefs:
 
 def layout() -> BundleRefs:
     with gr.Accordion("Analysis bundles", open=False, elem_id="analysis-bundle-panel"):
-        gr.HTML("<style>" + CSS + "</style>")
+        gr.HTML("<style>" + CSS + "</style>", js_on_load=f"({_DOWNLOAD_GUARD})();")
         with gr.Accordion("Open an analysis bundle", open=True):
             upload = gr.File(label="Analysis bundle ZIP", file_types=[".zip"], type="filepath", height=92,
                              elem_id="analysis-bundle-upload")
@@ -82,7 +108,7 @@ def layout() -> BundleRefs:
             import_state = gr.State({})
         with gr.Accordion("Export an analysis bundle", open=False):
             gr.Markdown("Review the data included in the ZIP before downloading. The recording retains message text and tool data.")
-            with gr.Row():
+            with gr.Row(elem_id="analysis-bundle-options"):
                 raw = gr.Checkbox(label="Include native metadata", elem_id="analysis-bundle-raw")
                 request_capture = gr.Checkbox(label="Include saved requests", info=_SAVED_CAPTURES,
                                               elem_id="analysis-bundle-requests")
@@ -173,7 +199,8 @@ def bind(refs: BundleRefs, shared, workflow, *, slots, language, prior_load_even
             plan = prepare_analysis_bundle(run, profile="recorded" if raw else "canonical", notes=document,
                                            include_request_capture=bool(requests), include_wait_capture=bool(waits))
             content = plan.to_zip_bytes()
-            preview = render_preview(plan.preview(), exporting=True)
+            signature = "".join("1" if option else "0" for option in choices)
+            preview = f'<div data-bundle-choices="{signature}">{render_preview(plan.preview(), exporting=True)}</div>'
             with selection.lock:
                 if not current():
                     return unchanged
@@ -250,8 +277,10 @@ def bind(refs: BundleRefs, shared, workflow, *, slots, language, prior_load_even
     refs.inspect.click(inspect_bundle_upload, inputs=[refs.upload, shared.state_run], outputs=import_fields, **concurrency)
     refs.prepare.click(preview_bundle_export, inputs=[shared.state_run, workflow.review_notes.state, refs.export_state, *options],
                        outputs=export_fields, **concurrency)
-    for option in options:
-        option.input(bundle_options_changed, inputs=[refs.export_state, *options], outputs=export_fields, **immediate)
+    # Coalesce a burst of edits across the four controls. Independent event
+    # requests could leave the server remembering an earlier checkbox tuple.
+    gr.on([option.input for option in options], bundle_options_changed, inputs=[refs.export_state, *options],
+          outputs=export_fields, trigger_mode="always_last", **immediate)
     workflow.review_notes.state.change(applied_notes_changed, inputs=[workflow.review_notes.state, refs.export_state],
                                        outputs=export_fields, **immediate)
     for event in prior_load_events:
