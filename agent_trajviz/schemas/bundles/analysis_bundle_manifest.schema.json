@@ -63,12 +63,14 @@
             "original_sha256": {"$ref": "#/$defs/sha"},
             "original_byte_size": {"type": "integer", "minimum": 0, "maximum": 8388608},
             "text_truncated": {"type": "boolean"},
-            "masked_matches": {"type": "integer", "minimum": 0, "maximum": 9007199254740991}}}
+            "masked_matches": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+            "control_characters_shown": {"type": "integer", "minimum": 0, "maximum": 1048576}}}
       },
       "allOf": [{"if": {"properties": {"derivative": {"properties": {"transform": {"const": "metadata_free_png"}}}}},
         "then": {"properties": {"name": {"pattern": "^artifacts/[0-9a-f]{32}\\.png$"},
           "media_type": {"const": "image/png"},
-          "derivative": {"properties": {"text_truncated": {"const": false}, "masked_matches": {"const": 0}}}}},
+          "derivative": {"properties": {"text_truncated": {"const": false}, "masked_matches": {"const": 0},
+            "control_characters_shown": {"const": 0}}}}},
         "else": {"properties": {"name": {"pattern": "^artifacts/[0-9a-f]{32}\\.txt$"}, "media_type": {"const": "text/plain"}}}}]},
     "notes": {"type": "object", "required": ["id", "name", "role", "media_type", "byte_size", "sha256", "document_type", "document_schema_version", "source_binding"], "additionalProperties": false,
       "properties": {"id": {"const": "review_notes"}, "name": {"const": "review-notes.json"}, "role": {"const": "review_notes"}, "media_type": {"const": "application/json"},

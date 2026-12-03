@@ -25,7 +25,8 @@ from .errors import TrajVizError
 from .insight.artifact_inventory import ArtifactInventoryIndex, build_artifact_inventory_index
 from .insight.artifact_preview import (
     MAX_PREVIEW_EDGE, MAX_PREVIEW_PIXELS,
-    MAX_TEXT_BYTES, MAX_TEXT_CHARACTERS, ArtifactPreview, _png, _Reject, build_artifact_preview,
+    MAX_TEXT_BYTES, MAX_TEXT_CHARACTERS, ArtifactPreview, _CONTROLS, _Reject, _control_picture, _png,
+    build_artifact_preview, valid_expected_mime,
 )
 
 if TYPE_CHECKING:
@@ -84,8 +85,14 @@ def _binding(index: ArtifactInventoryIndex, row: Mapping[str, Any]) -> dict[str,
             "step_position": row["source_ref"]["step_position"]}
 
 
-def _compatible(row: Mapping[str, Any], image: bool) -> bool:
+def _recorded_mime(row: Mapping[str, Any]) -> str | None:
     expected = row["declared_mime"]
+    expected = expected.strip() if isinstance(expected, str) else None
+    return expected if expected and valid_expected_mime(expected) else None
+
+
+def _compatible(row: Mapping[str, Any], image: bool) -> bool:
+    expected = _recorded_mime(row)
     if expected is None:
         return image or row["kind"] == "file"
     expected = expected.split(";", 1)[0].strip().lower()
@@ -95,11 +102,15 @@ def _compatible(row: Mapping[str, Any], image: bool) -> bool:
         "text/plain", "text/markdown", "text/x-log", "text/x-diff", "text/x-patch", "application/json"})
 
 
-def _text(data: bytes) -> str:
+def _decode_text(data: bytes) -> str:
     try:
-        value = data.decode("utf-8")
+        return data.decode("utf-8")
     except UnicodeError:
         raise BundleArtifactError("bundle_artifact_payload_invalid") from None
+
+
+def _text(data: bytes) -> str:
+    value = _decode_text(data)
     _need(all(ord(char) >= 32 and ord(char) != 127 or char in "\r\n\t" for char in value),
           "bundle_artifact_payload_invalid")
     return value
@@ -144,6 +155,7 @@ def prepare_bundle_artifacts(
     Input originals are bounded to 8 MiB each and 16 MiB combined; derivatives
     are at most 4 MiB each and 16 MiB combined. Text uses the existing 1 MiB
     input limit and masks the full input before the 20,000-character preview.
+    Terminal controls are displayed as the same Unicode symbols as local previews.
     No original bytes or recorded paths are retained in the resulting members.
     """
     if artifacts is None:
@@ -168,10 +180,11 @@ def prepare_bundle_artifacts(
         _need(all(row.get(key) == replay_row.get(key) for key in ("source_ref", "kind", "source_ref_basis", "content_index")),
               "bundle_artifact_source_mismatch")
         try:
-            preview = build_artifact_preview(original, expected_mime=row["declared_mime"])
+            preview = build_artifact_preview(original, expected_mime=_recorded_mime(row))
         except ValueError:
             raise BundleArtifactError("bundle_artifact_unsupported") from None
         _need(preview.status == "ready", "bundle_artifact_unsupported")
+        controls = 0
         if preview.preview_mime == "image/png" and preview.preview_bytes is not None:
             body, extension, transform = preview.preview_bytes, "png", "metadata_free_png"
             truncated, matches = False, 0
@@ -179,7 +192,8 @@ def prepare_bundle_artifacts(
         else:
             _need(row["kind"] == "file" and preview.preview_mime == "text/plain" and len(original) <= MAX_TEXT_BYTES,
                   "bundle_artifact_unsupported")
-            masked, matches = redact(_text(original))
+            shown, controls = _CONTROLS.subn(_control_picture, _decode_text(original))
+            masked, matches = redact(shown)
             truncated = len(masked) > MAX_TEXT_CHARACTERS
             body, extension, transform = masked[:MAX_TEXT_CHARACTERS].encode("utf-8"), "txt", "masked_utf8_preview"
         _need(len(body) <= MAX_BUNDLE_ARTIFACT_BYTES, "bundle_artifact_limit")
@@ -187,12 +201,14 @@ def prepare_bundle_artifacts(
         _need(total <= MAX_BUNDLE_ARTIFACT_TOTAL_BYTES, "bundle_artifact_limit")
         name = "artifacts/" + identifier.removeprefix("artifact:") + "." + extension
         members[name] = body
+        derivative = {"transform": transform, "original_sha256": hashlib.sha256(original).hexdigest(),
+                      "original_byte_size": len(original), "text_truncated": truncated, "masked_matches": matches}
+        if controls:
+            derivative["control_characters_shown"] = controls
         descriptors.append({"id": identifier, "name": name, "role": "artifact_preview",
             "media_type": "image/png" if extension == "png" else "text/plain", "byte_size": len(body),
             "sha256": hashlib.sha256(body).hexdigest(), "document_type": "agent-trajviz-artifact-preview",
-            "document_schema_version": 1, "source_binding": _binding(restored, replay_row),
-            "derivative": {"transform": transform, "original_sha256": hashlib.sha256(original).hexdigest(),
-                           "original_byte_size": len(original), "text_truncated": truncated, "masked_matches": matches}})
+            "document_schema_version": 1, "source_binding": _binding(restored, replay_row), "derivative": derivative})
     return members, descriptors
 
 
@@ -224,7 +240,8 @@ def read_bundle_artifacts(
         row = _row(index, identifier)
         _need(identifier not in result)
         derivative = descriptor["derivative"]
-        _need(isinstance(derivative, Mapping) and set(derivative) == _DERIVATIVE_KEYS)
+        _need(isinstance(derivative, Mapping) and _DERIVATIVE_KEYS <= set(derivative) <= _DERIVATIVE_KEYS | {"control_characters_shown"})
+        controls = derivative.get("control_characters_shown", 0)
         image = derivative["transform"] == "metadata_free_png"
         _need(image or derivative["transform"] == "masked_utf8_preview")
         _need(_compatible(row, image), "bundle_artifact_unsupported")
@@ -254,22 +271,26 @@ def read_bundle_artifacts(
         literal = None
         if image:
             _need(not derivative["text_truncated"] and derivative["masked_matches"] == 0
-                  and derivative["original_byte_size"] > 0)
+                  and derivative["original_byte_size"] > 0 and type(controls) is int and controls == 0)
             _raster(body)
         else:
-            _need(row["kind"] == "file" and derivative["original_byte_size"] <= MAX_TEXT_BYTES)
+            _need(row["kind"] == "file" and derivative["original_byte_size"] <= MAX_TEXT_BYTES
+                  and _integer(controls, derivative["original_byte_size"]))
             literal = _text(body)
             _need(len(literal) <= MAX_TEXT_CHARACTERS and redact(literal)[1] == 0, "bundle_artifact_payload_invalid")
             _need(not derivative["text_truncated"] or len(literal) == MAX_TEXT_CHARACTERS)
             _need(derivative["masked_matches"] <= derivative["original_byte_size"])
             if derivative["masked_matches"] == 0:
-                _need(derivative["original_byte_size"] > len(body) if derivative["text_truncated"]
-                      else derivative["original_byte_size"] == len(body))
+                # Each represented single-byte control takes three UTF-8 bytes.
+                shown_bytes = derivative["original_byte_size"] + 2 * controls
+                _need(shown_bytes > len(body) if derivative["text_truncated"] else shown_bytes == len(body))
         names.add(name)
+        metadata: dict[str, Any] = {"original": "bundle_manifest_identity_claim", "attachment": "explicit_source_bound_derivative"}
+        if controls:
+            metadata["control_characters_shown"] = controls
         result[identifier] = ArtifactPreview("ready", None, derivative["original_sha256"], derivative["original_byte_size"],
             None, mime, descriptor["sha256"], body, text=literal, text_truncated=derivative["text_truncated"],
-            metadata=MappingProxyType({"original": "bundle_manifest_identity_claim",
-                                       "attachment": "explicit_source_bound_derivative"}))
+            metadata=MappingProxyType(metadata))
     _need(names == artifact_names)
     _need(not (set(members) - names - {"recording.json", "review-notes.json", "manifest.json"}))
     return result

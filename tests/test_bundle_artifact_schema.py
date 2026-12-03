@@ -62,6 +62,14 @@ def test_supported_v2_members_validate_with_optional_notes(validator, notes, png
     validator.validate(fixture(count=count, notes=notes, png=png))
 
 
+def test_text_manifest_accepts_a_bounded_control_picture_count(validator):
+    manifest = fixture(count=1)
+    manifest["members"][-1]["derivative"]["control_characters_shown"] = 2
+    validator.validate(manifest)
+    manifest["members"][-1]["derivative"]["control_characters_shown"] = 1_048_577
+    assert not validator.is_valid(manifest)
+
+
 @pytest.mark.parametrize("version", [0, 3, True, "2", None])
 def test_unknown_manifest_versions_are_invalid(validator, version):
     manifest = fixture()

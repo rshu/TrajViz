@@ -259,14 +259,16 @@ def _artifact_descriptor(member: dict[str, Any], fields: set[str]) -> None:
           and type(binding["step_count"]) is int and 1 <= binding["step_count"] <= 100_000
           and type(binding["step_position"]) is int and 0 <= binding["step_position"] < binding["step_count"], "invalid_manifest")
     derivative = member["derivative"]
-    _need(isinstance(derivative, dict) and set(derivative) == {
-        "transform", "original_sha256", "original_byte_size", "text_truncated", "masked_matches"}, "invalid_manifest")
+    required = {"transform", "original_sha256", "original_byte_size", "text_truncated", "masked_matches"}
+    _need(isinstance(derivative, dict) and required <= set(derivative) <= required | {"control_characters_shown"}, "invalid_manifest")
+    controls = derivative.get("control_characters_shown", 0)
     _need(derivative["transform"] == transform
           and isinstance(derivative["original_sha256"], str) and _SHA.fullmatch(derivative["original_sha256"]) is not None
           and type(derivative["original_byte_size"]) is int and 0 <= derivative["original_byte_size"] <= MAX_ORIGINAL_ARTIFACT_BYTES
           and type(derivative["text_truncated"]) is bool
           and type(derivative["masked_matches"]) is int and 0 <= derivative["masked_matches"] <= 2**53 - 1
-          and (not image or not derivative["text_truncated"] and derivative["masked_matches"] == 0), "invalid_manifest")
+          and type(controls) is int and 0 <= controls <= min(derivative["original_byte_size"], 1_048_576)
+          and (not image or not derivative["text_truncated"] and derivative["masked_matches"] == controls == 0), "invalid_manifest")
 
 
 def _manifest(value: Mapping[str, Any]) -> dict[str, Any]:

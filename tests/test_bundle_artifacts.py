@@ -207,12 +207,24 @@ def test_limits_apply_before_transform_or_index(monkeypatch):
         bundles.prepare_bundle_artifacts(run, run, {"artifact:" + format(i, "032x"): b"" for i in range(9)})
 
 
-def test_malformed_recorded_mime_uses_own_fixed_safe_error():
-    run, identifier = source(mime="text/plain\nCONTROLLED_PRIVATE")
-    with pytest.raises(bundles.BundleArtifactError) as caught:
-        bundles.prepare_bundle_artifacts(run, run, {identifier: b"Literal"})
-    assert caught.value.code == "bundle_artifact_unsupported"
-    assert "CONTROLLED_PRIVATE" not in str(caught.value) and caught.value.__cause__ is None
+@pytest.mark.parametrize("mime", ["text/plain\r\n", "text/plain\nCONTROLLED_PRIVATE"])
+def test_malformed_recorded_mime_does_not_hide_an_explicit_literal_preview(mime):
+    run, identifier = source(mime=mime)
+    plan = tv.prepare_analysis_bundle(run, artifacts={identifier: b"Literal"})
+    assert tv.read_analysis_bundle(plan.to_zip_bytes()).artifact(identifier).text == "Literal"
+    assert "CONTROLLED_PRIVATE" not in json.dumps(plan.preview())
+
+
+def test_terminal_controls_in_a_bundle_match_the_literal_local_preview():
+    run, identifier = source(mime="text/x-log")
+    original = b"\x1b[32m2 passed\x1b[0m\n"
+    plan = tv.prepare_analysis_bundle(run, artifacts={identifier: original})
+    bundle = tv.read_analysis_bundle(plan.to_zip_bytes())
+    shown = bundle.artifact(identifier)
+    assert shown.text == "␛[32m2 passed␛[0m\n"
+    assert shown.metadata["control_characters_shown"] == 2
+    assert shown.original_byte_size == len(original)
+    assert plan.preview()["artifact_previews"][0]["control_characters_shown"] == 2
 
 
 def test_declared_original_total_is_bounded_on_read(monkeypatch):
