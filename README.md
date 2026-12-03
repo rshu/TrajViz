@@ -191,6 +191,12 @@ history, and download or reopen the review JSON for the exact recording.
 Reviewer aliases are locally declared. Withdrawal keeps prior note revisions.
 Python can inspect a review using `run.view("review_notes", notes=document)`.
 
+**Analysis bundles** let you preview and download a verified ZIP for offline
+replay, with optional review notes and saved captures. The preview shows which
+components and data classes are present. Message text, tool data, and paths may
+remain in a canonical bundle. Python supports `prepare_analysis_bundle()` and
+`read_analysis_bundle()`.
+
 To inspect a growing native JSONL session, launch
 `agent-trajviz --live-session /path/to/session.jsonl` locally and select
 **Refresh live source**. Each refresh opens a complete snapshot. A partial

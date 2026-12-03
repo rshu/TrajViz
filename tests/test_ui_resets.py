@@ -52,6 +52,14 @@ def _fns(app) -> list:
     return list(fns.values())
 
 
+def _load_entry_ids(app) -> set[int]:
+    members = {"_do_load", "open_verified_analysis_bundle"}
+    entries = [(identity, name) for identity, block in app.fns.items()
+               if (name := getattr(block.fn, "__name__", "")) in members]
+    assert len(entries) == len(members) and {name for _, name in entries} == members
+    return {identity for identity, _ in entries}
+
+
 def _component_id(cfg, comp_type: str, prop: str, value: str) -> int:
     for component in cfg["components"]:
         if component["type"] == comp_type and (component.get("props") or {}).get(prop) == value:
@@ -84,12 +92,12 @@ class ComparisonResetOnLoadTests(unittest.TestCase):
         self.assertEqual(phase_duration.data, ())
 
     def test_loading_a_trajectory_clears_the_comparison_panels(self):
-        app, cfg = _app()
-        load_btn = _component_id(cfg, "button", "value", _LOAD_BUTTON_LABEL)
+        app, _ = _app()
+        entries = _load_entry_ids(app)
         resets = [bf for bf in _fns(app) if bf.fn is comparison_tab._reset_comparison]
-        self.assertEqual(len(resets), 1, "Comparison reset is not wired exactly once")
-        self.assertEqual(list(resets[0].targets), [(load_btn, "click")])
-        self.assertEqual(len(resets[0].outputs), 7)
+        self.assertEqual({bf.trigger_after for bf in resets}, entries)
+        self.assertEqual(len(resets), len(entries), "each load clears Comparison once")
+        self.assertTrue(all(len(reset.outputs) == 7 for reset in resets))
 
 
 class SingleLoadPathTests(unittest.TestCase):
@@ -113,11 +121,14 @@ class SingleLoadPathTests(unittest.TestCase):
     def test_the_export_writer_is_registered_once(self):
         app, _ = _app()
         exports = [bf for bf in _fns(app) if bf.fn is upload.prepare_html_export]
-        self.assertEqual(len(exports), 1, "one load gesture writes the HTML report twice")
+        entries = _load_entry_ids(app)
+        self.assertEqual({bf.trigger_after for bf in exports}, entries)
+        self.assertEqual(len(exports), len(entries), "each load prepares one HTML report")
 
     def test_the_load_resets_are_registered_once_each(self):
         app, cfg = _app()
         load_btn = _component_id(cfg, "button", "value", _LOAD_BUTTON_LABEL)
+        entries = _load_entry_ids(app)
         by_name: dict[str, list] = {}
         for bf in _fns(app):
             name = getattr(bf.fn, "__name__", "")
@@ -126,14 +137,10 @@ class SingleLoadPathTests(unittest.TestCase):
         for name in ("_reset_labels", "_clear_attribution"):
             with self.subTest(reset=name):
                 bound = by_name.get(name, [])
-                self.assertEqual(len(bound), 1, f"{name} is bound to more than one load trigger")
-                self.assertNotIn((load_btn, "click"), list(bound[0].targets))
-                if name == "_reset_labels":
-                    load_id = next(identity for identity, fn in app.fns.items()
-                                   if getattr(fn.fn, "__name__", "") == "_do_load")
-                    reset_id = next(identity for identity, fn in app.fns.items() if fn is bound[0])
-                    dependency = next(dep for dep in cfg["dependencies"] if dep["id"] == reset_id)
-                    self.assertEqual(dependency["trigger_after"], load_id)
+                self.assertEqual({bf.trigger_after for bf in bound}, entries)
+                self.assertEqual(len(bound), len(entries), f"{name} must run once per load")
+                for reset in bound:
+                    self.assertNotIn((load_btn, "click"), list(reset.targets))
 
     def test_optional_reference_clear_and_identity_refresh_follow_the_single_load_in_order(self):
         app, cfg = _app()
@@ -142,17 +149,20 @@ class SingleLoadPathTests(unittest.TestCase):
             name = getattr(block.fn, "__name__", "")
             if name in {"_do_load", "_clear_attribution", "on_diagnose_autoload"}:
                 event_ids.setdefault(name, []).append(event_id)
-        for name in ("_do_load", "_clear_attribution", "on_diagnose_autoload"):
-            self.assertEqual(len(event_ids.get(name, [])), 1, f"{name} must be registered once")
+        self.assertEqual(len(event_ids["_do_load"]), 1)
+        entries = _load_entry_ids(app)
         dependencies = {event["id"]: event for event in cfg["dependencies"]}
-        load_id = event_ids["_do_load"][0]
-        clear_id = event_ids["_clear_attribution"][0]
-        diagnose_id = event_ids["on_diagnose_autoload"][0]
-        self.assertEqual(dependencies[clear_id]["trigger_after"], load_id)
-        self.assertEqual(dependencies[diagnose_id]["trigger_after"], clear_id)
-        self.assertEqual(dependencies[clear_id]["outputs"], dependencies[diagnose_id]["outputs"][:2])
-        self.assertFalse(any(event == "click" for _, event in dependencies[clear_id]["targets"]),
-                         "the clear must not race as an independent button listener")
+        clears = event_ids["_clear_attribution"]
+        refresh = event_ids["on_diagnose_autoload"]
+        self.assertEqual(len(clears), len(entries))
+        self.assertEqual(len(refresh), len(clears))
+        self.assertEqual({dependencies[clear]["trigger_after"] for clear in clears}, entries)
+        self.assertEqual({dependencies[event]["trigger_after"] for event in refresh}, set(clears))
+        for event in refresh:
+            after = dependencies[event]
+            clear = dependencies[after["trigger_after"]]
+            self.assertEqual(clear["outputs"], after["outputs"][:2])
+            self.assertFalse(any(name == "click" for _, name in clear["targets"]))
 
 
 class SafeCallbackTests(unittest.TestCase):

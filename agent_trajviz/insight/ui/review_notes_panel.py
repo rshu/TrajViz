@@ -96,19 +96,47 @@ def load_slots(refs: NotesRefs) -> dict:
     return {"review_notes_" + key: getattr(refs, key) for key in NotesRefs.__dataclass_fields__}
 
 
-def pack_load(run=None, navigation=None) -> dict:
+def _selected(state):
+    return next((note for note in (state.get("document") or {}).get("notes", []) if note["id"] == state["selected"]), None)
+
+
+def _refresh(run, state):
+    report = build_review_notes(run, state["document"], offset=state["offset"], limit=_PAGE,
+        selected_position=state["filter"], include_withdrawn=state["include_withdrawn"],
+        history_note_id=state["selected"] or None, history_offset=state["history_offset"])
+    ids = [row["id"] for row in report["rows"]]
+    if state["selected"] and state["selected"] not in ids:
+        ids.append(state["selected"])
+    state = {**state, "visible": ids, "offset": report["window"]["offset"], "history_offset": report["history"]["window"]["offset"],
+        "next_offset": report["window"]["offset"] + report["window"]["returned"] if report["window"]["has_more"] else None,
+        "history_next_offset": report["history"]["window"]["offset"] + report["history"]["window"]["returned"] if report["history"]["window"]["has_more"] else None}
+    choice = [(translate("New note", state["locale"]), ""), *((identity, identity) for identity in ids)]
+    note = _selected(state)
+    payload = json.dumps(state["document"], ensure_ascii=False, separators=(",", ":")) if state["document"] is not None else ""
+    return {"state": state, "report": present.render_review_notes(report, epoch=state["epoch"]),
+        "note": gr.update(choices=choice, value=state["selected"]), "payload": payload,
+        "download": gr.update(interactive=bool(payload)), "withdraw": gr.update(interactive=bool(note) and note["revisions"][-1]["state"] == "current"),
+        "previous": gr.update(interactive=state["offset"] > 0), "following": gr.update(interactive=report["window"]["has_more"]),
+        "history_previous": gr.update(interactive=state["history_offset"] > 0), "history_following": gr.update(interactive=report["history"]["window"]["has_more"])}
+
+
+def pack_load(run=None, navigation=None, *, notes=None, locale="en") -> dict:
     enabled = run is not None
     state = {"base": id(run) if run is not None else None, "epoch": (navigation or {}).get("epoch", ""), "review_id": None,
              "document": None, "draft": None, "imported": None, "selected": "", "offset": 0,
              "history_offset": 0, "next_offset": None, "history_next_offset": None,
-             "filter": None, "include_withdrawn": False, "visible": [], "locale": "en"}
+             "filter": None, "include_withdrawn": False, "visible": [], "locale": locale}
     values = {key: gr.update(interactive=enabled) for key in ("reviewer", "note", "body", "preview", "lookup_id", "lookup", "filter_position", "find", "include_withdrawn", "upload")}
     values.update({key: gr.update(interactive=False) for key in ("save", "withdraw", "previous", "following", "history_previous", "history_following", "apply_import", "download")})
     values.update(reviewer=gr.update(value="", interactive=enabled), body=gr.update(value="", interactive=enabled),
-        note=gr.update(choices=[("New note", "")], value="", interactive=enabled), lookup_id=gr.update(value="", interactive=enabled),
+        note=gr.update(choices=[(translate("New note", locale), "")], value="", interactive=enabled), lookup_id=gr.update(value="", interactive=enabled),
         filter_position=gr.update(value=None, interactive=enabled), include_withdrawn=gr.update(value=False, interactive=enabled),
         upload=gr.update(value=None, interactive=enabled), target=present.selected_html((navigation or {}).get("selected_position"), epoch=state["epoch"]) if enabled else "",
         preview_html="", report="", status="", state=state, payload="")
+    if run is not None and notes is not None:
+        notebook = validate_review_notes(run, notes)
+        state.update(document=notebook.to_dict(), review_id=notebook.document["review_id"])
+        values.update(_refresh(run, state))
     return {"review_notes_" + key: value for key, value in values.items()}
 
 
@@ -120,26 +148,6 @@ def bind(refs: NotesRefs, shared, navigation, *, language=None, load_events=()):
     def current(run, state):
         return (validate_review_notes(run, state["document"]) if state["document"] is not None
                 else create_review_notes(run, review_id=uuid4().hex))
-    def selected(state):
-        return next((note for note in (state.get("document") or {}).get("notes", []) if note["id"] == state["selected"]), None)
-    def refresh(run, state):
-        report = build_review_notes(run, state["document"], offset=state["offset"], limit=_PAGE,
-            selected_position=state["filter"], include_withdrawn=state["include_withdrawn"],
-            history_note_id=state["selected"] or None, history_offset=state["history_offset"])
-        ids = [row["id"] for row in report["rows"]]
-        if state["selected"] and state["selected"] not in ids:
-            ids.append(state["selected"])
-        state = {**state, "visible": ids, "offset": report["window"]["offset"], "history_offset": report["history"]["window"]["offset"],
-            "next_offset": report["window"]["offset"] + report["window"]["returned"] if report["window"]["has_more"] else None,
-            "history_next_offset": report["history"]["window"]["offset"] + report["history"]["window"]["returned"] if report["history"]["window"]["has_more"] else None}
-        choice = [(translate("New note", state["locale"]), ""), *((identity, identity) for identity in ids)]
-        note = selected(state)
-        payload = json.dumps(state["document"], ensure_ascii=False, separators=(",", ":")) if state["document"] is not None else ""
-        return {"state": state, "report": present.render_review_notes(report, epoch=state["epoch"]),
-            "note": gr.update(choices=choice, value=state["selected"]), "payload": payload,
-            "download": gr.update(interactive=bool(payload)), "withdraw": gr.update(interactive=bool(note) and note["revisions"][-1]["state"] == "current"),
-            "previous": gr.update(interactive=state["offset"] > 0), "following": gr.update(interactive=report["window"]["has_more"]),
-            "history_previous": gr.update(interactive=state["history_offset"] > 0), "history_following": gr.update(interactive=report["history"]["window"]["has_more"])}
 
     def handle(run, state, nav, request, *, action, alias="", body="", value=None, position=None, withdrawn=False):
         session = getattr(request, "session_hash", None)
@@ -149,7 +157,7 @@ def bind(refs: NotesRefs, shared, navigation, *, language=None, load_events=()):
         state = dict(state)
         try:
             if action == "preview":
-                notebook, note = current(run, state), selected(state)
+                notebook, note = current(run, state), _selected(state)
                 target = note["anchor"].get("step_position") if note else nav.get("selected_position")
                 if note is None and (type(target) is not int or not 0 <= target < len(run.steps)):
                     raise ValueError("invalid_target")
@@ -170,17 +178,17 @@ def bind(refs: NotesRefs, shared, navigation, *, language=None, load_events=()):
                 candidate = validate_review_notes(run, draft["document"])
                 state.update(document=candidate.to_dict(), review_id=candidate.document["review_id"],
                              selected=draft["note_id"], draft=None, history_offset=0)
-                values = refresh(run, state)
+                values = _refresh(run, state)
                 values.update(save=gr.update(interactive=False), preview_html="", status=present.status("Saved a local note revision."))
             elif action == "withdraw":
-                notebook, note = current(run, state), selected(state)
+                notebook, note = current(run, state), _selected(state)
                 if note is None:
                     raise ValueError("note_missing")
                 updated = revise_review_note(run, notebook, note_id=note["id"], reviewer=alias,
                     timestamp=datetime.now(UTC).isoformat(), withdraw=True,
                     expected_document_sha256=notebook.sha256, expected_note_revision=len(note["revisions"]))
                 state.update(document=updated.to_dict(), draft=None, imported=None, history_offset=0)
-                values = refresh(run, state)
+                values = _refresh(run, state)
                 values.update(body=gr.update(value=""), save=gr.update(interactive=False), apply_import=gr.update(interactive=False), preview_html="", status=present.status("Note withdrawn. Prior revisions remain in history."))
             elif action in {"select", "lookup"}:
                 if action == "select" and value and value not in state["visible"]:
@@ -189,7 +197,7 @@ def bind(refs: NotesRefs, shared, navigation, *, language=None, load_events=()):
                 if value and note is None:
                     raise ValueError("note_missing")
                 state.update(selected=value or "", draft=None, imported=None, history_offset=0)
-                values = refresh(run, state)
+                values = _refresh(run, state)
                 values.update(body=gr.update(value=note["revisions"][-1].get("body", "") if note else ""), save=gr.update(interactive=False), apply_import=gr.update(interactive=False), preview_html="", status="")
             elif action in {"find", "previous", "next", "history_previous", "history_next"}:
                 if action == "find":
@@ -204,7 +212,7 @@ def bind(refs: NotesRefs, shared, navigation, *, language=None, load_events=()):
                     if action == "history_next" and state["history_next_offset"] is None:
                         return pack({})
                     state["history_offset"] = max(0, state["history_offset"] - _PAGE) if action == "history_previous" else state["history_next_offset"]
-                values = refresh(run, state)
+                values = _refresh(run, state)
             elif action == "upload":
                 if not isinstance(value, (str, Path)):
                     raise ValueError("invalid_upload")
@@ -223,7 +231,7 @@ def bind(refs: NotesRefs, shared, navigation, *, language=None, load_events=()):
                     raise ValueError("preview_required")
                 candidate = validate_review_notes_import(run, state["document"], imported["document"], expected_document_sha256=actual)
                 state.update(document=candidate.to_dict(), review_id=candidate.document["review_id"], imported=None, draft=None, selected="", offset=0, history_offset=0)
-                values = refresh(run, state)
+                values = _refresh(run, state)
                 values.update(body=gr.update(value=""), preview_html="", save=gr.update(interactive=False), apply_import=gr.update(interactive=False), status=present.status("Applied the imported local notebook."))
             elif action == "dirty":
                 state.update(draft=None, imported=None)
@@ -235,7 +243,7 @@ def bind(refs: NotesRefs, shared, navigation, *, language=None, load_events=()):
             if action == "upload":
                 values["upload"] = None
         if "state" in values:
-            editing = selected(values["state"])
+            editing = _selected(values["state"])
             values["target"] = present.selected_html(nav.get("selected_position"), epoch=state["epoch"],
                 note_anchor=editing["anchor"] if editing else None)
         return pack(values) if is_latest_run(session, run) else pack({})
@@ -281,7 +289,7 @@ def bind(refs: NotesRefs, shared, navigation, *, language=None, load_events=()):
     def review_notes_position(run, state, nav, request: gr.Request):
         if run is None or not isinstance(state, dict) or state.get("base") != id(run) or not is_latest_run(getattr(request, "session_hash", None), run):
             return gr.skip()
-        editing = selected(state)
+        editing = _selected(state)
         return present.selected_html(nav.get("selected_position"), epoch=state["epoch"], note_anchor=editing["anchor"] if editing else None) if isinstance(nav, dict) and nav.get("epoch") == state["epoch"] else gr.skip()
     navigation.change(review_notes_position, inputs=inputs, outputs=refs.target, api_name=False, concurrency_id="review-notes")
     if language is not None:
