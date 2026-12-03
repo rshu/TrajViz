@@ -545,6 +545,170 @@
         "dataset",
         "task_id"
       ]
+    },
+    "task_resampling": {
+      "additionalProperties": false,
+      "properties": {
+        "central_fraction": {
+          "const": 0.95
+        },
+        "method": {
+          "const": "paired_task_cluster_percentile_v1"
+        },
+        "metrics": {
+          "additionalProperties": false,
+          "properties": {
+            "cached_input": {
+              "additionalProperties": false,
+              "properties": {
+                "interval": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "lower": {
+                      "type": "number"
+                    },
+                    "upper": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "lower",
+                    "upper"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "status": {
+                  "enum": [
+                    "available",
+                    "insufficient_task_groups"
+                  ]
+                },
+                "task_count": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "interval",
+                "status",
+                "task_count"
+              ],
+              "type": "object"
+            },
+            "session_duration_ns": {
+              "additionalProperties": false,
+              "properties": {
+                "interval": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "lower": {
+                      "type": "number"
+                    },
+                    "upper": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "lower",
+                    "upper"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "status": {
+                  "enum": [
+                    "available",
+                    "insufficient_task_groups"
+                  ]
+                },
+                "task_count": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "interval",
+                "status",
+                "task_count"
+              ],
+              "type": "object"
+            },
+            "tokens": {
+              "additionalProperties": false,
+              "properties": {
+                "interval": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "lower": {
+                      "type": "number"
+                    },
+                    "upper": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "lower",
+                    "upper"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "status": {
+                  "enum": [
+                    "available",
+                    "insufficient_task_groups"
+                  ]
+                },
+                "task_count": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "interval",
+                "status",
+                "task_count"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "cached_input",
+            "session_duration_ns",
+            "tokens"
+          ],
+          "type": "object"
+        },
+        "replicates": {
+          "const": 1000
+        },
+        "scope": {
+          "const": "recorded_metric_population"
+        },
+        "seed": {
+          "const": 0
+        },
+        "target": {
+          "const": "pair_weighted_median_delta"
+        }
+      },
+      "required": [
+        "central_fraction",
+        "method",
+        "metrics",
+        "replicates",
+        "scope",
+        "seed",
+        "target"
+      ],
+      "type": "object"
     }
   },
   "required": [
