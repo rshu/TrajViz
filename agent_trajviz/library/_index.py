@@ -951,6 +951,13 @@ class SessionLibrary:
         from ._matched_trials import measure_trial_group
         return measure_trial_group(self, cohort_id, baseline=baseline, candidate=candidate, resample_tasks=resample_tasks)
 
+    def inspect_trial_strategy(self, cohort_id: str, *, baseline: str, candidate: str, pair_index: int,
+                               offset: int = 0, limit: int = 10) -> dict[str, Any]:
+        """Compare evidence and one ordered action page for an exact pinned pair."""
+        from ._trial_strategy import inspect_trial_strategy
+        return inspect_trial_strategy(self, cohort_id, baseline=baseline, candidate=candidate,
+                                      pair_index=pair_index, offset=offset, limit=limit)
+
     def import_cohort(self, manifest_or_path: Any, *, roots: Sequence[str | os.PathLike[str]] | Mapping[str, str | os.PathLike[str]]) -> CohortManifest:
         """Import pinned sources only inside explicitly supplied directories.
 

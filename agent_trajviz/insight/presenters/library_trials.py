@@ -301,3 +301,70 @@ def render_trial_evidence(report):
     return (_CSS + _EVIDENCE_CSS + '<section class="tv-library-trials tv-library-trial-evidence">'
             f"<h3>{title}</h3><p>{summary}</p>"
             f"<div class='trial-evidence-sides'>{''.join(content)}</div></section>")
+
+
+_STRATEGY_ACTIONS = {
+    "FILE_READ": "File read", "FILE_WRITE": "File write", "SEARCH": "Search",
+    "COMMAND": "Command", "AGENT_SPAWN": "Agent spawn",
+}
+_STRATEGY_STATUS = {
+    "no_comparable_actions": "One or both recordings lack comparable actions.",
+    "action_limit": "Action alignment is unavailable above the recorded action limit.",
+    "operation_records_only": "Operation-only recordings lack transcript action order.",
+}
+_STRATEGY_RELATION = {"matched": "Canonical match", "baseline_only": "Baseline row", "candidate_only": "Candidate row"}
+
+
+def _strategy_action(row):
+    if row is None:
+        return "—"
+    loc = row["source_ref"]
+    target = (" · <code>" + _literal(row["target"], 256) + ("…" if row["target_truncated"] else "") + "</code>"
+              if row["target"] is not None else " · " + text("Recorded target unavailable"))
+    coordinate = text("Workflow position {position} · call index {index}",
+                      position=loc["step_position"], index=loc["tool_call_index"])
+    return (text(_STRATEGY_ACTIONS[row["kind"]]) + " · <code>" + _literal(row["tool"], 256) + "</code>"
+            + target + "<br>" + coordinate)
+
+
+def render_trial_strategy(report):
+    """Present usage, recorded requests, ordered actions, and separate tool receipts."""
+    actions = report["actions"]
+    parts = [_CSS, "<section class='tv-library-trials'><h3>", text("Pinned trial strategy"), "</h3><p class='trial-note'>",
+             text("Compare the recorded strategy for this pair. Causal effect and official outcomes are unavailable."), "</p>",
+             "<div class='trial-scroll' tabindex='0'><table><caption>", text("Recorded trial totals"), "</caption><thead><tr>"]
+    parts.extend("<th scope='col'>" + text(label) + "</th>" for label in ("Measurement", "Baseline", "Candidate", "Change"))
+    parts.append("</tr></thead><tbody>")
+    for metric, label in _METRICS.items():
+        parts.append("<tr><th scope='row'>" + text(label) + "</th><td>" + _measurement(report["baseline"], metric)
+            + "</td><td>" + _measurement(report["candidate"], metric) + "</td><td>" + _delta(report["deltas"][metric], metric) + "</td></tr>")
+    parts.extend(("</tbody></table></div>", _request_comparison(report["request_comparison"]),
+                  "<h4>", text("Ordered canonical actions"), "</h4><p class='trial-note'>",
+                  text("Converge matches canonical actions. Commands may match by executable and spawns by action class."), "</p>"))
+    counts = actions["counts"]
+    if counts is not None:
+        parts.extend(("<p>", text("{matched} matched actions · {baseline} of {baseline_total} baseline actions eligible · "
+                                 "{candidate} of {candidate_total} candidate actions eligible",
+                                 matched=counts["matched"], baseline=counts["baseline_eligible"],
+                                 baseline_total=counts["baseline_observations"], candidate=counts["candidate_eligible"],
+                                 candidate_total=counts["candidate_observations"]), "</p>"))
+    if actions["status"] in _STRATEGY_STATUS:
+        parts.extend(("<p role='status'>", text(_STRATEGY_STATUS[actions["status"]]), "</p>"))
+    rows = actions["rows"]
+    if rows:
+        window = actions["window"]
+        parts.extend(("<p>", text("Action rows {first}–{last} of {total}.", first=window["offset"] + 1,
+                                  last=window["offset"] + len(rows), total=window["total"]), "</p>",
+                      "<div class='trial-scroll' tabindex='0'><table><thead><tr>"))
+        parts.extend("<th scope='col'>" + text(label) + "</th>" for label in ("Baseline", "Candidate", "Relation"))
+        parts.append("</tr></thead><tbody>")
+        for row in rows:
+            parts.extend(("<tr><td>", _strategy_action(row["baseline"]), "</td><td>", _strategy_action(row["candidate"]),
+                          "</td><td>", text(_STRATEGY_RELATION[row["relation"]]), "</td></tr>"))
+        parts.append("</tbody></table></div>")
+    parts.extend(("<p class='trial-note'>", text("Edit and test previews show the first recorded receipts. "
+                                               "Open the edit or test inspector to browse further."), "</p>"))
+    for key, label in (("edits", "Edit evidence preview"), ("tests", "Test evidence preview")):
+        parts.extend(("<details><summary>", text(label), "</summary>",
+                      render_trial_evidence({"kind": key, **report[key]}), "</details>"))
+    return "".join(parts) + "</section>"

@@ -271,3 +271,47 @@ def test_served_trial_evidence_lazy_escaped_paged_and_bound_to_browser(tmp_path)
             assert "Refresh the trial comparison" in stale and "pytest tests" not in stale
         finally:
             app.close()
+
+
+def test_served_pinned_strategy_pages_keep_sources_and_evidence_aligned(tmp_path):
+    from agent_trajviz.insight import insight
+    from test_library_trial_evidence import make_evidence_catalog
+
+    setup = make_evidence_catalog(tmp_path, count=2)
+    with patch.dict(os.environ, {"GRADIO_ANALYTICS_ENABLED": "False", "ANALYZE_API_KEY": "", "LABEL_API_KEY": ""}), \
+         patch.object(insight, "load_env_files"):
+        app = insight.build_ui(library_path=str(setup.db))
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        app.launch(server_name="127.0.0.1", server_port=port, prevent_thread_lock=True, quiet=True, inbrowser=False, share=False)
+        setup.app = app
+        try:
+            client = Client(app.local_url, verbose=False)
+            choose_group(setup, client)
+            values = {**selected(setup, pair="1"), "library-trials-candidate": "candidate"}
+            with patch.object(SessionLibrary, "inspect_trial_strategy", side_effect=AssertionError("eager strategy")):
+                initial = _call(app, client, "analyze_matched_trials", values)
+                assert initial["library-trials-inspect-strategy"]["interactive"]
+                assert initial["library-trials-evidence"] == ""
+            page = _call(app, client, "inspect_trial_strategy", values)
+            html = page["library-trials-evidence"]
+            assert "Pinned trial strategy" in html and "Ordered canonical actions" in html
+            assert "Recorded trial totals" in html and "Recorded requests" in html
+            assert "Edit evidence preview" in html and "Test evidence preview" in html
+            assert "Canonical match" in html and "Workflow position" in html
+            assert "&lt;before&gt; 0" in html and "<before>" not in html
+            assert "Tests passed" in html and "Tests failed" in html and "Runner summary unavailable" in html
+            assert page["library-trials-evidence-next"]["interactive"]
+            result = _call(app, client, "next_trial_evidence", values)
+            assert "Action rows 11" in result["library-trials-evidence"]
+            assert "Edit evidence preview" in result["library-trials-evidence"]
+            assert not result["library-trials-evidence-next"]["interactive"]
+            assert translate("Inspect trial strategy", "zh-CN") == "查看试验策略"
+            independent = Client(app.local_url, verbose=False)
+            assert _call(app, independent, "inspect_trial_strategy", {})["library-trials-evidence"] == ""
+            setup.paths[1, "candidate"].unlink()
+            stale = _call(app, client, "inspect_trial_strategy", values)["library-trials-evidence"]
+            assert "Refresh the trial comparison" in stale and "&lt;before&gt;" not in stale
+        finally:
+            app.close()

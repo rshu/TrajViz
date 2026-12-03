@@ -10,6 +10,7 @@ from ._models import LibraryError, TRIAL_EVIDENCE_LIMIT
 if TYPE_CHECKING:
     from ..api import Trajectory
     from ._index import SessionLibrary
+    from ._models import CohortManifest
 
 _FRAGMENT_LIMIT = 4
 _TYPED_LIMIT = 8
@@ -114,13 +115,10 @@ def _rows(run: Trajectory | None, *, kind: str) -> tuple[list[dict[str, Any]], i
     return tests["rows"], scope["total_rows"], bool(scope["rows_truncated"])
 
 
-def inspect_trial_evidence(library: SessionLibrary, cohort_id: str, *, baseline: str, candidate: str,
-                           pair_index: int, kind: str, offset: int, limit: int) -> dict[str, Any]:
+def _selected_pair(library: SessionLibrary, cohort_id: str, *, baseline: str, candidate: str,
+                   pair_index: int) -> tuple[CohortManifest, dict[str, Any], dict[str, Any], dict[str, Trajectory | None]]:
     _require_distinct_variants(baseline, candidate)
-    if kind not in ("edits", "tests"):
-        raise LibraryError("Choose recorded edits or tests.", code="invalid_evidence_kind")
-    if (type(pair_index) is not int or pair_index < 0 or type(offset) is not int or offset < 0
-            or type(limit) is not int or not 1 <= limit <= TRIAL_EVIDENCE_LIMIT):
+    if type(pair_index) is not int or pair_index < 0:
         raise LibraryError("Choose a valid evidence page.", code="invalid_window")
     manifest = library.get_cohort(cohort_id)
     pairs, _ = _slots(manifest, baseline, candidate)
@@ -132,8 +130,14 @@ def inspect_trial_evidence(library: SessionLibrary, cohort_id: str, *, baseline:
         status, run = _open_pin(library, pair[side])
         sources[side] = {"pin": pair[side], "status": status}
         recordings[side] = run
+    return manifest, pair, sources, recordings
+
+
+def _evidence_page(recordings: dict[str, Trajectory | None], sources: dict[str, Any], *,
+                   kind: str, offset: int, limit: int) -> dict[str, Any]:
     # Do not build a comparison from one pin if its peer no longer opens.
     available = all(run is not None for run in recordings.values())
+    sides = {side: dict(sources[side]) for side in _SIDES}
     data = {side: _rows(recordings[side] if available else None, kind=kind) for side in _SIDES}
     length = max(len(rows) for rows, _, _ in data.values())
     start = min(offset, length)
@@ -143,12 +147,25 @@ def inspect_trial_evidence(library: SessionLibrary, cohort_id: str, *, baseline:
     indexes = {side: _candidate_index(data[side][0], key) if bound_complete else {} for side in _SIDES}
     for side, other in (_SIDES, tuple(reversed(_SIDES))):
         rows, total, truncated = data[side]
-        sources[side].update(total=total if available else None, truncated=truncated,
+        sides[side].update(total=total if available else None, truncated=truncated,
             rows=[{"source_ref": _coordinates(row["source_ref"]), "result_source_ref": _coordinates(row["result_source_ref"]),
                    "peer": _peer(row, key, indexes[side], indexes[other], kind=kind),
                    "edit": _edit(row) if kind == "edits" else None,
                    "test": _test(row) if kind == "tests" else None} for row in rows[start:end]])
+    return {**sides, "window": {"offset": start, "limit": limit, "next_offset": end if end < length else None}}
+
+
+def inspect_trial_evidence(library: SessionLibrary, cohort_id: str, *, baseline: str, candidate: str,
+                           pair_index: int, kind: str, offset: int, limit: int) -> dict[str, Any]:
+    _require_distinct_variants(baseline, candidate)
+    if kind not in ("edits", "tests"):
+        raise LibraryError("Choose recorded edits or tests.", code="invalid_evidence_kind")
+    if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= TRIAL_EVIDENCE_LIMIT:
+        raise LibraryError("Choose a valid evidence page.", code="invalid_window")
+    manifest, pair, sources, recordings = _selected_pair(library, cohort_id, baseline=baseline,
+                                                          candidate=candidate, pair_index=pair_index)
+    page = _evidence_page(recordings, sources, kind=kind, offset=offset, limit=limit)
+    available = all(run is not None for run in recordings.values())
     return {"schema_version": 1, "cohort_id": manifest["id"], "pair_index": pair_index, "keys": pair["keys"],
-            "kind": kind, **sources, "status": "available" if available else "source_unavailable",
-            "window": {"offset": start, "limit": limit, "next_offset": end if end < length else None},
+            "kind": kind, **page, "status": "available" if available else "source_unavailable",
             "scope": "recorded_evidence_only"}

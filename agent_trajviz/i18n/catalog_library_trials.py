@@ -1,6 +1,32 @@
 """Presentation labels for explicit matched-trial catalog comparisons."""
 
 ZH_CN = {
+    "Inspect trial strategy": "查看试验策略",
+    "Pinned trial strategy": "固定试验的策略",
+    "Recorded trial totals": "已记录的试验总量",
+    "Compare the recorded strategy for this pair. Causal effect and official outcomes are unavailable.":
+        "比较这对试验中记录的策略。因果效应和官方结果不可用。",
+    "Ordered canonical actions": "按顺序排列的规范化操作",
+    "Converge matches canonical actions. Commands may match by executable and spawns by action class.":
+        "Converge 匹配规范化操作。命令可按可执行程序匹配，启动智能体的操作可按类别匹配。",
+    "One or both recordings lack comparable actions.": "一份或两份记录缺少可比较的操作。",
+    "Action alignment is unavailable above the recorded action limit.": "记录的操作数超过上限，无法对齐。",
+    "Operation-only recordings lack transcript action order.": "仅含操作的记录缺少对话轨迹中的操作顺序。",
+    "Canonical match": "规范化匹配",
+    "Baseline row": "基线记录行",
+    "Candidate row": "候选记录行",
+    "File read": "读取文件",
+    "File write": "写入文件",
+    "Agent spawn": "启动智能体",
+    "Recorded target unavailable": "没有可用的记录目标",
+    "Workflow position {position} · call index {index}": "工作流位置 {position} · 调用索引 {index}",
+    "{matched} matched actions · {baseline} of {baseline_total} baseline actions eligible · {candidate} of {candidate_total} candidate actions eligible":
+        "{matched} 个匹配操作 · 基线 {baseline} / {baseline_total} 个操作可比较 · 候选 {candidate} / {candidate_total} 个操作可比较",
+    "Action rows {first}–{last} of {total}.": "操作行第 {first} 至 {last} 行，共 {total} 行。",
+    "Edit and test previews show the first recorded receipts. Open the edit or test inspector to browse further.":
+        "编辑和测试预览显示最早记录的证据。打开编辑或测试查看器可浏览更多内容。",
+    "Edit evidence preview": "编辑证据预览",
+    "Test evidence preview": "测试证据预览",
     "Inspect recorded edits": "查看已记录的编辑",
     "Inspect recorded tests": "查看已记录的测试",
     "Previous evidence page": "上一页证据",
