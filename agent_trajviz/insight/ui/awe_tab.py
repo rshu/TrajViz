@@ -17,6 +17,26 @@ import gradio as gr
 from ...awe import render
 from ...i18n import normalize_language, text, translate
 
+_SAVED_VIEWS = (
+    ("Case evidence", "case"),
+    ("Provenance graph", "graph"),
+    ("Symptoms", "symptoms"),
+    ("Recommendations", "recommendations"),
+    ("Reports & discovery", "reports"),
+    ("Provenance", "provenance"),
+    ("RSI exchange", "rsi"),
+)
+
+# Gradio 6.14 can mount a newly selected Column without clearing its hidden
+# wrapper. Track the native radio for display while retaining lazy mounting.
+CSS = (
+    "#awe-saved-layout:has(#awe-saved-view input:checked) .awe-saved-pane {display:none!important;}\n"
+) + "\n".join(
+    f'#awe-saved-layout:has(#awe-saved-view input[value={json.dumps(view)}]:checked) '
+    f'#awe-saved-pane-{name} {{display:flex!important;}}'
+    for view, name in _SAVED_VIEWS
+)
+
 _PREF_FIELDS = ("reference_root", "project_data", "output_root", "agents", "benchmark_name",
                 "benchmark_profile", "execution_context", "judge_model", "base_url", "temperature", "max_tokens", "timeout", "judge_min_agree")
 _DEFAULTS = {"reference_root": "", "project_data": "", "output_root": "", "agents": "",
@@ -79,7 +99,8 @@ def _loaded_outcome(language: str) -> Any:
 
 def layout(*, allow_server_paths: bool = True, embedded: bool = False) -> AWERefs:
     """Build the saved-run viewer and operations, optionally in an existing workspace."""
-    with (gr.Column(min_width=0) if embedded else gr.Tab("AWE")):
+    root = {"elem_id": "awe-saved-layout"}
+    with (gr.Column(min_width=0, **root) if embedded else gr.Tab("AWE", **root)):
         gr.Markdown("**Inspect an existing evaluation:** import a saved AWE run, choose a case, "
                     "then read its finding and evidence. To inspect the current loaded session, "
                     "use **Trajectory**. Viewing a saved run sends no model requests.")
@@ -96,17 +117,17 @@ def layout(*, allow_server_paths: bool = True, embedded: bool = False) -> AWERef
                                   value="All outcomes", scale=1)
             query = gr.Textbox(label="Find a case", placeholder="Agent or task ID", scale=2)
         case = gr.Dropdown(label="AWE case", choices=[], value=None)
-        evidence_views = (
-            "Case evidence", "Provenance graph", "Symptoms", "Recommendations",
-            "Reports & discovery", "Provenance", "RSI exchange",
-        )
+        evidence_views = tuple(view for view, _ in _SAVED_VIEWS)
         evidence_view = gr.Radio(
             evidence_views, value=evidence_views[0], label="Saved evaluation view",
             show_label=False, container=False, elem_id="awe-saved-view",
         )
-        with gr.Column() as case_view:
+        def evidence_pane(name, *, visible=False):
+            return gr.Column(visible=visible, elem_id=f"awe-saved-pane-{name}", elem_classes=["awe-saved-pane"])
+
+        with evidence_pane("case", visible=True) as case_view:
             case_html = gr.HTML(render.notice("Import a saved run to begin."))
-        with gr.Column(visible=False) as graph_view:
+        with evidence_pane("graph") as graph_view:
             gr.Markdown("Select a numbered node or follow its card to the original recorded details. "
                         "Action/result episodes preserve original thread and call references.")
             with gr.Row():
@@ -114,16 +135,16 @@ def layout(*, allow_server_paths: bool = True, embedded: bool = False) -> AWERef
                 node = gr.Dropdown(label="Graph node", choices=[], value=None, scale=3)
             graph_html = gr.HTML("")
             node_html = gr.HTML("")
-        with gr.Column(visible=False) as symptoms_view:
+        with evidence_pane("symptoms") as symptoms_view:
             symptoms_html = gr.HTML("")
-        with gr.Column(visible=False) as recommendations_view:
+        with evidence_pane("recommendations") as recommendations_view:
             recommendations_html = gr.HTML("")
-        with gr.Column(visible=False) as reports_view:
+        with evidence_pane("reports") as reports_view:
             report = gr.Dropdown(label="Saved report or artifact", choices=[], value=None)
             report_html = gr.HTML("")
-        with gr.Column(visible=False) as provenance_view:
+        with evidence_pane("provenance") as provenance_view:
             provenance_html = gr.HTML("")
-        with gr.Column(visible=False) as rsi_view:
+        with evidence_pane("rsi") as rsi_view:
             rsi_html = gr.HTML("")
 
         def select_saved_awe_view(selected):
