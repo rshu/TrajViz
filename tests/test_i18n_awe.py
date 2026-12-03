@@ -60,6 +60,24 @@ def test_inspection_marks_known_findings_and_keeps_all_recorded_text():
     assert result == original
 
 
+def test_inspection_localizes_only_known_coverage_fields_and_authored_source_fallback():
+    result = {
+        "available": True,
+        "source": {"name": "Loaded session", "format": "custom_model"},
+        "outcome": {"status": "unknown"},
+        "coverage": {"tool_inputs": {"observed": 2, "total": 3}, "capture_complete": None,
+                     "literal_field": "<custom_status>"},
+    }
+    original = copy.deepcopy(result)
+    body = inspection_html(result)
+    assert {"Tool inputs", "Capture complete", "{observed} of {total} recorded", "Not determined"} <= set(_keys(body))
+    assert "Loaded session" not in _keys(body)
+    assert "Loaded session · custom_model" in body
+    assert "literal_field" in body and "&lt;custom_status&gt;" in body
+    assert "Loaded session" in _keys(inspection_html(result, default_source_name=True))
+    assert result == original
+
+
 def test_unfamiliar_findings_are_not_mistaken_for_application_labels():
     body = inspection_html({"available": True, "findings": [
         {"kind": "plugin_note", "title": "At a glance", "observation": "Tool", "next_check": "Command"},

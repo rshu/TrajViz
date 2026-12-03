@@ -281,12 +281,34 @@ def _finding(row: Mapping[str, Any], index: int, allowed: set[int], workflow_lin
     return body + "</article>"
 
 
-def inspection_html(result: dict, *, workflow_links: bool = True) -> str:
+_COVERAGE_FIELDS = {
+    "tool_inputs": "Tool inputs",
+    "tool_outputs": "Tool outputs",
+    "tool_outcomes": "Tool outcomes",
+    "step_timing": "Step timing",
+    "test_summaries": "Test summaries",
+    "capture_complete": "Capture complete",
+}
+
+
+def _coverage_row(key: Any, value: Any) -> list[str]:
+    label = _COVERAGE_FIELDS.get(key)
+    if label is None:
+        return [_escape(key), _escape(value)]
+    if isinstance(value, Mapping) and set(value) == {"observed", "total"}:
+        observed, total = value["observed"], value["total"]
+        if type(observed) is int and type(total) is int and 0 <= observed <= total:
+            return [text(label), text("{observed} of {total} recorded", observed=observed, total=total)]
+    return [text(label), _escape(value)]
+
+
+def inspection_html(result: dict, *, workflow_links: bool = True, default_source_name: bool = False) -> str:
     """Render an inspection without deriving new verdicts or trusting raw step ids.
 
     Exact references use integer full-snapshot positions in ``workflow_positions``.
     Older reports can still link unambiguous indices in ``workflow_indices``.
     Set ``workflow_links=False`` for an exported report without the live Workflow UI.
+    Mark the name as authored only when the caller supplied the fallback.
     Recorded strings are escaped, including JSON shown in collapsed details.
     """
     data = result if isinstance(result, Mapping) else {}
@@ -303,7 +325,11 @@ def inspection_html(result: dict, *, workflow_links: bool = True) -> str:
     findings = _records(data.get("findings"))
     body = f"<section class='ai-panel' {attrs('At a glance', attribute='aria-label')}><h3>" + text("At a glance") + "</h3>"
     if source.get("name") or source.get("format"):
-        identity = [_escape(source[key]) for key in ("name", "format") if source.get(key)]
+        identity = []
+        if source.get("name"):
+            identity.append(text("Loaded session") if default_source_name else _escape(source["name"]))
+        if source.get("format"):
+            identity.append(_escape(source["format"]))
         body += "<p class='ai-muted'>" + " · ".join(identity) + "</p>"
     body += "<div class='ai-stats'>"
     for key, label in (("steps", "Recorded steps"), ("tool_calls", "Tool calls"),
@@ -324,7 +350,8 @@ def inspection_html(result: dict, *, workflow_links: bool = True) -> str:
     else:
         body += "<p>" + text("No inspection findings were produced from the available recording. Review recording coverage below.") + "</p>"
     body += ("<p class='ai-muted ai-small'><strong>" + text("Task outcome:") + "</strong> "
-             + _escape(outcome.get("status"), "unknown") + ". "
+             + (text("Not determined") if outcome.get("status") in (None, "unknown")
+                else _escape(outcome["status"])) + ". "
              + _prose(outcome.get("basis"), "Independent task or evaluator evidence has not been supplied.") + "</p></section>")
 
     body += f"<section {attrs('Recorded findings', attribute='aria-label')}><h3>" + text("Recorded findings") + "</h3>"
@@ -380,7 +407,7 @@ def inspection_html(result: dict, *, workflow_links: bool = True) -> str:
                      if limitations else "<p>" + text("Additional recording limitations were not provided.") + "</p>")
     if isinstance(coverage, Mapping) and coverage:
         coverage_body += "<h4>" + text("Recorded-field coverage") + "</h4>" + _table(["Field", "Coverage"], [
-            [_escape(str(key).replace("_", " ")), _escape(value)] for key, value in coverage.items()], "")
+            _coverage_row(key, value) for key, value in coverage.items()], "")
     body += _details("Recording coverage and limits", coverage_body)
     if isinstance(data.get("ledger"), Mapping):
         body += _details("Action and result ledger", _pre(data["ledger"]))

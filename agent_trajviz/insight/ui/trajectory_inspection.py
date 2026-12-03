@@ -57,7 +57,7 @@ def bind(refs: InspectionRefs, shared: SharedState, load_events) -> None:
             result = inspect_trajectory(run)
             # Exact normalized positions can open any row through Workflow's
             # bounded navigation window, including evidence after its prefix.
-            rendered = inspection_html(result, workflow_links=True)
+            rendered = inspection_html(result, workflow_links=True, default_source_name=not bool(getattr(run, "source", None)))
         except Exception:  # noqa: BLE001 -- clear stale evidence even on malformed plugin data
             if not is_latest_run(session_hash, run):
                 return gr.skip(), gr.skip(), gr.skip()

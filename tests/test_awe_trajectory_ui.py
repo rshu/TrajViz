@@ -146,8 +146,8 @@ def test_workflow_navigation_keeps_full_snapshot_positions_without_mutating_resu
     rendered = []
     monkeypatch.setattr(awe, "inspect_trajectory", lambda run: original)
 
-    def render(result, *, workflow_links):
-        rendered.append((result, workflow_links))
+    def render(result, *, workflow_links, default_source_name):
+        rendered.append((result, workflow_links, default_source_name))
         return "BOUNDED-INSPECTION"
 
     monkeypatch.setattr(inspection_render, "inspection_html", render)
@@ -156,6 +156,7 @@ def test_workflow_navigation_keeps_full_snapshot_positions_without_mutating_resu
     assert html == "BOUNDED-INSPECTION" and result is original
     assert rendered[0][0]["workflow_indices"] == [0, 2, 5] and rendered[0][1] is True
     assert rendered[0][0]["workflow_positions"] == [0, 1, 2]
+    assert rendered[0][2] is True
     assert original["workflow_indices"] == [0, 2, 5]
 
 

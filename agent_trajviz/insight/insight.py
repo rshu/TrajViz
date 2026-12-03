@@ -219,7 +219,7 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
         raw_tab.bind(raw, shared, load_events)
         views_tab.bind(views, shared, load_events)
         prompt_tab.bind(prompt, shared, load_events, language=upload_refs.language)
-        bind_language(app, upload_refs.language)
+        bind_language(app, upload_refs.language, fixed_choices=(overview.gantt_axis_mode, workflow.wf_view_mode))
 
         app.load(
             fn=lambda _dark=False: False,
@@ -692,6 +692,80 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
                         };
                         document.addEventListener('click', window.__tvStepLinkHandler);
                     }
+                    /* __TV_MAIN_TAB_KEYS_BEGIN__ */
+                    (function bindMainTabKeys() {
+                        const tabs = document.querySelector('#main-tabs > .tab-wrapper');
+                        if (!tabs || tabs.__tvKeysBound) return;
+                        tabs.__tvKeysBound = true;
+                        const visible = (element) => !!element?.getClientRects().length;
+                        const tabButtons = () => window.tvMainTabButtons().filter(
+                            (button) => button.getAttribute('role') === 'tab' && !button.disabled && visible(button)
+                        );
+                        const selected = (buttons) => buttons.find((button) => button.getAttribute('aria-selected') === 'true');
+                        const overflow = () => tabs.querySelector(':scope > .overflow-menu');
+                        const trigger = () => overflow()?.querySelector(':scope > button');
+                        const popup = () => overflow()?.querySelector(':scope > .overflow-dropdown');
+                        function sync() {
+                            const buttons = tabButtons();
+                            const current = buttons.includes(document.activeElement) ? document.activeElement
+                                : selected(buttons) || buttons[0];
+                            for (const button of buttons) {
+                                const index = button === current ? 0 : -1;
+                                if (button.tabIndex !== index) button.tabIndex = index;
+                            }
+                            const toggle = trigger(), list = popup();
+                            if (toggle && list) {
+                                if (!list.id) list.id = 'tv-more-dashboard-tabs';
+                                toggle.setAttribute('aria-controls', list.id);
+                                toggle.setAttribute('aria-expanded', String(visible(list)));
+                            }
+                        }
+                        tabs.addEventListener('keydown', (event) => {
+                            if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+                            const button = event.target.closest?.('button');
+                            if (!button) return;
+                            const toggle = trigger(), list = popup();
+                            if (event.key === 'Escape' && toggle && visible(list)
+                                    && (button === toggle || list.contains(button))) {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                toggle.click();
+                                toggle.focus();
+                                return;
+                            }
+                            const buttons = tabButtons();
+                            const index = buttons.indexOf(button), length = buttons.length;
+                            if (index < 0) return;
+                            let next;
+                            if (event.key === 'ArrowRight') next = (index + 1) % length;
+                            else if (event.key === 'ArrowLeft') next = (index + length - 1) % length;
+                            else if (event.key === 'Home') next = 0;
+                            else if (event.key === 'End') next = length - 1;
+                            else return;
+                            event.preventDefault();
+                            buttons[next].focus();
+                        });
+                        // After keyboard activation, Gradio hides the focused overflow item.
+                        tabs.addEventListener('click', (event) => {
+                            const item = event.target.closest?.('.overflow-dropdown button');
+                            if (event.detail !== 0 || !item || item !== document.activeElement) return;
+                            requestAnimationFrame(() => {
+                                const active = document.activeElement;
+                                if (active !== item && active !== document.body && active !== document.documentElement) return;
+                                const toggle = trigger(), buttons = tabButtons();
+                                const target = visible(toggle) ? toggle : selected(buttons) || buttons[0];
+                                target?.focus({preventScroll: true});
+                            });
+                        }, true);
+                        tabs.addEventListener('focusin', sync);
+                        tabs.addEventListener('focusout', () => queueMicrotask(sync));
+                        new MutationObserver(sync).observe(tabs, {
+                            subtree: true, childList: true, attributes: true,
+                            attributeFilter: ['class', 'hidden', 'style', 'aria-selected'],
+                        });
+                        sync();
+                    })();
+                    /* __TV_MAIN_TAB_KEYS_END__ */
                     let timer = null;
                     const schedule = () => {
                         // Loading indicators can mutate continuously. Keep the

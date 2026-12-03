@@ -170,6 +170,7 @@ def layout(overview_kpi_html: gr.HTML) -> OverviewRefs:
             with gr.Column(scale=0, min_width=160, elem_classes=["overview-section-nav"]):
                 gr.HTML("<div class='overview-nav-title'>Contents</div>")
                 overview_section = gr.Radio(
+                    label="Overview sections",
                     choices=overview_section_names,
                     value="Summary",
                     show_label=False,

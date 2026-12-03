@@ -73,6 +73,7 @@ def _language_fixture():
         tokens = gr.Number(label="Max output tokens", value=8192)
         choices = gr.Radio(choices=[("Reference", "ref"), ("Compared", "cmp")], value="cmp", label="Format")
         mutable_choices = gr.Dropdown(choices=[("Reference", "recording-id")], value="recording-id", label="Agent")
+        fixed_mode = gr.Radio(choices=[("Cards", "Cards"), ("Expanded", "Expanded")], value="Expanded", label="View")
         result = gr.HTML("<p>Reference</p>", label="Comparison Report")
         test_button = gr.Button("Test API key")
         # Output membership alone must not stop an otherwise fixed button
@@ -80,11 +81,12 @@ def _language_fixture():
         test_button.click(lambda: gr.update(interactive=False), outputs=test_button)
         test_button.click(lambda: gr.update(choices=[("Compared", "recording-id")]), outputs=mutable_choices)
         test_button.click(lambda: "<p>Reference</p>", outputs=result)
-        bind_language(app, language)
+        test_button.click(lambda: "Cards", outputs=fixed_mode)
+        bind_language(app, language, fixed_choices=(fixed_mode,))
     change = next(fn for fn in app.fns.values() if fn.fn.__name__ == "change")
     restore = next(fn for fn in app.fns.values() if fn.fn.__name__ == "restore")
     return app, change, restore, dict(language=language, model=model, key=key, tokens=tokens,
-                                      choices=choices, mutable_choices=mutable_choices,
+                                      choices=choices, mutable_choices=mutable_choices, fixed_mode=fixed_mode,
                                       result=result, test_button=test_button)
 
 
@@ -124,6 +126,10 @@ def test_language_updates_preserve_credentials_selections_results_and_numbers():
     assert "interactive" not in updates[refs["test_button"]._id]
     assert updates[refs["choices"]._id]["choices"] == [("参考", "ref"), ("对比", "cmp")]
     assert "choices" not in updates[refs["mutable_choices"]._id]
+    fixed = updates[refs["fixed_mode"]._id]
+    assert fixed["label"] == "视图"
+    assert fixed["choices"] == [("卡片", "Cards"), ("展开", "Expanded")]
+    assert "value" not in fixed and refs["fixed_mode"].value == "Expanded"
     assert refs["model"].value == "Reference"
     assert refs["key"].value == "private-session-value"
     assert refs["tokens"].value == 8192
