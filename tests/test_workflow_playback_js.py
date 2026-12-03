@@ -503,6 +503,90 @@ assert.equal(retry.kind, 'playback_config'); assert.equal(retry.epoch, first.epo
 accept(retry, 0); settle(retry);
 assert.equal(controls.status.textContent, 'Paused'); assert.equal(blocked(controls.start), false);
 """,
+    "play_waits_for_latest_manual_navigation_and_starts_from_its_selection": r"""
+const earlier = 101, latest = 102;
+window.tvPlaybackManualSent('alpha', earlier);
+window.tvPlaybackManualSent('alpha', latest);
+controls.start.click();
+assert.equal(controls.status.textContent, 'Playing');
+assert.equal(timers.size, 0, 'manual selection must land before a playback tick is scheduled');
+accept({epoch:'alpha', request_id:earlier}, 1);
+settle({epoch:'alpha', request_id:earlier});
+assert.equal(timers.size, 0, 'an earlier receipt leaves the most recent manual intent blocked');
+accept({epoch:'alpha', request_id:latest}, 2);
+settle({epoch:'alpha', request_id:latest});
+tick();
+assert.equal(requests.at(-1).value, 3, 'play advances from the new cursor');
+""",
+    "queued_scrub_waits_for_the_manual_reply_and_keeps_only_the_latest_value": r"""
+const manual = {epoch:'alpha', request_id:101};
+window.tvPlaybackManualSent('alpha', manual.request_id);
+controls.seek.value = '1'; controls.seek.emit('change');
+controls.seek.value = '3'; controls.seek.emit('change');
+assert.equal(requests.length, 0);
+assert.equal(controls.seek.value, '3');
+accept(manual, 2); settle(manual);
+assert.equal(requests.length, 1);
+assert.equal(requests[0].kind, 'playback_seek');
+assert.equal(requests[0].value, 3);
+accept(requests[0], 3); settle(requests[0]);
+assert.equal(controls.status.textContent, 'Playback reached the end.');
+""",
+    "play_waits_for_the_go_button_backend_navigation": r"""
+window.tvPlaybackToolbarStarted('go');
+controls.start.click();
+assert.equal(timers.size, 0);
+accept({epoch:'alpha', request_id:0}, 2);
+window.tvPlaybackToolbarSettled('go');
+tick();
+assert.equal(requests.at(-1).value, 3);
+""",
+    "failed_manual_dispatch_releases_dropped_manual_intent_after_toolbar_settles": r"""
+const first = {epoch:'alpha', request_id:11};
+window.tvPlaybackManualSent('alpha', 11);
+window.tvPlaybackNavigationDispatched(JSON.stringify(first));
+window.tvPlaybackManualSent('alpha', 12);
+window.tvPlaybackToolbarStarted('go');
+controls.start.click();
+window.tvPlaybackNavigationFinished({failed: true});
+tick();
+assert.equal(timers.size, 0, 'the separate toolbar request is still pending');
+accept(first, 2);
+window.tvPlaybackToolbarSettled('go');
+tick();
+assert.equal(requests.at(-1).value, 3, 'the dropped queued request must not keep playback busy');
+""",
+    "old_epoch_completion_does_not_release_new_manual_navigation": r"""
+window.tvPlaybackManualSent('alpha', 11);
+window.tvPlaybackNavigationDispatched(JSON.stringify({epoch:'alpha', request_id:11}));
+window.tvPlaybackToolbarStarted('go');
+load('beta');
+window.tvPlaybackManualSent('beta', 12);
+controls.start.click();
+window.tvPlaybackNavigationFinished({failed: true});
+tick();
+window.tvPlaybackToolbarSettled('go');
+assert.equal(timers.size, 0);
+const current = {epoch:'beta', request_id:12};
+window.tvPlaybackNavigationDispatched(JSON.stringify(current));
+accept(current, 2);
+window.tvPlaybackNavigationFinished();
+tick(); tick();
+assert.equal(requests.at(-1).value, 3);
+assert.equal(requests.at(-1).epoch, 'beta');
+""",
+    "an_unanswered_manual_request_cannot_permanently_hold_playback": r"""
+window.tvPlaybackManualSent('alpha', 11);
+window.tvPlaybackToolbarStarted('go');
+controls.start.click();
+assert.equal(timers.size, 0);
+clock += 60000;
+panel.emit('keydown');
+assert.equal(controls.status.textContent, 'Paused');
+controls.start.click();
+tick();
+assert.equal(requests.at(-1).value, 1);
+""",
     "failure_report_settles_only_its_request_and_always_stops": r"""
 const first = startPending();
 const report = (extra = {}) => window.tvPlaybackTransportSettled(JSON.stringify({epoch: first.epoch,
@@ -583,8 +667,9 @@ def navigation_hooks():
         dependencies = app.get_config_file()["dependencies"]
     finally:
         app.close()
-    navigate = next(item["id"] for item in dependencies if item.get("api_name") == "workflow_navigate")
-    hooks = {"success": [], "failure": []}
+    navigation = next(item for item in dependencies if item.get("api_name") == "workflow_navigate")
+    navigate = navigation["id"]
+    hooks = {"start": navigation["js"], "success": [], "failure": []}
     for item in dependencies:
         if item.get("trigger_after") == navigate:
             # Gradio 6's frontend runs .then and .success dependents only after
@@ -593,12 +678,15 @@ def navigation_hooks():
     return hooks
 
 
-# Each script reads the request textbox, which holds the latest request
-# written: this one, since nothing else writes it while playback waits. The
-# scripts are the app's own hooks from its config, so eval runs code under test.
+# Evaluate the actual scripts from the served app config.
 _FINISH_RUN = r"""
+function dispatchRun(request) {
+  const raw = JSON.stringify({epoch: request.epoch, request_id: request.request_id});
+  assert.deepEqual(eval(hooks.start)(null, null, raw), [null, null, raw]);
+}
 function finishRun(request, outcome) {
   const raw = JSON.stringify({epoch: request.epoch, request_id: request.request_id});
+  dispatchRun(request);
   for (const script of hooks[outcome]) eval(script)(raw);
 }
 """
@@ -627,6 +715,30 @@ controls.start.click(); tick(); const second = requests.at(-1);
 assert.equal(second.opts.playbackTick, true);
 accept(second, 2); finishRun(second, 'success'); tick();
 assert.equal(controls.status.textContent, 'Playing'); assert.equal(timers.size, 1);
+"""
+    source = (_DOM + "\nconst hooks = " + json.dumps(navigation_hooks) + ";\n" + _FINISH_RUN
+              + "\nconst bindPlayback = (" + PLAYBACK_JS + "); bindPlayback();\n" + case)
+    result = subprocess.run(["node", "-e", source], capture_output=True, text=True, timeout=20)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js executes the shipped playback controller")
+def test_completion_hook_uses_the_backend_intent_even_when_the_textbox_has_changed(navigation_hooks):
+    case = r"""
+const earlier = {epoch: 'alpha', request_id: 0};
+dispatchRun(earlier);
+const tickRequest = startPending();
+const newer = JSON.stringify({epoch: tickRequest.epoch, request_id: tickRequest.request_id});
+// A later intent already occupies the shared input when the earlier run completes.
+for (const script of hooks.success) eval(script)(newer);
+tick();
+assert.equal(controls.status.textContent, 'Playing');
+assert.equal(timers.size, 0, 'the later request is still waiting for its own receipt');
+accept(tickRequest, 1);
+finishRun(tickRequest, 'success');
+tick();
+assert.equal(controls.status.textContent, 'Playing');
+assert.equal(timers.size, 1);
 """
     source = (_DOM + "\nconst hooks = " + json.dumps(navigation_hooks) + ";\n" + _FINISH_RUN
               + "\nconst bindPlayback = (" + PLAYBACK_JS + "); bindPlayback();\n" + case)

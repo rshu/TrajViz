@@ -29,8 +29,15 @@ PLAYBACK_JS = """
     panel.dataset.bound = 'true';
     const get = (id) => panel.querySelector('#wf-playback-' + id);
     const tr = (message) => window.tvTranslate?.(message) ?? message;
-    let state = {epoch: null, frame: null, pending: null, deferred: null, timer: null, mode: 'paused', error: false,
-                 lastTickAt: null};
+    const newState = (epoch) => ({
+        epoch, frame: null, pending: null, manual: null, manualSeek: null,
+        deferred: null, timer: null, mode: 'paused', error: false, lastTickAt: null,
+    });
+    let state = newState(null);
+    // Gradio always_last submits one request per event at a time. Each
+    // toolbar button owns one slot, and the navigation textbox owns one.
+    const toolbar = new Map();
+    let dispatched = null;
     // The mode render() last showed, so a focused Play or Pause can follow a change of mode.
     let shownMode = state.mode;
 
@@ -59,15 +66,16 @@ PLAYBACK_JS = """
         const frame = state.frame;
         const playable = Boolean(frame && (frame.scope?.matching_steps ?? 0) > 1);
         const idle = state.mode === 'paused' && !state.pending;
+        const settled = !manualInFlight();
         return {
             start: [playable, idle],
             pause: [playable, state.mode === 'playing'],
             // The slider stays ready while its own seek is in flight (see its change handler).
             seek: [playable, state.mode === 'paused' && (!state.pending || state.pending.seek != null)],
-            order: [Boolean(frame), idle],
-            chapter: [Boolean(frame?.chapters?.length), idle],
-            'previous-chapters': [Boolean(frame?.window?.offset), !state.pending],
-            'next-chapters': [Boolean(frame?.window?.has_more), !state.pending],
+            order: [Boolean(frame), idle && settled],
+            chapter: [Boolean(frame?.chapters?.length), idle && settled],
+            'previous-chapters': [Boolean(frame?.window?.offset), !state.pending && settled],
+            'next-chapters': [Boolean(frame?.window?.has_more), !state.pending && settled],
         };
     }
     const canAct = (id) => access()[id].every(Boolean);
@@ -76,7 +84,7 @@ PLAYBACK_JS = """
         const focused = document.activeElement;
         const frame = state.frame;
         // While a scrub is in flight or waiting, the slider shows where it was moved.
-        const position = state.deferred?.seek ?? state.pending?.seek ?? frame?.cursor?.ordinal;
+        const position = state.manualSeek ?? state.deferred?.seek ?? state.pending?.seek ?? frame?.cursor?.ordinal;
         const count = frame?.scope?.matching_steps ?? 0;
         for (const [id, [available, ready]] of Object.entries(access())) {
             get(id).disabled = !available;
@@ -131,8 +139,12 @@ PLAYBACK_JS = """
         render();
     }
 
+    function manualInFlight() {
+        return Boolean(state.manual || [...toolbar.values()].some(request => request.epoch === state.epoch));
+    }
+
     function send(kind, value, extra = {}) {
-        if (state.pending || !state.epoch) return false;
+        if (state.pending || manualInFlight() || !state.epoch) return false;
         const request = (window.__wfNavigationSequence || 0) + 1;
         // The slider and the order select show their own request until it settles.
         state.pending = {id: request, tick: Boolean(extra.playbackTick), epoch: state.epoch,
@@ -147,9 +159,9 @@ PLAYBACK_JS = """
 
     function schedule() {
         cancelTimer();
-        const next = state.frame?.cursor?.next_ordinal;
-        if (state.mode !== 'playing' || state.pending) return;
-        if (!panel.open || document.hidden || window.tvActiveMainTab?.() !== 'Workflow' || next == null) {
+        if (state.mode !== 'playing' || state.pending || manualInFlight()) return;
+        if (!panel.open || document.hidden || window.tvActiveMainTab?.() !== 'Workflow' ||
+                state.frame?.cursor?.next_ordinal == null) {
             pause();
             return;
         }
@@ -161,7 +173,12 @@ PLAYBACK_JS = """
             }
             // A turn page sent while playing may still be in flight. Its
             // settle calls schedule() again, re-arming from the latest frame.
-            if (state.pending) return;
+            if (state.pending || manualInFlight()) return;
+            const next = state.frame?.cursor?.next_ordinal;
+            if (next == null) {
+                pause();
+                return;
+            }
             if (!send('playback_seek', next, {playbackTick: true, replace: true})) {
                 state.error = true;
                 pause();
@@ -179,17 +196,62 @@ PLAYBACK_JS = """
         return true;
     };
 
+    window.tvPlaybackManualSent = (epoch, request) => {
+        if (state.epoch !== epoch) return;
+        state.manual = {id: request, sentAt: performance.now()};
+        state.manualSeek = null;
+        render();
+    };
+
+    window.tvPlaybackToolbarStarted = (action) => {
+        toolbar.set(action, {epoch: state.epoch, sentAt: performance.now()});
+        state.manualSeek = null;
+        cancelTimer();
+        render();
+    };
+
+    window.tvPlaybackToolbarSettled = (action) => {
+        const request = toolbar.get(action);
+        toolbar.delete(action);
+        if (request?.epoch === state.epoch) finishManual();
+    };
+
+    function initialize() {
+        if (panel.open && !state.frame && !state.pending && !manualInFlight() && !state.error &&
+                window.__wfNavigation?.total_steps > 0) {
+            send('playback_config', 0, {playbackOrder: 'recorded'});
+        }
+    }
+
+    function startAtCursor() {
+        if (manualInFlight()) return;
+        if (!panel.open || document.hidden || window.tvActiveMainTab?.() !== 'Workflow') {
+            pause();
+        } else if (state.frame?.cursor?.at_end || state.frame?.cursor?.ordinal == null) {
+            if (!send('playback_seek', 0, {playbackTick: true, replace: true})) pause();
+        } else schedule();
+    }
+
+    function finishManual() {
+        if (manualInFlight()) return;
+        const seek = state.manualSeek;
+        state.manualSeek = null;
+        render();
+        if (seek != null && panel.open && !document.hidden &&
+                window.tvActiveMainTab?.() === 'Workflow' && (state.mode === 'playing' || canAct('seek'))) {
+            send('playback_seek', seek);
+        } else if (state.mode === 'playing') startAtCursor();
+        else initialize();
+    }
+
     window.tvPlaybackAcceptNavigation = (meta) => {
         if (state.epoch !== meta.epoch) {
             cancelTimer();
-            state = {epoch: meta.epoch, frame: null, pending: null, deferred: null,
-                     timer: null, mode: 'paused', error: false, lastTickAt: null};
+            state = newState(meta.epoch);
         }
         state.frame = meta.playback ?? null;
         render();
-        if (panel.open && !state.frame && !state.pending && !state.error && meta.total_steps > 0) {
-            send('playback_config', 0, {playbackOrder: 'recorded'});
-        }
+        initialize();
     };
 
     // Ends the request in flight. One whose response was not applied stops
@@ -225,21 +287,51 @@ PLAYBACK_JS = """
     // goes ahead in place of any action that was waiting for it.
     const LOST_REQUEST_MS = 60000;
     function expireLostRequest() {
-        if (!state.pending || performance.now() - state.pending.sentAt < LOST_REQUEST_MS) return;
-        state.deferred = null;
-        endRequest(false);
+        const now = performance.now();
+        const expiredManual = state.manual && now - state.manual.sentAt >= LOST_REQUEST_MS;
+        if (expiredManual) state.manual = null;
+        let expiredToolbar = false;
+        for (const [action, request] of toolbar) {
+            if (now - request.sentAt < LOST_REQUEST_MS) continue;
+            expiredToolbar ||= request.epoch === state.epoch;
+            toolbar.delete(action);
+        }
+        if (expiredManual || expiredToolbar) {
+            state.manualSeek = null;
+            pause();
+            render();
+        }
+        if (state.pending && now - state.pending.sentAt >= LOST_REQUEST_MS) {
+            state.deferred = null;
+            endRequest(false);
+        }
     }
 
-    // Gradio runs .then after a run that succeeded and only .failure after one
-    // that raised (see workflow_tab.bind). Both read the request textbox, so a
-    // report settles only the request in flight, from this load.
-    window.tvPlaybackTransportSettled = (raw, outcome) => {
+    window.tvPlaybackNavigationDispatched = raw => { dispatched = raw; };
+    window.tvPlaybackNavigationFinished = outcome => {
+        const raw = dispatched;
+        dispatched = null;
+        const canceledManual = outcome?.failed ? state.manual : null;
+        setTimeout(() => window.tvPlaybackTransportSettled(raw, outcome, canceledManual), 0);
+    };
+
+    // Settle the backend request captured at dispatch, independent of any
+    // more recent value in the shared input textbox.
+    window.tvPlaybackTransportSettled = (raw, outcome, canceledManual) => {
         let intent;
         try { intent = JSON.parse(raw); }
         catch (_) { return; }
-        if (!state.pending || state.pending.id !== intent?.request_id || intent?.epoch !== state.epoch) return;
-        endRequest(!outcome?.failed && window.__wfNavigation?.epoch === state.epoch &&
-            window.__wfNavigation?.request_id === state.pending.id && !window.__wfNavigation?.error);
+        if (intent?.epoch !== state.epoch) return;
+        const applied = window.__wfNavigation;
+        if (state.pending?.id === intent.request_id) {
+            endRequest(!outcome?.failed && applied?.epoch === state.epoch &&
+                applied?.request_id === intent.request_id && !applied?.error);
+        } else if (state.manual && (state.manual.id === intent.request_id ||
+                   state.manual === canceledManual && state.manual.id > intent.request_id)) {
+            // A failed request also drops the manual intent queued behind it.
+            state.manual = null;
+            finishManual();
+        }
     };
 
     panel.addEventListener('toggle', () => {
@@ -258,9 +350,7 @@ PLAYBACK_JS = """
         state.error = false;
         state.mode = 'playing';
         state.lastTickAt = null;
-        if (state.frame?.cursor?.at_end || state.frame?.cursor?.ordinal == null) {
-            if (!send('playback_seek', 0, {playbackTick: true, replace: true})) pause();
-        } else schedule();
+        startAtCursor();
         render();
     });
     get('pause').addEventListener('click', pause);
@@ -270,7 +360,10 @@ PLAYBACK_JS = """
     get('seek').addEventListener('change', () => {
         const value = Number(get('seek').value);
         if (!canAct('seek')) render();
-        else if (!state.pending) send('playback_seek', value);
+        else if (manualInFlight()) {
+            state.manualSeek = value;
+            render();
+        } else if (!state.pending) send('playback_seek', value);
         else {
             state.deferred = {seek: value, epoch: state.epoch};
             render();

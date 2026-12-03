@@ -81,8 +81,10 @@ def test_navigation_failure_settles_playback_transport(tasks_dashboard):
     failure = [item for item in dependencies
                if item.get("trigger_after") == navigate["id"] and item["trigger_only_on_failure"]]
     assert len(failure) == 1
-    assert failure[0]["inputs"] == [navigate["targets"][0][0]] and failure[0]["backend_fn"] is False
-    assert "window.tvPlaybackTransportSettled?.(intent, {failed: true})" in failure[0]["js"]
+    assert navigate["inputs"][-1] == navigate["targets"][0][0]
+    assert "window.tvPlaybackNavigationDispatched?.(inputs.at(-1))" in navigate["js"]
+    assert failure[0]["inputs"] == [] and failure[0]["backend_fn"] is False
+    assert "window.tvPlaybackNavigationFinished?.({failed: true})" in failure[0]["js"]
 
 
 def test_native_timestamp_playback_uses_stable_ties_and_source_order_cards(tasks_dashboard, tmp_path):

@@ -229,6 +229,7 @@ WORKFLOW_JS = r"""
                                     playback_order: opts.playbackOrder, playback_tick: opts.playbackTick === true || undefined
                                 }));
                                 if (!sent) delete window.__wfPendingNavigation[seq];
+                                else if (!opts.playbackControl) window.tvPlaybackManualSent?.(meta.epoch, seq);
                                 return Boolean(sent);
                             };
                             function selectCard(card, opts) {
@@ -689,26 +690,38 @@ def bind(refs: WorkflowRefs, shared: SharedState, *, language=None, load_events=
     event_options = {"concurrency_id": "workflow-navigation", "concurrency_limit": 1, "trigger_mode": "always_last"}
     navigation_event = refs.navigation_request.change(
         fn=navigate, inputs=[*inputs, refs.navigation_request], outputs=outputs,
-        api_name="workflow_navigate", **event_options,
+        api_name="workflow_navigate", **event_options, js=(
+            "(...inputs) => { window.tvPlaybackNavigationDispatched?.(inputs.at(-1)); return inputs; }"
+        ),
     )
     # Gradio 6's frontend runs .then dependents only after a run succeeds. After
     # a run raises it runs only .failure dependents, and it drops any run that
     # always_last deferred behind the failed one. Each outcome settles playback.
     # Gradio 6.14 requires an explicit None to register a JavaScript-only hook.
-    navigation_event.then(fn=None, inputs=refs.navigation_request, outputs=None, api_name=False, queue=False, js=(
-        "(intent) => { setTimeout(() => window.tvPlaybackTransportSettled?.(intent), 0); return []; }"
+    navigation_event.then(fn=None, outputs=None, api_name=False, queue=False, js=(
+        "() => { window.tvPlaybackNavigationFinished?.(); return []; }"
     ))
-    navigation_event.failure(fn=None, inputs=refs.navigation_request, outputs=None, api_name=False, queue=False, js=(
-        "(intent) => { setTimeout(() => window.tvPlaybackTransportSettled?.(intent, {failed: true}), 0); return []; }"
+    navigation_event.failure(fn=None, outputs=None, api_name=False, queue=False, js=(
+        "() => { window.tvPlaybackNavigationFinished?.({failed: true}); return []; }"
     ))
     for component in (refs.wf_view_mode, refs.wf_filter_hidden, refs.wf_search):
         component.change(fn=do_filter_workflow, inputs=inputs, outputs=outputs, **event_options)
+
+    def toolbar_navigation(button, action, fn, *, action_inputs=inputs, action_outputs=outputs):
+        name = json.dumps(action)
+        event = button.click(
+            fn=fn, inputs=action_inputs, outputs=action_outputs, **event_options,
+            js=f"(...inputs) => {{ window.tvPlaybackToolbarStarted?.({name}); return inputs; }}",
+        )
+        settled = f"() => {{ setTimeout(() => window.tvPlaybackToolbarSettled?.({name}), 0); return []; }}"
+        for hook in (event.then, event.failure):
+            hook(fn=None, outputs=None, api_name=False, queue=False, js=settled)
 
     def bind_action(button, action):
         @safe_callback("Workflow navigation")
         def move(run, state, filter_csv, keyword, current_toc, view_mode, request: gr.Request):
             return update(run, state, filter_csv, keyword, current_toc, view_mode, action=action, request=request)
-        button.click(fn=move, inputs=inputs, outputs=outputs, **event_options)
+        toolbar_navigation(button, action, move)
 
     for button, action in ((refs.previous_window, "previous_window"), (refs.next_window, "next_window"),
                            (refs.previous_step, "previous_step"), (refs.next_step, "next_step")):
@@ -717,7 +730,7 @@ def bind(refs: WorkflowRefs, shared: SharedState, *, language=None, load_events=
     @safe_callback("Workflow navigation")
     def go(run, state, filter_csv, keyword, current_toc, view_mode, position, request: gr.Request):
         return update(run, state, filter_csv, keyword, current_toc, view_mode, intent=position, action="go", request=request)
-    refs.go.click(fn=go, inputs=[*inputs, refs.position], outputs=outputs, **event_options)
+    toolbar_navigation(refs.go, "go", go, action_inputs=[*inputs, refs.position])
 
     @safe_callback("Workflow navigation")
     def reveal(run, state, filter_csv, keyword, current_toc, view_mode, request: gr.Request):
@@ -728,8 +741,9 @@ def bind(refs: WorkflowRefs, shared: SharedState, *, language=None, load_events=
         active = list(FILTER_CHIPS_DEFAULT) + ([AGENT_ALL_FILTER] if options else [])
         result = update(run, state, ",".join(active), "", current_toc, view_mode, action="reveal", request=request)
         return (*result, ",".join(active), "", render_filter_chips(active, agent_options=options))
-    refs.reveal_step.click(
-        fn=reveal, inputs=inputs, outputs=[*outputs, refs.wf_filter_hidden, refs.wf_search, refs.wf_filter_chips_html], **event_options,
+    toolbar_navigation(
+        refs.reveal_step, "reveal", reveal,
+        action_outputs=[*outputs, refs.wf_filter_hidden, refs.wf_search, refs.wf_filter_chips_html],
     )
     review_notes_panel.bind(refs.review_notes, shared, refs.navigation_state, language=language, load_events=load_events)
     field_language = language if language is not None else gr.State("en")
