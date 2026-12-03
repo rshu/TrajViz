@@ -181,6 +181,10 @@ recorded after it. Use
 `run.view("diagnostic_recommendations", validation_links=links)` to inspect
 proposals and associations through Python.
 
+Choose **Review a finding** under Workflow observations to confirm, dismiss,
+or request context. Reopen the downloaded JSON on the same recording or pass
+it to `run.view("workflow_diagnostics", reviews=reviews)`.
+
 In **Overview → Summary → Usage and latency**, inspect captured token subtotals
 and coverage by task, context or operation. The view keeps estimates and
 overlapping timing categories separate and links each measurement to its
