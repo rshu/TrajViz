@@ -114,18 +114,20 @@ def test_split_reverts_whole_group_members_to_automatic_and_reset_clears_review(
     assert reset["payload"] == "" and reset["download"]["interactive"] is False
 
 
-def test_review_clicks_reuse_the_pin_and_drafts_build_no_evidence(editor, monkeypatch):
+def test_review_clicks_reuse_the_draft_pin_and_validate_the_review(editor, monkeypatch):
     run = run_with_units()
     state, req = initial(run)  # loading renders the Tasks view once
     calls = _count_builds(monkeypatch)
     stage = staged(editor, run, state, req)
-    drafting = calls["build_task_evidence"]
+    assert calls["build_task_evidence"] == 0
+    assert calls["task_definitions_snapshot_sha256"] == 1  # starting draft
     result = applied(editor, run, stage["state"], req)
-    before = calls["build_task_evidence"]
+    before = calls.copy()
+    assert before["task_definitions_snapshot_sha256"] == 4  # preview, apply and export
     split = call(editor, "review_split", run, result["state"], req)
     monkeypatch.setattr(task_review, "_read_upload", lambda *_: copy.deepcopy(result["state"]["applied"]))
     upload = call(editor, "review_upload", run, split["state"], req, "controlled.json")
-    drafting += calls["build_task_evidence"] - before
+    assert calls == before  # splitting and uploading reuse the starting draft pin
     reapplied = applied(editor, run, upload["state"], req)
     reset = call(editor, "review_reset", run, reapplied["state"], req)
     # Every click above succeeded, so none skipped its work by failing early.
@@ -134,10 +136,6 @@ def test_review_clicks_reuse_the_pin_and_drafts_build_no_evidence(editor, monkey
     assert "Reviewed task groups" in result["task_result"] and "Reviewed task groups" in reapplied["task_result"]
     assert "Automatic request units restored" in reset["status"] and len(editor[2]) == 3
     assert editor[2][1]["data"] == editor[2][0]["data"] and "reviewed" not in editor[2][2]["data"]
-    # Stage, Split and Upload only check the draft against the loaded request
-    # units. The snapshot pin belongs to the loaded run, so it is computed once.
-    assert drafting == 0
-    assert calls["task_definitions_snapshot_sha256"] <= 1
 
 
 def test_restaging_a_group_keeps_its_position(editor):

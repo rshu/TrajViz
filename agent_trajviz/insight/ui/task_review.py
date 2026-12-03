@@ -149,11 +149,14 @@ def _selection(state, values):
 
 
 def _check_draft(run, state, document) -> None:
-    """Reject a draft the Tasks view would reject, without building that view."""
+    """Check the edit against the starting draft pin and loaded request units.
+
+    Preview and apply validate the source again against the current ownership.
+    """
     from ..task_definitions import validate_task_definitions
 
-    validate_task_definitions(document, snapshot_sha256=run.task_definitions_snapshot_sha256, step_count=len(run.steps),
-                              prompt_positions={unit["position"] for unit in state["units"]})
+    validate_task_definitions(document, snapshot_sha256=state["draft"]["source"]["snapshot_sha256"],
+                              step_count=len(run.steps), prompt_positions={unit["position"] for unit in state["units"]})
 
 
 _EDITOR_FAILURE = "The review could not be updated. Check the group title and request membership."

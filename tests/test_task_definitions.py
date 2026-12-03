@@ -153,7 +153,7 @@ def test_public_view_adds_review_without_changing_the_recorded_unit_contract():
     assert tv.task_definitions_schema() == task_definitions_schema()
 
 
-def test_session_tasks_pins_once_per_run_and_returns_independent_copies(monkeypatch):
+def test_session_tasks_reuses_the_ledger_for_validation_and_returns_independent_copies(monkeypatch):
     run = _run()
     document = _document(run)
     calls = _count_builds(monkeypatch)
@@ -171,11 +171,13 @@ def test_session_tasks_pins_once_per_run_and_returns_independent_copies(monkeypa
     direct["tasks"][1]["evidence"]["files"].append({"path": "changed"})
     assert analyze_session_tasks(run) == baseline
     assert run.view("session_tasks", definitions=document).data == reviewed
-    # Definitions only regroup request units, so the loaded steps are pinned once.
-    assert calls["task_definitions_snapshot_sha256"] == 1
+    # Three reviewed calls check their own ledgers. Only the explicit identity
+    # read and five analysis calls build a ledger.
+    assert calls["task_definitions_snapshot_sha256"] == 4
+    assert calls["build_task_usage_ledger"] == 6
 
 
-def test_snapshot_pin_is_computed_once_per_run_even_when_it_cannot_pin(monkeypatch):
+def test_snapshot_limit_is_checked_for_public_identity_and_review(monkeypatch):
     run = _run()
     document = _document(run)
     monkeypatch.setattr(definitions_module, "MAX_STEPS", len(run.steps) - 1)
@@ -186,7 +188,7 @@ def test_snapshot_pin_is_computed_once_per_run_even_when_it_cannot_pin(monkeypat
             with pytest.raises(TaskDefinitionsError) as error:
                 read()
             assert error.value.code == "snapshot_limit"
-    assert calls["task_definitions_snapshot_sha256"] == 1
+    assert calls["task_definitions_snapshot_sha256"] == 4
 
 
 @pytest.mark.parametrize("include_raw", [False, True])
@@ -318,6 +320,31 @@ def test_review_rejects_a_lightweight_export_that_lost_raw_launch_ownership():
     with pytest.raises(TaskDefinitionsError) as error:
         light.view("session_tasks", definitions=definitions)
     assert error.value.code == "task_definitions_snapshot_mismatch"
+
+
+def test_review_rejects_a_previously_pinned_run_after_native_ownership_changes():
+    recording = tv.Trajectory.from_steps([
+        {"role": "user", "text_preview": "Review a parser", "session_id": "root"},
+        {"role": "assistant", "session_id": "root", "tool_calls": [{"tool_name": "spawn_agent", "tool_id": "launch"}],
+         "tokens": {"total": 10}},
+        {"role": "assistant", "session_id": "child", "parent_session_id": "root", "is_sub_agent": True,
+         "tokens": {"total": 7}},
+    ], format="codex")
+    run = replace(recording, raw={"_codex_sub_agents": [{"agent_id": "child", "spawned_by": "launch"}]})
+    groups = [{"id": "parser", "title": "Parser", "prompt_positions": [0]}]
+    definitions = _document(run, groups)
+    original_pin = run.task_definitions_snapshot_sha256
+    original = run.view("session_tasks", definitions=definitions).data
+    assert original["reviewed"]["groups"][0]["usage"]["tokens"] == 17
+
+    run.raw["_codex_sub_agents"].clear()
+    assert run.task_definitions_snapshot_sha256 != original_pin
+    with pytest.raises(TaskDefinitionsError) as error:
+        run.view("session_tasks", definitions=definitions)
+    assert error.value.code == "task_definitions_snapshot_mismatch"
+    revised = run.view("session_tasks", definitions=_document(run, groups)).data
+    assert revised["reviewed"]["groups"][0]["usage"]["tokens"] == 10
+    assert revised["unassigned_usage"]["tokens"] == 7
 
 
 def test_duplicate_legacy_indices_do_not_replace_exact_prompt_positions():

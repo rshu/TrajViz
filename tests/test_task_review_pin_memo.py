@@ -1,4 +1,4 @@
-"""A loaded run pins its steps once; direct Tasks analysis and draft edits stay plain work."""
+"""Revalidated task snapshots and draft edits with bounded work."""
 from __future__ import annotations
 
 import copy
@@ -6,7 +6,7 @@ import copy
 import pytest
 
 import agent_trajviz as tv
-from agent_trajviz.insight import task_definitions, task_evidence
+from agent_trajviz.insight import task_evidence
 from agent_trajviz.insight.task_definitions import TaskDefinitionsError
 from agent_trajviz.insight.tasks import analyze_session_tasks
 from agent_trajviz.insight.ui import task_review
@@ -43,52 +43,19 @@ def test_direct_task_analysis_stays_uncached(monkeypatch):
     assert "_session_tasks_report" not in vars(tv.Trajectory)
 
 
-def test_task_definitions_pin_is_memoized_with_its_failure(monkeypatch):
+def test_public_pin_and_review_keep_replay_bound_to_exact_steps():
     run = run_with_units()
-    pin = task_definitions.task_definitions_snapshot_sha256(run)  # the module function keeps no memo
+    pin = run.task_definitions_snapshot_sha256
     document = _definitions(run, pin)
-    pins = _record(monkeypatch, task_definitions, "task_definitions_snapshot_sha256")
-    assert [run.task_definitions_snapshot_sha256 for _ in range(2)] == [pin, pin]
-    for _ in range(2):
-        assert run.view("session_tasks", definitions=document).data["reviewed"]["reviewed_units"] == 2
-    assert pins == [run]
-    # A reloaded copy is another object, so it pins its own steps once.
     restored = tv.Trajectory.from_dict(run.to_dict(include_raw=True))
-    assert [restored.task_definitions_snapshot_sha256 for _ in range(2)] == [pin, pin]
-    assert pins == [run, restored]
+    assert restored.task_definitions_snapshot_sha256 == pin
+    assert restored.view("session_tasks", definitions=document).data == run.view("session_tasks", definitions=document).data
 
-    fresh = run_with_units()
-    monkeypatch.setattr(task_definitions, "MAX_STEPS", len(fresh.steps) - 1)
-    errors = []
-    for _ in range(2):
-        for read in (lambda: fresh.task_definitions_snapshot_sha256,
-                     lambda: fresh.view("session_tasks", definitions=document)):
-            with pytest.raises(TaskDefinitionsError) as error:
-                read()
-            errors.append(error.value)
-    assert [error.code for error in errors] == ["snapshot_limit"] * 4
-    assert pins == [run, restored, fresh]
-    # Each read raises a new error, so no stored error collects tracebacks.
-    assert len({id(error) for error in errors}) == len(errors)
-
-
-def test_unexpected_pin_errors_are_not_memoized(monkeypatch):
-    run = run_with_units()
-    pin = task_definitions.task_definitions_snapshot_sha256(run)
-    attempts = []
-
-    def interrupted(target, **kwargs):
-        attempts.append(target)
-        if len(attempts) == 1:
-            raise RuntimeError("interrupted")
-        return pin
-
-    monkeypatch.setattr(task_definitions, "task_definitions_snapshot_sha256", interrupted)
-    with pytest.raises(RuntimeError):
-        _ = run.task_definitions_snapshot_sha256
-    # Only a reason the steps cannot be pinned is remembered; anything else is retried.
-    assert [run.task_definitions_snapshot_sha256 for _ in range(2)] == [pin, pin]
-    assert attempts == [run, run]
+    run.steps[-1]["text_preview"] = "Changed normalized response"
+    assert run.task_definitions_snapshot_sha256 != pin
+    with pytest.raises(TaskDefinitionsError) as error:
+        run.view("session_tasks", definitions=document)
+    assert error.value.code == "task_definitions_snapshot_mismatch"
 
 
 def test_stage_split_upload_validate_without_building_evidence(editor, monkeypatch):
@@ -109,3 +76,16 @@ def test_stage_split_upload_validate_without_building_evidence(editor, monkeypat
         assert "Draft changes are not applied." in result["status"]
     assert stage["state"]["draft"]["groups"][0]["prompt_positions"] == [4]
     assert split["state"]["draft"]["groups"] == [] and upload["state"]["draft"] == document
+
+
+def test_apply_revalidates_the_draft_against_the_current_steps(editor):
+    run = run_with_units()
+    state, req = initial(run)
+    stage = staged(editor, run, state, req)
+    preview = call(editor, "review_preview", run, stage["state"], req)
+    assert "Preview ready" in preview["status"]
+
+    run.steps[-1]["text_preview"] = "Changed after preview"
+    result = call(editor, "review_apply", run, preview["state"], req)
+    assert "Task definitions do not match this trajectory." in result["status"]
+    assert not editor[2]
