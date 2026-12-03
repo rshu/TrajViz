@@ -6,7 +6,7 @@ and are never filled from a transcript. All data and references remain inert.
 """
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import InitVar, dataclass, field
 import hashlib
 from importlib.resources import files
@@ -198,11 +198,15 @@ def request_capture_snapshot_sha256(run: Trajectory) -> str:
     The independent version namespace keeps this pin stable if another capture
     format evolves. Explicit attachments do not enter the canonical step hash.
     """
+    return _snapshot_sha256(run, run.steps)
+
+
+def _snapshot_sha256(run: Trajectory, steps: Iterable[Mapping[str, Any]]) -> str:
     if len(run.steps) > MAX_STEPS:
         raise RequestCaptureError("snapshot_limit")
     digest = SnapshotDigest(max_bytes=268_435_456, max_nodes=8_000_000, error_type=RequestCaptureError)
     digest.add(["trajviz_request_capture_snapshot_v1", run.format, run.sha256, run.tokens_estimated, len(run.steps)])
-    for step in run.steps:
+    for step in steps:
         _check(isinstance(step, Mapping), "invalid_snapshot")
         digest.add({key: value for key, value in step.items() if key != "source_path"})
     return digest.hash.hexdigest()
@@ -369,6 +373,29 @@ def decode_request_capture(value: Mapping[str, Any], *, expected_snapshot_sha256
                            steps: Sequence[Mapping[str, Any]]) -> RequestCapture:
     """Validate a copied saved document against exact canonical response rows."""
     return RequestCapture(value, expected_snapshot_sha256, steps)
+
+
+def bind_request_capture(run: Trajectory, value: Mapping[str, Any]) -> RequestCapture:
+    """Bind a saved capture and update a verified older OpenCode snapshot pin."""
+    current_pin = request_capture_snapshot_sha256(run)
+    steps = _plain(run.steps)
+    try:
+        return decode_request_capture(value, expected_snapshot_sha256=current_pin, steps=steps)
+    except RequestCaptureError as error:
+        if (error.code != "capture_snapshot_mismatch" or run.format != "opencode"
+                or not _sha(run.sha256) or value.get("profile") != PROFILE):
+            raise
+        from .request_capture_compat import LegacyRequestCoordinatesError, project_pre_coordinate_steps
+
+        try:
+            old_pin = _snapshot_sha256(run, project_pre_coordinate_steps(run))
+        except LegacyRequestCoordinatesError:
+            raise error from None
+        if old_pin == current_pin or value["source"]["snapshot_sha256"] != old_pin:
+            raise
+    capture = decode_request_capture(value, expected_snapshot_sha256=old_pin, steps=steps).to_dict()
+    capture["source"]["snapshot_sha256"] = current_pin
+    return decode_request_capture(capture, expected_snapshot_sha256=current_pin, steps=steps)
 
 
 def read_request_capture_file(source: str | PathLike[str]) -> Mapping[str, Any]:

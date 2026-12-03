@@ -313,11 +313,9 @@ class Trajectory:
         """
         if capture is None and self._request_capture is None:
             return self
-        from .insight.request_capture import decode_request_capture
+        from .insight.request_capture import bind_request_capture
 
-        validated = None if capture is None else decode_request_capture(
-            capture, expected_snapshot_sha256=self.request_capture_snapshot_sha256, steps=_plain(self.steps),
-        )
+        validated = None if capture is None else bind_request_capture(self, capture)
         result = replace(self)
         object.__setattr__(result, "_request_capture", validated)
         object.__setattr__(result, "_wait_capture", self._wait_capture)

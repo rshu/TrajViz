@@ -226,6 +226,38 @@ def test_pre_coordinate_sidecars_reopen_on_same_native_and_portable_recordings(t
             tv.validate_task_intents(changed_run, intents)
 
 
+def test_old_request_capture_reopens_for_the_same_opencode_recording(tmp_path):
+    path = _write(tmp_path)
+    run = tv.load(path)
+    old_pin = "db39d2de26d888f412124140b3e3cad801e3a541ac668c0a7bded3b08b660e63"
+    saved = {
+        "type": "trajviz-client-json-capture",
+        "profile": "trajviz_client_json_v1",
+        "schema_version": 1,
+        "capture_id": "previous-open-code-review",
+        "source": {"snapshot_sha256": old_pin, "step_count": 4},
+        "requests": [{"request_id": "saved", "canonical_position": 1, "body": {"system": "Recorded instructions"}}],
+    }
+    assert run.request_capture_snapshot_sha256 != old_pin
+    copies = [tv.Trajectory.from_dict(run.to_dict(include_raw=include_raw)) for include_raw in (False, True)]
+    for source in [run, *copies]:
+        attached = source.with_request_capture(saved)
+        assert attached.request_capture["source"]["snapshot_sha256"] == source.request_capture_snapshot_sha256
+        assert attached.request_capture["requests"] == saved["requests"]
+        assert source.request_capture is None
+        bundle = tv.prepare_analysis_bundle(attached, include_request_capture=True)
+        replay = tv.read_analysis_bundle(bundle.to_zip_bytes()).run
+        assert replay.request_capture == attached.request_capture
+    assert saved["source"]["snapshot_sha256"] == old_pin
+
+    other = run.to_dict(include_raw=False)
+    other["steps"][1]["text_preview"] = "A changed step with the old recording digest."
+    different = tv.Trajectory.from_dict(other)
+    with pytest.raises(tv.RequestCaptureError) as captured:
+        different.with_request_capture(saved)
+    assert captured.value.code == "capture_snapshot_mismatch"
+
+
 def test_served_field_evidence_preserves_native_pointer_and_works_with_portable_replay(tasks_dashboard, tmp_path):
     app = tasks_dashboard
     path = _write(tmp_path)
