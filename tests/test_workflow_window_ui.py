@@ -90,11 +90,18 @@ def _click_handler(controls, button):
 @pytest.mark.parametrize("view_mode", ["Cards", "Expanded"])
 def test_selecting_a_mounted_card_keeps_the_window(controls, view_mode):
     # A card click or j/k (navigate intents), the step buttons and Go to step all select a card already
-    # on screen without moving the window: unchanged card, count and TOC markup leaves the mounted list,
-    # its scroll position and any opened Expanded details alone. A target outside the window centers it.
+    # on screen without moving the window. The mounted cards, match count and TOC stay stable,
+    # and the status region announces the new selection. A target outside the window centers it.
     run = make_run(139)
     request = SimpleNamespace(session_hash=None)
-    filters, unchanged = "Assistant,User,All", slice(0, 3)  # workflow_html, wf_count_html, toc_html
+    filters = "Assistant,User,All"
+
+    def window_markup(result):
+        cards, count, toc = result[:3]
+        cards = cards.replace('aria-pressed="true"', 'aria-pressed="false"').replace('tabindex="0"', 'tabindex="-1"')
+        matches, _, _ = count.partition(" <span id='wf-selected-step-announcement'>")
+        toc = toc.replace('tabindex="0"', 'tabindex="-1"').replace(" aria-current='step'", "")
+        return cards, matches, toc
 
     def navigate(state, value, seq):
         message = json.dumps({"epoch": state["epoch"], "kind": "position", "value": value, "request_id": seq})
@@ -107,17 +114,19 @@ def test_selecting_a_mounted_card_keeps_the_window(controls, view_mode):
     assert (late[5]["offset"], late[5]["first_position"], late[5]["last_position"]) == (39, 39, 138)
     clicked = navigate(late[5], 45, 2)
     assert clicked[5]["selected_position"] == 45 and clicked[5]["offset"] == 39
-    assert clicked[unchanged] == late[unchanged]
+    assert window_markup(clicked) == window_markup(late)
+    assert "Selected Workflow position 45." in clicked[1]
     assert "Recorded content 45" in clicked[3]
     stepped = press(controls.refs.next_step, clicked[5])
     assert stepped[5]["selected_position"] == 46 and stepped[5]["offset"] == 39
-    assert stepped[unchanged] == late[unchanged]
+    assert window_markup(stepped) == window_markup(late)
+    assert "Selected Workflow position 46." in stepped[1]
     stepped_back = press(controls.refs.previous_step, stepped[5])
     assert stepped_back[5]["selected_position"] == 45 and stepped_back[5]["offset"] == 39
-    assert stepped_back[unchanged] == late[unchanged]
+    assert window_markup(stepped_back) == window_markup(late)
     gone = press(controls.refs.go, stepped_back[5], 60)  # centering 60 would start the window at 10
     assert gone[5]["selected_position"] == 60 and gone[5]["offset"] == 39
-    assert gone[unchanged] == late[unchanged]
+    assert window_markup(gone) == window_markup(late)
     outside = navigate(gone[5], 10, 3)
     assert outside[5]["selected_position"] == 10 and outside[5]["offset"] == 0
     assert 'data-step-position="0"' in outside[0] and 'data-step-position="99"' in outside[0]

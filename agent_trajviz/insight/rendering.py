@@ -348,10 +348,14 @@ def render_filter_chips(
         )
 
     def _group(key: str, title: str, hint: str, chips_html: str) -> str:
+        label_id = f"wf-filter-group-label-{key}"
+        hint_id = f"wf-filter-group-hint-{key}"
+        label = ui_text(title).replace("<span ", f"<span id='{label_id}' ", 1)
         return (
-            f"<div class='filter-group' data-filter-group-container='{key}'>"
-            f"<div class='filter-group-label'>{ui_text(title)}"
-            f"<span>{ui_text(hint)}</span></div>"
+            f"<div class='filter-group' data-filter-group-container='{key}' role='group'"
+            f" aria-labelledby='{label_id}' aria-describedby='{hint_id}'>"
+            f"<div class='filter-group-label'>{label}"
+            f"<span id='{hint_id}'>{ui_text(hint)}</span></div>"
             f"<div class='filter-options'>{chips_html}</div>"
             "</div>"
         )
@@ -413,6 +417,7 @@ def render_filter_chips(
 
 def render_toc_sidebar(
     steps: list[dict], collapsed: bool = False, *, positions: list[int] | None = None,
+    selected_position: int | None = None,
 ) -> str:
     """Generate an HTML ``<nav>`` listing step numbers and role badges for a TOC sidebar.
 
@@ -421,6 +426,8 @@ def render_toc_sidebar(
     """
     if not steps:
         return ""
+    tab_position = (selected_position if positions is not None and selected_position in positions
+                    else positions[0] if positions else None)
     items: list[str] = []
     for ordinal, step in enumerate(steps):
         idx = _step_index(step.get("index", 0))
@@ -435,14 +442,20 @@ def render_toc_sidebar(
             f"else{{c.scrollIntoView({{behavior:'smooth',block:'center'}});c.click();}}"
             f"}})()"
         )
-        if position is not None:
-            onclick = f"window.tvRequestWorkflowNavigation('position',{position})"
         toc_indent = "padding-left:16px;" if step.get("is_sub_agent") else ""
         coordinate = f" data-step-position='{position}'" if position is not None else ""
         tag = "button type='button'" if position is not None else "div"
         close_tag = "button" if position is not None else "div"
+        if position is None:
+            interaction = f' onclick="{onclick}"'
+        else:
+            interaction = (
+                f' tabindex="{0 if position == tab_position else -1}"'
+                + (" aria-current='step'" if position == selected_position else "")
+                + " " + ui_attrs("Jump to Workflow position {position}", attribute="aria-label", position=position)
+            )
         items.append(
-            f"<{tag} class='toc-entry' onclick=\"{onclick}\" data-step-idx='{idx}'{coordinate} style='{toc_indent}'>"
+            f"<{tag} class='toc-entry'{interaction} data-step-idx='{idx}'{coordinate} style='{toc_indent}'>"
             f"<span class='toc-num'>#{idx}</span>"
             f"<span class='wf-badge' data-wf-role='{html.escape(role, quote=True)}' style='{role_style};font-size:11px;padding:2px 6px;'>"
             f"{ui_text(workflow_role_label(step)) if role in _ROLE_COLORS else html.escape(workflow_role_label(step))}</span>"
@@ -450,7 +463,7 @@ def render_toc_sidebar(
         )
     nav_class = "wf-toc-sidebar toc-hidden" if collapsed else "wf-toc-sidebar"
     return (
-        f"<nav class='{nav_class}' id='wf-toc-sidebar'>"
+        f"<nav class='{nav_class}' id='wf-toc-sidebar' {ui_attrs('Steps', attribute='aria-label')}>"
         f"<div class='toc-title'>{ui_text('Steps')}</div>"
         + "".join(items)
         + "</nav>"
@@ -562,6 +575,7 @@ def _model_error_text(step: dict) -> str:
 def render_workflow_html(
     steps: list[dict], *, expanded: bool = False,
     context_steps: list[dict] | None = None, positions: list[int] | None = None,
+    selected_position: int | None = None,
 ) -> str:
     """Render vertical card flow as self-contained HTML with scroll container.
 
@@ -586,6 +600,8 @@ def render_workflow_html(
     has_agents = len(color_map) > 1
     spawn_step_of = _spawn_step_map(context)
     index_counts = Counter(row.get("index") for row in context if type(row.get("index")) is int)
+    tab_position = (selected_position if positions is not None and selected_position in positions
+                    else positions[0] if positions else None)
     shown_spawn: set[str] = set()
 
     cards_html = []
@@ -651,6 +667,19 @@ def render_workflow_html(
         if position is not None and (type(step.get("index")) is not int or index_counts[orig_idx] != 1):
             card_id = f"wf-card-position-{position}"
         coordinate = f' data-step-position="{position}"' if position is not None else ""
+        if position is None:
+            interactive = ' tabindex="0" role="button"'
+            selection_badge = f'<span class="wf-badge" style="{_filled_badge_style(border)}">#{orig_idx}</span>'
+        else:
+            interactive = ""
+            pressed = "true" if position == selected_position else "false"
+            tab_index = "0" if position == tab_position else "-1"
+            selection_badge = (
+                f'<button type="button" class="wf-select-step wf-badge" data-step-position="{position}"'
+                f' aria-controls="wf-detail-panel" aria-pressed="{pressed}" tabindex="{tab_index}"'
+                f' {ui_attrs("Inspect Workflow position {position}", attribute="aria-label", position=position)}'
+                f' style="{_filled_badge_style(border)}">#{orig_idx}</button>'
+            )
 
         sub_agent_badge = ""
         sub_indent = ""
@@ -678,10 +707,10 @@ def render_workflow_html(
         else:
             body = f"<div class='wf-preview'>{preview}</div>"
         card = f"""
-        <div class="wf-card" id="{card_id}" data-step-idx="{orig_idx}"{coordinate} tabindex="0" role="button"
+        <div class="wf-card" id="{card_id}" data-step-idx="{orig_idx}"{coordinate}{interactive}
              style="background:{bg};border-color:{border};{agent_left_border}{sub_indent}">
             <div class="wf-header">
-                <span class="wf-badge" style="{_filled_badge_style(border)}">#{orig_idx}</span>
+                {selection_badge}
                 <span class="wf-badge" data-wf-role="{html.escape(role, quote=True)}" style="{role_style}">{ui_text(role_label) if role in _ROLE_COLORS else html.escape(role_label)}</span>
                 {"" if label == role_label else f'<span class="wf-badge" style="background:transparent;color:{_card_label_ink(border)};border:1px solid {border};">{_card_label_html(label)}</span>'}
                 {sub_agent_badge}
