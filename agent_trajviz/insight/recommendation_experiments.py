@@ -50,13 +50,17 @@ def recommendation_experiment_receipt(
     run: Trajectory, candidate: Trajectory, *, proposal_id: str, baseline_check: int,
     candidate_check: int, intervention: int,
 ) -> dict[str, Any]:
-    """Pin a reviewer-selected recorded check pair using exact Workflow positions."""
+    """Pin reviewer-selected checks with zero-based Workflow positions.
+
+    Pass the receipt and candidate to `run.view("diagnostic_recommendations")`
+    with the `experiment` and `candidate` options to validate both recordings.
+    """
     baseline = _check_at(build_verification_lineage(run)["rows"], position=baseline_check)
     after = _check_at(build_verification_lineage(candidate)["rows"], position=candidate_check)
-    return {"type": _KIND, "schema_version": 1, "proposal_id": proposal_id,
-            "baseline_snapshot_sha256": _snapshot(run), "candidate_snapshot_sha256": _snapshot(candidate),
-            "baseline_verification_id": baseline["id"], "candidate_verification_id": after["id"],
-            "candidate_intervention_position": intervention}
+    return _decode({"type": _KIND, "schema_version": 1, "proposal_id": proposal_id,
+                    "baseline_snapshot_sha256": _snapshot(run), "candidate_snapshot_sha256": _snapshot(candidate),
+                    "baseline_verification_id": baseline["id"], "candidate_verification_id": after["id"],
+                    "candidate_intervention_position": intervention})
 
 
 def _decode(value: Mapping[str, Any]) -> dict[str, Any]:

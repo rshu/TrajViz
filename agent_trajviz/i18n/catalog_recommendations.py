@@ -53,8 +53,12 @@ ZH_CN = {
     "Choose a finding and baseline check position above. Use the same user request and check command in both trajectories.":
         "请先在上方选择发现和基线检查位置。两条轨迹应包含相同的用户请求和检查命令。",
     "Choose a position with exactly one recorded check in each trajectory.": "请在每条轨迹中选择只记录了一项检查的位置。",
+    "Choose two distinct recorded runs.": "请选择两次不同的已记录运行。",
     "Choose a check with a recorded result in each trajectory.": "请在每条轨迹中选择一项有记录结果的检查。",
     "Choose the same recorded command in both trajectories.": "请选择两条轨迹中记录的同一个检查命令。",
+    "Choose checks with compatible recorded repository context.": "请选择已记录的仓库上下文相符的检查。",
+    "Choose checks with source references that match the recorded tool actions.": "请选择来源引用与已记录工具操作相符的检查。",
+    "Choose a candidate assistant step with recorded text or tool input.": "请选择包含已记录文本或工具输入的候选助手步骤。",
     "Choose two recordings of the same user request.": "请选择包含相同用户请求的两条轨迹。",
     "Choose positions from one recorded request in each trajectory.": "请在每条轨迹中选择属于同一条已记录请求的位置。",
     "Choose trajectories with the full user request recorded.": "请选择完整记录了用户请求的轨迹。",

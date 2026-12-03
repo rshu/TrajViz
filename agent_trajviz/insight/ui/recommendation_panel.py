@@ -21,9 +21,13 @@ _UNPINNABLE = "Suggested checks cannot pin this recording. It is too large or co
 _LINK_FAILURES = {"validation_snapshot_unavailable": _UNPINNABLE,
                   "verification_precedes_finding": "Choose a recorded check made after this finding."}
 _EXPERIMENT_FAILURES = {
+    "snapshot_mismatch": "Choose two distinct recorded runs.",
     "ambiguous_check_position": "Choose a position with exactly one recorded check in each trajectory.",
     "check_outcome_unavailable": "Choose a check with a recorded result in each trajectory.",
     "check_command_mismatch": "Choose the same recorded command in both trajectories.",
+    "check_context_mismatch": "Choose checks with compatible recorded repository context.",
+    "check_source_mismatch": "Choose checks with source references that match the recorded tool actions.",
+    "intervention_step_unavailable": "Choose a candidate assistant step with recorded text or tool input.",
     "request_text_mismatch": "Choose two recordings of the same user request.",
     "request_ownership_unavailable": "Choose positions from one recorded request in each trajectory.",
     "request_text_unavailable": "Choose trajectories with the full user request recorded.",
