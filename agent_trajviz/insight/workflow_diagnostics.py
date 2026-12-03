@@ -8,7 +8,8 @@ from typing import TYPE_CHECKING, Any
 
 from .._json_contracts import SnapshotDigest, copy_json
 from ..awe._engine.trajectory import _codex_result_parts
-from ..tool_vocab import WRITE_TOOL_NAMES
+from ..review_extract import _owners, _restricted
+from ..tool_vocab import WRITE_PATH_KEYS, WRITE_TOOL_NAMES
 from .execution_capture import matching_codex_result_fields
 from .execution_evidence import _reference, _refs
 from .native_evidence import get_field_evidence, is_copied_context, is_deterministic_step
@@ -30,6 +31,9 @@ _KNOWN = {"observed", "derived"}
 _READ = {"read", "read_file", "get_file", "view_file", "grep", "glob", "search", "search_files", "find_files"}
 _SEARCH = {"grep", "glob", "search", "search_files", "find_files"}
 _FILE_READ = _READ - _SEARCH
+_WITHHELD_READ_TEXT = {"<redacted>", "[redacted]", "[redacted private key]", "<hidden>", "[hidden]",
+                       "<truncated>", "[truncated]", "[output truncated]"}
+_WITHHELD_READ_TYPES = {"redacted_text", "redacted_thinking", "encrypted_content", "directory"}
 _WRITE = {name.lower() for name in WRITE_TOOL_NAMES} | {"apply_patch"}
 _PLAN = {"todowrite", "todo_write", "todoupdate", "taskcreate", "taskupdate", "tasklist", "enterplanmode", "update_plan"}
 _FAIL = {"error", "failed", "failure", "cancelled", "canceled", "timeout", "timed_out"}
@@ -159,22 +163,40 @@ def _signature(call, step):
         return None
 
 
-def _read_result_digest(call):
+def _read_value_available(value):
+    """Check bounded result content for explicit omission or non-file markers."""
+    if isinstance(value, str):
+        return (value.strip().casefold() not in _WITHHELD_READ_TEXT
+                and not (value.startswith("<path>") and "\n<type>directory</type>" in value[:4096]))
+    if isinstance(value, list):
+        return all(_read_value_available(item) for item in value)
+    if isinstance(value, dict):
+        kind = value.get("type")
+        if (any(_restricted(owner) for owner in _owners(value))
+                or isinstance(kind, str) and kind.casefold() in _WITHHELD_READ_TYPES
+                or value.get("error") or value.get("isError") or value.get("truncated") is True):
+            return False
+        return all(_read_value_available(item) for item in value.values())
+    return True
+
+
+def _read_result_digest(call, step):
     name = str(call.get("tool_name") or "").rsplit(".", 1)[-1].lower()
-    if name not in _FILE_READ:
+    inputs = call.get("input")
+    if (name not in _FILE_READ or not isinstance(inputs, dict)
+            or any(_restricted(owner) for source in (step, call) for owner in _owners(source))):
+        return None
+    paths = {value for key in WRITE_PATH_KEYS if isinstance(value := inputs.get(key), str) and value.strip()}
+    if len(paths) != 1:
         return None
     value = call.get("output")
     if not isinstance(value, (str, dict, list)) or not value:
         return None
-    if isinstance(value, str) and (
-        len(value) > MAX_INPUT_BYTES or value.strip() in {"", "<REDACTED>", "[REDACTED]"}
-    ):
-        return None
-    if isinstance(value, dict) and (value.get("error") or value.get("isError")):
+    if isinstance(value, str) and (len(value) > MAX_INPUT_BYTES or not value.strip()):
         return None
     try:
         result = copy_json(value, name="workflow read result", max_depth=16, max_nodes=4096, max_bytes=MAX_INPUT_BYTES)
-        return _digest(result)
+        return _digest(result) if _read_value_available(result) else None
     except (TypeError, ValueError, OverflowError, RecursionError):
         return None
 
@@ -264,8 +286,8 @@ def _build_workflow_diagnostics_index(run: Trajectory, *, label_positions: range
                 continue
             outcome = _outcome(call) if known["tool_outcomes"] else "unknown"
             empty = _empty_output(call.get("output"), run.format) if known["tool_outputs"] else None
-            read_result = _read_result_digest(call) if (
-                task_id is not None and outcome == "succeeded"
+            read_result = _read_result_digest(call, step) if (
+                task_id is not None and outcome == "succeeded" and known["tool_outputs"]
                 and facts["tool_inputs"]["status"] == facts["tool_outputs"]["status"] == "observed"
             ) else None
             for signal, matches in (("repeated_empty_search", search and outcome == "succeeded" and empty is True),
