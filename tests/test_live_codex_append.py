@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from codecs import BOM_UTF16_BE, BOM_UTF16_LE
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -80,6 +81,28 @@ def test_small_source_stays_on_ordinary_loader_by_default(tmp_path):
         next_run = source.refresh(first).revision
     assert next_run is not None and next_run._codex_append_checkpoint is None and cold.call_count == 1
     _replay(next_run.run, path)
+
+
+@pytest.mark.usefixtures("small_checkpoint")
+@pytest.mark.parametrize(("encoding", "bom"), [("utf-16-le", BOM_UTF16_LE), ("utf-16-be", BOM_UTF16_BE)])
+def test_utf16_source_reloads_without_a_byte_suffix_checkpoint(tmp_path, encoding, bom):
+    path = tmp_path / "selected.jsonl"
+    path.write_bytes(bom + ARCHIVE.read_text(encoding="utf-8").encode(encoding))
+    source = LiveSource(path)
+    initial = source.refresh().revision
+    assert initial is not None and initial._codex_append_checkpoint is None
+    appended = _encode(_text(10, "user", "Follow up 原文🙂")).decode("utf-8").encode(encoding)
+    with path.open("ab") as stream:
+        stream.write(appended[:1])
+    held = source.refresh(initial)
+    assert held.status == "pending_tail" and held.revision is initial
+    with path.open("ab") as stream:
+        stream.write(appended[1:])
+    with patch.object(loaders, "_parse_trajectory_text", wraps=loaders._parse_trajectory_text) as cold:
+        refreshed = source.refresh(initial)
+    assert refreshed.status == "appended" and refreshed.revision is not None
+    assert refreshed.revision._codex_append_checkpoint is None and cold.call_count == 1
+    _replay(refreshed.revision.run, path)
 
 
 @pytest.mark.usefixtures("small_checkpoint")
