@@ -467,7 +467,7 @@ def _complete_tokens(given: object) -> tuple[dict, list[str]]:
     return {"total": tokens.pop("total"), **tokens}, missing
 
 
-def complete_steps(steps: Iterable[Any]) -> list[dict]:
+def complete_steps(steps: Iterable[Any], *, tokens_estimated: bool = False) -> list[dict]:
     """Steps a caller parsed (``Trajectory.from_steps``), completed to the step model.
 
     Each step is copied, never modified. Every key a loader fills is filled
@@ -478,7 +478,9 @@ def complete_steps(steps: Iterable[Any]) -> list[dict]:
     ``error_count`` counts the failed calls; a step without ``parts`` gets
     its ``text_preview`` and tool calls as parts; ``tokens["total"]`` defaults
     to the sum of the reported fields; ``duration`` to the span between
-    ``time_created_ms`` and ``time_completed_ms``.
+    ``time_created_ms`` and ``time_completed_ms``. With *tokens_estimated*,
+    ``field_evidence`` records the reported token counts, and a total summed
+    from them, as estimates rather than observations.
 
     Raises :class:`TypeError` for a step that is not a mapping.
     """
@@ -491,7 +493,7 @@ def complete_steps(steps: Iterable[Any]) -> list[dict]:
             raise TypeError(f"step {position} is a {type(given).__name__}, not a mapping")
         step = copy.deepcopy(dict(given))
         if not isinstance(step.get("_otel"), dict):
-            fields = capture_step_fields(step)
+            fields = capture_step_fields(step, tokens_estimated=tokens_estimated)
             if isinstance(step.get("field_evidence"), dict):
                 fields.update(step["field_evidence"])
             step["field_evidence"] = fields
@@ -510,10 +512,15 @@ def complete_steps(steps: Iterable[Any]) -> list[dict]:
             supplied = given.get("field_evidence")
             if not isinstance(supplied, Mapping) or "tokens.total" not in supplied:
                 component_states = [step["field_evidence"][f"tokens.{key}"]["status"] for key, _ in _TOKEN_FIELDS]
+                if "estimated" in component_states:
+                    # A sum with a heuristic addend is itself an estimate.
+                    status, reason = "estimated", "heuristic_token_estimate"
+                elif all(state == "observed" for state in component_states):
+                    status, reason = "derived", None
+                else:
+                    status, reason = "partial", "usage_components_missing_or_invalid"
                 step["field_evidence"]["tokens.total"] = field_evidence(
-                    "derived" if all(state == "observed" for state in component_states) else "partial",
-                    basis="normalized_reported_component_sum",
-                    reason=None if all(state == "observed" for state in component_states) else "usage_components_missing_or_invalid",
+                    status, basis="normalized_reported_component_sum", reason=reason,
                 )
         # Persist provenance even on an empty row so completing it again
         # cannot mistake its normalized zero for an explicitly reported one.
@@ -524,10 +531,13 @@ def complete_steps(steps: Iterable[Any]) -> list[dict]:
         calls = [tc for tc in calls if isinstance(tc, dict)] if isinstance(calls, list) else []
         for tc in calls:
             metadata = dict(tc["metadata"]) if isinstance(tc.get("metadata"), dict) else {}
-            fields = capture_tool_fields(tc)
-            if isinstance(metadata.get("field_evidence"), dict):
-                fields.update(metadata["field_evidence"])
-            metadata["field_evidence"] = fields
+            # As for steps above: a captured operation's flags are its evidence.
+            # Its converter fills absent I/O with placeholders, not recordings.
+            if not isinstance(metadata.get("_otel"), dict):
+                fields = capture_tool_fields(tc)
+                if isinstance(metadata.get("field_evidence"), dict):
+                    fields.update(metadata["field_evidence"])
+                metadata["field_evidence"] = fields
             tc["metadata"] = metadata
             for key, default in _TOOL_DEFAULTS.items():
                 tc.setdefault(key, copy.copy(default))

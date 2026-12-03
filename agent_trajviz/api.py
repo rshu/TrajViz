@@ -548,11 +548,13 @@ class Trajectory:
         ``time_completed_ms`` (epoch milliseconds). A sub-agent's steps name it
         in ``agent``: leave ``agent`` empty on the main agent's steps, or set
         ``is_sub_agent`` on every step. The steps are copied, never modified.
+        Pass ``tokens_estimated=True`` when the token counts are estimates:
+        field evidence then records them as estimated, not observed.
 
         Raises :class:`ValueError` when there are no steps and
         :class:`TypeError` for a step that is not a mapping.
         """
-        completed = complete_steps(steps)
+        completed = complete_steps(steps, tokens_estimated=tokens_estimated)
         if not completed:
             raise ValueError("no steps")
         return cls(

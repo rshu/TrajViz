@@ -51,6 +51,12 @@ change the public API (the names exported from `agent_trajviz`).
 - Use versioned custom-format declarations and rich parser results while
   retaining existing iterable parser callbacks.
 
+### Changed
+
+- Pi steps keep `raw_index` as the converted message position, as in 0.7.2,
+  so saved Pi label files still load; field-evidence source coordinates name
+  the JSONL line instead.
+
 ### Fixed
 
 - Preserve context occupancy when its fresh-input and cache-read split was

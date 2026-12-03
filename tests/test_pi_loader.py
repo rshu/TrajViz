@@ -314,6 +314,26 @@ class PiLoaderTests(unittest.TestCase):
             self.assertIsNone(tool["duration_ms"])
         self.assertFalse(steps[-1]["tool_calls"][0]["metadata"]["_outcome_observed"])
 
+    def test_step_raw_index_keeps_released_message_positions(self):
+        # Released label sidecars and pattern lookups address converted
+        # messages; JSONL offsets belong only to evidence source coordinates.
+        from agent_trajviz import load
+        from agent_trajviz.insight.patterns import _get_step_info
+        from agent_trajviz.insight.presenters.label_ui import validate_labels_for_run
+
+        run = load(_write(self.tmp, "three.jsonl", [
+            _session(),
+            _msg("user", "2026-08-24T01:30:33.026Z", [{"type": "text", "text": "explore"}], id="user-1"),
+            _msg("assistant", "2026-08-24T01:30:35.026Z", [{"type": "text", "text": "done"}], id="assistant-2",
+                 usage={"input": 10, "output": 2, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 12}),
+        ]))
+        self.assertEqual([step["raw_index"] for step in run.steps], [0, 1])
+        validate_labels_for_run({"steps": [{"index": 0, "raw_index": 0, "role": "user"},
+                                           {"index": 1, "raw_index": 1, "role": "assistant"}]}, run)
+        self.assertEqual([_get_step_info(step, run.raw["messages"]).get("id") for step in run.steps],
+                         ["user-1", "assistant-2"])
+        self.assertEqual(run.steps[1]["field_evidence"]["tokens.input"]["source_refs"][0]["raw_index"], 2)
+
     def test_native_monotonic_request_duration_overrides_persistence_delay(self):
         events = [_session(),
                   _msg("assistant", "2026-08-24T01:34:00.000Z", "done", id="request",

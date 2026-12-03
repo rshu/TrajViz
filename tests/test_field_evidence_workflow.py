@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -96,6 +97,30 @@ def test_native_source_cannot_replace_adapter_evidence_with_its_own_claims(tmp_p
         assert details["tool_calls"][0]["fields"][field]["status"] == "unavailable"
 
 
+@pytest.mark.parametrize("fixture", ["otlp_claude_2_1_310", "otlp", "otlp_claude_2_1_310_content"])
+def test_otlp_tool_calls_report_captured_flags_not_normalized_placeholders(fixture):
+    # The converter fills every call with input={} / output=""; only the
+    # captured-operation flags say whether the span recorded tool I/O.
+    run = tv.load(Path(__file__).parent / "fixtures" / fixture)
+    quality = run.view("data_quality").data["fields"]
+    counted = {field: Counter() for field in ("tool_inputs", "tool_outputs", "tool_outcomes")}
+    calls = 0
+    for position, step in enumerate(run.steps):
+        inspected = run.view("field_evidence", step_position=position).data["tool_calls"]
+        for index, call in enumerate(step["tool_calls"]):
+            calls += 1
+            flags = call["metadata"]["_otel"]["fields"]
+            for field in ("tool_inputs", "tool_outputs", "tool_outcomes", "duration"):
+                entry = inspected[index]["fields"][field]
+                assert (entry["status"], entry["basis"]) == (flags.get(field, "unknown"), "captured_operation")
+                if field in counted:
+                    counted[field][entry["status"]] += 1
+            assert "field_evidence" not in call["metadata"]
+    assert calls
+    for field, states in counted.items():
+        assert {state: quality[field][state] for state in states} == dict(states)
+
+
 def test_large_raw_preview_is_bounded_valid_json_and_explicitly_incomplete():
     from agent_trajviz.insight.presenters.raw import raw_json_text
 
@@ -148,6 +173,38 @@ def test_inspector_uses_literal_json_and_bilingual_labels():
     assert isinstance(refs.evidence_json, gr.Code)
     assert refs.evidence_json.max_lines == 20
     assert raw_tab.inspect_evidence(None, 0)[1] == ""
+
+
+@pytest.mark.parametrize("tokens,measured_total", [
+    ({"input": 100, "output": 20}, "partial"),
+    ({"input": 100, "output": 20, "cache_read": 0, "cache_write": 0}, "derived"),
+    ({"total": 97, "cache_read": 40}, "observed"),
+])
+def test_from_steps_token_estimates_are_not_reported_as_observations(tokens, measured_total):
+    steps = [{"role": "user"}, {"role": "assistant", "tokens": tokens}]
+    counted = {f"tokens.{key}" for key in tokens} | {"tokens.total"}
+    run = tv.Trajectory.from_steps(steps, tokens_estimated=True)
+    facts = run.view("field_evidence", step_position=1).data["fields"]
+    assert {key: facts[key]["status"] for key in counted} == dict.fromkeys(counted, "estimated")
+    assert facts["tokens.total"]["reason"] == "heuristic_token_estimate"
+    quality = run.view("data_quality").data["fields"]
+    assert {key: (quality[key]["estimated"], quality[key]["observed"]) for key in counted} == dict.fromkeys(counted, (1, 0))
+    restored = tv.Trajectory.from_dict(json.loads(json.dumps(run.to_dict())))
+    assert restored.view("field_evidence", step_position=1).data == run.view("field_evidence", step_position=1).data
+    # Without the declaration the same counts remain source observations.
+    measured = tv.Trajectory.from_steps(steps).view("field_evidence", step_position=1).data["fields"]
+    components = counted - {"tokens.total"}
+    assert {key: measured[key]["status"] for key in components} == dict.fromkeys(components, "observed")
+    assert measured["tokens.total"]["status"] == measured_total
+
+
+def test_component_sum_with_a_supplied_estimate_is_an_estimate():
+    estimate = {"status": "estimated", "basis": "caller_tokenizer", "reason": None, "source_refs": []}
+    run = tv.Trajectory.from_steps([{"role": "assistant", "tokens": {"input": 100, "output": 20},
+                                     "field_evidence": {"tokens.input": estimate}}])
+    facts = run.view("field_evidence").data["fields"]
+    assert (facts["tokens.input"]["status"], facts["tokens.output"]["status"]) == ("estimated", "observed")
+    assert (facts["tokens.total"]["status"], facts["tokens.total"]["reason"]) == ("estimated", "heuristic_token_estimate")
 
 
 def test_untrusted_evidence_strings_are_inert_and_do_not_mutate_source():
