@@ -320,6 +320,48 @@ class NativeOpenCodeV2CollectionTests(unittest.TestCase):
         self.assertIsNone(run.metrics["files_changed"])
         self.assertIsNone(run.metrics["churn"])
 
+    def test_projected_parts_fill_empty_assistant_content(self):
+        tool = {"type": "tool", "id": "call_shell", "name": "shell",
+                "time": {"created": 1500, "ran": 2000, "completed": 4000},
+                "state": {"status": "completed", "input": {"command": "pytest"},
+                          "content": [{"type": "text", "text": "3 passed"}]}}
+        with self.database() as conn:
+            conn.execute(
+                "CREATE TABLE session_part (message_id TEXT, session_id TEXT, ordinal INTEGER, "
+                "type TEXT, call_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT)"
+            )
+            assistant = {"time": {"created": 1100, "streamed": 1900, "completed": 4500},
+                         "agent": "build", "finish": "tool-calls", "content": [],
+                         "model": {"id": "example-model", "providerID": "example"},
+                         "tokens": {"input": 10, "output": 4, "reasoning": 2, "cache": {"read": 20, "write": 3}}}
+            conn.execute("INSERT INTO session_message VALUES (?,?,?,?,?,?,?)",
+                         ("msg_assistant", "ses_root", "assistant", 2, 1100, 4500, json.dumps(assistant)))
+            conn.execute("INSERT INTO session_part VALUES (?,?,?,?,?,?,?,?)",
+                         ("msg_assistant", "ses_root", 1, "tool", "call_shell", 1500, 4000, json.dumps(tool)))
+            conn.execute("INSERT INTO session_part VALUES (?,?,?,?,?,?,?,?)",
+                         ("msg_assistant", "ses_root", 0, "text", None, 1200, 1300,
+                          json.dumps({"type": "text", "text": "Running the tests."})))
+            conn.execute("INSERT INTO session_part VALUES (?,?,?,?,?,?,?,?)",
+                         ("msg_assistant", "ses_root", 2, "tool", None, 1600, 1600, "[]"))
+            # Embedded content stays authoritative when the message already carries it.
+            inline = {"time": {"created": 2100}, "content": [{"type": "text", "text": "inline"}]}
+            conn.execute("INSERT INTO session_message VALUES (?,?,?,?,?,?,?)",
+                         ("msg_inline", "ses_child", "assistant", 2, 2100, 2100, json.dumps(inline)))
+            conn.execute("INSERT INTO session_part VALUES (?,?,?,?,?,?,?,?)",
+                         ("msg_inline", "ses_child", 0, "tool", "call_other", 2200, 2300, json.dumps(tool)))
+            result = export_session_and_collect_children(conn, "ses_root", set())
+        assistant_record = next(m for m in result["messages"] if m["id"] == "msg_assistant")
+        self.assertEqual([part["type"] for part in assistant_record["content"]], ["text", "tool"])
+        self.assertEqual(assistant_record["content"][1]["name"], "shell")
+        self.assertIn("invalid part", result["_load_warnings"][0])
+        inline_record = next(m for m in result["messages"] if m["id"] == "msg_inline")
+        self.assertEqual(inline_record["content"], [{"type": "text", "text": "inline"}])
+        run = NativeOpenCodeV2Tests().load(result)
+        call = next(step["tool_calls"][0] for step in run.steps if step.get("tool_calls"))
+        self.assertEqual(call["tool_name"], "shell")
+        self.assertEqual(call["output"], "3 passed")
+        self.assertEqual(call["input"], {"command": "pytest"})
+
     def test_depth_limit_and_unknown_session(self):
         with self.database() as conn:
             result = export_session_and_collect_children(conn, "ses_root", set(), max_depth=1)

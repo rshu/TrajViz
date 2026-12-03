@@ -15,11 +15,42 @@ def _object(value: object) -> dict:
     return value if isinstance(value, dict) else {}
 
 
+def _session_parts(conn: sqlite3.Connection, session_id: str, warnings: list[str]) -> dict[str, list]:
+    """Parts projected beside the message in OpenCode 2.4+.
+
+    Older stores keep tool, text, and reasoning parts inside the message JSON.
+    When ``session_part`` is absent, collection stays on that embedded content.
+    """
+    exists = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_part'"
+    ).fetchone()
+    if not exists:
+        return {}
+    grouped: dict[str, list] = {}
+    rows = conn.execute(
+        "SELECT message_id, data FROM session_part WHERE session_id = ? "
+        "ORDER BY ordinal, time_created, rowid",
+        (session_id,),
+    ).fetchall()
+    for message_id, data in rows:
+        try:
+            part = json.loads(data) if isinstance(data, str) else data
+        except (TypeError, ValueError):
+            part = None
+        if not isinstance(part, dict):
+            warnings.append(f"OpenCode session {session_id}: invalid part for message {message_id} skipped.")
+            continue
+        grouped.setdefault(str(message_id), []).append(part)
+    return grouped
+
+
 def export_v2_session(conn: sqlite3.Connection, session_id: str, max_depth: int = 10) -> dict[str, Any]:
     """Collect the selected session and direct DB parent relationships only.
 
     The authentication, account and credential tables are never queried.
     Session_message.data is the native v2 record minus its id and type.
+    OpenCode 2.4 stores tool, text, and reasoning parts in session_part and
+    leaves message content empty; those parts are attached in ordinal order.
     """
     messages: list[dict] = []
     manifest: list[dict] = []
@@ -47,6 +78,7 @@ def export_v2_session(conn: sqlite3.Connection, session_id: str, max_depth: int 
                 "summary": {key: fields["summary_" + key] for key in ("additions", "deletions", "files")
                             if fields.get("summary_" + key) is not None}}
         manifest.append({"depth": depth, "info": info})
+        parts_by_message = _session_parts(conn, identity, warnings)
         rows = conn.execute("SELECT id, type, time_created, data FROM session_message "
                             "WHERE session_id = ? ORDER BY seq, id", (identity,)).fetchall()
         for message_id, kind, created, data in rows:
@@ -64,6 +96,10 @@ def export_v2_session(conn: sqlite3.Connection, session_id: str, max_depth: int 
                 time = {}
                 record["time"] = time
             time.setdefault("created", created)
+            content = record.get("content")
+            parts = parts_by_message.get(str(message_id))
+            if parts and not (isinstance(content, list) and content):
+                record["content"] = parts
             record.update({"isSubAgent": depth > 0, "parentSessionID": fields.get("parent_id") or "",
                            "sessionDepth": depth, "sessionTitle": fields.get("title") or ""})
             messages.append(record)
