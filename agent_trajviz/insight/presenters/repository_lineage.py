@@ -45,6 +45,13 @@ def _link(reference: dict[str, Any] | None, label: str, epoch: str | None) -> st
     return f'<a href="#tv-position-{position}"{source}>' + text(label, position=position) + "</a>"
 
 
+def _preview(value: str) -> str:
+    # The first newline after <pre> is stripped by HTML parsers, and raw
+    # carriage returns are normalized. Keep both in the recorded preview.
+    escaped = escape(value).replace("\r", "&#13;")
+    return f"<pre><code>{escaped}</code></pre>"
+
+
 def _range(start: int | None, count: int | None) -> str:
     if start is None or count is None:
         return text("Line range unavailable")
@@ -56,8 +63,8 @@ def _detail(row: dict[str, Any], epoch: str | None) -> str:
     value = row[kind if kind != "file_version" else "version"]
     if kind == "file_version":
         return (text("{size} bytes", size=value["byte_size"]) + " · " + _literal(value["sha256"])
-                + "<details><summary>" + text("View recorded file text") + "</summary><pre>"
-                + escape(value["text_preview"]) + "</pre>"
+                + "<details><summary>" + text("View recorded file text") + "</summary>"
+                + _preview(value["text_preview"])
                 + ("<p>" + text("The text preview is truncated.") + "</p>" if value["preview_truncated"] else "")
                 + "</details>")
     if kind == "hunk":
@@ -67,7 +74,7 @@ def _detail(row: dict[str, Any], epoch: str | None) -> str:
             sections.extend(("<h5>", text(label), "</h5><p>",
                              _range(value.get(side + "_start"), value.get(side + "_count")), "</p>"))
             if isinstance(fragment, str):
-                sections.extend(("<pre>", escape(fragment), "</pre>"))
+                sections.append(_preview(fragment))
         if value["before_version_id"] is not None:
             sections.extend(("<p>", text("The old range matches the recorded file before the edit."), "</p>"))
         return "<details><summary>" + text("View hunk ranges and text") + "</summary>" + "".join(sections) + "</details>"

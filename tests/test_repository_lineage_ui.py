@@ -1,7 +1,7 @@
 """Exercise Tasks repository lineage over the dashboard's actual queue."""
 from __future__ import annotations
 
-from html import unescape
+from html import escape, unescape
 import json
 from pathlib import Path
 import re
@@ -147,6 +147,10 @@ def test_native_claude_lineage_links_to_exact_call_task_and_hunk(tasks_dashboard
         assert _position(row, "Call at position") == raw["source_ref"]["step_position"]
         assert _position(row, "Result at position") == raw["result_source_ref"]["step_position"]
         assert _position(row, "Task request at position") == raw["task"]["prompt_ref"]["step_position"] == 0
+    first_hunk = public_view["data"]["rows"][2]["hunk"]
+    for fragment in (first_hunk["old_text"], first_hunk["new_text"]):
+        assert fragment.startswith("\n")
+        assert f"<pre><code>{escape(fragment)}</code></pre>" in rows[2]
     edit_position = _position(rows[2], "Call at position")
     jumped = _navigate(app, client, loaded, edit_position)
     assert f'data-step-position="{edit_position}"' in jumped["wf-window"]
