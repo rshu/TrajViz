@@ -97,7 +97,7 @@ def build_diagnostic_recommendations(
     from .workflow_diagnostics import _build_workflow_diagnostics_index
 
     diagnostic = _build_workflow_diagnostics_index(run)
-    findings = diagnostic["rows"]
+    findings = [finding for finding in diagnostic["rows"] if finding["kind"] in _RULES]
     reviewed = None
     if validation_links is not None:
         from .recommendation_validation import validate_recommendation_links
@@ -122,7 +122,7 @@ def build_diagnostic_recommendations(
     return {
         "schema_version": 1, "scope": dict(diagnostic["scope"]),
         "rules": {"profile": "workflow_observations_v1", "version": 1, "rule_count": len(_RULES)},
-        "coverage": {"diagnostic_findings": len(findings), "proposals": len(findings),
+        "coverage": {"diagnostic_findings": len(diagnostic["rows"]), "proposals": len(findings),
                      "findings_truncated": diagnostic["scope"]["findings_truncated"],
                      "linked_findings": len(associations), "linked_attempts": len({link["verification_id"] for link in review_links}),
                      "unlinked_proposals": len(findings) - len(associations),

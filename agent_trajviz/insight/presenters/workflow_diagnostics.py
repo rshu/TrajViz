@@ -13,6 +13,7 @@ _PHASE_NAMES = {"explore": "Explore", "modify": "Modify", "verify": "Verify", "p
 _FINDINGS = {
     "repeated_empty_search": "Repeated searches with empty results",
     "repeated_failed_invocation": "Repeated failed invocations",
+    "repeated_matching_read": "Repeated file reads with matching results",
 }
 REVIEW_LABELS = {"confirmed": "Confirm observation", "dismissed": "Dismiss observation", "needs_context": "Needs context"}
 _REVIEW_STATUS = {"confirmed": "Reviewer confirmed", "dismissed": "Reviewer dismissed", "needs_context": "Reviewer needs context"}

@@ -55,6 +55,7 @@ ZH_CN = {
     "Unknown phase": "未知阶段",
     "Repeated searches with empty results": "多次搜索返回空结果",
     "Repeated failed invocations": "多次调用失败",
+    "Repeated file reads with matching results": "结果相同的重复文件读取",
     "Intentional retry": "有意重试",
     "Transient environment": "环境暂时异常",
     "External state changed": "外部状态发生变化",

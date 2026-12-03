@@ -87,6 +87,42 @@ def test_known_empty_list_and_structured_result_are_usable():
     assert report["rows"][0]["operation_count"] == 3
 
 
+@pytest.mark.parametrize("difference", [
+    "output", "input", "workspace", "estimated", "hidden", "redacted", "oversized",
+    "no_target", "ambiguous_target", "hidden_metadata", "nested_redaction", "truncated", "directory",
+])
+def test_matching_file_reads_require_qualified_equal_evidence(difference):
+    first = tool("read", input={"filePath": "src/read.py", "limit": 20}, output="recorded file content")
+    second = copy.deepcopy(first)
+    if difference == "output":
+        second["output"] = "changed content"
+    elif difference == "input":
+        second["input"]["limit"] = 5
+    elif difference == "workspace":
+        second["metadata"] = {"cwd": "/other"}
+    elif difference in {"estimated", "hidden"}:
+        second["metadata"] = {"field_evidence": {"tool_outputs": field_evidence(
+            "estimated" if difference == "estimated" else "unavailable", basis="controlled",
+        )}}
+    elif difference == "redacted":
+        first["output"] = second["output"] = "<REDACTED>"
+    elif difference == "no_target":
+        first["input"] = second["input"] = {"limit": 20}
+    elif difference == "ambiguous_target":
+        first["input"]["path"] = second["input"]["path"] = "src/another.py"
+    elif difference == "hidden_metadata":
+        first["metadata"] = second["metadata"] = {"visibility": "hidden"}
+    elif difference == "nested_redaction":
+        first["output"] = second["output"] = {"content": [{"type": "text", "text": "[REDACTED]"}]}
+    elif difference == "truncated":
+        first["output"] = second["output"] = {"content": "only this prefix", "truncated": True}
+    elif difference == "directory":
+        first["output"] = second["output"] = "<path>src</path>\n<type>directory</type>\n<entries>file.py</entries>"
+    else:
+        first["output"] = second["output"] = "a" * (diagnostics.MAX_INPUT_BYTES + 1)
+    assert build_workflow_diagnostics(run_tools([first, second]))["rows"] == []
+
+
 def test_task_context_and_workspace_changes_do_not_merge_operations():
     steps = []
     for sid in ("one", "two"):
@@ -169,6 +205,35 @@ def test_native_codex_requires_unambiguous_call_result_evidence():
     assert report["rows"] == [] and report["coverage"]["known_outcomes"] == 2
     assert report["coverage"]["known_outputs"] == 2
     assert sum(edge["kind"] == "call_result" for edge in reloaded.view("execution_evidence").data["relations"]) == 2
+
+
+def test_native_codex_outcome_receipts_do_not_substitute_for_read_output_receipts():
+    read_call = tool("read_file", input={"path": "src/report.py"}, output="Recorded read body")
+    run = run_tools([copy.deepcopy(read_call) for _ in range(2)], format="codex")
+    for position, step in enumerate(run.steps[1:], 1):
+        call = step["tool_calls"][0]
+        identity = call["tool_id"] = f"recorded-read-{position}"
+        scope = "recorded-context"
+        call_ref = {"raw_index": position * 2, "session_id": scope, "call_id": identity}
+        result_ref = {**call_ref, "raw_index": position * 2 + 1}
+        call["metadata"]["field_evidence"] = {
+            field: field_evidence("observed", basis="controlled", source_refs=[reference])
+            for field, reference in (("tool_inputs", call_ref), ("tool_outcomes", result_ref), ("tool_outputs", result_ref))
+        }
+        call["metadata"]["_execution_evidence"] = execution_evidence(producer="codex", profile="codex_native_v1", relations=[
+            {"kind": "call_result", "target": {"kind": "call", "id": identity, "scope_id": scope, "raw_index": position * 2},
+             "basis": "controlled", "profile": "codex_call_result_v1", "action": "call_result", "status": "observed",
+             "source_refs": [call_ref, result_ref], "blocking_prerequisite": False}])
+
+    report = build_workflow_diagnostics(run)
+    assert report["rows"][0]["kind"] == "repeated_matching_read"
+    assert "Recorded read body" not in json.dumps(report)
+    for step in run.steps[1:]:
+        tool_outputs = step["tool_calls"][0]["metadata"]["field_evidence"]["tool_outputs"]
+        tool_outputs["source_refs"][0]["raw_index"] += 20
+    report = build_workflow_diagnostics(run)
+    assert not report["rows"]
+    assert report["coverage"]["known_outcomes"] == 2 and report["coverage"]["known_outputs"] == 0
 
 
 def test_different_native_telemetry_traces_do_not_merge():

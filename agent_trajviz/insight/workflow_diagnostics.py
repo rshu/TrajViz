@@ -8,7 +8,8 @@ from typing import TYPE_CHECKING, Any
 
 from .._json_contracts import SnapshotDigest, copy_json
 from ..awe._engine.trajectory import _codex_result_parts
-from ..tool_vocab import WRITE_TOOL_NAMES
+from ..review_extract import _owners, _restricted
+from ..tool_vocab import WRITE_PATH_KEYS, WRITE_TOOL_NAMES
 from .execution_capture import matching_codex_result_fields
 from .execution_evidence import _reference, _refs
 from .native_evidence import get_field_evidence, is_copied_context, is_deterministic_step
@@ -29,6 +30,10 @@ _OPERATIONS = 20
 _KNOWN = {"observed", "derived"}
 _READ = {"read", "read_file", "get_file", "view_file", "grep", "glob", "search", "search_files", "find_files"}
 _SEARCH = {"grep", "glob", "search", "search_files", "find_files"}
+_FILE_READ = _READ - _SEARCH
+_WITHHELD_READ_TEXT = {"<redacted>", "[redacted]", "[redacted private key]", "<hidden>", "[hidden]",
+                       "<truncated>", "[truncated]", "[output truncated]"}
+_WITHHELD_READ_TYPES = {"redacted_text", "redacted_thinking", "encrypted_content", "directory"}
 _WRITE = {name.lower() for name in WRITE_TOOL_NAMES} | {"apply_patch"}
 _PLAN = {"todowrite", "todo_write", "todoupdate", "taskcreate", "taskupdate", "tasklist", "enterplanmode", "update_plan"}
 _FAIL = {"error", "failed", "failure", "cancelled", "canceled", "timeout", "timed_out"}
@@ -158,6 +163,44 @@ def _signature(call, step):
         return None
 
 
+def _read_value_available(value):
+    """Check bounded result content for explicit omission or non-file markers."""
+    if isinstance(value, str):
+        return (value.strip().casefold() not in _WITHHELD_READ_TEXT
+                and not (value.startswith("<path>") and "\n<type>directory</type>" in value[:4096]))
+    if isinstance(value, list):
+        return all(_read_value_available(item) for item in value)
+    if isinstance(value, dict):
+        kind = value.get("type")
+        if (any(_restricted(owner) for owner in _owners(value))
+                or isinstance(kind, str) and kind.casefold() in _WITHHELD_READ_TYPES
+                or value.get("error") or value.get("isError") or value.get("truncated") is True):
+            return False
+        return all(_read_value_available(item) for item in value.values())
+    return True
+
+
+def _read_result_digest(call, step):
+    name = str(call.get("tool_name") or "").rsplit(".", 1)[-1].lower()
+    inputs = call.get("input")
+    if (name not in _FILE_READ or not isinstance(inputs, dict)
+            or any(_restricted(owner) for source in (step, call) for owner in _owners(source))):
+        return None
+    paths = {value for key in WRITE_PATH_KEYS if isinstance(value := inputs.get(key), str) and value.strip()}
+    if len(paths) != 1:
+        return None
+    value = call.get("output")
+    if not isinstance(value, (str, dict, list)) or not value:
+        return None
+    if isinstance(value, str) and (len(value) > MAX_INPUT_BYTES or not value.strip()):
+        return None
+    try:
+        result = copy_json(value, name="workflow read result", max_depth=16, max_nodes=4096, max_bytes=MAX_INPUT_BYTES)
+        return _digest(result) if _read_value_available(result) else None
+    except (TypeError, ValueError, OverflowError, RecursionError):
+        return None
+
+
 def _preview(call):
     inputs = call.get("input")
     if isinstance(inputs, dict):
@@ -243,9 +286,16 @@ def _build_workflow_diagnostics_index(run: Trajectory, *, label_positions: range
                 continue
             outcome = _outcome(call) if known["tool_outcomes"] else "unknown"
             empty = _empty_output(call.get("output"), run.format) if known["tool_outputs"] else None
+            read_result = _read_result_digest(call, step) if (
+                task_id is not None and outcome == "succeeded" and known["tool_outputs"]
+                and facts["tool_inputs"]["status"] == facts["tool_outputs"]["status"] == "observed"
+            ) else None
             for signal, matches in (("repeated_empty_search", search and outcome == "succeeded" and empty is True),
-                                    ("repeated_failed_invocation", outcome == "failed")):
-                key = scope, signal, signature
+                                    ("repeated_failed_invocation", outcome == "failed"),
+                                    ("repeated_matching_read", read_result is not None)):
+                matching_read = signal == "repeated_matching_read"
+                use_output = signal != "repeated_failed_invocation"
+                key = (scope, signal, signature, read_result) if matching_read else (scope, signal, signature)
                 if (signal == "repeated_empty_search" and search and empty is False and outcome == "succeeded"
                         or signal == "repeated_failed_invocation" and outcome == "succeeded"):
                     finish(key)
@@ -261,9 +311,11 @@ def _build_workflow_diagnostics_index(run: Trajectory, *, label_positions: range
                         "operation_ids": [], "operation_ids_truncated": 0, "operation_count": 0,
                         "preview": _preview(call), "input_sha256": signature,
                         "evidence": {"inputs": facts["tool_inputs"]["status"], "outputs": facts["tool_outputs"]["status"]
-                            if signal == "repeated_empty_search" else "not_used", "outcomes": facts["tool_outcomes"]["status"]},
+                            if use_output else "not_used", "outcomes": facts["tool_outcomes"]["status"]},
                         "alternatives": ["intentional_retry", "changed_external_state", "incomplete_capture", "purpose_not_recorded"],
                         "cause_status": "unknown", "review_status": "unreviewed"}
+                    if matching_read:
+                        buckets[key]["result_sha256"] = read_result
                 bucket = buckets[key]
                 # A group containing a derived field has derived provenance,
                 # even when its first member was directly recorded.
@@ -285,7 +337,7 @@ def _build_workflow_diagnostics_index(run: Trajectory, *, label_positions: range
                     bucket["operation_ids"].append(opid)
                 bucket["operation_ids_truncated"] = bucket["operation_count"] - len(bucket["operation_ids"])
                 result_refs = _refs(base, facts["tool_outcomes"].get("source_refs"))
-                if signal == "repeated_empty_search":
+                if use_output:
                     result_refs += _refs(base, facts["tool_outputs"].get("source_refs"))
                 unique = {json.dumps(ref, sort_keys=True): ref for ref in [*refs, *result_refs]}
                 _append_refs(bucket, list(unique.values()))
