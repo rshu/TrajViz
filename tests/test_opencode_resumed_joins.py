@@ -91,6 +91,18 @@ def test_resume_adds_an_exact_completion_without_a_second_spawn(tmp_path, versio
         assert restored.view("wait_accounting").data == waits.data
         assert restored.view("session_tasks").data == run.view("session_tasks").data
 
+    previous = run.to_dict(include_raw=False)
+    for row in previous["steps"]:
+        for item in row["parts"] + row["tool_calls"]:
+            item.get("metadata", {}).pop(FOREGROUND_SUBAGENT_RESUME, None)
+    previous = tv.Trajectory.from_dict(previous)
+    notes = tv.revise_review_note(
+        previous, tv.create_review_notes(previous, review_id="before-resume"),
+        step_position=5, note_id="recorded-work", reviewer="local",
+        body="Reviewed the follow-up.", timestamp="2026-12-01T12:00:00Z",
+    )
+    assert tv.validate_review_notes(run, notes).to_dict() == notes.to_dict()
+
 
 @pytest.mark.parametrize("variant", [
     "missing_launch", "background_launch", "background_follow_up", "asynchronous_return", "failed_result",

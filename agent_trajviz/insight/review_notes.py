@@ -138,6 +138,7 @@ def _review_row(step: Mapping[str, Any], *, portable: bool, opencode_coordinates
                         _portable_evidence(metadata)
                         if opencode_coordinates:
                             metadata.pop("opencode_v2_foreground_subagent", None)
+                            metadata.pop("opencode_v2_foreground_subagent_resume", None)
                         item = dict(item)
                         if metadata:
                             item["metadata"] = metadata
