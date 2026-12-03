@@ -11,10 +11,18 @@ import httpx
 import pytest
 
 import agent_trajviz as tv
-from agent_trajviz.i18n import validate_catalog
+from agent_trajviz import _analysis_bundle_archive as bundle_archive, analysis_bundle
+from agent_trajviz.i18n import translate, validate_catalog
+from agent_trajviz.insight.ui import analysis_bundle_panel
+from test_analysis_bundle import rewrite
 from test_review_notes_ui import source
 from test_task_review_ui import _session_review
 from test_tasks_workflow_http import _download, _load, tasks_dashboard as tasks_dashboard
+
+CAPTURE_SOURCE = ("Uses only captures saved in the loaded trajectory. Captures attached or cleared in "
+                  "Workflow or Prompt Evolution do not change the bundle.")
+ATTACHED_CAPTURES = ("Captures attached in Workflow or Prompt Evolution are not included. "
+                     "Load a trajectory saved with the capture to include it.")
 
 
 def _upload(client, path):
@@ -53,6 +61,12 @@ def test_served_import_verifies_both_members_before_opening_and_keeps_other_clie
     assert "Opened the verified recording" in result["analysis-bundle-import-status"]
     assert json.loads(result["review-notes-payload"]) == notes.to_dict()
     assert "#tv-position-2104" in result["review-notes-report"]
+    # Client a never loaded a run, so its picker is still the disabled layout
+    # default; the session copy shows what the browser merges the update into.
+    picker = next(block for block in app.blocks.values() if getattr(block, "elem_id", None) == "review-notes-note")
+    assert app.state_holder[a.session_hash][picker._id].interactive is True
+    assert result["review-notes-note"].get("interactive") is True
+    assert [value for _label, value in result["review-notes-note"]["choices"]] == ["", "final-source"]
     assert _download(app, a)[2]["data"]["usage"]["tokens"] == 21030
     assert _download(app, b)[2] == untouched
 
@@ -78,6 +92,85 @@ def test_bundle_preview_cannot_open_changed_bytes_or_replace_current_run(tasks_d
     assert _session_review(app, client, "inspect_bundle_upload", values)["analysis-bundle-open"]["interactive"] is False
 
 
+def test_open_reuses_the_preview_and_decodes_the_recording_once(tasks_dashboard, tmp_path, monkeypatch):
+    # Open runs in the analysis-bundle slot every session shares, so it must
+    # not repeat the preview's privacy scan or decode the recording twice.
+    app = tasks_dashboard
+    client = Client(app.local_url, verbose=False)
+    path = tmp_path / "previewed.zip"
+    notes = _write_bundle(path, source(146))
+    values = {"analysis-bundle-upload": _upload(client, path)}
+    scans, decodes = [], []
+    privacy, decode = analysis_bundle._privacy, bundle_archive.decode_bundle_json
+    monkeypatch.setattr(analysis_bundle, "_privacy", lambda *args: scans.append(1) or privacy(*args))
+
+    def counted(data, **limits):
+        if limits.get("max_bytes") == bundle_archive.MAX_RECORDING_BYTES:
+            decodes.append(len(data))
+        return decode(data, **limits)
+
+    monkeypatch.setattr(bundle_archive, "decode_bundle_json", counted)
+    staged = _session_review(app, client, "inspect_bundle_upload", values)
+    assert staged["analysis-bundle-open"]["interactive"] is True and (len(scans), len(decodes)) == (1, 1)
+    scans.clear()
+    decodes.clear()
+    result = _session_review(app, client, "open_verified_analysis_bundle", values)
+    assert "Opened the verified recording" in result["analysis-bundle-import-status"]
+    assert json.loads(result["review-notes-payload"]) == notes.to_dict()
+    assert (len(scans), len(decodes)) == (0, 1)
+    # Other valid bytes at the previewed path are refused before decoding.
+    opened = _download(app, client)[2]
+    assert _session_review(app, client, "inspect_bundle_upload", values)["analysis-bundle-open"]["interactive"] is True
+    Path(values["analysis-bundle-upload"]["path"]).write_bytes(tv.prepare_analysis_bundle(source(146)).to_zip_bytes())
+    decodes.clear()
+    with pytest.raises(gr.Error, match="could not be opened"):
+        _session_review(app, client, "open_verified_analysis_bundle", values)
+    assert decodes == [] and _download(app, client)[2] == opened
+
+
+def test_bundle_with_non_text_source_is_not_verified_or_opened(tasks_dashboard, tmp_path):
+    # The overview formats the source as a path, so the preview refuses it
+    # instead of arming an Open that fails without a message.
+    app = tasks_dashboard
+    client = Client(app.local_url, verbose=False)
+    plan = tv.prepare_analysis_bundle(source())
+    recording = tv.read_analysis_bundle(plan.to_zip_bytes()).run.to_dict()
+    path = tmp_path / "numeric-source.zip"
+    path.write_bytes(rewrite(plan, recording={**recording, "source": 123}))
+    values = {"analysis-bundle-upload": _upload(client, path)}
+    staged = _session_review(app, client, "inspect_bundle_upload", values)
+    assert "could not be verified" in staged["analysis-bundle-import-status"]
+    assert staged["analysis-bundle-open"]["interactive"] is False
+    with pytest.raises(gr.Error, match="could not be opened"):
+        _session_review(app, client, "open_verified_analysis_bundle", values)
+
+
+def test_unexpected_open_failure_keeps_current_run_with_the_standard_message(tasks_dashboard, tmp_path, monkeypatch, caplog):
+    app = tasks_dashboard
+    client = Client(app.local_url, verbose=False)
+    first = tmp_path / "existing-source.json"
+    first.write_text(json.dumps(source().to_dict()), encoding="utf-8")
+    _load(app, client, first)
+    untouched = _download(app, client)[2]
+    path = tmp_path / "verified.zip"
+    path.write_bytes(tv.prepare_analysis_bundle(source(146)).to_zip_bytes())
+    values = {"analysis-bundle-upload": _upload(client, path)}
+    assert _session_review(app, client, "inspect_bundle_upload", values)["analysis-bundle-open"]["interactive"] is True
+
+    def failing_presentation(*_args, **_kwargs):
+        raise RuntimeError("private path or text from the bundle")
+
+    monkeypatch.setattr(analysis_bundle_panel, "pack_load_outputs", failing_presentation)
+    with pytest.raises(gr.Error, match="could not be opened"):
+        _session_review(app, client, "open_verified_analysis_bundle", values)
+    # Bundle presentation can fail on recorded content. Keep it out of logs and the browser error.
+    logged = [record for record in caplog.records if record.name == analysis_bundle_panel.__name__]
+    assert [record.getMessage() for record in logged] == ["Opening the verified analysis bundle failed."]
+    assert all(record.exc_info is None for record in logged)
+    assert "private path or text from the bundle" not in caplog.text
+    assert _download(app, client)[2] == untouched
+
+
 def test_real_download_matches_preview_and_option_changes_disarm_it(tasks_dashboard, tmp_path):
     validate_catalog()
     app = tasks_dashboard
@@ -96,6 +189,7 @@ def test_real_download_matches_preview_and_option_changes_disarm_it(tasks_dashbo
     assert bundle.physical_report["sha256"] in result["analysis-bundle-export-preview"]
     assert "No saved client requests are available" in result["analysis-bundle-export-preview"]
     assert "No saved timing capture is available" in result["analysis-bundle-export-preview"]
+    assert result["analysis-bundle-export-preview"].count(">" + ATTACHED_CAPTURES + "</span>") == 1
     edit = {"review-notes-reviewer": "local-reviewer", "review-notes-body": "Included only by explicit choice"}
     _session_review(app, client, "review_note_preview", edit)
     saved = _session_review(app, client, "review_note_save", edit)
@@ -105,10 +199,29 @@ def test_real_download_matches_preview_and_option_changes_disarm_it(tasks_dashbo
     response.raise_for_status()
     assert tv.read_analysis_bundle(response.content).notes.to_dict() == json.loads(saved["review-notes-payload"])
     assert "Included only by explicit choice" not in selected["analysis-bundle-export-preview"]
+    assert ATTACHED_CAPTURES not in selected["analysis-bundle-export-preview"]
     changed = _session_review(app, client, "bundle_options_changed")
     assert changed["analysis-bundle-download"]["interactive"] is False
     assert changed["analysis-bundle-export-preview"] == ""
     assert _download(app, client)[2] == before
+
+
+def test_capture_options_say_panel_attachments_are_not_bundled(tasks_dashboard, tmp_path):
+    app = tasks_dashboard
+    blocks = {getattr(block, "elem_id", None): block for block in app.blocks.values()}
+    assert blocks["analysis-bundle-requests"].info == blocks["analysis-bundle-timing"].info == CAPTURE_SOURCE
+    for message in (CAPTURE_SOURCE, ATTACHED_CAPTURES):
+        assert translate(message, "zh-CN") != message
+    validate_catalog()
+    # The hint is for the exporter. A recipient's preview of a bundle whose
+    # requested captures were unavailable reports the omission only.
+    client = Client(app.local_url, verbose=False)
+    path = tmp_path / "requested-captures.zip"
+    path.write_bytes(tv.prepare_analysis_bundle(source(), include_request_capture=True,
+                                                include_wait_capture=True).to_zip_bytes())
+    staged = _session_review(app, client, "inspect_bundle_upload", {"analysis-bundle-upload": _upload(client, path)})
+    visible = staged["analysis-bundle-import-preview"]
+    assert "No saved timing capture is available" in visible and ATTACHED_CAPTURES not in visible
 
 
 @pytest.mark.parametrize("filename", ["index.json", "trajectory.json", "source.zip"])

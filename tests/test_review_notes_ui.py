@@ -251,6 +251,18 @@ def test_current_notes_and_retained_history_have_independent_bounded_pages(edito
     assert all(value == gr.skip() for value in call(editor, "review_notes_history_next", run, history["state"], nav, req).values())
 
 
+def test_loading_saved_notes_enables_the_note_picker_with_their_ids():
+    from agent_trajviz.insight.review_notes import create_review_notes, revise_review_note
+    run = source(6)
+    notebook = revise_review_note(run, create_review_notes(run, review_id="loaded-notes"), note_id="n1",
+        reviewer="local", timestamp="2026-12-01T00:00:00Z", body="Loaded opinion", step_position=5)
+    # The layout creates the picker disabled, and an update without
+    # ``interactive`` keeps it that way in a session that had no run.
+    picker = panel.pack_load(run, {"epoch": "loaded", "selected_position": 5}, notes=notebook)["review_notes_note"]
+    assert picker.get("interactive") is True
+    assert [value for _label, value in picker["choices"]] == ["", "n1"] and picker["value"] == ""
+
+
 def test_served_long_exact_note_roundtrip_and_second_browser_isolation(tasks_dashboard, tmp_path):
     run, app = source(2105), tasks_dashboard
     path = tmp_path / "long-review-source.json"

@@ -4,12 +4,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 import json
+import logging
 from pathlib import Path
 from typing import Any
 
 import gradio as gr
 
-from ...analysis_bundle import BundleError, prepare_analysis_bundle, read_analysis_bundle
+from ...analysis_bundle import BundleError, _open_verified_bundle, prepare_analysis_bundle, read_analysis_bundle
 from ...i18n import normalize_language, translate
 from ..presenters.analysis_bundle import render_preview, status
 from ..session import session_from_run
@@ -17,6 +18,8 @@ from . import review_notes_panel
 from .load import pack_load_outputs
 from .shared import is_latest_run, record_latest_run
 from .upload import _TEMP_ANALYSIS_BUNDLE_PREFIX, _export_off, clear_staged_download, stage_gradio_download
+
+logger = logging.getLogger(__name__)
 
 CSS = """
 #analysis-bundle-panel{min-width:0;overflow-wrap:anywhere}
@@ -26,6 +29,8 @@ CSS = """
 .analysis-bundle-preview details{margin-top:8px}
 .analysis-bundle-status{font-size:13px;color:#475569}
 """
+_SAVED_CAPTURES = ("Uses only captures saved in the loaded trajectory. Captures attached or cleared in "
+                   "Workflow or Prompt Evolution do not change the bundle.")
 
 
 @dataclass
@@ -64,8 +69,10 @@ def layout() -> BundleRefs:
             gr.Markdown("Review the data included in the ZIP before downloading. The recording retains message text and tool data.")
             with gr.Row():
                 raw = gr.Checkbox(label="Include native metadata", elem_id="analysis-bundle-raw")
-                request_capture = gr.Checkbox(label="Include saved requests", elem_id="analysis-bundle-requests")
-                wait_capture = gr.Checkbox(label="Include saved timing capture", elem_id="analysis-bundle-timing")
+                request_capture = gr.Checkbox(label="Include saved requests", info=_SAVED_CAPTURES,
+                                              elem_id="analysis-bundle-requests")
+                wait_capture = gr.Checkbox(label="Include saved timing capture", info=_SAVED_CAPTURES,
+                                           elem_id="analysis-bundle-timing")
                 review_notes = gr.Checkbox(label="Include applied review notes", elem_id="analysis-bundle-notes")
             with gr.Row():
                 prepare = gr.Button("Preview bundle export", size="sm", interactive=False, elem_id="analysis-bundle-prepare")
@@ -143,7 +150,7 @@ def bind(refs: BundleRefs, shared, workflow, *, slots, language, prior_load_even
                 return clear_export(request)
             if not prepared.get("interactive"):
                 return clear_export(request, "The bundle could not be prepared.")
-            return (render_preview(plan.preview()), status("Review these contents before downloading."), prepared,
+            return (render_preview(plan.preview(), exporting=True), status("Review these contents before downloading."), prepared,
                     {"notes_sha256": _notes_sha(document)})
         except (BundleError, ValueError, OSError):
             return clear_export(request, "The bundle could not be prepared.")
@@ -172,12 +179,11 @@ def bind(refs: BundleRefs, shared, workflow, *, slots, language, prior_load_even
             if (not state or state.get("path") != str(path) or state.get("previous_run") != id(old_run)
                     or not is_latest_run(session, old_run)):
                 raise ValueError("bundle_preview_stale")
-            bundle = read_analysis_bundle(path)
-            if bundle.physical_report["sha256"] != state["sha256"]:
-                raise ValueError("bundle_preview_stale")
-            run = bundle.run
+            # The preview verified these exact bytes; reread and hash them, but
+            # decode once and skip its privacy scan in this shared slot.
+            run, notes = _open_verified_bundle(path, archive_sha256=state["sha256"])
             packed = pack_load_outputs(session_from_run(run), dark=bool(dark))
-            packed.update(review_notes_panel.pack_load(run, packed["navigation_state"], notes=bundle.notes,
+            packed.update(review_notes_panel.pack_load(run, packed["navigation_state"], notes=notes,
                                                       locale=normalize_language(locale)))
             if not is_latest_run(session, old_run):
                 raise ValueError("bundle_preview_stale")
@@ -186,7 +192,9 @@ def bind(refs: BundleRefs, shared, workflow, *, slots, language, prior_load_even
             return {**{slots[key]: packed[key] for key in slots}, **reset_export, **dict.fromkeys(options, False),
                     refs.import_status: status("Opened the verified recording and any included review notes."),
                     refs.opened: gr.update(interactive=False), refs.import_state: {}, refs.prepare: gr.update(interactive=True)}
-        except (BundleError, ValueError, OSError, KeyError):
+        except Exception as exc:  # noqa: BLE001 -- the displayed run stays; the browser gets only the fixed message
+            if not isinstance(exc, (BundleError, ValueError, OSError, KeyError)):
+                logger.warning("Opening the verified analysis bundle failed.")
             raise gr.Error(translate("The bundle changed or could not be opened. Preview it again.", normalize_language(locale))) from None
 
     refs.upload.change(clear_import, outputs=import_fields, **concurrency)

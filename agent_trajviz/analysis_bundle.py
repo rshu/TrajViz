@@ -11,13 +11,16 @@ from dataclasses import dataclass, field
 from hashlib import sha256
 import json
 from os import PathLike
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from .api import SCHEMA_VERSION, TRAJECTORY_TYPE, Trajectory
 from .errors import TrajVizError
 from .insight.review_notes import ReviewNotes, _ReadReviewNotes, review_snapshot_sha256, validate_review_notes
 from ._json_contracts import copy_json
 from ._redact import redact
+
+if TYPE_CHECKING:
+    from ._analysis_bundle_archive import ArchiveRead
 
 MAX_STEPS = 100_000
 MAX_SCAN_CHARACTERS = 4_194_304
@@ -27,6 +30,7 @@ MAX_PRIVACY_PATHS = 4
 MAX_MATCH_FIELDS = 32
 _MAX_RECORDING = 134_217_728
 _MAX_NOTES = 1_048_576
+_RUN_TASK_PATHS = frozenset({"/recording/raw/input", "/recording/raw/output"})
 _KNOWN_FORMATS = frozenset({"custom", "opencode", "claude_code", "codex", "pi", "atif", "otlp", "codearts", "codeagent", "cursor", "cursor_cli", "dsh", "icode"})
 _SAFE_KEYS = frozenset({"type", "schema_version", "format", "format_label", "source", "sha256", "warnings", "tokens_estimated",
     "import_report", "steps", "raw", "telemetry", "metadata", "info", "parts", "text", "text_preview", "reasoning", "content",
@@ -70,6 +74,12 @@ def _decode(data: bytes, *, maximum: int) -> dict[str, Any]:
     return cast("dict[str, Any]", result)
 
 
+def _check_source_identity(recording: Mapping[str, Any]) -> None:
+    # Trajectory.from_dict keeps these unchecked and the dashboard formats them as text.
+    _check(all(recording.get(key) is None or isinstance(recording[key], str) for key in ("source", "sha256")),
+           "unsupported_recording")
+
+
 def _digest(value: Any) -> str:
     return sha256(_json_bytes(value, maximum=1_048_576)).hexdigest()
 
@@ -103,9 +113,10 @@ def _privacy(recording: Mapping[str, Any], notes: Mapping[str, Any] | None) -> d
         else:
             for index, child in enumerate(value):
                 yield child, path + "/" + str(index), "value", None
-    roots: list[tuple[Any, str, str, str | None]] = [(recording, "/recording", "value", None)]
-    if notes is not None:
-        roots.append((notes, "/review_notes", "value", None))
+    # Selected notes are small and bounded, so scan them completely before the
+    # recording can spend the node or character budget.
+    roots: list[tuple[Any, str, str, str | None]] = [] if notes is None else [(notes, "/review_notes", "value", None)]
+    roots.append((recording, "/recording", "value", None))
     stack: list[Iterator[tuple[Any, str, str, str | None]]] = [iter(roots)]
     while stack and visited < MAX_SCAN_NODES:
         try:
@@ -117,7 +128,10 @@ def _privacy(recording: Mapping[str, Any], notes: Mapping[str, Any] | None) -> d
         if kind == "value":
             if key in {"text_preview", "text", "reasoning", "messages", "system", "content"}:
                 category("recorded_text", path)
-            if key in {"input", "output"}:
+            # Token counters reuse these names, and native loaders keep the run's
+            # task prompt and outcome summary at raw input/output (still counted as
+            # native metadata). Only retained content elsewhere is tool data.
+            if key in {"input", "output"} and isinstance(value, (str, dict, list)) and path not in _RUN_TASK_PATHS:
                 category("tool_io", path)
             if key in {"source", "source_path", "cwd", "root", "path", "file_path", "locator"}:
                 category("recorded_paths_and_source_labels", path)
@@ -176,9 +190,8 @@ def _privacy(recording: Mapping[str, Any], notes: Mapping[str, Any] | None) -> d
         "notes": note_counts}
 
 
-def _preview(manifest: Mapping[str, Any], recording: Mapping[str, Any], notes: Mapping[str, Any] | None,
+def _preview(manifest: Mapping[str, Any], run: Trajectory, recording: Mapping[str, Any], notes: Mapping[str, Any] | None,
              archive_bytes: bytes) -> dict[str, Any]:
-    run = Trajectory.from_dict(recording)
     pin = review_snapshot_sha256(run)
     members = [{key: member[key] for key in ("id", "name", "role", "byte_size", "sha256")} for member in manifest["members"]]
     selection = dict(manifest["selection"])
@@ -296,6 +309,7 @@ def prepare_analysis_bundle(
         recording = chosen.to_dict(include_raw=profile == "recorded")
         recording_bytes = _json_bytes(recording, maximum=_MAX_RECORDING)
         recording = _decode(recording_bytes, maximum=_MAX_RECORDING)
+        _check_source_identity(recording)
         replay = Trajectory.from_dict(recording)
         note_value = None if notes is None else validate_review_notes(run, notes)
         note_value = None if note_value is None else validate_review_notes(replay, note_value)
@@ -322,7 +336,7 @@ def prepare_analysis_bundle(
         manifest = {"type": "agent-trajviz-analysis-bundle", "schema_version": 1, "producer": {"name": "agent-trajviz", "version": __version__},
             "primary_member": "recording", "members": descriptors, "selection": selection, "omissions": omissions}
         archive = build_bundle_archive(manifest, members)
-        preview = _preview(manifest, recording, note_data, archive)
+        preview = _preview(manifest, replay, recording, note_data, archive)
         return BundlePlan._owned(archive, _json_bytes(manifest, maximum=262_144), _json_bytes(preview, maximum=1_048_576),
                                 preview["source"]["snapshot_sha256"], preview["selection_sha256"])
     except BundleError:
@@ -331,37 +345,64 @@ def prepare_analysis_bundle(
         raise BundleError(getattr(exc, "code", "invalid_bundle_components")) from None
 
 
+def _verified_bundle(archive: ArchiveRead) -> tuple[dict[str, Any], dict[str, Any], Trajectory,
+                                                    dict[str, Any] | None, ReviewNotes | None]:
+    """Decode and check the components of one verified archive, once."""
+    manifest = copy_json(archive.manifest, name="bundle manifest", max_bytes=262_144, max_nodes=10_000, max_depth=16)
+    recording = _decode(archive.members["recording.json"], maximum=_MAX_RECORDING)
+    _check(recording.get("type") == TRAJECTORY_TYPE and type(recording.get("schema_version")) is int
+           and recording["schema_version"] == SCHEMA_VERSION, "unsupported_recording")
+    _check_source_identity(recording)
+    _check(isinstance(recording.get("steps"), list) and len(recording["steps"]) <= MAX_STEPS, "bundle_step_limit")
+    run = Trajectory.from_dict(recording)
+    selection = manifest["selection"]
+    _check(("raw" in recording) == selection["raw"] and isinstance(recording.get("raw", {}), dict), "bundle_selection_mismatch")
+    _check(not ({"request_capture", "wait_capture"} & set(recording.get("raw", {}))), "bundle_selection_mismatch")
+    _check((run.request_capture is not None) == selection["request_capture"]
+           and (run.wait_capture is not None) == selection["wait_capture"], "bundle_selection_mismatch")
+    _check(("review-notes.json" in archive.members) == selection["review_notes"], "bundle_selection_mismatch")
+    note_data = _decode(archive.members["review-notes.json"], maximum=_MAX_NOTES) if selection["review_notes"] else None
+    notes = None if note_data is None else validate_review_notes(run, _ReadReviewNotes(note_data, archive.input_sources))
+    if notes is not None:
+        assert note_data is not None
+        descriptor = next(member for member in manifest["members"] if member["id"] == "review_notes")
+        _check(descriptor["source_binding"] == note_data["source"], "bundle_notes_binding_mismatch")
+    return manifest, recording, run, note_data, notes
+
+
 def read_analysis_bundle(source: bytes | str | PathLike[str]) -> AnalysisBundle:
     """Verify one selected archive atomically, without following any references."""
     from ._analysis_bundle_archive import BundleArchiveError, read_bundle_archive
     try:
         archive = read_bundle_archive(source)
-        manifest = copy_json(archive.manifest, name="bundle manifest", max_bytes=262_144, max_nodes=10_000, max_depth=16)
-        recording_bytes = archive.members["recording.json"]
-        recording = _decode(recording_bytes, maximum=_MAX_RECORDING)
-        _check(recording.get("type") == TRAJECTORY_TYPE and type(recording.get("schema_version")) is int
-               and recording["schema_version"] == SCHEMA_VERSION, "unsupported_recording")
-        _check(isinstance(recording.get("steps"), list) and len(recording["steps"]) <= MAX_STEPS, "bundle_step_limit")
-        run = Trajectory.from_dict(recording)
-        selection = manifest["selection"]
-        _check(("raw" in recording) == selection["raw"] and isinstance(recording.get("raw", {}), dict), "bundle_selection_mismatch")
-        _check(not ({"request_capture", "wait_capture"} & set(recording.get("raw", {}))), "bundle_selection_mismatch")
-        _check((run.request_capture is not None) == selection["request_capture"]
-               and (run.wait_capture is not None) == selection["wait_capture"], "bundle_selection_mismatch")
-        _check(("review-notes.json" in archive.members) == selection["review_notes"], "bundle_selection_mismatch")
-        note_data = _decode(archive.members["review-notes.json"], maximum=_MAX_NOTES) if selection["review_notes"] else None
-        notes = None if note_data is None else validate_review_notes(run, _ReadReviewNotes(note_data, archive.input_sources))
-        if notes is not None:
-            assert note_data is not None
-            descriptor = next(member for member in manifest["members"] if member["id"] == "review_notes")
-            _check(descriptor["source_binding"] == note_data["source"], "bundle_notes_binding_mismatch")
-        preview = _preview(manifest, recording, note_data, b"")
+        manifest, recording, run, note_data, notes = _verified_bundle(archive)
+        preview = _preview(manifest, run, recording, note_data, b"")
         preview["archive"] = {"sha256": archive.sha256, "byte_size": archive.byte_size}
         physical = {"sha256": archive.sha256, "byte_size": archive.byte_size, "integrity": "verified",
                     "authentication": "not_established", "members": preview["members"]}
-        return AnalysisBundle._owned(recording_bytes, _json_bytes(manifest, maximum=262_144), _json_bytes(preview, maximum=1_048_576),
-                                     _json_bytes(physical, maximum=262_144), notes, archive.input_sources)
+        return AnalysisBundle._owned(archive.members["recording.json"], _json_bytes(manifest, maximum=262_144),
+                                     _json_bytes(preview, maximum=1_048_576), _json_bytes(physical, maximum=262_144),
+                                     notes, archive.input_sources)
     except BundleError:
         raise
     except (BundleArchiveError, ValueError, TypeError, KeyError, OverflowError, RecursionError, UnicodeError) as exc:
         raise BundleError(getattr(exc, "code", "invalid_bundle_components")) from None
+
+
+def _open_verified_bundle(source: bytes | str | PathLike[str], *, archive_sha256: str) -> tuple[Trajectory, ReviewNotes | None]:
+    """Replay the archive bytes a preview verified, without building that preview again.
+
+    The selected file is read and hashed again. Other bytes raise
+    ``source_changed`` before the recording is decoded.
+    """
+    from ._analysis_bundle_archive import BundleArchiveError, read_bundle_archive
+    try:
+        archive = read_bundle_archive(source)
+        _check(archive.sha256 == archive_sha256, "source_changed")
+        _manifest, _recording, run, _note_data, notes = _verified_bundle(archive)
+    except BundleError:
+        raise
+    except (BundleArchiveError, ValueError, TypeError, KeyError, OverflowError, RecursionError, UnicodeError) as exc:
+        raise BundleError(getattr(exc, "code", "invalid_bundle_components")) from None
+    object.__setattr__(run, "_artifact_input_sources", archive.input_sources)
+    return run, notes

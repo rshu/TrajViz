@@ -141,6 +141,9 @@ def pack_load(run=None, navigation=None, *, notes=None, locale="en") -> dict:
         notebook = validate_review_notes(run, notes)
         state.update(document=notebook.to_dict(), review_id=notebook.document["review_id"])
         values.update(_refresh(run, state))
+        # _refresh's picker update has no ``interactive`` key, so the picker
+        # would otherwise keep a fresh session's disabled layout state.
+        values["note"] = {**values["note"], "interactive": enabled}
     return {"review_notes_" + key: value for key, value in values.items()}
 
 

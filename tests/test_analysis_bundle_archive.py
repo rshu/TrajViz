@@ -6,12 +6,15 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import random
 import stat
 import struct
 import subprocess
+import time
 import tracemalloc
 from unittest.mock import patch
 import zipfile
+import zlib
 
 import pytest
 from jsonschema import Draft202012Validator
@@ -192,6 +195,43 @@ def test_deflate_trailing_compressed_junk_is_not_hidden_inside_a_verified_payloa
         archive.read_bundle_archive(bytes(result))
 
 
+class HeldOutput:
+    """Consume every input byte but keep output beyond each cap, as zlib may."""
+
+    unconsumed_tail = b""
+    _inflate = staticmethod(zlib.decompressobj)  # the original, before a test patches it
+
+    def __init__(self, wbits):
+        self._inner = self._inflate(wbits)
+        self._held = b""
+
+    @property
+    def eof(self):
+        return self._inner.eof and not self._held
+
+    @property
+    def unused_data(self):
+        return self._inner.unused_data
+
+    def decompress(self, data, max_length):
+        self._held += self._inner.decompress(data)
+        out, self._held = self._held[:max_length], self._held[max_length:]
+        return out
+
+
+@pytest.mark.parametrize("size", [65537, 65540, 196609])
+def test_deflated_member_with_pending_output_after_last_chunk_is_accepted(size):
+    body = b"a" * size
+    data = zip_bytes(*fixture(body=body), compression=zipfile.ZIP_DEFLATED)
+    assert archive.read_bundle_archive(data).members["recording.json"] == body
+    # Whether zlib holds output after its last input depends on the build.
+    with patch.object(archive.zlib, "decompressobj", HeldOutput):
+        assert archive.read_bundle_archive(data).members["recording.json"] == body
+        with pytest.raises(archive.BundleArchiveError) as error:
+            archive.read_bundle_archive(mutate_header(data, "expanded", size - 1))
+        assert error.value.code == "member_size_limit"
+
+
 @pytest.mark.parametrize("mutation", [
     lambda value: value.update(schema_version=2), lambda value: value.update(untrusted_path="/not-read"),
     lambda value: value["producer"].update(version="bad\ud800"),
@@ -223,6 +263,206 @@ def test_json_depth_and_node_limits_precede_decoder_allocation():
             archive.decode_bundle_json(data, **kwargs)
     assert archive.decode_bundle_json(b'{"value":0}', max_nodes=2, max_depth=1) == {"value": 0}
     assert archive.decode_bundle_json('"中文 🙂"'.encode(), max_nodes=1, max_depth=0) == "中文 🙂"
+
+
+def _oracle_preflight(text, max_depth, max_nodes):
+    """The per-character structural scan the decoder shipped with: True when it accepts."""
+    stack, nodes = [], 0
+    in_string = escaped = primitive = False
+    for char in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char.isspace():
+            continue
+        if char in "{[":
+            nodes += 1
+            if len(stack) >= max_depth + 1:
+                return False
+            stack.append([char, char == "{"])
+            primitive = False
+        elif char in "}]":
+            if not stack:
+                return False
+            stack.pop()
+            primitive = False
+        elif char == '"':
+            if not stack or stack[-1] != ["{", True]:
+                if len(stack) > max_depth:
+                    return False
+                nodes += 1
+            in_string, primitive = True, False
+        elif char == ":":
+            if stack:
+                stack[-1][1] = False
+            primitive = False
+        elif char == ",":
+            if stack and stack[-1][0] == "{":
+                stack[-1][1] = True
+            primitive = False
+        elif not primitive:
+            if len(stack) > max_depth:
+                return False
+            nodes += 1
+            primitive = True
+        if nodes > max_nodes:
+            return False
+    return not in_string and not stack
+
+
+_REJECTED = object()
+
+
+def _oracle_decode(data, max_depth, max_nodes):
+    try:
+        text = data.decode("utf-8")
+        if not _oracle_preflight(text, max_depth, max_nodes):
+            return _REJECTED
+        value = json.loads(text, object_pairs_hook=archive._unique, parse_int=archive._integer,
+                           parse_float=archive._float, parse_constant=archive._invalid_constant)
+    except (UnicodeError, ValueError, TypeError, RecursionError, OverflowError):
+        return _REJECTED
+    pending = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, str) and any(0xD800 <= ord(char) <= 0xDFFF for char in item):
+            return _REJECTED
+        pending.extend([*item.keys(), *item.values()] if isinstance(item, dict) else item if isinstance(item, list) else ())
+    return value
+
+
+class _Decoded(Exception):
+    """json.loads was reached, so the structural preflight accepted the text."""
+
+
+def _reach(*_args, **_kwargs):
+    raise _Decoded
+
+
+def _decoded(data, max_depth, max_nodes):
+    try:
+        return archive.decode_bundle_json(data, max_depth=max_depth, max_nodes=max_nodes)
+    except archive.BundleArchiveError:
+        return _REJECTED
+
+
+def _random_text(rng, surrogates):
+    alphabet = ["a", "Z", "0", " ", '"', "\\", "/", "\n", "\t", "\x00", "\x7f", "中", "🙂", "\u2028",
+                "{", "}", "[", "]", ":", ",", "u", "d8", *(["\ud800", "\udfff"] if surrogates else [])]
+    return "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 6)))
+
+
+def _random_value(rng, depth, surrogates):
+    kind = rng.randrange(8 if depth < 5 else 5)
+    if kind in {0, 1}:
+        return _random_text(rng, surrogates)
+    if kind == 2:
+        return rng.choice([True, False, None, 0, -17, 10**30, 0.5, -1.25e-7])
+    if kind == 3:
+        return ""
+    if kind == 4:
+        return rng.randint(-10**6, 10**6)
+    if kind in {5, 6}:
+        return [_random_value(rng, depth + 1, surrogates) for _ in range(rng.randint(0, 4))]
+    return {_random_text(rng, surrogates): _random_value(rng, depth + 1, surrogates) for _ in range(rng.randint(0, 4))}
+
+
+def _samples(seed, count):
+    rng = random.Random(seed)
+    for _ in range(count):
+        ascii_only = rng.random() < 0.5
+        text = json.dumps(_random_value(rng, 0, ascii_only), ensure_ascii=ascii_only, indent=rng.choice([None, 1, "\t"]),
+                          separators=rng.choice([None, (",", ":"), (" , ", " : ")]))
+        limits = rng.randint(0, 5), rng.randint(1, 40)
+        yield text, limits
+        # Invalid snippets: truncation, deletion, insertion and random structural noise.
+        cut = rng.randint(0, len(text))
+        noise = "".join(rng.choice('{}[]:,"\\ x0') for _ in range(rng.randint(1, 12)))
+        for broken in (text[:cut], text[:cut] + text[cut + 1:], text[:cut] + rng.choice('{}[]:,"\\') + text[cut:], noise):
+            yield broken, limits
+
+
+@pytest.mark.parametrize("window", [1, 2, 3, 5, 8, None])
+def test_faster_preflight_agrees_with_the_per_character_scan(monkeypatch, window):
+    # Tiny windows cut strings and escapes at every position; None keeps the shipped window.
+    if window is not None:
+        monkeypatch.setattr(archive, "_STRUCTURE_WINDOW", window, raising=False)
+    for text, (max_depth, max_nodes) in _samples(window or 0, 1000):
+        data = text.encode("utf-8")
+        expected = _oracle_decode(data, max_depth, max_nodes)
+        result = _decoded(data, max_depth, max_nodes)
+        assert result is _REJECTED if expected is _REJECTED else result == expected, text
+        with patch.object(archive.json, "loads", _reach):
+            try:
+                archive.decode_bundle_json(data, max_depth=max_depth, max_nodes=max_nodes)
+            except _Decoded:
+                accepted = True
+            except archive.BundleArchiveError:
+                accepted = False
+        assert accepted is _oracle_preflight(text, max_depth, max_nodes), text
+
+
+def test_preflight_skips_string_bodies(monkeypatch):
+    # The structural scan is per character in Python, so it must not visit
+    # recorded text, only the structure around it.
+    preflight, seen = archive._json_preflight, []
+
+    def spy(text, max_depth, max_nodes):
+        text = "".join(text)
+        seen.append(text)
+        return preflight(text, max_depth, max_nodes)
+
+    monkeypatch.setattr(archive, "_json_preflight", spy)
+    steps = [{"text_preview": 'Recorded "quoted" text \\ with escapes 中文 ' * 200, "tool_calls": [
+        {"tool_name": "bash", "input": {"cmd": "printf '%s\\n' \"value\""}, "output": "line\n" * 500}]} for _ in range(40)]
+    data = json.dumps({"steps": steps}, ensure_ascii=False, separators=(",", ":")).encode()
+    assert archive.decode_bundle_json(data) == {"steps": steps}
+    assert len(seen) == 1 and len(seen[0]) * 100 < len(data)
+    assert seen[0].startswith('{"":[{"":"",""')
+
+
+def test_surrogate_check_walks_values_only_for_surrogate_escapes(monkeypatch):
+    def walked(_value):
+        raise AssertionError("walked decoded values without a surrogate escape")
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(archive, "_unicode", walked)
+        plain = {"text": "中文 🙂 \"q\" \\ \n", "\u00e9": ["\u2028", "\\x"]}
+        assert archive.decode_bundle_json(json.dumps(plain, ensure_ascii=False).encode()) == plain
+        assert archive.decode_bundle_json(b'{"escaped":"\\u00e9\\u4e2d\\uFFFD"}') == {"escaped": "\u00e9\u4e2d\ufffd"}
+    for raw in (b'{"bad":"\\ud800"}', b'{"\\udfff":1}', b'["\\uDBFF"]', b'{"low":"x\\uDE00y"}', b'["\\ud83d","\\ude00"]'):
+        with pytest.raises(archive.BundleArchiveError):
+            archive.decode_bundle_json(raw)
+    assert archive.decode_bundle_json(b'{"pair":"\\ud83d\\ude00","max":"\\uDBFF\\uDFFF"}') == {"pair": "😀", "max": "\U0010ffff"}
+    assert archive.decode_bundle_json(b'{"lit":"\\\\ud800"}') == {"lit": "\\ud800"}
+
+
+# Named ids: pytest would otherwise spell each 2 MB input into its test id.
+@pytest.mark.parametrize("data", [b'"' + b'\\"' * 1_000_000, b'"' + b'\\n' * 1_000_000 + b'"',
+                                  b"{" + b'""' * 1_000_000 + b"}", b'{"a":"' + b"x" * 2_000_000],
+                         ids=["unterminated-escaped-quotes", "escaped-newlines", "million-empty-keys",
+                              "unterminated-long-string"])
+def test_hostile_strings_and_escape_runs_stay_linear_and_bounded(data):
+    # One string of escapes, an unterminated escaped-quote run and millions of
+    # empty keys: neither regex backtracking nor a substitution list may grow with them.
+    expected = _oracle_decode(data, archive.MAX_JSON_DEPTH, archive.MAX_JSON_NODES)
+    started = time.perf_counter()
+    result = _decoded(data, archive.MAX_JSON_DEPTH, archive.MAX_JSON_NODES)
+    assert time.perf_counter() - started < 10
+    assert result is _REJECTED if expected is _REJECTED else result == expected
+    tracemalloc.start()
+    try:
+        _decoded(data, archive.MAX_JSON_DEPTH, archive.MAX_JSON_NODES)
+        _current, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    # The 2 MB text and its decoded value fit; per-string or per-escape state would not.
+    assert peak < 16 * 1024 * 1024
 
 
 def test_actual_expansion_ratio_member_total_and_selected_source_caps(monkeypatch, tmp_path):
