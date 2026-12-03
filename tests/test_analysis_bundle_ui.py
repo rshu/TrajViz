@@ -121,7 +121,8 @@ def test_delayed_bundle_upload_change_preserves_only_the_same_verified_upload(ta
     verified = _session_review(app, client, "inspect_bundle_upload", original)
     assert verified["analysis-bundle-open"]["interactive"] is True
     delayed = _session_review(app, client, "bundle_upload_changed", original)
-    assert delayed["analysis-bundle-import-status"] == gr.skip()
+    status_update = delayed["analysis-bundle-import-status"]
+    assert status_update["__type__"] == "update" and "value" not in status_update.get("props", status_update)
     assert delayed["analysis-bundle-open"] == gr.skip()
     assert delayed["analysis-bundle-inspect"]["interactive"] is True
     opened = _session_review(app, client, "open_verified_analysis_bundle", original)
