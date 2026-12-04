@@ -26,6 +26,7 @@ from .presenters.overview import (
     build_chart_outputs,
     build_diagnostics_outputs,
     build_overview_outputs,
+    build_token_summary_html,
     load_warnings_html,
 )
 from .presenters.patterns import (
@@ -122,6 +123,7 @@ def build_report_html(
             "Summary",
             issues_panel
             + ov["kpi_html"]
+            + (build_token_summary_html(session) if session.metrics.get("reported_usage") else "")
             + ov["session_detail"],
         ),
         charts(figures[:2]),

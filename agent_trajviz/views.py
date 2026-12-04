@@ -159,6 +159,7 @@ def _summary(run: Trajectory, a: Analysis) -> dict[str, Any]:
         "health": {v["metric"]: v["status"] for v in a.verdicts},
         "issues": len(a.issues),
         "data_quality": a.data_quality,
+        **({"reported_usage": m["reported_usage"]} if "reported_usage" in m else {}),
     }
 
 

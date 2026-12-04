@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from copy import deepcopy
+from types import SimpleNamespace
 
 import jsonschema
 import pytest
@@ -12,6 +13,7 @@ import agent_trajviz as tv
 from agent_trajviz.insight.formats.cursor_stream import convert_cursor_stream, looks_like_cursor_stream
 from agent_trajviz.insight.loaders import detect_format
 from agent_trajviz.insight.parser import parse_steps
+from agent_trajviz.insight.presenters.overview import build_token_summary_html
 
 SID = "cursor-audit-session"
 
@@ -85,6 +87,48 @@ def test_public_native_stream_loading_preserves_messages_tools_and_estimate_labe
     restored = tv.Trajectory.from_dict(run.to_dict(include_raw=True))
     assert {k: v.to_dict() for k, v in restored.views().items()} == {
         k: v.to_dict() for k, v in run.views().items()}
+
+
+@pytest.mark.parametrize("usage,expected", [
+    ({"inputTokens": 40, "outputTokens": 13, "cacheReadTokens": 100, "cacheWriteTokens": 0},
+     {"uncached_input": 40, "output": 13, "cache_read": 100, "cache_write": 0, "total": 153}),
+    ({"inputTokens": 0, "outputTokens": 8, "cacheReadTokens": -1, "cacheWriteTokens": True},
+     {"uncached_input": 0, "output": 8}),
+])
+def test_terminal_usage_is_reported_without_assigning_it_to_steps(tmp_path, usage, expected):
+    path = tmp_path / "cursor.jsonl"
+    stream = events()
+    path.write_text("".join(json.dumps(event) + "\n" for event in stream))
+    before = tv.load(path)
+    assert "reported_usage" not in before.metrics
+    stream[-1]["usage"] = usage
+    path.write_text("".join(json.dumps(event) + "\n" for event in stream))
+    run = tv.load(path)
+    reported = {"scope": "cursor_cli_turn", "tokens": expected}
+    assert run.metrics["reported_usage"] == reported
+    assert run.metrics["tokens"] == before.metrics["tokens"]
+    assert run.steps == before.steps
+    assert run.tokens_estimated
+    summary = run.view("summary")
+    jsonschema.validate(summary.to_dict(), tv.view_schema("summary"))
+    assert summary.data["reported_usage"] == reported
+    restored = tv.Trajectory.from_dict(run.to_dict(include_raw=True))
+    assert restored.view("summary").data["reported_usage"] == reported
+
+
+def test_cursor_report_shows_turn_usage_beside_step_estimates(tmp_path):
+    path = tmp_path / "cursor.jsonl"
+    stream = events()
+    stream[-1]["usage"] = {
+        "inputTokens": 40, "outputTokens": 13, "cacheReadTokens": 2100, "cacheWriteTokens": 0,
+    }
+    path.write_text("".join(json.dumps(event) + "\n" for event in stream))
+    report = tv.write_report(path, tmp_path / "report.html").read_text()
+    assert "Reported Cursor turn usage" in report and "2,153 total" in report
+    assert "Step token counts are estimated" in report
+    run = tv.load(path)
+    summary = build_token_summary_html(SimpleNamespace(steps=run.steps, metrics=run.metrics))
+    assert "cache hit" not in summary and "Peak context" not in summary
 
 
 def test_cursor_discriminator_does_not_claim_claude_cli_or_generic_chat():

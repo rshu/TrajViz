@@ -508,7 +508,19 @@ def build_token_summary_html(session: LoadedSession) -> str:
             max_idx = i
 
     parts = []
-    if prompt_covered and cache_read + fresh > 0:
+    if reported := session.metrics.get("reported_usage"):
+        counts = reported["tokens"]
+        fields = (
+            ("total", "total", "总计"), ("uncached_input", "uncached input", "未缓存输入"),
+            ("output", "output", "输出"), ("cache_read", "cache read", "缓存读取"),
+            ("cache_write", "cache write", "缓存写入"),
+        )
+        parts.append(paired_text("Reported Cursor turn usage", "Cursor 报告的本轮用量"))
+        parts.extend(
+            paired_text(f"{counts[key]:,} {label}", f"{translated} {counts[key]:,}")
+            for key, label, translated in fields if key in counts
+        )
+    if not reported and prompt_covered and cache_read + fresh > 0:
         pct = round(cache_read / (cache_read + fresh) * 100, 1) if any(is_atif_step(step) for step in steps) else round(cache_read / (cache_read + fresh) * 100)
         parts.append(paired_text(
             f"{pct}% cache hit ({_fmt_k(cache_read)} cached / {_fmt_k(fresh)} fresh)",
@@ -524,12 +536,12 @@ def build_token_summary_html(session: LoadedSession) -> str:
             ))
         else:
             parts.append(paired_text(f"{len(compactions)} compactions", f"压缩 {len(compactions)} 次"))
-    if total_covered and max_idx is not None and max_total > 0:
+    if total_covered and max_idx is not None and max_total > 0 and not reported:
         parts.append(paired_text(
             f"Largest step: {_fmt_k(max_total)} tokens (step {max_idx})",
             f"最大单步 {_fmt_k(max_total)}（第 {max_idx} 步）",
         ))
-    if prompt_covered and peak > 0:
+    if not reported and prompt_covered and peak > 0:
         if any(is_atif_step(step) for step in steps):
             parts.append(paired_text(
                 f"Largest recorded single-call prompt: {_fmt_k(peak)} tokens", f"已记录的单次调用输入峰值 {_fmt_k(peak)}",
@@ -540,9 +552,7 @@ def build_token_summary_html(session: LoadedSession) -> str:
         return ""
     return (
         "<div class='token-summary-line'>"
-        + "<span class='token-summary-sep'> · </span>".join(
-            f"<span>{p}</span>" for p in parts
-        )
+        + "".join(f"<span>{part}</span>" for part in parts)
         + "</div>"
     )
 
@@ -726,11 +736,17 @@ def load_warnings_html(session: LoadedSession) -> str:
         if missing:
             lines.append(f"<p style='{style}'>Partial or unavailable evidence: {html.escape(', '.join(missing))}.</p>")
     if tokens_are_estimates(raw) and (session.metrics.get("tokens") or {}).get("total"):
+        estimate_note = (
+            paired_text(
+                "Step token counts are estimated from the captured text. Cursor’s reported turn usage is in Summary.",
+                "各步骤的 token 数根据已捕获的文本估算。Cursor 报告的本轮用量显示在摘要中。",
+            ) if session.metrics.get("reported_usage") else ui_text(
+                "Token counts are estimates from the logged text (about 4 characters per token): "
+                "this export does not record the tokens the model was billed for."
+            )
+        )
         lines.append(
-            f"<p style='{style}'>&#9888; "
-            + ui_text("Token counts are estimates from the logged text (about 4 characters per token): "
-                      "this export does not record the tokens the model was billed for.")
-            + "</p>"
+            f"<p style='{style}'>&#9888; {estimate_note}</p>"
         )
     for warning in raw.get("_load_warnings") or []:
         if isinstance(warning, str) and warning:

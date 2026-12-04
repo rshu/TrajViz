@@ -125,6 +125,27 @@
             "number"
           ]
         },
+        "reported_usage": {
+          "description": "Usage reported for the last Cursor CLI turn. Step usage remains independently estimated.",
+          "type": "object",
+          "required": ["scope", "tokens"],
+          "properties": {
+            "scope": {"const": "cursor_cli_turn"},
+            "tokens": {
+              "type": "object",
+              "minProperties": 1,
+              "properties": {
+                "uncached_input": {"type": "integer", "minimum": 0},
+                "output": {"type": "integer", "minimum": 0},
+                "cache_read": {"type": "integer", "minimum": 0},
+                "cache_write": {"type": "integer", "minimum": 0},
+                "total": {"type": "integer", "minimum": 0}
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
         "sha256": {
           "type": [
             "null",
