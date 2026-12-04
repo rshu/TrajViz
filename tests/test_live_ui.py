@@ -1,4 +1,4 @@
-"""Manual local refresh adopts a changed snapshot exactly once."""
+"""Manual refresh and opt-in polling adopt a changed snapshot exactly once."""
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
@@ -133,7 +133,7 @@ def test_append_and_replacement_confirmation_have_separate_explicit_gestures(con
     write(path, "Replacement reply")
     confirmed = refresh(updated, appended[2], req)
     assert "Accept the replacement" in confirmed[0]
-    assert confirmed[1]["visible"] is True and is_skip(confirmed[3])
+    assert confirmed[1]["interactive"] is True and is_skip(confirmed[3])
     assert is_latest_run(req.session_hash, updated)
     accepted = function(app, "accept_live_replacement").fn(updated, appended[2], req)
     _result, replacement = adopt(app, accepted[2], accepted[3], updated, req)
@@ -182,8 +182,9 @@ def test_opening_a_bundle_marks_the_live_panel_as_another_trajectory(configured,
     finally:
         LocalContext.blocks.reset(token)
     assert shown is not live_run and is_latest_run(req.session_hash, shown)
-    status, accept = hooks[after_open[0]["id"]].fn(shown, first[2], req)
-    assert status == live.status_html(live._OTHER) and accept["visible"] is False
+    status, accept, timer, automatic = hooks[after_open[0]["id"]].fn(shown, first[2], req)
+    assert status == live.status_html(live._OTHER) and accept["interactive"] is False
+    assert timer["active"] is False and automatic["interactive"] is False
     assert first[2].pending is None and first[2].revision.run is live_run
     with pytest.raises(gr.Error):
         adopt(app, pending[2], pending[3], shown, req)
@@ -251,7 +252,7 @@ def test_superseded_adoption_completes_without_running_load_hooks(configured):
     loaded = function(app, "live_snapshot_loaded")
     dependency = next(item for item in app.config["dependencies"] if item["id"] == loaded._id)
     [(committed_id, _event)] = dependency["targets"]
-    ticket_id = refresh.outputs[-1]._id
+    ticket_id = adoption.inputs[1]._id
 
     def call(fn):
         return asyncio.run(app.process_api(fn, [None] * len(fn.inputs), state=state,
@@ -279,7 +280,7 @@ def test_adoption_displaced_by_another_load_still_reports_it(configured):
     staged = function(app, "refresh_live_source").fn(None, None, req)
     other = tv.Trajectory.from_steps([{"role": "user", "text_preview": "Uploaded meanwhile"}])
     record_latest_run(req.session_hash, other)
-    status, _accept = function(app, "live_other_source_loaded").fn(other, staged[2], req)
+    status, *_controls = function(app, "live_other_source_loaded").fn(other, staged[2], req)
     assert "Another trajectory is displayed" in status
     with pytest.raises(gr.Error, match="displayed trajectory changed") as superseded:
         adopt(app, staged[2], staged[3], other, req)
@@ -423,7 +424,6 @@ def test_live_panel_states_that_only_the_selected_file_is_read(configured):
                     if isinstance(block, gr.Markdown) and "selected at launch" in str(block.value)]
     assert len(descriptions) == 1
     assert "Only that file is read" in descriptions[0]
-    assert "sub-agent transcripts stored in other files are not included" in descriptions[0]
     assert translate(descriptions[0], "zh-CN") != descriptions[0]
 
 
@@ -433,7 +433,8 @@ def test_authored_statuses_are_bilingual_and_revision_counts_are_inert(configure
     rendered = live.status_html(live._STATUS["opened"], revision)
     assert 'role=\'status\'' in rendered and "2 steps" in rendered
     for message in {*live._STATUS.values(), live._EMPTY, live._OTHER, live._FAILED, live._SUPERSEDED,
-                    WAITING_UNRECORDED, WAITING_FAILED, WAITING_MIXED, UNRECOVERED}:
+                    WAITING_UNRECORDED, WAITING_FAILED, WAITING_MIXED, UNRECOVERED,
+                    live._AUTO_PAUSED, live._AUTO_RUNNING}:
         assert translate(message, "zh-CN") != message
     assert "3" in translate(WAITING_FAILED, "zh-CN", count=3)
     assert "3" in translate(WAITING_UNRECORDED, "zh-CN", count=3)
@@ -452,7 +453,7 @@ def test_real_gradio_state_change_fires_only_for_an_accepted_snapshot(configured
                           request=req, session_hash=req.session_hash))
 
     first = call(refresh)
-    ticket_id = refresh.outputs[-1]._id
+    ticket_id = refresh.outputs[3]._id
     assert first["changed_state_ids"] == [ticket_id]
     call(adoption)
     run = state[adoption.inputs[2]._id]
@@ -818,9 +819,11 @@ def test_failed_adoption_reports_the_kept_snapshot_in_the_status(configured, upl
     assert "Snapshot ready" in staged[0]
     with patch.object(live, "pack_load_outputs", side_effect=RuntimeError(str(path) + " <script>")):
         result = adoption.fn(state, staged[3], run, False, req)
-    # Only the status and the hidden Accept button change: the trajectory on screen stays.
-    live_state, status, accept, _committed = adoption.outputs[-4:]
-    assert set(result) == {live_state, status, accept} and result[accept]["visible"] is False
+    # A presentation failure pauses refresh and retains the trajectory on screen.
+    live_state, status, accept, _committed, timer, automatic = adoption.outputs[-6:]
+    assert set(result) == {live_state, status, accept, timer, automatic}
+    assert result[accept]["interactive"] is False
+    assert result[timer]["active"] is False and result[automatic]["interactive"] is False
     reported = shown(result[status])
     assert reported.startswith(live._FAILED) and "Last accepted live revision 1 · 2 steps." in reported
     assert str(path) not in reported and "<script>" not in reported
@@ -985,3 +988,134 @@ def test_unanswered_call_followed_by_later_steps_is_not_called_waiting(tmp_path,
         revision, status = observe(source, revision)
         assert revision.run.format == native_format
         assert "still waiting" not in status and UNRECOVERED not in status
+
+
+def test_automatic_checks_are_explicit_rate_limited_and_browser_local(configured, monkeypatch):
+    app, source, path = configured
+    moment = [0.]
+    monkeypatch.setattr(live, "monotonic", lambda: moment[0])
+    refresh = function(app, "refresh_live_source").fn
+    configure = function(app, "set_live_auto_refresh").fn
+    poll = function(app, "poll_live_source").fn
+    a, b = request("auto-local-a"), request("auto-local-b")
+    timer = function(app, "poll_live_source").outputs[4]
+    assert isinstance(timer, gr.Timer) and timer.active is False and timer.value == live.AUTO_REFRESH_SECONDS
+    with patch.object(source, "refresh", wraps=source.refresh) as checked:
+        assert all(is_skip(value) for value in poll(None, None, a))
+        assert checked.call_count == 0
+        first = refresh(None, None, a)
+        second = refresh(None, None, b)
+        result, run_a = adopt(app, first[2], first[3], None, a)
+        _other, run_b = adopt(app, second[2], second[3], None, b)
+        assert result[function(app, "set_live_auto_refresh").inputs[0]]["interactive"] is True
+        state_a, state_b = first[2], second[2]
+        status, timer_update, checkbox_update = configure(True, run_a, state_a, a)
+        assert "checks about every 10 seconds" in status
+        assert timer_update["active"] is True and checkbox_update["value"] is True
+        moment[0] = live._MIN_CHECK_SECONDS - 0.01
+        assert all(is_skip(value) for value in poll(run_a, state_a, a))
+        moment[0] = live.AUTO_REFRESH_SECONDS
+        assert all(is_skip(value) for value in poll(run_b, state_b, b))
+        unchanged = poll(run_a, state_a, a)
+        assert "No new complete records" in unchanged[0] and is_skip(unchanged[3])
+        assert all(is_skip(value) for value in poll(run_a, state_a, a))
+        assert checked.call_count == 3
+        with path.open("ab") as handle:
+            handle.write(b'{"type":"response_item","payload":')
+        moment[0] += live.AUTO_REFRESH_SECONDS
+        pending = poll(run_a, state_a, a)
+        assert "still being written" in pending[0] and "checks about every 10 seconds" in pending[0]
+        assert all(is_skip(pending[index]) for index in (3, 4, 5)) and state_a.automatic
+        assert is_latest_run(a.session_hash, run_a) and is_latest_run(b.session_hash, run_b)
+
+
+def test_poll_pauses_on_invalid_record_and_waits_for_manual_recovery(configured, monkeypatch):
+    app, source, path = configured
+    moment = [0.]
+    monkeypatch.setattr(live, "monotonic", lambda: moment[0])
+    refresh = function(app, "refresh_live_source").fn
+    toggle = function(app, "set_live_auto_refresh").fn
+    poll = function(app, "poll_live_source").fn
+    req = request("auto-invalid")
+    first = refresh(None, None, req)
+    _, run = adopt(app, first[2], first[3], None, req)
+    state = first[2]
+    toggle(True, run, state, req)
+    original = path.read_bytes()
+    with path.open("ab") as handle:
+        handle.write(b'invalid recorded line\n')
+    moment[0] += live.AUTO_REFRESH_SECONDS
+    invalid = poll(run, state, req)
+    assert "invalid complete record" in invalid[0] and "Auto-refresh is paused." in invalid[0]
+    assert invalid[4]["active"] is False and invalid[5]["interactive"] is False and is_skip(invalid[3])
+    assert is_latest_run(req.session_hash, run)
+    assert toggle(True, run, state, req)[1]["active"] is False
+    path.write_bytes(original)
+    moment[0] += live.AUTO_REFRESH_SECONDS
+    with patch.object(source, "refresh", side_effect=AssertionError("timer stayed paused")):
+        assert all(is_skip(value) for value in poll(run, state, req))
+    recovered = refresh(run, state, req)
+    assert is_skip(recovered[3]) and recovered[5]["interactive"] and recovered[4]["active"] is False
+    assert toggle(True, run, state, req)[1]["active"] is True
+
+
+def test_pause_discards_inflight_poll_and_prevents_parallel_source_reads(configured, monkeypatch):
+    app, source, path = configured
+    moment = [0.]
+    monkeypatch.setattr(live, "monotonic", lambda: moment[0])
+    refresh = function(app, "refresh_live_source").fn
+    toggle = function(app, "set_live_auto_refresh").fn
+    poll = function(app, "poll_live_source").fn
+    a, b = request("auto-pause-inflight"), request("auto-parallel")
+    first, second = refresh(None, None, a), refresh(None, None, b)
+    _, run_a = adopt(app, first[2], first[3], None, a)
+    _, run_b = adopt(app, second[2], second[3], None, b)
+    state_a, state_b = first[2], second[2]
+    toggle(True, run_a, state_a, a)
+    toggle(True, run_b, state_b, b)
+    with path.open("a") as handle:
+        handle.write(json.dumps(records("Deferred reply")[-1]) + "\n")
+    moment[0] += live.AUTO_REFRESH_SECONDS
+    started, released = Event(), Event()
+    original = source.refresh
+
+    def delayed(*args, **kwargs):
+        started.set()
+        assert released.wait(5)
+        return original(*args, **kwargs)
+
+    with patch.object(source, "refresh", delayed), ThreadPoolExecutor(max_workers=1) as executor:
+        inflight = executor.submit(poll, run_a, state_a, a)
+        try:
+            assert started.wait(5)
+            assert all(is_skip(value) for value in poll(run_b, state_b, b))
+            assert toggle(False, run_a, state_a, a)[1]["active"] is False
+            assert toggle(True, run_a, state_a, a)[1]["active"] is True
+        finally:
+            released.set()
+        assert all(is_skip(value) for value in inflight.result())
+    assert is_latest_run(a.session_hash, run_a) and is_latest_run(b.session_hash, run_b)
+    assert state_a.pending is None
+    published = poll(run_b, state_b, b)
+    assert not is_skip(published[3]) and state_b.pending.automatic
+    assert toggle(False, run_b, state_b, b)[1]["active"] is False
+    with pytest.raises(gr.Error, match="displayed trajectory changed"):
+        adopt(app, state_b, published[3], run_b, b)
+    assert is_latest_run(b.session_hash, run_b)
+
+
+def test_newly_recorded_upload_cannot_be_overwritten_during_final_live_adopt(configured, monkeypatch):
+    app, _source, _path = configured
+    req = request("live-final-adopt-race")
+    staged = function(app, "refresh_live_source").fn(None, None, req)
+    replacement = tv.Trajectory.from_steps([{"role": "user", "text_preview": "Concurrent upload"}])
+    compare_and_record = live.record_latest_run_if_current
+
+    def concurrently_loaded(session, expected, run):
+        record_latest_run(session, replacement)
+        return compare_and_record(session, expected, run)
+
+    monkeypatch.setattr(live, "record_latest_run_if_current", concurrently_loaded)
+    with pytest.raises(gr.Error, match="displayed trajectory changed"):
+        adopt(app, staged[2], staged[3], None, req)
+    assert is_latest_run(req.session_hash, replacement)

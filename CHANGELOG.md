@@ -26,6 +26,9 @@ change the public API (the names exported from `agent_trajviz`).
 - Page through recorded source members and prepare complete Raw Data downloads
   on demand. Large JSON previews stay bounded.
 
+- Opt in to dashboard refresh for the native JSONL file selected at launch.
+  Replacement confirmation remains explicit.
+
 - Include explicitly selected artifact previews in offline analysis bundles
   with recorded reference links, metadata-free PNGs, and masked text previews.
 

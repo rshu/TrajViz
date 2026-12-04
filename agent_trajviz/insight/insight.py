@@ -64,7 +64,7 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
     whenever the app is reachable from other machines.
     ``library_path`` is an operator-supplied existing local catalog, never a
     browser-provided path. It is disabled when server paths are disallowed.
-    ``live_source`` is an optional fixed local read capability. Its manual
+    ``live_source`` is an optional fixed local read capability. Its
     refresh controls are omitted without inspecting it when server paths are
     disallowed.
     """

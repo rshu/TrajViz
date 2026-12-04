@@ -1,9 +1,10 @@
-"""Manual inspection of one operator-configured local source."""
+"""Manual and opt-in inspection of one operator-configured local source."""
 from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field, replace
 from threading import Lock
+from time import monotonic
 from typing import Any
 from uuid import uuid4
 
@@ -15,7 +16,7 @@ from ..native_evidence import get_field_evidence
 from ..session import session_from_run
 from ..tool_failure import step_has_success, tool_call_failed
 from .load import pack_load_outputs
-from .shared import SharedState, is_latest_run, record_latest_run
+from .shared import SharedState, is_latest_run, record_latest_run_if_current
 
 logger = logging.getLogger(__name__)
 
@@ -24,12 +25,13 @@ CSS = """
 #live-source-controls>*{min-width:0;max-width:100%}
 #live-source-panel{min-width:0;overflow-wrap:anywhere}
 #live-source-controls button{white-space:normal;min-height:38px;line-height:1.3}
+#live-source-accept:disabled{display:none}
 .live-source-status{color:#475569;font-size:13px;overflow-wrap:anywhere}
 @media(max-width:640px){#live-source-controls{flex-wrap:wrap}}
 """
 
 _STATUS = {
-    "opened": "Snapshot loaded. Refresh to inspect new records.",
+    "opened": "Snapshot loaded.",
     "appended": "Snapshot updated from the configured source.",
     "unchanged": "No new complete records. The displayed snapshot is unchanged.",
     "pending_tail": "The final record is still being written. The previous snapshot is unchanged.",
@@ -76,7 +78,16 @@ _BRIEF_UNRECOVERED = ("last_failure_without_later_success: step {step} {tools}. 
                       "has a successful tool call, so FAILURES may list its error cluster as unrecovered. The "
                       "agent's next steps may not be recorded yet; do not conclude that it failed to recover.")
 _BRIEF_CALL_CAP = 12
+
+_AUTO_PAUSED = "Auto-refresh is paused."
+_AUTO_RUNNING = "Auto-refresh checks about every {seconds} seconds."
+_READY = "Snapshot ready to display."
+AUTO_REFRESH_SECONDS = 10
+# Browser interval and server arrival can drift slightly between consecutive ticks.
+_MIN_CHECK_SECONDS = AUTO_REFRESH_SECONDS - 1
 _CHANGED = frozenset({"opened", "appended", "replaced", "rewritten", "truncated"})
+_CHECKABLE = frozenset({"unchanged", "pending_tail"})
+_CONFIRMATION = frozenset({"replaced_needs_confirmation", "rewritten_needs_confirmation", "truncated_needs_confirmation"})
 
 
 @dataclass
@@ -87,6 +98,8 @@ class LiveRefs:
     state: gr.State
     ticket: gr.State
     committed: gr.State
+    automatic: gr.Checkbox
+    timer: gr.Timer
 
 
 @dataclass
@@ -96,6 +109,7 @@ class _Pending:
     base: Any
     revision: LiveRevision
     status: str
+    automatic: bool
 
 
 @dataclass
@@ -106,8 +120,22 @@ class _Session:
     # Tickets replaced by a newer refresh of the same displayed run. That
     # refresh reports its own status, so their adoption ends without changes.
     refreshed: set[str] = field(default_factory=set, repr=False)
+    message: str = _EMPTY
+    auto_ready: bool = False
+    automatic: bool = False
+    auto_epoch: int = 0
+    next_poll_at: float = 0.0
     lock: Any = field(default_factory=Lock, repr=False)
 
+    def set_automatic(self, enabled: bool) -> None:
+        if self.automatic == enabled:
+            return
+        self.auto_epoch += 1
+        self.automatic = enabled
+        if enabled:
+            self.next_poll_at = monotonic() + _MIN_CHECK_SECONDS
+        elif self.pending is not None and self.pending.automatic:
+            self.pending = None
 
 def _tool_calls(step: Any) -> list[dict]:
     calls = step.get("tool_calls") if isinstance(step, dict) else None
@@ -249,7 +277,8 @@ def _live_brief(brief: Any, run: Any) -> Any:
     return brief.rstrip("\n") + "\n\n" + "\n".join(lines) + "\n"
 
 
-def status_html(message: str, revision: LiveRevision | None = None, *, displayed: bool = True) -> str:
+def status_html(message: str, revision: LiveRevision | None = None, *, displayed: bool = True,
+                automatic: bool = False) -> str:
     result = text(message)
     if revision is not None:
         result += " " + text("Last accepted live revision {revision} · {steps} steps.",
@@ -258,24 +287,39 @@ def status_html(message: str, revision: LiveRevision | None = None, *, displayed
             # The notes describe the trajectory on screen, so they are left
             # out while another loaded trajectory replaces the live revision.
             result += "".join(" " + note for note in _snapshot_notes(revision.run))
+    result += " " + (text(_AUTO_RUNNING, seconds=AUTO_REFRESH_SECONDS) if automatic else text(_AUTO_PAUSED))
     return "<div class='live-source-status' role='status'>" + result + "</div>"
 
 
 def layout() -> LiveRefs:
     with gr.Accordion("Live source", open=True, elem_id="live-source-panel"):
-        gr.Markdown("Manual refresh of the local JSONL file selected at launch. Only that file is read; "
-                    "sub-agent transcripts stored in other files are not included.")
+        gr.Markdown("Refresh the local JSONL source selected at launch before enabling auto-refresh. Only that file is read.")
         with gr.Row(elem_id="live-source-controls"):
             refresh = gr.Button("Refresh live source", size="sm", min_width=160, elem_id="live-source-refresh")
-            accept = gr.Button("Accept replacement", size="sm", min_width=160, visible=False,
+            accept = gr.Button("Accept replacement", size="sm", min_width=160, interactive=False,
                                elem_id="live-source-accept")
+            automatic = gr.Checkbox(label="Auto-refresh this source", value=False, interactive=False,
+                                    elem_id="live-source-auto", min_width=180)
         status = gr.HTML(status_html(_EMPTY), elem_id="live-source-status")
+        timer = gr.Timer(AUTO_REFRESH_SECONDS, active=False)
         state, ticket, committed = gr.State(None), gr.State(""), gr.State("")
-    return LiveRefs(refresh, accept, status, state, ticket, committed)
+    return LiveRefs(refresh, accept, status, state, ticket, committed, automatic, timer)
+
+
+def _current(request: gr.Request, run: Any) -> bool:
+    return is_latest_run(getattr(request, "session_hash", None), run)
+
+
+def _automatic_controls(automatic: bool, ready: bool) -> tuple[dict, dict]:
+    return gr.update(active=automatic), gr.update(value=automatic, interactive=ready)
+
+
+def _replacement_control(confirmation: bool = False) -> dict:
+    return gr.update(interactive=confirmation)
 
 
 def bind(refs: LiveRefs, *, source: LiveSource, shared: SharedState, slots: dict[str, Any],
-         load_events: tuple) -> tuple:
+         load_events: tuple = ()) -> tuple:
     """Stage refreshes, then adopt only changed, still-current snapshots.
 
     Status-only results never emit a new ticket, and only a committed
@@ -283,43 +327,74 @@ def bind(refs: LiveRefs, *, source: LiveSource, shared: SharedState, slots: dict
     adopted snapshot. The source capability and all revisions remain
     server-owned.
     """
-    def current(request, run):
-        return is_latest_run(getattr(request, "session_hash", None), run)
+    read_lock = Lock()
 
-    def acquire(run, state, request, *, accept=False):
-        if not current(request, run):
-            return tuple(gr.skip() for _ in range(4))
+    def acquire(run, state, request, *, accept=False, automatic=False):
+        skipped = (gr.skip(),) * 6
+        if not _current(request, run) or (automatic and not isinstance(state, _Session)):
+            return skipped
         session = state if isinstance(state, _Session) else _Session()
-        with session.lock:
-            if session.pending is not None and session.pending.base is run:
-                session.refreshed.add(session.pending.ticket)
-            session.generation += 1
-            generation, previous = session.generation, session.revision
-            session.pending = None
+        # Timer events never wait to start another read behind a busy source.
+        if not read_lock.acquire(blocking=not automatic):
+            return skipped
         try:
-            refreshed = source.refresh(previous, accept_replacement=accept)
-            code, revision = refreshed.status, refreshed.revision
-        except Exception:  # noqa: BLE001 -- no source paths/recorded values in browser errors
-            code, revision = "refresh_failed", previous
-        with session.lock:
-            if generation != session.generation or not current(request, run):
-                return tuple(gr.skip() for _ in range(4))
-            confirmation = code in {"replaced_needs_confirmation", "rewritten_needs_confirmation", "truncated_needs_confirmation"}
-            message = _STATUS.get(code, _FAILED)
-            changed = code in _CHANGED or (code == "unchanged" and revision is not None and run is not revision.run)
-            on_screen = previous is not None and previous.run is run
-            if not changed or revision is None:
-                return (status_html(message, previous, displayed=on_screen), gr.update(visible=confirmation),
-                        session, gr.skip())
-            # Reopening a previously viewed revision needs a fresh run identity
-            # so late work from its earlier activation cannot become current.
-            if code == "unchanged":
-                revision = replace(revision, run=replace(revision.run))
-                message = _STATUS["opened"]
-            ticket = uuid4().hex
-            session.pending = _Pending(ticket, generation, run, revision, message)
-            return (status_html("Snapshot ready to display.", previous, displayed=on_screen), gr.update(visible=False),
-                    session, ticket)
+            with session.lock:
+                if not _current(request, run):
+                    return skipped
+                previous = session.revision
+                if automatic:
+                    if not session.automatic:
+                        return skipped
+                    if previous is None or previous.run is not run:
+                        session.set_automatic(False)
+                        session.auto_ready = False
+                        session.message = _OTHER if run is not None else _EMPTY
+                        return (status_html(session.message), _replacement_control(), session, gr.skip(),
+                                *_automatic_controls(False, False))
+                    now = monotonic()
+                    if now < session.next_poll_at or session.pending is not None:
+                        return skipped
+                    session.next_poll_at = now + _MIN_CHECK_SECONDS
+                if session.pending is not None and session.pending.base is run:
+                    session.refreshed.add(session.pending.ticket)
+                session.generation += 1
+                generation, auto_epoch = session.generation, session.auto_epoch
+                session.pending = None
+            try:
+                refreshed = source.refresh(previous, accept_replacement=accept)
+                code, revision = refreshed.status, refreshed.revision
+            except Exception:  # noqa: BLE001 -- no source paths or recorded values in browser errors
+                code, revision = "refresh_failed", previous
+            with session.lock:
+                if (generation != session.generation or not _current(request, run)
+                        or (automatic and auto_epoch != session.auto_epoch)):
+                    return skipped
+                message = _STATUS.get(code, _FAILED)
+                changed = code in _CHANGED or (code == "unchanged" and revision is not None and run is not revision.run)
+                mode_before = session.automatic, session.auto_ready
+                if accept or (not changed and code not in _CHECKABLE):
+                    session.set_automatic(False)
+                    session.auto_ready = False
+                elif not changed:
+                    session.auto_ready = previous is not None and previous.run is run
+                mode_after = session.automatic, session.auto_ready
+                controls = _automatic_controls(*mode_after) if mode_after != mode_before else (gr.skip(), gr.skip())
+                displayed = previous is not None and previous.run is run
+                if not changed or revision is None:
+                    session.message = message
+                    return (status_html(message, previous, displayed=displayed, automatic=session.automatic),
+                            _replacement_control(code in _CONFIRMATION), session, gr.skip(), *controls)
+                # Reopening a previously viewed revision needs a fresh run identity
+                # so late work from its earlier activation cannot become current.
+                if code == "unchanged":
+                    revision = replace(revision, run=replace(revision.run))
+                    message = _STATUS["opened"]
+                ticket = uuid4().hex
+                session.pending = _Pending(ticket, generation, run, revision, message, automatic)
+                return (status_html(_READY, previous, displayed=displayed, automatic=session.automatic),
+                        _replacement_control(), session, ticket, *controls)
+        finally:
+            read_lock.release()
 
     def refresh_live_source(run, state, request: gr.Request):
         return acquire(run, state, request)
@@ -327,16 +402,37 @@ def bind(refs: LiveRefs, *, source: LiveSource, shared: SharedState, slots: dict
     def accept_live_replacement(run, state, request: gr.Request):
         return acquire(run, state, request, accept=True)
 
-    inputs, outputs = [shared.state_run, refs.state], [refs.status, refs.accept, refs.state, refs.ticket]
+    def poll_live_source(run, state, request: gr.Request):
+        return acquire(run, state, request, automatic=True)
+
+    def set_live_auto_refresh(enabled, run, state, request: gr.Request):
+        if not isinstance(state, _Session) or not _current(request, run):
+            return (gr.skip(),) * 3
+        with state.lock:
+            if not _current(request, run):
+                return (gr.skip(),) * 3
+            revision = state.revision
+            ready = state.auto_ready and revision is not None and revision.run is run
+            state.set_automatic(enabled is True and ready)
+            return (status_html(state.message, revision if revision is not None and revision.run is run else None,
+                                automatic=state.automatic),
+                    *_automatic_controls(state.automatic, ready))
+
+    inputs = [shared.state_run, refs.state]
+    outputs = [refs.status, refs.accept, refs.state, refs.ticket, refs.timer, refs.automatic]
     event_options = {"inputs": inputs, "outputs": outputs, "concurrency_id": "live-source-read",
-                     "trigger_mode": "always_last", "show_progress": "minimal", "api_name": False}
-    refs.refresh.click(fn=refresh_live_source, **event_options)
-    refs.accept.click(fn=accept_live_replacement, **event_options)
+                     "concurrency_limit": 1, "show_progress": "minimal", "api_name": False}
+    refs.refresh.click(fn=refresh_live_source, trigger_mode="always_last", **event_options)
+    refs.accept.click(fn=accept_live_replacement, trigger_mode="always_last", **event_options)
+    refs.timer.tick(fn=poll_live_source, trigger_mode="once", **event_options)
+    # Pausing invalidates an in-flight automatic result without queuing behind its read.
+    refs.automatic.input(fn=set_live_auto_refresh, inputs=[refs.automatic, *inputs],
+                         outputs=[refs.status, refs.timer, refs.automatic], queue=False, api_name=False)
 
     def replaced_by_refresh(state, ticket, run, request):
         # Nothing else was loaded: the newer refresh of the displayed run
         # reports its own status and stages the snapshot to adopt instead.
-        return ticket in state.refreshed and current(request, run)
+        return ticket in state.refreshed and _current(request, run)
 
     def adopt_live_snapshot(state, ticket, run, dark, request: gr.Request):
         if not isinstance(state, _Session) or not isinstance(ticket, str):
@@ -344,7 +440,7 @@ def bind(refs: LiveRefs, *, source: LiveSource, shared: SharedState, slots: dict
         with state.lock:
             pending = state.pending
             if (pending is None or ticket != pending.ticket or state.generation != pending.generation
-                    or pending.base is not run or not current(request, run)):
+                    or pending.base is not run or not _current(request, run)):
                 # Completing without changes, rather than raising, lets the
                 # browser run the newer adoption it deferred behind this one.
                 if replaced_by_refresh(state, ticket, run, request):
@@ -356,34 +452,44 @@ def bind(refs: LiveRefs, *, source: LiveSource, shared: SharedState, slots: dict
             # Analyze and follow-up questions read the brief, so it names
             # what is still in progress, as the status does.
             packed["state_analysis_brief"] = _live_brief(packed["state_analysis_brief"], pending.revision.run)
-            status = status_html(pending.status, pending.revision)
         except Exception:  # noqa: BLE001 -- retain the old snapshot on presentation failure
             # As for a failed upload, the cause goes to the server log and the
             # browser gets fixed text.
             logger.exception("Displaying a live snapshot failed")
             packed = None
         with state.lock:
-            if state.pending is not pending or state.generation != pending.generation or not current(request, run):
+            if state.pending is not pending or state.generation != pending.generation or not _current(request, run):
                 if replaced_by_refresh(state, ticket, run, request):
                     return gr.skip()
                 raise gr.Error(_SUPERSEDED)
-            state.pending = None
-            state.refreshed.clear()
             if packed is None:
                 # The status reports it, as it does a failed read. Raising
                 # would mark every panel of the unchanged snapshot as failed
                 # and strand an adoption the browser deferred behind this one.
                 on_screen = state.revision is not None and state.revision.run is run
-                return {refs.state: state, refs.status: status_html(_FAILED, state.revision, displayed=on_screen),
-                        refs.accept: gr.update(visible=False)}
+                state.pending = None
+                state.refreshed.clear()
+                state.set_automatic(False)
+                state.auto_ready = False
+                state.message = _FAILED
+                timer, checkbox = _automatic_controls(False, False)
+                return {refs.state: state, refs.status: status_html(state.message, state.revision, displayed=on_screen),
+                        refs.accept: _replacement_control(), refs.timer: timer, refs.automatic: checkbox}
+            if not record_latest_run_if_current(getattr(request, "session_hash", None), run, pending.revision.run):
+                raise gr.Error(_SUPERSEDED)
+            state.pending = None
+            state.refreshed.clear()
+            checkbox = gr.skip() if state.auto_ready else gr.update(interactive=True)
             state.revision = pending.revision
-            record_latest_run(getattr(request, "session_hash", None), pending.revision.run)
+            state.message, state.auto_ready = pending.status, True
+            status = status_html(state.message, state.revision, automatic=state.automatic)
         return {**{slots[key]: packed[key] for key in slots}, refs.state: state,
-                refs.status: status, refs.accept: gr.update(visible=False), refs.committed: pending.ticket}
+                refs.status: status, refs.accept: _replacement_control(), refs.committed: pending.ticket,
+                refs.automatic: checkbox}
 
     refs.ticket.change(fn=adopt_live_snapshot,
         inputs=[refs.state, refs.ticket, shared.state_run, shared.state_dark],
-        outputs=[*slots.values(), refs.state, refs.status, refs.accept, refs.committed],
+        outputs=[*slots.values(), refs.state, refs.status, refs.accept, refs.committed, refs.timer, refs.automatic],
         concurrency_id="live-source-adopt", trigger_mode="always_last", show_progress="minimal", api_name=False)
 
     def live_snapshot_loaded():
@@ -399,20 +505,25 @@ def bind(refs: LiveRefs, *, source: LiveSource, shared: SharedState, slots: dict
 
 
 def live_other_source_loaded(run, state, request: gr.Request):
-    if not is_latest_run(getattr(request, "session_hash", None), run):
-        return gr.skip(), gr.skip()
+    if not _current(request, run):
+        return (gr.skip(),) * 4
+    message = _OTHER if run is not None else _EMPTY
     if isinstance(state, _Session):
         with state.lock:
+            if not _current(request, run) or (state.revision is not None and state.revision.run is run):
+                return (gr.skip(),) * 4
             if state.pending is not None and state.pending.base is not run:
                 state.generation += 1
                 state.pending = None
-            if state.revision is not None and state.revision.run is run:
-                return gr.skip(), gr.skip()
-    return status_html(_OTHER if run is not None else _EMPTY), gr.update(visible=False)
+            state.refreshed.clear()
+            state.set_automatic(False)
+            state.auto_ready = False
+            state.message = message
+    return status_html(message), _replacement_control(), *_automatic_controls(False, False)
 
 
 def bind_other_loads(refs: LiveRefs, shared: SharedState, load_events: tuple) -> None:
     """Reset the live panel when a different source loads successfully."""
     for event in load_events:
         event.success(fn=live_other_source_loaded, inputs=[shared.state_run, refs.state],
-                      outputs=[refs.status, refs.accept], api_name=False)
+                      outputs=[refs.status, refs.accept, refs.timer, refs.automatic], api_name=False)

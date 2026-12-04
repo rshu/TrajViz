@@ -64,6 +64,17 @@ def record_latest_run(session_hash: str | None, run: Trajectory | None) -> None:
             _latest_run_by_session[session_hash] = run
 
 
+def record_latest_run_if_current(session_hash: str | None, expected: Trajectory | None, run: Trajectory) -> bool:
+    """Adopt a new run only while the expected snapshot is still current."""
+    if session_hash is None:
+        return True
+    with _latest_run_lock:
+        if _latest_run_by_session.get(session_hash) is not expected:
+            return False
+        _latest_run_by_session[session_hash] = run
+        return True
+
+
 def is_latest_run(session_hash: str | None, run: Trajectory) -> bool:
     """True while *run* is still what *session_hash* last loaded.
 
