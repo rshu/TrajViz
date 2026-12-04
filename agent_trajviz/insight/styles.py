@@ -1527,16 +1527,17 @@ html.tv-theme-dark {
     min-height: 0;
 }
 .token-summary-line {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 12px;
     font-size: 12.5px;
     line-height: 1.6;
     color: var(--ov-text);
     padding: 0 2px 8px;
 }
-.token-summary-line span {
-    white-space: nowrap;
-}
-.token-summary-sep {
-    color: var(--ov-muted);
+.token-summary-line > span {
+    max-width: 100%;
+    overflow-wrap: anywhere;
 }
 .overview-issue-analyze {
     display: inline-flex;
@@ -2160,6 +2161,12 @@ html.tv-theme-dark {
     --analysis-panel-width: min(560px, calc(100vw - 40px));
     width: var(--analysis-panel-width) !important;
     right: calc(-1 * var(--analysis-panel-width)) !important;
+}
+/* The closed drawer is mounted offscreen, where its controls must not take focus. */
+#analysis-sidebar:not(.open) > .sidebar-content { display: none; }
+/* Keep Gradio's duplicate measuring buttons sized but out of the keyboard order. */
+:is(#main-tabs, #analysis-sidebar) .tab-container.visually-hidden[aria-hidden="true"] {
+    visibility: hidden;
 }
 #analysis-sidebar.awe-sidebar-hidden { display: none !important; }
 #analysis-sidebar .analysis-panel-title {

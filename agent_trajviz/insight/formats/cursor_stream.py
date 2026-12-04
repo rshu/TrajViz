@@ -3,7 +3,7 @@
 The CLI protocol differs from the IDE's transcript mirror. Tool IDs join
 started/completed events; model_call_id joins a response and its tools. Newer
 CLI builds also emit thinking deltas and explicit tool execution clocks.
-Token counts are estimates of captured content, never reported API usage.
+Step token counts are estimates. A result can report unallocated turn usage.
 """
 
 from __future__ import annotations
@@ -25,6 +25,29 @@ _TOOLS = {
     "getMcpToolsToolCall": "GetDynamicTools", "callMcpToolCall": "CallDynamicTool",
     "webSearchToolCall": "WebSearch", "webFetchToolCall": "WebFetch", "readLintsToolCall": "ReadLints",
 }
+
+_USAGE_FIELDS = {
+    "inputTokens": "uncached_input",
+    "outputTokens": "output",
+    "cacheReadTokens": "cache_read",
+    "cacheWriteTokens": "cache_write",
+}
+
+
+def cursor_turn_usage(usage: Any) -> dict[str, int]:
+    """Keep the CLI result's counters at turn scope."""
+    if not isinstance(usage, dict):
+        return {}
+    counts = {
+        field: value
+        for name, field in _USAGE_FIELDS.items()
+        if type(value := usage.get(name)) is int and value >= 0
+    }
+    # The CLI reports uncached input, the two cache buckets, and output
+    # separately. Missing buckets do not establish an all-token total.
+    if len(counts) == len(_USAGE_FIELDS):
+        counts["total"] = sum(counts.values())
+    return counts
 
 
 def looks_like_cursor_stream(events: list) -> bool:
@@ -368,6 +391,11 @@ def convert_cursor_stream(events: list, *, source_path: str | None = None) -> di
     warnings.append("Cursor CLI captures tool execution clocks but not model request intervals; generation timing is unavailable.")
     converted["_load_warnings"] = list(dict.fromkeys(converted.get("_load_warnings", []) + warnings))
     converted["metadata"]["event_count"] = len(records)
+    if isinstance(usage := (terminal or {}).get("usage"), dict):
+        converted["metadata"]["cursor_cli_result_usage"] = {
+            name: value for name in _USAGE_FIELDS
+            if type(value := usage.get(name)) is int and value >= 0
+        }
     converted["_capabilities"]["has_reasoning_content"] = any(
         p.get("type") == "reasoning" for message in messages for p in message["parts"])
     converted["_capabilities"]["has_model_timing"] = False

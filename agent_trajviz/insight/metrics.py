@@ -1356,6 +1356,12 @@ def compute_metrics(steps: list[dict], raw: dict, message_rows: list[dict] | Non
             complete = all(complete_field(quality, field) for field in ("tokens.total", "tokens.cache_read"))
             result["non_cache_ratio"] = (round(result["non_cache_tokens"] / total_tokens["total"] * 100, 1)
                                          if complete and total_tokens["total"] else None)
+    metadata = raw.get("metadata")
+    if raw.get("_cursor_cli_stream") is True and isinstance(metadata, dict):
+        from .formats.cursor_stream import cursor_turn_usage
+
+        if reported := cursor_turn_usage(metadata.get("cursor_cli_result_usage")):
+            result["reported_usage"] = {"scope": "cursor_cli_turn", "tokens": reported}
     return result
 
 

@@ -29,7 +29,7 @@ def test_atif_overview_cache_hit_uses_cached_subset_of_inclusive_prompt(long_run
     numbers = " ".join(_run_numbers_html(long_run.steps, metrics))
     assert "95.1% prompt cache hit" in numbers and "输入缓存命中 95.1%" in numbers
     assert "49% cache hit" not in numbers
-    summary = build_token_summary_html(SimpleNamespace(steps=long_run.steps))
+    summary = build_token_summary_html(SimpleNamespace(steps=long_run.steps, metrics=metrics))
     assert "95.1% cache hit" in summary and "缓存命中 95.1%" in summary
     assert "290.8k" in summary and "15.1k" in summary
     assert "Largest recorded single-call prompt" in summary
@@ -118,9 +118,9 @@ def test_atif_single_call_peak_does_not_promote_untracked_or_aggregate_requests(
                 "_atif": {"llm_call_count": count}, "field_evidence": {
                     field: {"status": "observed", "basis": "saved_fixture", "reason": None, "source_refs": []}
                     for field in ("tokens.input", "tokens.cache_read", "tokens.total")}}
-    summary = build_token_summary_html(SimpleNamespace(steps=[recorded(None, 999999), recorded(3, 888888)]))
+    summary = build_token_summary_html(SimpleNamespace(steps=[recorded(None, 999999), recorded(3, 888888)], metrics={}))
     assert "prompt:" not in summary and "Peak context:" not in summary
-    summary = build_token_summary_html(SimpleNamespace(steps=[recorded(1, 120), recorded(3, 888888)]))
+    summary = build_token_summary_html(SimpleNamespace(steps=[recorded(1, 120), recorded(3, 888888)], metrics={}))
     assert "Largest recorded single-call prompt: 120 tokens" in summary
     assert "Peak context:" not in summary
 
