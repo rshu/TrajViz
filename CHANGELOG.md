@@ -35,6 +35,9 @@ change the public API (the names exported from `agent_trajviz`).
 - Reuse bounded normalization checkpoints for unchanged members of live Codex
   session families.
 
+- Read a compact JSON status from an explicitly selected local recording with
+  `--live-status`, including optional Claude Code or Codex subagent logs.
+
 - Include explicitly selected artifact previews in offline analysis bundles
   with recorded reference links, metadata-free PNGs, and masked text previews.
 

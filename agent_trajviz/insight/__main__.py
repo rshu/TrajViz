@@ -13,6 +13,10 @@ from .._cli import configure_logging
 from .._extras import require_or_exit
 
 
+_SERVER_OPTIONS = ("host", "port", "share", "max_file_size")
+_STATUS_VALUE_CONFLICTS = (*_SERVER_OPTIONS, "library", "format", "session_id", "output", "view")
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="agent-trajviz", description="TrajViz Insight dashboard, JSON views, and HTML reports",
@@ -35,8 +39,10 @@ def _build_parser() -> argparse.ArgumentParser:
                       help="List the selectable sessions of a saved OTLP capture as JSON and exit")
     mode.add_argument("--live-session", metavar="SESSION.jsonl",
                       help="Enable explicit refresh of one native JSONL file in the local dashboard")
+    mode.add_argument("--live-status", metavar="SESSION.jsonl",
+                      help="Print one compact JSON status for an explicitly selected local native recording")
     parser.add_argument("--live-family", action="store_true",
-                        help="With --live-session, include the adjacent Claude Code or Codex subagents tree")
+                        help="With --live-session or --live-status, include the adjacent Claude Code or Codex subagents tree")
     parser.add_argument("--format", metavar="FORMAT", help="Require a trajectory format, for example otlp")
     parser.add_argument("--library", metavar="DB", help="Enable an existing local session catalog in the dashboard")
     parser.add_argument("--session-id", metavar="ID",
@@ -110,11 +116,25 @@ def _write_schemas(directory: Path) -> int:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
-    args = parser.parse_args(argv)
+    # Distinguish explicit server options from defaults even when the supplied
+    # value equals the default. Restore the existing launch defaults below.
+    args = parser.parse_args(argv, namespace=argparse.Namespace(**dict.fromkeys(_SERVER_OPTIONS)))
+    if args.live_status is not None:
+        conflicts = [name for name in _STATUS_VALUE_CONFLICTS if getattr(args, name) is not None]
+        conflicts.extend(name for name in ("dark", "inline_plotly") if getattr(args, name))
+        if conflicts:
+            names = ", ".join("--" + name.replace("_", "-") for name in conflicts)
+            parser.error(f"--live-status cannot be combined with {names}")
+        from .live_status import print_live_status
+
+        return print_live_status(args.live_status, include_family=args.live_family)
+    for name in _SERVER_OPTIONS:
+        if getattr(args, name) is None:
+            setattr(args, name, parser.get_default(name))
     if args.library and (args.json or args.report or args.list_sessions or args.list_views or args.schemas):
         parser.error("--library applies only to the dashboard")
     if args.live_family and args.live_session is None:
-        parser.error("--live-family requires --live-session")
+        parser.error("--live-family requires --live-session or --live-status")
     if args.live_session is not None and _serve.is_exposed(args):
         parser.error("--live-session requires a loopback dashboard without sharing")
     configure_logging()

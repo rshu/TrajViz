@@ -183,13 +183,14 @@ class SourceReadScope:
     def __init__(self, selected: str | Path, *, approved_roots: Iterable[str | Path] = (),
                  include_family: bool = False, remaining_bytes: int | None = None,
                  excluded_paths: Iterable[str | Path] = (), source_limit: int = 256 * 1024 * 1024,
-                 verify_cached: bool = True) -> None:
+                 verify_cached: bool = True, log_load_errors: bool = True) -> None:
         self.selected = lexical_path(selected)
         self.include_family = include_family
         self.verify_cached = verify_cached
         self.roots = tuple(lexical_path(path) for path in approved_roots)
         self.excluded = {lexical_path(path) for path in excluded_paths}
         self.source_limit = source_limit
+        self.log_load_errors = log_load_errors
         self.remaining = 512 * 1024 * 1024 if remaining_bytes is None else remaining_bytes
         if type(self.remaining) is not int or self.remaining < 0:
             raise SourceReadError("size_limit")

@@ -293,6 +293,12 @@ the Tool Success and Issues cards count them until their results arrive. It
 also notes a failed call with no successful call in a later step yet. The
 brief that **AI Trajectory Analysis** sends to the model names the same calls.
 
+Use `agent-trajviz --live-status /path/to/session.jsonl` for one JSON status
+with step, agent, and token totals. Add `--live-family` for the supported
+adjacent subagent logs. The command reads up to 32 MiB across the selected
+sources and prints at most 1 KiB without transcript text or source paths.
+It returns 0 for a ready or waiting status and 1 for a read failure.
+
 Open **Execution and delegation** in Workflow to trace tool calls, results,
 spans and available child-agent relationships back to their recorded steps.
 The `execution_evidence` view exposes the same bounded graph and its coverage
