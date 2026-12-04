@@ -29,6 +29,9 @@ change the public API (the names exported from `agent_trajviz`).
 - Opt in to dashboard refresh for the native JSONL file selected at launch.
   Replacement confirmation remains explicit.
 
+- Include adjacent Claude Code and Codex subagent logs in local live inspection
+  with `--live-family`.
+
 - Include explicitly selected artifact previews in offline analysis bundles
   with recorded reference links, metadata-free PNGs, and masked text previews.
 

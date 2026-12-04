@@ -1,4 +1,4 @@
-"""Refresh one explicitly selected native JSONL file as stable snapshots."""
+"""Refresh an explicitly selected native JSONL source as stable snapshots."""
 
 from __future__ import annotations
 
@@ -10,9 +10,9 @@ import json
 import os
 from pathlib import Path
 import secrets
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from .._fileio import SourceReadError, SourceReadScope, lexical_path, private_source_path
+from .._fileio import SourceReadError, SourceReadScope, lexical_path, private_source_path, walk_source_tree
 from ..errors import LoadError
 
 if TYPE_CHECKING:
@@ -20,6 +20,25 @@ if TYPE_CHECKING:
 
 # As in the loader's decode_session_text, either mark at the start selects UTF-16.
 _UTF16_BOMS = (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)
+
+
+_FAMILY_FORMATS = frozenset({"claude_code", "codex"})
+_REPLACEMENTS = frozenset({"replaced", "truncated", "rewritten"})
+_MAX_CHILDREN = 256
+_MAX_DEPTH = 16
+_MAX_CHILD_BYTES = 64 * 1024 * 1024
+
+
+@dataclass(frozen=True)
+class _ObservedFile:
+    file_id: tuple[int, int]
+    sha256: str
+    byte_size: int
+
+    @classmethod
+    def from_entry(cls, entry: dict[str, Any]) -> _ObservedFile:
+        info = entry["stat_identity"]
+        return cls((info["device"], info["inode"]), entry["sha256"], entry["byte_size"])
 
 
 @dataclass(frozen=True)
@@ -32,6 +51,8 @@ class LiveRevision:
     sha256: str
     byte_size: int
     number: int
+    _observed_children: tuple[tuple[Path, _ObservedFile], ...] = field(default=(), repr=False)
+    _included_children: frozenset[Path] = field(default_factory=frozenset, repr=False)
 
 
 @dataclass(frozen=True)
@@ -42,10 +63,32 @@ class LiveRefresh:
     revision: LiveRevision | None
 
 
-def _valid_records(lines: io.TextIOBase) -> bool:
-    """Validate JSONL records without printing or interpreting their data."""
+def _record_issue(data: bytes, start: int, *, empty: str, require_family_root: bool = False) -> str | None:
+    """Validate complete lines, and recognize a new family parent before opening children."""
     from ..api import TRAJECTORY_TYPE
+    from .formats.sniff import _looks_like_claude_code_events, _looks_like_codex_jsonl
 
+    if data.startswith(_UTF16_BOMS):
+        decoder = codecs.getincrementaldecoder("utf-16")()
+        try:
+            # A trailing partial character stays buffered until a later refresh.
+            text = decoder.decode(data)
+        except UnicodeDecodeError:
+            return "invalid_record"
+        if decoder.getstate()[0]:
+            return "pending_tail"
+        if not text.strip():
+            return empty
+        if not text.endswith(("\n", "\r")):
+            return "pending_tail"
+        lines = io.StringIO(text, newline=None)
+    else:
+        if not data.strip():
+            return empty
+        if not data.endswith((b"\n", b"\r")):
+            return "pending_tail"
+        lines = io.TextIOWrapper(io.BytesIO(data[start:]), encoding="utf-8-sig" if start == 0 else "utf-8")
+    recognized, first = not require_family_root, True
     try:
         with lines:
             for line in lines:
@@ -53,50 +96,58 @@ def _valid_records(lines: io.TextIOBase) -> bool:
                     continue
                 parsed = json.loads(line)
                 if not isinstance(parsed, dict) or parsed.get("type") == TRAJECTORY_TYPE:
-                    return False
+                    return "invalid_record"
+                if not recognized:
+                    recognized = ((first and _looks_like_codex_jsonl([parsed]))
+                                  or _looks_like_claude_code_events([parsed]))
+                    first = False
     except (ValueError, RecursionError):
-        return False
-    return True
+        return "invalid_record"
+    return None if recognized else "unsupported_source"
 
 
-def _hold_status(data: bytes, start: int) -> str | None:
-    """The status that keeps the previous revision instead of *data*, or None.
+def _file_change(current: _ObservedFile, previous: LiveRevision | _ObservedFile | None,
+                 data: bytes) -> tuple[str, int]:
+    if previous is None:
+        return "opened", 0
+    if current.file_id != previous.file_id:
+        return "replaced", 0
+    if current.sha256 == previous.sha256:
+        return "unchanged", 0
+    if current.byte_size < previous.byte_size:
+        return "truncated", 0
+    if (current.byte_size > previous.byte_size
+            and hashlib.sha256(memoryview(data)[:previous.byte_size]).hexdigest() == previous.sha256):
+        return "appended", previous.byte_size
+    return "rewritten", 0
 
-    UTF-8 records are validated from *start*, the end of the accepted revision
-    this snapshot extends. A UTF-16 file is marked only at its start, so it is
-    decoded and validated whole.
-    """
-    if data.startswith(_UTF16_BOMS):
-        decoder = codecs.getincrementaldecoder("utf-16")()
-        try:
-            # Not final: an odd trailing byte or a lone high surrogate stays
-            # buffered as a character still being written.
-            text = decoder.decode(data)
-        except UnicodeDecodeError:
-            return "invalid_record"
-        partial = bool(decoder.getstate()[0])
-        if not (partial or text.strip()):
-            return "waiting_for_records"
-        if partial or not text.endswith(("\n", "\r")):
-            return "pending_tail"
-        return None if _valid_records(io.StringIO(text, newline=None)) else "invalid_record"
-    if not data.strip():
-        return "waiting_for_records"
-    if not data.endswith((b"\n", b"\r")):
-        return "pending_tail"
-    lines = io.TextIOWrapper(io.BytesIO(data[start:]), encoding="utf-8-sig" if start == 0 else "utf-8")
-    return None if _valid_records(lines) else "invalid_record"
+
+def _observe_children(scope: SourceReadScope, tree: Path) -> dict[Path, _ObservedFile]:
+    """Pin only candidate rollouts in the loader's canonical adjacent tree."""
+    observed: dict[Path, _ObservedFile] = {}
+    for directory, _subdirs, files in walk_source_tree(tree, max_depth=_MAX_DEPTH, max_directories=2 * _MAX_CHILDREN):
+        for name in files:
+            if not (name.startswith("agent-") and name.endswith(".jsonl")):
+                continue
+            child = Path(directory) / name
+            if not scope.allowed(child):
+                continue
+            if len(observed) == _MAX_CHILDREN:
+                scope.fail("size_limit")
+            with scope.open(child, max_bytes=_MAX_CHILD_BYTES):
+                observed[child] = _ObservedFile.from_entry(scope.files[child])
+    return observed
 
 
 class LiveSource:
-    """Read-only capability bound to an exact file chosen by the local caller.
+    """Read-only capability bound to a file chosen by the local caller.
 
     No background work is created. Each caller retains its own last accepted
     revision. Full normalization is repeated for a changed snapshot because a
     newly appended native event can amend an earlier displayed step.
     """
 
-    def __init__(self, source: str | os.PathLike[str]) -> None:
+    def __init__(self, source: str | os.PathLike[str], *, include_family: bool = False) -> None:
         try:
             selected = lexical_path(os.fspath(source))
         except (TypeError, ValueError, OSError):
@@ -104,7 +155,12 @@ class LiveSource:
         if selected.suffix.lower() != ".jsonl" or private_source_path(selected):
             raise SourceReadError("scope_unavailable")
         self._source: Path = selected
+        self._family_root = selected.with_suffix("") / "subagents" if include_family else None
         self._source_id = secrets.token_hex(16)
+
+    @property
+    def includes_family(self) -> bool:
+        return self._family_root is not None
 
     def refresh(self, previous: LiveRevision | None = None, *, accept_replacement: bool = False) -> LiveRefresh:
         """Return a stable revision or a status that keeps the last good run.
@@ -118,46 +174,69 @@ class LiveSource:
 
         if previous is not None and previous.source_id != self._source_id:
             raise ValueError("The saved revision belongs to a different live source.")
+        tree = self._family_root
+        roots = () if tree is None else (tree,)
         scope: SourceReadScope | None = None
         try:
-            # The loader parses only the bytes verified while they were read,
-            # and the revision records their digest. Growth during
-            # normalization is left to the next refresh to report.
-            with SourceReadScope(self._source, source_limit=MAX_SELECTED_SOURCE_BYTES,
-                                 verify_cached=False) as scope:
+            with SourceReadScope(self._source, approved_roots=roots, include_family=tree is not None,
+                                 source_limit=MAX_SELECTED_SOURCE_BYTES,
+                                 remaining_bytes=MAX_SELECTED_SOURCE_BYTES if tree is not None else None,
+                                 verify_cached=tree is not None) as scope:
                 with scope.open(self._source):
                     entry = scope.files[self._source]
                 original = entry["data"]
-                identity = entry["stat_identity"]
-                file_id = identity["device"], identity["inode"]
-                digest = entry["sha256"]
-                size = entry["byte_size"]
-                extends_prior = (previous is not None and size > previous.byte_size
-                                 and hashlib.sha256(memoryview(original)[:previous.byte_size]).hexdigest() == previous.sha256)
-                if previous is None:
-                    status, start = "opened", 0
-                elif file_id != previous.file_id:
-                    status, start = "replaced", 0
-                elif digest == previous.sha256:
+                parent = _ObservedFile.from_entry(entry)
+                status, start = _file_change(parent, previous, original)
+                if tree is None and status == "unchanged":
                     return LiveRefresh("unchanged", previous)
-                elif size < previous.byte_size:
-                    status, start = "truncated", 0
-                elif extends_prior:
-                    status, start = "appended", previous.byte_size
-                else:
-                    status, start = "rewritten", 0
-                if status in {"replaced", "truncated", "rewritten"} and not accept_replacement:
+                if status in _REPLACEMENTS and not accept_replacement:
                     return LiveRefresh(status + "_needs_confirmation", previous)
-                held = _hold_status(original, start)
-                if held is not None:
-                    return LiveRefresh(held, previous)
+                if status != "unchanged" and (issue := _record_issue(
+                    original, start, empty="waiting_for_records", require_family_root=tree is not None and start == 0,
+                )):
+                    return LiveRefresh(issue, previous)
+                observed_children: dict[Path, _ObservedFile] = {}
+                earlier_children = dict(previous._observed_children) if previous is not None else {}
+                earlier_included = previous._included_children if previous is not None else frozenset()
+                if tree is not None:
+                    observed_children = _observe_children(scope, tree)
+                    if status == "unchanged" and observed_children == earlier_children:
+                        return LiveRefresh("unchanged", previous)
+                    changed_children = {
+                        path: _file_change(mark, earlier_children.get(path), scope.files[path]["data"])
+                        for path, mark in observed_children.items() if mark != earlier_children.get(path)
+                    }
+                    removed_or_replaced = (earlier_included.difference(observed_children)
+                                           or any(change in _REPLACEMENTS and path in earlier_included
+                                                  for path, (change, _offset) in changed_children.items()))
+                    if removed_or_replaced and not accept_replacement:
+                        return LiveRefresh("replaced_needs_confirmation", previous)
+                    for path, (_, offset) in changed_children.items():
+                        if issue := _record_issue(scope.files[path]["data"], offset, empty="pending_tail"):
+                            return LiveRefresh(issue, previous)
+                    if removed_or_replaced:
+                        status = "replaced"
+                    elif status == "unchanged":
+                        status = "appended"
                 run = _load(self._source, allow_plugins=False)
-                if run.format not in _EVENT_FORMATS or set(scope.files) != {self._source}:
+                allowed_formats = _EVENT_FORMATS if tree is None else _FAMILY_FORMATS
+                if run.format not in allowed_formats or set(scope.files) != {self._source, *observed_children}:
                     return LiveRefresh("unsupported_source", previous)
                 if previous is not None and status == "appended" and run.format != previous.run.format:
                     return LiveRefresh("unsupported_source", previous)
-                revision = LiveRevision(run, self._source_id, file_id, digest, size,
-                                        1 if previous is None else previous.number + 1)
+                included_children = frozenset()
+                if tree is not None:
+                    included = {lexical_path(path) for path in run.raw.get("_input_files", ())}
+                    included_children = frozenset(included - {self._source})
+                    if not included_children.issubset(observed_children):
+                        return LiveRefresh("unsupported_source", previous)
+                    if not earlier_included.issubset(included_children):
+                        if not accept_replacement:
+                            return LiveRefresh("replaced_needs_confirmation", previous)
+                        status = "replaced"
+                revision = LiveRevision(run, self._source_id, parent.file_id, parent.sha256, parent.byte_size,
+                                        1 if previous is None else previous.number + 1,
+                                        tuple(observed_children.items()), included_children)
         except SourceReadError as exc:
             return LiveRefresh(exc.code, previous)
         except LoadError as exc:

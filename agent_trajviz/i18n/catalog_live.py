@@ -4,6 +4,15 @@ ZH_CN = {
     "Live source": "动态源记录",
     "Refresh the local JSONL source selected at launch before enabling auto-refresh. Only that file is read.":
         "启用自动刷新前，请先手动读取启动时指定的本地 JSONL 源记录。仅读取该文件。",
+    "Refresh the local JSONL source selected at launch before enabling auto-refresh.":
+        "启用自动刷新前，请先手动读取启动时指定的本地 JSONL 源记录。",
+    "This live source includes the selected Claude Code or Codex subagent tree.":
+        "此动态源包含所选 Claude Code 或 Codex 会话的子代理记录。",
+    "Live family inspection requires a Claude Code or Codex JSONL parent.":
+        "查看动态会话树需要 Claude Code 或 Codex 的主会话 JSONL 文件。",
+    "A file in the live family was removed or changed. Accept the replacement to load the family again.":
+        "动态会话树中的文件已移除或更改。接受替换后可重新加载会话树。",
+    "The updated source family was loaded as a new snapshot.": "更新后的动态会话树已作为新快照加载。",
     "Refresh live source": "刷新动态源记录",
     "Accept replacement": "接受替换记录",
     "Auto-refresh this source": "自动刷新此源记录",

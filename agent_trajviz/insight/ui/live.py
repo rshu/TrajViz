@@ -50,6 +50,11 @@ _STATUS = {
     "source_unreadable": "The configured source is unavailable. The previous snapshot is unchanged.",
     "scope_unavailable": "The configured source cannot be read safely. The previous snapshot is unchanged.",
 }
+_FAMILY_STATUS = {
+    "unsupported_source": "Live family inspection requires a Claude Code or Codex JSONL parent.",
+    "replaced_needs_confirmation": "A file in the live family was removed or changed. Accept the replacement to load the family again.",
+    "replaced": "The updated source family was loaded as a new snapshot.",
+}
 _EMPTY = "Open or refresh the configured local JSONL source."
 _OTHER = "Another trajectory is displayed. Refresh to open the configured source."
 _FAILED = "The source could not be refreshed. The previous snapshot is unchanged."
@@ -291,9 +296,13 @@ def status_html(message: str, revision: LiveRevision | None = None, *, displayed
     return "<div class='live-source-status' role='status'>" + result + "</div>"
 
 
-def layout() -> LiveRefs:
+def layout(*, include_family: bool = False) -> LiveRefs:
     with gr.Accordion("Live source", open=True, elem_id="live-source-panel"):
-        gr.Markdown("Refresh the local JSONL source selected at launch before enabling auto-refresh. Only that file is read.")
+        if include_family:
+            gr.Markdown("Refresh the local JSONL source selected at launch before enabling auto-refresh.")
+            gr.Markdown("This live source includes the selected Claude Code or Codex subagent tree.")
+        else:
+            gr.Markdown("Refresh the local JSONL source selected at launch before enabling auto-refresh. Only that file is read.")
         with gr.Row(elem_id="live-source-controls"):
             refresh = gr.Button("Refresh live source", size="sm", min_width=160, elem_id="live-source-refresh")
             accept = gr.Button("Accept replacement", size="sm", min_width=160, interactive=False,
@@ -370,6 +379,8 @@ def bind(refs: LiveRefs, *, source: LiveSource, shared: SharedState, slots: dict
                         or (automatic and auto_epoch != session.auto_epoch)):
                     return skipped
                 message = _STATUS.get(code, _FAILED)
+                if source.includes_family:
+                    message = _FAMILY_STATUS.get(code, message)
                 changed = code in _CHANGED or (code == "unchanged" and revision is not None and run is not revision.run)
                 mode_before = session.automatic, session.auto_ready
                 if accept or (not changed and code not in _CHECKABLE):
