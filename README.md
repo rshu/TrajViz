@@ -16,8 +16,7 @@ their recorded evidence. The core uses only the Python standard library.
 
 ## Install
 
-PyPI and Homebrew install the published release. The workflows marked
-**Current main** below use a source checkout.
+PyPI and Homebrew install the published release.
 
 ### Published release
 
@@ -44,7 +43,7 @@ brew install trajviz
 
 To update, run `brew update` and `brew upgrade trajviz`.
 
-### Current main
+### Install from source
 
 ```sh
 git clone https://github.com/rshu/TrajViz.git
@@ -103,7 +102,7 @@ to compare recordings. See the
 [API reference](https://rshu.github.io/TrajViz/stable/api/agent_trajviz.html)
 and [examples](https://github.com/rshu/TrajViz/tree/main/examples).
 
-### Current main workflows
+### Dashboard workflows
 
 | View | What to inspect |
 |---|---|
@@ -188,12 +187,12 @@ Review bundle and masked replay content before sharing.
 | Format | Source |
 |---|---|
 | Claude Code | Native JSONL under `~/.claude/projects/` with associated subagent logs. Also accepts saved OTLP traces. |
-| Codex CLI | Persisted `rollout-*.jsonl` under `~/.codex/sessions/` or collected session families. Current main accepts session-family ZIPs. |
-| Cursor | CLI `stream-json` or a consolidated Agent family with Composer metadata. Step token counts are estimates. Current main shows reported CLI turn usage separately when present. |
+| Codex CLI | Persisted `rollout-*.jsonl` under `~/.codex/sessions/`, collected session families, and session-family ZIPs. |
+| Cursor | CLI `stream-json` or a consolidated Agent family with Composer metadata. Reported CLI turn usage is shown separately from estimated step counts. |
 | OpenCode | Native v1 and v2 session exports and collected parent and child families. |
 | Pi | Native JSONL, single-session ZIP, or JSON progress stream. Session files use the active history branch. |
 | DeepSeek Harness | Native directories, `session.jsonl`, versioned `session.vN.jsonl[.zstd]`, and legacy exports. A directory selects the highest numbered generation. |
-| ATIF (**Current main**) | ATIF-v1.0 through v1.8 JSON or an explicit family ZIP with a root `atif-family.json` and SHA-256 hashes for included documents. |
+| ATIF | ATIF-v1.0 through v1.8 JSON or an explicit family ZIP with a root `atif-family.json` and SHA-256 hashes for included documents. |
 | Other inputs | CodeArts AgentKernel, CodeAgent, ICode Chrys, and normalized TrajViz JSON. |
 
 Session files and ZIP containers have a 256 MiB default limit. Set
