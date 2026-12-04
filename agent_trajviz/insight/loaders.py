@@ -134,13 +134,15 @@ FORMAT_DROPDOWN_CHOICES: list[tuple[str, str]] = [
 
 def _convert_codex_events(payload: list, *, source_path: str | None = None) -> dict:
     from .formats.codex_files import CodexSessionFiles, discover_codex_children
+    from .live_codex_append import _LiveCodexAppendReadScope
     from .live_codex_members import _LiveFamilyReadScope
 
     bundle = discover_codex_children(payload, source_path) if source_path else CodexSessionFiles(payload)
     children = [child["source_path"] for child in bundle.children.values()
                 if isinstance(child, dict) and child.get("source_path")]
     scope = source_read_scope()
-    normalize = scope.codex_normalizer(source_path, children) if source_path and isinstance(scope, _LiveFamilyReadScope) else None
+    normalize = (scope.codex_normalizer(source_path, children)
+                 if source_path and isinstance(scope, (_LiveFamilyReadScope, _LiveCodexAppendReadScope)) else None)
     result = _convert_codex_to_internal(
         payload, source_path=source_path or "", child_event_lists=bundle.children, child_warnings=bundle.warnings,
         normalize_member=normalize,
@@ -693,8 +695,13 @@ def _load_trajectory_unguarded(file_path: str, format_hint: str | None = None) -
         return _load_zip_trajectory(file_path, format_hint, source_sha, data)
 
     from .formats.dsh_native import looks_like_native_dsh_source, native_events
+    from .live_codex_append import _LiveCodexAppendReadScope
 
-    if looks_like_native_dsh_source(file_path, data):
+    scope = source_read_scope()
+    decoded = scope.decoded_payload(file_path) if isinstance(scope, _LiveCodexAppendReadScope) else None
+    if decoded is not None:
+        payload, parse_error = decoded, None
+    elif looks_like_native_dsh_source(file_path, data):
         payload, parse_error = native_events(data, file_path), None
     else:
         try:

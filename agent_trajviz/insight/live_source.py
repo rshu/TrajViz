@@ -7,13 +7,15 @@ from dataclasses import dataclass, field
 import hashlib
 import io
 import json
+import math
 import os
 from pathlib import Path
 import secrets
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Never
 
 from .._fileio import SourceReadError, SourceReadScope, lexical_path, private_source_path, walk_source_tree
 from ..errors import LoadError
+from .live_codex_append import _MAX_RESUME_EVENTS, _AppendCheckpoint, _LiveCodexAppendReadScope
 from .live_codex_members import _LiveFamilyReadScope, _MemberCheckpoint
 
 if TYPE_CHECKING:
@@ -55,6 +57,7 @@ class LiveRevision:
     _observed_children: tuple[tuple[Path, _ObservedFile], ...] = field(default=(), repr=False)
     _included_children: frozenset[Path] = field(default_factory=frozenset, repr=False)
     _codex_checkpoints: tuple[_MemberCheckpoint, ...] = field(default=(), repr=False)
+    _codex_append_checkpoint: _AppendCheckpoint | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -65,7 +68,19 @@ class LiveRefresh:
     revision: LiveRevision | None
 
 
-def _record_issue(data: bytes, start: int, *, empty: str, require_family_root: bool = False) -> str | None:
+def _reject_nonfinite(_value: str) -> Never:
+    raise ValueError("nonfinite JSON number")
+
+
+def _finite_float(value: str) -> float:
+    number = float(value)
+    if not math.isfinite(number):
+        _reject_nonfinite(value)
+    return number
+
+
+def _record_issue(data: bytes, start: int, *, empty: str, require_family_root: bool = False,
+                  collected: list[dict] | None = None) -> str | None:
     """Validate complete lines, and recognize a new family parent before opening children."""
     from ..api import TRAJECTORY_TYPE
     from .formats.sniff import _looks_like_claude_code_events, _looks_like_codex_jsonl
@@ -96,9 +111,12 @@ def _record_issue(data: bytes, start: int, *, empty: str, require_family_root: b
             for line in lines:
                 if not line.strip():
                     continue
-                parsed = json.loads(line)
+                parsed = json.loads(line, parse_constant=_reject_nonfinite, parse_float=_finite_float)
                 if not isinstance(parsed, dict) or parsed.get("type") == TRAJECTORY_TYPE:
                     return "invalid_record"
+                # One surplus record is enough to require the full converter.
+                if collected is not None and len(collected) <= _MAX_RESUME_EVENTS:
+                    collected.append(parsed)
                 if not recognized:
                     recognized = ((first and _looks_like_codex_jsonl([parsed]))
                                   or _looks_like_claude_code_events([parsed]))
@@ -145,9 +163,8 @@ class LiveSource:
     """Read-only capability bound to a file chosen by the local caller.
 
     No background work is created. Each caller retains its own last accepted
-    revision. A changed member is fully normalized because a newly appended
-    event can amend earlier steps. Unchanged Codex family members can reuse
-    a bounded private checkpoint.
+    revision. An eligible Codex file can resume after a completed turn, and
+    unchanged Codex family members can reuse a bounded private checkpoint.
     """
 
     def __init__(self, source: str | os.PathLike[str], *, include_family: bool = False,
@@ -188,7 +205,10 @@ class LiveSource:
             family_scope = None if tree is None or self._snapshot_only else _LiveFamilyReadScope(
                 self._source, tree, source_limit=limit,
             )
-            scope: SourceReadScope = family_scope if family_scope is not None else SourceReadScope(
+            stream_scope = None if tree is not None or self._snapshot_only else _LiveCodexAppendReadScope(
+                self._source, source_limit=limit,
+            )
+            scope: SourceReadScope = family_scope or stream_scope or SourceReadScope(
                 self._source, approved_roots=() if tree is None else (tree,), include_family=tree is not None,
                 source_limit=limit, remaining_bytes=limit, log_load_errors=not self._snapshot_only,
                 verify_cached=tree is not None or self._snapshot_only,
@@ -203,10 +223,18 @@ class LiveSource:
                     return LiveRefresh("unchanged", previous)
                 if status in _REPLACEMENTS and not accept_replacement:
                     return LiveRefresh(status + "_needs_confirmation", previous)
+                seed = (previous._codex_append_checkpoint if stream_scope is not None and stream_scope.can_retain()
+                        and previous is not None and previous.run.format == "codex" and status == "appended"
+                        and len(original) - start <= max(4096, start // 4)
+                        and not accept_replacement else None)
+                suffix = [] if seed is not None else None
                 if status != "unchanged" and (issue := _record_issue(
                     original, start, empty="waiting_for_records", require_family_root=tree is not None and start == 0,
+                    collected=suffix,
                 )):
                     return LiveRefresh(issue, previous)
+                if stream_scope is not None and seed is not None and suffix is not None:
+                    stream_scope.reuse(seed, suffix)
                 observed_children: dict[Path, _ObservedFile] = {}
                 earlier_children = dict(previous._observed_children) if previous is not None else {}
                 earlier_included = previous._included_children if previous is not None else frozenset()
@@ -252,7 +280,8 @@ class LiveSource:
                 revision = LiveRevision(run, self._source_id, parent.file_id, parent.sha256, parent.byte_size,
                                         1 if previous is None else previous.number + 1,
                                         tuple(observed_children.items()), included_children,
-                                        family_scope.checkpoint() if family_scope is not None else ())
+                                        family_scope.checkpoint() if family_scope is not None else (),
+                                        stream_scope.checkpoint if stream_scope is not None else None)
         except SourceReadError as exc:
             return LiveRefresh(exc.code, previous)
         except LoadError as exc:

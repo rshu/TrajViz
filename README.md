@@ -282,6 +282,9 @@ the last complete snapshot visible. A replacement pauses refresh until you
 accept it and turn auto-refresh on again. Loading another session also
 pauses polling.
 
+For a single Codex rollout, a verified append can resume native conversion
+after the last completed turn.
+
 Add `--live-family` to include an adjacent Claude Code or Codex subagent tree
 under `<session-file-stem>/subagents/`. Changes in a subagent log refresh the
 same session. The selected parent file and its subagent tree define the read
