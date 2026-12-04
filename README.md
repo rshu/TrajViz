@@ -167,6 +167,14 @@ observations**. In
 **Tasks → Repository and verification**, a saved SWE-bench `report.json`
 can be linked when its bytes match a recorded receipt.
 
+A saved request capture supports up to 10,000 requests, 500,000 JSON values,
+and 32 nesting levels. The file and its `json.dumps(capture)` form must each
+fit in 8 MiB. The serialized form uses `\uXXXX` escapes for non-ASCII text.
+Oversized captures raise `size_limit`.
+
+Media references inside tool outputs are indexed only for ATIF observation
+content.
+
 Export exact-step notes, bookmarks, reviewed labels, and task definitions as
 JSON for the same recording. **Review extract** previews selected message text
 and masks common credential patterns. **Analysis bundles** package a verified
