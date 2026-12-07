@@ -7,6 +7,17 @@ change the public API (the names exported from `agent_trajviz`).
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-07
+
+### Fixed
+
+- Remember AI Analysis and AWE connection settings across browser reloads while keeping API keys session-only.
+- Count confirmed OpenCode search misses correctly across Workflow, diagnostics, and comparison.
+- Restore phase charts in pairwise comparisons with valid step labels and clarify run roles.
+- Prompt for a session when a saved capture contains multiple sessions.
+- Improve AWE keyboard navigation, narrow layouts, and recommendation summaries.
+- Fix Simplified Chinese navigation, tool status text, and AWE badges.
+
 ## [0.8.0] - 2026-12-04
 
 ### Added
@@ -742,7 +753,8 @@ First release as the `agent-trajviz` package.
   passwords, authorization headers and generated-looking values of
   secret-named assignments become `[REDACTED]`.
 
-[Unreleased]: https://github.com/rshu/TrajViz/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/rshu/TrajViz/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/rshu/TrajViz/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/rshu/TrajViz/compare/v0.7.2...v0.8.0
 [0.7.2]: https://github.com/rshu/TrajViz/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/rshu/TrajViz/compare/v0.7.0...v0.7.1
