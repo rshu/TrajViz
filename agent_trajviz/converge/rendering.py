@@ -192,8 +192,8 @@ def build_comparison_report_html(report: dict) -> str:
     ref_filename = outcome.get("reference_filename") or ref_agent
     cmp_filename = outcome.get("compared_filename") or cmp_agent
     parts.append(f"<thead><tr><th>{ui_text('Metric')}</th>"
-                 f"<th>{_esc(ref_filename)}</th>"
-                 f"<th>{_esc(cmp_filename)}</th></tr></thead>")
+                 f"<th>{_esc(ref_filename)} · {ui_text('Reference')}</th>"
+                 f"<th>{_esc(cmp_filename)} · {ui_text('Compared')}</th></tr></thead>")
     parts.append("<tbody>")
     parts.append(f"<tr><td>{ui_text('Format')}</td>"
                  f"<td>{_esc(outcome.get('reference_format', '—'))}</td>"

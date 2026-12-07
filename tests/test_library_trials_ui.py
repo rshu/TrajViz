@@ -118,6 +118,8 @@ def test_presenter_escapes_declared_names_and_keeps_statistics_scoped_to_current
     assert '<img src="https://example.invalid' not in html and "<script>inert" not in html
     assert "this measured page" in html and "Independence, causal effect and official outcomes are not established" in html
     assert "Missing matching metadata" in html and "144" in html
+    assert "1 matched pair" in html and "1 matched pairs" not in html
+    assert "1 excluded recording" in html and "1 excluded recordings" not in html
     assert report == before
     validate_catalog()
     assert translate("Matched trials", "zh-CN") == "匹配试验"
@@ -208,7 +210,7 @@ def test_served_comparison_pages_exact_pairs_and_opens_both_pins(trials_dashboar
     assert "Baseline position" in first["library-trials-report"]
     assert "Median range without one pair" in first["library-trials-report"]
     assert "Lower / same / higher" in first["library-trials-report"]
-    assert "1 excluded recordings" in first["library-trials-report"] and "Measured page: 1–10 of 12" in first["library-trials-report"]
+    assert "1 excluded recording" in first["library-trials-report"] and "Measured page: 1–10 of 12" in first["library-trials-report"]
     assert first["library-trials-next"]["interactive"] is True
     second = _call(setup.app, client, "next_matched_trials", selected(setup))
     assert "Measured page: 11–12 of 12" in second["library-trials-report"]

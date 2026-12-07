@@ -4,6 +4,7 @@ import unittest
 
 from agent_trajviz.insight.parser import parse_steps
 from agent_trajviz.insight.presenters.transcript import TRANSCRIPT_CSS, build_step_parts_html
+from agent_trajviz.insight.rendering import _format_tool_call_detail
 
 
 def _step(role="assistant", index=0, parts=None, text_preview="", tokens=None,
@@ -115,6 +116,17 @@ class StepBodyTests(unittest.TestCase):
         html_out = _html(steps)
         self.assertIn("error", html_out)
         self.assertIn("No such file or directory", html_out)
+
+    def test_search_miss_keeps_recorded_output_without_rendering_an_error(self):
+        call = {
+            "type": "tool_call", "tool_name": "shell", "status": "completed",
+            "input": {"command": "grep absent file.py"}, "metadata": {"exit": 1},
+            "output": "(no output)\nExited with code 1",
+        }
+        for rendered in (_html([_step(parts=[call])]), _format_tool_call_detail(call)):
+            self.assertIn("Exited with code 1", rendered)
+            self.assertNotIn("dp-section-tool-error", rendered)
+            self.assertNotIn(">Error<", rendered)
 
     def test_tool_call_without_title_falls_back_to_key_argument(self):
         steps = [_step(index=0, parts=[{

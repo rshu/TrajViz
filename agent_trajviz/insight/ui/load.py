@@ -10,6 +10,7 @@ from typing import Any
 
 import gradio as gr
 
+from ...i18n import text
 from ..assistant import build_analysis_brief_from_session
 from ...plugins import format_label
 from ..session import LoadError, LoadedSession, load_session
@@ -186,6 +187,9 @@ def empty_load_outputs(banner: str = "", detail: str = "*No data*") -> dict[str,
 
 
 def _pack_error(err: LoadError) -> dict[str, Any]:
+    if err.code == "choose_session":
+        instruction = text("This capture contains multiple sessions. Choose one in Captured session to continue.")
+        return empty_load_outputs(banner=f"<p role='status'>{instruction}</p>")
     if err.code == "not_found":
         return empty_load_outputs(detail=f"*{err.message}*")
     if err.code == "mismatch":

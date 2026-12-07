@@ -418,7 +418,10 @@ def _inspect(run, projected=None) -> dict[str, Any]:
             "Inspect the recorded error and surrounding actions before deciding whether it needs a change.", report["failures"])
     recovered = [row for row in report["recovery"] if row["lifecycle"] == "later_success_observed"]
     if recovered:
-        add("later_success", f"{len(recovered)} failed actions have a later successful call",
+        count = len(recovered)
+        title = ("1 failed action has a later successful call" if count == 1
+                 else f"{count} failed actions have a later successful call")
+        add("later_success", title,
             "The same command or file action later completed successfully in the same thread; task recovery remains unknown.",
             "Compare the failure and later result to check which observed changes were relevant.", recovered)
         report["findings"][-1]["step_indices"] = _indices(*(r["step_indices"] for r in recovered))

@@ -126,7 +126,8 @@ def test_source_selection_only_changes_workspace_visibility(app, monkeypatch, mo
     assert [result[i]["visible"] for i in (1, 3, 4)] == [expected] * 3
     assert ("awe-sidebar-hidden" in result[2]["elem_classes"]) == (mode == "saved")
     assert "visible" not in result[2]
-    assert [update["visible"] for update in result[5:]] == [mode == "inspection", mode == "saved"]
+    assert [update["visible"] for update in result[5:7]] == [mode == "inspection", mode == "saved"]
+    assert result[-1]["value"] == mode and fn.outputs[-1] is fn.inputs[1]
     assert isinstance(fn.outputs[0], gr.State) and fn.outputs[0].value == "inspection"
     assert len(fn.inputs) == 2 and isinstance(fn.inputs[0], gr.State)
     assert fn.inputs[1] is _block(app, "awe-workspace-source")
@@ -239,10 +240,13 @@ def test_merged_saved_filters_keep_all_recorded_outcome_types(app, tmp_path, out
                 if getattr(handler.fn, "__name__", "") == "on_awe_filter"]
     assert len(handlers) == 3  # Agent, outcome, and query controls each refresh the saved evidence.
     saved_ids = {block._id for block in _descendants(_block(app, "awe-saved-workspace"))}
+    language_id = _block(app, "tv-language-selector")._id
     for handler in handlers:
         result = handler.fn(run, "All agents", outcome, "", "Attribution")
+        assert isinstance(result[0], gr.Radio)
+        assert result[0].choices[0][1] == case_id
         assert result[0].value == case_id
-        assert {component._id for component in handler.inputs + handler.outputs} <= saved_ids
+        assert {component._id for component in handler.inputs + handler.outputs} <= saved_ids | {language_id}
         assert handler.inputs[0] is not _function(app, "on_diagnose").inputs[0]
 
 

@@ -22,7 +22,7 @@ from .shell_cmd import (
     _read_operands, _search_operands, _shell_name, _shell_segments, _shell_tokens,
     _skip_wrapper_options, tool_chart_name,
 )
-from .tool_failure import FAILURE_STATUSES, tool_call_error_kind, tool_call_failed
+from .tool_failure import FAILURE_STATUSES, step_tool_error_count, tool_call_error_kind, tool_call_failed
 from .tool_output import tool_output_text
 
 
@@ -437,7 +437,7 @@ def compute_file_targeting_metrics(
 
 def _step_has_error(step: dict) -> bool:
     """Check if a step has at least one failed tool call."""
-    if step.get("error_count", 0) > 0:
+    if step_tool_error_count(step) > 0:
         return True
     return any(tool_call_failed(tc) for tc in step.get("tool_calls", []))
 

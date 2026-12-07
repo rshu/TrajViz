@@ -627,3 +627,18 @@ def shell_runs_search(command: str) -> bool:
     if not isinstance(command, str) or not command.strip():
         return False
     return any(_segment_runs_search(segment) for segment in _shell_segments(command))
+
+
+@functools.lru_cache(maxsize=4096)
+def shell_is_match_query(command: str) -> bool:
+    """Recognize a single grep-style search whose exit status can mean no matches."""
+    if any(operator in command for operator in ("<", ">", "`", "$(")):
+        return False
+    words = _shell_tokens(command)
+    if len(words) > 3 and words[0] == "cd" and words[2] == "&&":
+        if not words[1] or words[1].startswith("-") or not words[1].strip(_SHELL_PUNCTUATION):
+            return False
+        # A plain directory change is allowed with captured, empty diagnostics.
+        words = words[3:]
+    return (len(words) > 1 and words[0] in {"grep", "egrep", "fgrep", "rg"}
+            and all(word == "" or word.strip(_SHELL_PUNCTUATION) for word in words[1:]))

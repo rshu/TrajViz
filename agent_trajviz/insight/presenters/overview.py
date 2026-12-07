@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 import plotly.graph_objects as go
 
-from ...i18n import paired_text, text as ui_text
+from ...i18n import attrs as ui_attrs, paired_text, text as ui_text
 from ..formats.common import as_text
 from ..context_usage import PRESSURE_ALL_AGENTS, _explicit_compaction_events, step_occupancy_tokens
 from ..formatting import (
@@ -58,6 +58,23 @@ def _verdict_detail_html(detail: str) -> str:
     labels = [(_FIELDS[field][1] if field in _FIELDS else
                "可测量的模型耗时" if field == "measurable model duration" else field) for field in fields]
     return paired_text(detail, "已捕获证据不足：" + "、".join(labels))
+
+
+def _tool_verdict_text(status: str, detail: str, metrics: dict) -> tuple[str, dict]:
+    formats = {
+        "good": "{rate}% success across {count} calls",
+        "warn": "{rate}% success — {failures} failures out of {count} calls",
+        "bad": "{rate}% success — high failure rate across {count} calls",
+    }
+    args = {
+        "rate": str(metrics.get("tool_success_rate")),
+        "count": str(metrics.get("tool_call_count", 0)),
+        "failures": str(metrics.get("tool_fail", 0)),
+    }
+    template = formats.get(status)
+    if template and template.format(**args) == detail:
+        return template, args
+    return detail, {}
 
 
 def _rate_text(rate: float | None) -> str:
@@ -376,11 +393,17 @@ def build_overview_kpi_html(
         data_attr = ""
         jump_attr = ""
         extra_class = ""
+        tool_detail = ""
         if verdict_info:
             status, detail = verdict_info
             border_color = _status_colors.get(status, "#6b7280")
             extra_style = f" style='border-left:4px solid {border_color};'"
             title_attr = f" title='{html.escape(detail)}'"
+            if label == "Tool Success":
+                template, args = _tool_verdict_text(status, detail, metrics)
+                if args or detail in {"No tool calls", "Tool outcomes were not recorded for every call"}:
+                    title_attr = " " + ui_attrs(template, attribute="title", **args)
+                    tool_detail = ui_text(template, **args)
             data_attr = f" data-status='{html.escape(status)}'"
         if label == "Issues":
             extra_class = " ov-kpi-card--issues"
@@ -394,8 +417,7 @@ def build_overview_kpi_html(
         help_key = _label_to_help_key.get(label, "")
         help_attr = ""
         if help_key and help_key in HELP_TEXT:
-            from ...i18n import attrs
-            help_attr = " " + attrs(HELP_TEXT[help_key], attribute="data-help")
+            help_attr = " " + ui_attrs(HELP_TEXT[help_key], attribute="data-help")
         sparkline = ""
         if label in sparkline_data:
             sparkline = _build_sparkline_svg(sparkline_data[label])
@@ -428,7 +450,7 @@ def build_overview_kpi_html(
             vcolor = _status_colors.get(status, "#6b7280")
             extra_line = (
                 f"<div style='font-size:11px;color:{vcolor};margin-top:2px;'>"
-                f"{_verdict_detail_html(detail)}</div>"
+                f"{tool_detail or _verdict_detail_html(detail)}</div>"
             )
         value_html = ui_text("Unavailable") if label == "Wall-Clock" and value == "n/a" else html.escape(str(value))
         card_html.append(

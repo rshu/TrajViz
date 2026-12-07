@@ -26,7 +26,7 @@ from .parser import _optional_token_count, cache_read_share, spawned_child_sessi
 from .styles import WORKFLOW_CSS
 from .telemetry_quality import field_observed
 from .native_evidence import atif_metadata, atif_named_child_references, is_copied_context
-from .tool_failure import tool_call_failed
+from .tool_failure import step_tool_error_count, tool_call_failed
 from .tool_output import tool_output_text
 from .workflow_role import workflow_role
 from ..awe.summary import attribution_summary_html, primary_fault
@@ -732,7 +732,7 @@ def render_workflow_html(
         if err_kind == "tool":
             err_info = (
                 f'<span style="color:var(--wf-label-error)">'
-                f'{ui_text("{count} tool err", count=step["error_count"])}</span>'
+                f'{ui_text("{count} tool err", count=step_tool_error_count(step))}</span>'
             )
         elif err_kind == "system":
             err_info = (
@@ -877,8 +877,9 @@ def _format_step_header(step: dict) -> str:
         rows.append(("Finish", step["finish"]))
     if step["tool_call_count"] > 0:
         rows.append(("Tool calls", str(step["tool_call_count"])))
-    if step["error_count"] > 0:
-        rows.append(("Errors", str(step["error_count"])))
+    errors = step_tool_error_count(step)
+    if errors > 0:
+        rows.append(("Errors", str(errors)))
 
     if step.get("is_sub_agent"):
         rows.append(("Sub-agent", "Yes"))
@@ -1027,7 +1028,7 @@ def _format_tool_call_detail(p: dict) -> str:
     if tc_error:
         err_str = tc_error if isinstance(tc_error, str) else json.dumps(tc_error, indent=2, ensure_ascii=False)
         error_html = html.escape(err_str)
-    elif type(exit_code) is int and exit_code != 0:
+    elif has_error and type(exit_code) is int and exit_code != 0:
         error_html = ui_text("Exit code {code}", code=exit_code)
     if error_html:
         error_detail = (

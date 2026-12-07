@@ -187,7 +187,7 @@ def _parse_parts(
     parts_raw: list, *, opencode_part_source: tuple[int, str, list[int] | None] | None = None,
 ) -> tuple[list, list, int, bool, str]:
     """Parse raw parts into structured parts, tool calls, error count, reasoning flag, and preview."""
-    from .tool_failure import tool_call_failed
+    from .tool_failure import tool_call_reports_failure
 
     parts = []
     tool_calls = []
@@ -288,7 +288,7 @@ def _parse_parts(
             tc["metadata"] = metadata
             parts.append(tc)
             tool_calls.append(tc)
-            if tool_call_failed(tc):
+            if tool_call_reports_failure(tc):
                 errors += 1
             if not text_preview:
                 text_preview = f"[Tool: {tool_name}] {tc['title']}"
@@ -503,7 +503,7 @@ def complete_steps(steps: Iterable[Any], *, tokens_estimated: bool = False) -> l
     types are enforced as for loaded steps (:func:`_normalize_step`). Beyond
     defaults: ``index`` is the position; a tool call without ``status`` is
     ``"error"`` when it records a failure, else ``"completed"``;
-    ``error_count`` counts the failed calls; a step without ``parts`` gets
+    ``error_count`` counts recorded failure markers; a step without ``parts`` gets
     its ``text_preview`` and tool calls as parts; ``tokens["total"]`` defaults
     to the sum of the reported fields; ``duration`` to the span between
     ``time_created_ms`` and ``time_completed_ms``. With *tokens_estimated*,
@@ -512,7 +512,7 @@ def complete_steps(steps: Iterable[Any], *, tokens_estimated: bool = False) -> l
 
     Raises :class:`TypeError` for a step that is not a mapping.
     """
-    from .tool_failure import tool_call_failed
+    from .tool_failure import tool_call_reports_failure
     from .native_evidence import attach_source_refs, capture_step_fields, capture_tool_fields
 
     completed = []
@@ -570,7 +570,7 @@ def complete_steps(steps: Iterable[Any], *, tokens_estimated: bool = False) -> l
             for key, default in _TOOL_DEFAULTS.items():
                 tc.setdefault(key, copy.copy(default))
             if not tc.get("status"):
-                tc["status"] = "error" if tool_call_failed(tc) else "completed"
+                tc["status"] = "error" if tool_call_reports_failure(tc) else "completed"
             # Preview construction below reads tool_name before the final
             # normalization pass; incomplete custom calls still need a name.
             _normalize_tool_call(tc)
@@ -594,7 +594,7 @@ def complete_steps(steps: Iterable[Any], *, tokens_estimated: bool = False) -> l
             step["has_reasoning"] = any(isinstance(p, dict) and p.get("type") == "reasoning" for p in step["parts"])
         errors = step.get("error_count")
         if not isinstance(errors, int) or isinstance(errors, bool) or errors < 0:
-            step["error_count"] = sum(1 for tc in calls if tool_call_failed(tc))
+            step["error_count"] = sum(1 for tc in calls if tool_call_reports_failure(tc))
         step.setdefault("message_type", "")
         step.setdefault("is_compaction_checkpoint",
                         step.get("message_type") == "compaction" or step.get("role") == "compaction")

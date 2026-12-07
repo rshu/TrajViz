@@ -1,12 +1,12 @@
 """Simplified Chinese for comparison instructions and status messages."""
 
 ZH_CN = {
-    "Load a trajectory in the Overview tab first — it becomes the baseline for Run group and the compared trajectory for pairwise comparison.":
-        "请先在“概览”中加载一条轨迹：它将作为多轨迹对比的基线，以及两条轨迹对比中的待比较轨迹。",
-    "In Run group, upload one or more additional runs to scorecard against Overview.":
-        "在多轨迹对比中上传其他运行轨迹，即可与“概览”中的轨迹生成对比评分卡。",
-    "Load a trajectory in Overview, upload one or more comparison runs, then click Build scorecard.":
-        "在“概览”中加载一条轨迹，上传其他待对比轨迹，然后点击“生成对比评分卡”。",
+    "Run group uses the Overview trajectory as the baseline when one is loaded.":
+        "多轨迹对比使用“概览”中已加载的轨迹作为基线。",
+    "Pairwise comparison uses the Overview trajectory as the compared trajectory and the upload as the reference.":
+        "两条轨迹对比使用“概览”中的轨迹作为待比较轨迹，并使用上传的轨迹作为参考。",
+    "Add at least one run alongside the Overview baseline, or upload at least two runs. Then click Build scorecard.":
+        "在“概览”基线之外添加至少一条轨迹，或直接上传至少两条轨迹，然后点击“生成对比评分卡”。",
     "Load a trajectory in the Overview tab first — it will be the compared trajectory.":
         "请先在“概览”中加载一条轨迹，它将作为待比较轨迹。",
     "Load a trajectory in the Overview tab first.": "请先在“概览”中加载轨迹。",

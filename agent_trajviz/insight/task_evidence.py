@@ -20,7 +20,7 @@ from ..awe.native import _execution_tool
 from .tasks import _is_child
 from .shell_cmd import _shell_segments
 from .telemetry_quality import field_observed, tool_field_observed
-from .tool_failure import tool_call_failed
+from .tool_failure import tool_call_failed, tool_call_search_miss
 
 _NEXT = re.compile(r"^(?:next(?: steps?)?|remaining(?: work)?|still to do|下一步|剩余(?:工作|事项))\s*[:：]\s*(.*)$", re.I)
 
@@ -251,6 +251,8 @@ def _recorded_outcome(tool: dict, result=None) -> str:
         return "unknown"
     if tool_call_failed(tool):
         return "failed"
+    if tool_call_search_miss(tool):
+        return "succeeded"
     meta = tool.get("metadata") if isinstance(tool.get("metadata"), dict) else {}
     code = meta.get("exit_code", meta.get("exitCode", meta.get("exit")))
     if type(code) is not int and result is not None:

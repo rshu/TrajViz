@@ -138,17 +138,23 @@ def _request_comparison(comparison: Mapping[str, Any] | None) -> str:
 def render_matched_trials(report: Mapping[str, Any]) -> str:
     """Show exact page populations and keep observed differences descriptive."""
     window, coverage = report["window"], report["coverage"]
+    pairs = coverage["eligible_pairs"]
+    members = coverage["pinned_members"]
+    excluded = len(coverage["excluded_members"])
     parts = [_CSS, "<section class='tv-library-trials'><p><strong>", text("Matched trials"), "</strong> · <code>",
              _literal(report["cohort_name"], 200), "</code></p><p>",
-             text("{pairs} matched pairs · {members} pinned recordings · {excluded} excluded recordings",
-                  pairs=coverage["eligible_pairs"], members=coverage["pinned_members"], excluded=len(coverage["excluded_members"])),
+             text("{count} matched pair" if pairs == 1 else "{count} matched pairs", count=pairs), " · ",
+             text("{count} pinned recording" if members == 1 else "{count} pinned recordings", count=members), " · ",
+             text("{count} excluded recording" if excluded == 1 else "{count} excluded recordings", count=excluded),
              "</p><p class='trial-note'>", text("Matching uses the saved, user-declared metadata."), "</p><p class='trial-note'>",
              text("Differences describe these pinned recordings. Independence, causal effect and official outcomes are not established."), "</p>"]
     if any(row[side]["status"] in _REINDEXED for row in report["rows"] for side in ("baseline", "candidate")):
         parts.extend(("<p class='trial-note'>", text("These pins were saved under a different TrajViz version or index settings. "
                                                      "Save a new trial group from the refreshed library to compare the same recordings."), "</p>"))
-    parts.extend(("<p>", text("Measured page: {first}–{last} of {total} matched pairs.",
-        first=window["offset"] + 1 if window["returned"] else 0, last=window["offset"] + window["returned"], total=window["total_pairs"]), "</p>"))
+    page_template = ("Measured page: {first}–{last} of {total} matched pair." if window["total_pairs"] == 1
+                     else "Measured page: {first}–{last} of {total} matched pairs.")
+    parts.extend(("<p>", text(page_template, first=window["offset"] + 1 if window["returned"] else 0,
+                             last=window["offset"] + window["returned"], total=window["total_pairs"]), "</p>"))
     if not report["rows"]:
         parts.extend(("<p role='status'>", text("No matched pairs for these variants."), "</p>"))
     else:

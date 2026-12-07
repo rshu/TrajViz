@@ -56,6 +56,8 @@ ZH_CN = {
     "Coding Agent Trajectory Analysis Dashboard": "编程智能体轨迹分析面板",
     "Format": "格式", "Auto-detect": "自动识别", "Trajectory file": "轨迹文件",
     "Captured session": "已捕获的会话", "Load Trajectory": "加载轨迹", "Export HTML": "导出 HTML",
+    "This capture contains multiple sessions. Choose one in Captured session to continue.":
+        "此采集文件包含多个会话。请在「已捕获的会话」中选择一个后继续。",
     "Labels (optional)": "步骤标签（可选）", "Load Labels": "加载标签", "Contents": "目录",
     "Summary": "摘要", "Tools": "工具", "Agents": "智能体", "Context Utilization": "上下文使用",
     "Diagnostics": "诊断", "Deep Dive": "详细分析", "Labels": "步骤标签",
@@ -112,8 +114,10 @@ ZH_CN = {
     "Reference captured session": "参考轨迹中的会话", "Run Comparison": "开始对比",
     "Comparison runs (.json / .jsonl / .zstd / .zip) — select one or more": "待对比轨迹（.json / .jsonl / .zstd / .zip）——可选择多个文件",
     "Build scorecard": "生成对比评分卡",
-    "_The uploaded trajectory is treated as the **reference/baseline**; the trajectory loaded on the Overview tab is the **compared** one._": "_上传的轨迹用作**参考／基线**；“概览”中已加载的轨迹用作**待比较轨迹**。_",
-    "_The trajectory loaded in **Overview** is included as the **baseline**. Upload one or more additional runs of the same task (different models, harnesses, or prompts). Builds a metrics scorecard, agent timeline, behavioral similarity, tool/skill coverage, action/file matrices, and waste patterns vs the Overview run. For a full pairwise report, use **Pairwise comparison** below._": "_“概览”中已加载的轨迹将作为**基线**。上传同一任务的其他运行轨迹（可使用不同模型、运行框架或提示词），即可生成指标评分卡、智能体时间线、行为相似度、工具／技能覆盖率、操作／文件矩阵及相对基线的浪费模式。完整的两轨迹报告请使用下方的**两条轨迹对比**。_",
+    "_Upload the **reference** trajectory. The **compared** trajectory comes from Overview. To compare phases, load labels for the Overview trajectory and upload the reference labels._":
+        "_上传**参考**轨迹。“概览”中的轨迹作为**待比较**轨迹。如需比较各阶段，请加载“概览”轨迹的标签，并上传参考轨迹的标签。_",
+    "_Upload runs of the same task. If a trajectory is loaded in **Overview**, it is the **baseline**. Otherwise, the first successfully loaded upload is the baseline._":
+        "_上传同一任务的运行轨迹。如果在**概览**中加载了轨迹，该轨迹将作为**基线**。否则，第一条成功加载的上传轨迹将作为基线。_",
     "Step Count by Phase — Reference vs Compared": "各阶段步骤数——参考与待比较轨迹",
     "Duration by Phase — Reference vs Compared": "各阶段耗时——参考与待比较轨迹",
     "Failure Patterns": "失败模式", "Anti-Pattern Summary": "低效模式摘要", "Tool Sequence Patterns": "工具序列模式",

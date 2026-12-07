@@ -60,12 +60,17 @@ def _reply_language_choice(value) -> str:
     return "Simplified Chinese" if isinstance(value, str) and is_chinese(value) else "English"
 
 
-def layout() -> SettingsRefs:
-    defaults = nonsecret_settings()
+def preferences_browser_state() -> gr.BrowserState:
     # Only public connection preferences enter this storage. A stable identifier
     # lets those preferences survive app restarts; this is never a key store.
-    browser_state = gr.BrowserState({}, storage_key="trajviz-connection-settings-v1",
-                                    secret="trajviz-nonsecret-preferences-v1")
+    return gr.BrowserState({}, storage_key="trajviz-connection-settings-v1",
+                           secret="trajviz-nonsecret-preferences-v1")
+
+
+def layout(browser_state: gr.BrowserState | None = None) -> SettingsRefs:
+    defaults = nonsecret_settings()
+    if browser_state is None:
+        browser_state = preferences_browser_state()
     with gr.Column(elem_id="app-settings"):
         gr.Markdown("Configure AI analysis and Suggest fixes. Apply changes before running analysis.",
                     elem_classes=["settings-intro"])
@@ -286,13 +291,16 @@ def bind(refs: SettingsRefs, shared: SharedState, sidebar, overview, app, *, mod
         defaults = nonsecret_settings()
         message = "Using environment defaults. API keys stay in the current session."
         remember = True
-        cleaned = {}
+        # The page may load before browser state has hydrated. An empty
+        # startup value must not replace preferences already stored locally.
+        cleaned = gr.skip()
         active = None
         if isinstance(saved, dict) and saved.get("version") == 1 and isinstance(saved.get("values"), dict):
             candidate = {name: saved["values"].get(name, defaults[name]) for name in _FIELDS}
             try:
                 restored = build_session_settings(**candidate, api_key="", clear_api_key=True)
             except ValueError:
+                cleaned = {}
                 message = "Saved connection details were invalid; using environment defaults."
             else:
                 active = restored

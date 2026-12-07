@@ -89,6 +89,14 @@ def test_unfamiliar_findings_are_not_mistaken_for_application_labels():
     assert "{count} tool calls recorded failures" not in _keys(body)
 
 
+def test_saved_case_localizes_known_status_badges_and_preserves_unknown_statuses():
+    case = {"agent": "agent", "instance_id": "task", "resolved": False, "blame_status": "primary", "faults": []}
+    keys = _keys(render.case_html(case))
+    assert {"failed", "primary"} <= set(keys)
+    unknown = render.case_html({**case, "blame_status": "<custom>"})
+    assert "&lt;custom&gt;" in unknown and "<custom>" not in _keys(unknown)
+
+
 def test_saved_csv_and_markdown_are_not_translated_as_ui_chrome():
     run = SimpleNamespace(artifacts={
         "result.csv": "Agent,Outcome\nAt a glance,Recorded findings\n",
@@ -168,7 +176,9 @@ def test_import_in_chinese_translates_only_owned_filter_sentinels():
     assert outputs[2].value == "All agents"
     assert outputs[3]["choices"] == [("所有结果", "All outcomes"), ("已解决", "solved"), ("失败", "failed"), ("未知", "unknown")]
     assert outputs[3]["value"] == "All outcomes"
-    assert outputs[5].choices == render.case_options(run)
+    assert outputs[5].choices == [("Agent / task-a · 失败", "case-agent"),
+                                  ("All outcomes / task-b · 未知", "case-outcomes")]
+    assert render.case_options(run, query="失败", language="zh-CN") == [("Agent / task-a · 失败", "case-agent")]
     assert outputs[0] is run and vars(run) == before
     # Existing direct users retain the default English labels and canonical reset.
     english = awe_tab._load_outputs(run, "Imported run")
@@ -191,8 +201,8 @@ def test_language_change_rebuilds_current_choices_without_resetting_selection_or
         awe_tab.bind(refs, app, language=language)
 
     change = _callback(app, "on_awe_language_change")
-    assert change.outputs == [refs.agent, refs.outcome]
-    assert change.inputs == [refs.run, language]
+    assert change.outputs == [refs.agent, refs.outcome, refs.case]
+    assert change.inputs == [refs.run, language, refs.agent, refs.outcome, refs.query]
     chinese = change.fn(run, "zh-CN")
     english = change.fn(run, "en")
     for updates in (chinese, english):
@@ -204,6 +214,10 @@ def test_language_change_rebuilds_current_choices_without_resetting_selection_or
         assert "failed" in [value for _, value in updates[1]["choices"]]
     assert chinese[0]["choices"][0] == ("所有智能体", "All agents")
     assert english[0]["choices"][0] == ("All agents", "All agents")
+    assert change.fn(run, "zh-CN", "Agent", "failed", "task-a")[2]["choices"] == [
+        ("Agent / task-a · 失败", "case-agent")]
+    assert change.fn(run, "en", "Agent", "failed", "失败")[2]["choices"] == [
+        ("Agent / task-a · failed", "case-agent")]
     load.assert_not_called()
     operation.assert_not_called()
     assert vars(run) == before

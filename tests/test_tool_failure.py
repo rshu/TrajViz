@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import unittest
 
+from agent_trajviz.insight.parser import complete_steps
 from agent_trajviz.insight.tool_failure import (
     status_failed,
     step_has_success,
     tool_call_error_kind,
     tool_call_failed,
     step_error_kind,
+    step_tool_error_count,
 )
 
 
@@ -24,6 +26,39 @@ class ToolFailureTests(unittest.TestCase):
         self.assertFalse(tool_call_failed({"status": "completed", "metadata": {"exit": 0}}))
         self.assertTrue(tool_call_failed({"status": "completed", "error_type": "ENOENT"}))
         self.assertTrue(tool_call_failed({"status": "completed", "error": "boom"}))
+
+    def test_completed_search_misses_are_not_failures(self):
+        search = {
+            "tool_name": "shell", "status": "completed",
+            "input": {"command": "cd '/work tree' && grep -n 'missing$' file.py"},
+            "output": "(no output)\nExited with code 1", "metadata": {"exit": 1},
+        }
+        self.assertFalse(tool_call_failed(search))
+        self.assertFalse(tool_call_failed({**search, "input": {"command": "rg -c absent src"}, "output": "0"}))
+        for command in ("grep query file | head", "pytest -q && grep query file", "find .", "grep query file 2>/dev/null"):
+            with self.subTest(command=command):
+                self.assertTrue(tool_call_failed({**search, "input": {"command": command}}))
+        for evidence in ({"output": "cd: no such file or directory"}, {"error": "permission denied"},
+                         {"metadata": {"exit": 2}}, {"metadata": {"exit": 1, "truncated": True}},
+                         {"metadata": {"exit": 1, "exit_code": 2}},
+                         {"metadata": {"exit": 1, "output_available": False}},
+                         {"metadata": {"exit": 1, "field_evidence": {"tool_outputs": {"status": "partial"}}}},
+                         {"status": "error"}, {"tool_name": ["shell"]}):
+            with self.subTest(evidence=evidence):
+                self.assertTrue(tool_call_failed({**search, **evidence}))
+
+    def test_recorded_error_count_stays_stable_while_analysis_excludes_search_misses(self):
+        search = {
+            "tool_name": "shell", "status": "completed", "input": {"command": "grep query file"},
+            "output": "", "metadata": {"exit": 1},
+        }
+        failure = {**search, "metadata": {"exit": 2}}
+        step = {"role": "assistant", "error_count": 2, "tool_calls": [search, failure]}
+        corrected, unexplained = complete_steps([step, {**step, "error_count": 3}])
+        self.assertEqual(corrected["error_count"], 2)
+        self.assertEqual(step_tool_error_count(corrected), 1)
+        self.assertEqual(step_tool_error_count(unexplained), 3)
+        self.assertIsNone(step_error_kind({**step, "tool_calls": [search], "error_count": 1}))
 
     def test_error_kind_system_vs_tool(self):
         self.assertEqual(tool_call_error_kind({"tool_name": "Read"}), "system")

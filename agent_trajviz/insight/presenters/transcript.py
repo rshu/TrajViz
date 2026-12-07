@@ -114,7 +114,7 @@ def _tool_call_html(part: dict) -> str:
     error = part.get("error")
     metadata = part.get("metadata")
     exit_code = metadata.get("exit") if isinstance(metadata, dict) else None
-    if not error and type(exit_code) is int and exit_code != 0:
+    if is_error and not error and type(exit_code) is int and exit_code != 0:
         error = f"Exit code {exit_code}"
     if error:
         body.append(f"<div class='tv-io-label'>Error</div><pre>{_esc(_plain(error))}</pre>")

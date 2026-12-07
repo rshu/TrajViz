@@ -8,6 +8,8 @@ from dataclasses import dataclass
 import gradio as gr
 import plotly.graph_objects as go
 
+from ...api import FORMATS, load
+from ...errors import LoadError
 from ...i18n import text as ui_text
 
 from ..charts import build_run_group_agent_timeline
@@ -26,14 +28,14 @@ from .upload import UploadRefs
 
 _CMP_STATUS_PLACEHOLDER = (
     "<div style='padding:2em;color:var(--ov-muted);text-align:center;font-size:14px;'>"
-    f"{ui_text('Load a trajectory in the Overview tab first — it becomes the baseline for Run group and the compared trajectory for pairwise comparison.')}"
-    "<br><span style='font-size:12px;'>"
-    f"{ui_text('In Run group, upload one or more additional runs to scorecard against Overview.')}"
-    "</span></div>"
+    f"{ui_text('Run group uses the Overview trajectory as the baseline when one is loaded.')}"
+    "<br>"
+    f"{ui_text('Pairwise comparison uses the Overview trajectory as the compared trajectory and the upload as the reference.')}"
+    "</div>"
 )
 _RG_SCORECARD_PLACEHOLDER = (
     "<div style='padding:1em;color:var(--ov-muted);text-align:center;'>"
-    f"{ui_text('Load a trajectory in Overview, upload one or more comparison runs, then click Build scorecard.')}</div>"
+    f"{ui_text('Add at least one run alongside the Overview baseline, or upload at least two runs. Then click Build scorecard.')}</div>"
 )
 
 
@@ -66,8 +68,8 @@ def _reset_comparison():
         gr.update(value=_empty_cmp_fig(200), visible=False),
         "",
         "",
-        _empty_cmp_fig(380),
-        _empty_cmp_fig(380),
+        gr.update(value=None, visible=False),
+        gr.update(value=None, visible=False),
     )
 
 
@@ -96,13 +98,8 @@ def layout() -> ComparisonRefs:
         cmp_status_html = gr.HTML(_CMP_STATUS_PLACEHOLDER)
         with gr.Accordion("Run group (N trajectories)", open=True, elem_classes=["per-message-acc"]):
             gr.Markdown(
-                "_The trajectory loaded in **Overview** is included as the "
-                "**baseline**. Upload one or more additional runs of the same "
-                "task (different models, harnesses, or prompts). Builds a "
-                "metrics scorecard, agent timeline, behavioral similarity, "
-                "tool/skill coverage, action/file matrices, and waste patterns "
-                "vs the Overview run. For a full pairwise report, use "
-                "**Pairwise comparison** below._",
+                "_Upload runs of the same task. If a trajectory is loaded in **Overview**, it is the **baseline**. "
+                "Otherwise, the first successfully loaded upload is the baseline._",
             )
             with gr.Row(equal_height=True):
                 rg_format_selector = gr.Dropdown(
@@ -164,9 +161,8 @@ def layout() -> ComparisonRefs:
                 )
             with gr.Row(equal_height=False):
                 gr.Markdown(
-                    "_The uploaded trajectory is treated as the "
-                    "**reference/baseline**; the trajectory loaded on the "
-                    "Overview tab is the **compared** one._",
+                    "_Upload the **reference** trajectory. The **compared** trajectory comes from Overview. "
+                    "To compare phases, load labels for the Overview trajectory and upload the reference labels._",
                 )
                 cmp_run_btn = gr.Button(
                     "Run Comparison",
@@ -178,10 +174,10 @@ def layout() -> ComparisonRefs:
             cmp_report_html = gr.HTML("")
             with gr.Row(equal_height=True):
                 cmp_phase_count_chart = gr.Plot(
-                    show_label=False, label="Step Count by Phase — Reference vs Compared"
+                    show_label=False, label="Step Count by Phase — Reference vs Compared", visible=False,
                 )
                 cmp_phase_duration_chart = gr.Plot(
-                    show_label=False, label="Duration by Phase — Reference vs Compared"
+                    show_label=False, label="Duration by Phase — Reference vs Compared", visible=False,
                 )
     return ComparisonRefs(
         cmp_status_html=cmp_status_html,
@@ -248,14 +244,15 @@ def bind(refs: ComparisonRefs, shared: SharedState, upload: UploadRefs, *, load_
 
     def on_run_comparison(ref_file, anchor_file, ref_format, ref_labels_file, cmp_labels_file, overview_run, dark,
                           ref_session=None):
-        empty_fig = _empty_cmp_fig(380)
+        phase_count_chart = gr.update(value=None, visible=False)
+        phase_duration_chart = gr.update(value=None, visible=False)
 
         if overview_run is None or not overview_run.steps:
             return (
                 "<div style='color:var(--ov-warn);padding:1em;text-align:center;'>"
                 f"{ui_text('Load a trajectory in the Overview tab first — it will be the compared trajectory.')}</div>",
-                empty_fig,
-                empty_fig,
+                phase_count_chart,
+                phase_duration_chart,
                 "<div style='padding:2em;color:var(--ov-muted);text-align:center;'>"
                 f"{ui_text('Load a trajectory in the Overview tab first.')}</div>",
             )
@@ -264,8 +261,8 @@ def bind(refs: ComparisonRefs, shared: SharedState, upload: UploadRefs, *, load_
             return (
                 "<div style='color:var(--ov-warn);padding:1em;text-align:center;'>"
                 f"{ui_text('Upload a reference trajectory first.')}</div>",
-                empty_fig,
-                empty_fig,
+                phase_count_chart,
+                phase_duration_chart,
                 "<div style='padding:2em;color:var(--ov-muted);text-align:center;'>"
                 f"{ui_text('Upload a reference trajectory.')}</div>",
             )
@@ -275,15 +272,13 @@ def bind(refs: ComparisonRefs, shared: SharedState, upload: UploadRefs, *, load_
         if anchor_file is not None:
             anchor_path = anchor_file if isinstance(anchor_file, str) else anchor_file.name
 
-        if ref_session:
-            from ...api import load
-            from ...errors import LoadError
-            try:
-                reference = loaded_run(load(ref_path, format=ref_format or None, session_id=ref_session))
-            except LoadError as exc:
-                reference = LoadedRun(ref_path, {"_error": str(exc)})
-        else:
-            reference = load_run(ref_path, ref_format or None)
+        hint = (ref_format or None) if ref_session or ref_format in FORMATS else None
+        reference_run = None
+        try:
+            reference_run = load(ref_path, format=hint, session_id=ref_session or None)
+            reference = loaded_run(reference_run)
+        except LoadError as exc:
+            reference = LoadedRun(ref_path, {"_error": str(exc)})
         compared = loaded_run(overview_run)
 
         result = run_comparison(
@@ -303,8 +298,6 @@ def bind(refs: ComparisonRefs, shared: SharedState, upload: UploadRefs, *, load_
             cmp_tokens_estimated=compared.tokens_estimated,
         )
 
-        phase_count_fig = empty_fig
-        phase_duration_fig = empty_fig
         ref_labels_path = (
             ref_labels_file
             if isinstance(ref_labels_file, str)
@@ -316,7 +309,7 @@ def bind(refs: ComparisonRefs, shared: SharedState, upload: UploadRefs, *, load_
             else (cmp_labels_file.name if cmp_labels_file else None)
         )
         label_notice = ""
-        if ref_labels_path and cmp_labels_path:
+        if reference_run is not None and ref_labels_path and cmp_labels_path:
             try:
                 from ..charts import (
                     build_phase_count_comparison_chart,
@@ -328,12 +321,12 @@ def bind(refs: ComparisonRefs, shared: SharedState, upload: UploadRefs, *, load_
 
                 ref_labels = load_labeled_json(ref_labels_path)
                 cmp_labels = load_labeled_json(cmp_labels_path)
-                validate_labels_for_run(ref_labels, reference)
-                validate_labels_for_run(cmp_labels, compared)
+                validate_labels_for_run(ref_labels, reference_run)
+                validate_labels_for_run(cmp_labels, overview_run)
                 # Uploaded sidecars: use the runs already loaded here, never a
                 # ``trajectory_file`` path a sidecar names on this server.
-                ref_agg = aggregate_labels(ref_labels, trajectory=reference)
-                cmp_agg = aggregate_labels(cmp_labels, trajectory=compared)
+                ref_agg = aggregate_labels(ref_labels, trajectory=reference_run)
+                cmp_agg = aggregate_labels(cmp_labels, trajectory=overview_run)
                 ref_label_name = os.path.basename(ref_path) if ref_path else "reference"
                 cmp_label_name = os.path.basename(compared.path) or "compared"
                 phase_count_fig = build_phase_count_comparison_chart(
@@ -350,6 +343,8 @@ def bind(refs: ComparisonRefs, shared: SharedState, upload: UploadRefs, *, load_
                     cmp_label=cmp_label_name,
                     dark=bool(dark),
                 )
+                phase_count_chart = gr.update(value=phase_count_fig, visible=bool(phase_count_fig.data))
+                phase_duration_chart = gr.update(value=phase_duration_fig, visible=bool(phase_duration_fig.data))
             except Exception as exc:
                 import logging
 
@@ -370,7 +365,7 @@ def bind(refs: ComparisonRefs, shared: SharedState, upload: UploadRefs, *, load_
                 f"{ui_text('Comparison failed — see the report panel for details.')}</div>"
             )
 
-        return (result["report_html"], phase_count_fig, phase_duration_fig, status + label_notice)
+        return (result["report_html"], phase_count_chart, phase_duration_chart, status + label_notice)
 
     refs.cmp_run_btn.click(
         fn=on_run_comparison,

@@ -264,6 +264,19 @@ class SettingsHttpTests(unittest.TestCase):
         self.assertEqual(remembered, {})
         self.assertEqual(self.calls, [])
 
+    def test_restore_must_read_mounted_preferences_and_preserve_empty_startup_storage(self):
+        for handler in ("on_restore_settings", "on_awe_restore"):
+            with self.subTest(handler=handler):
+                restore = _function(self.app, handler)
+                [preferences] = restore.inputs
+                self.assertIsInstance(preferences, gr.BrowserState)
+                self.assertIn(preferences, self.app.children)
+                outputs = restore.fn({})
+                self.assertEqual(outputs[restore.outputs.index(preferences)], gr.skip())
+                if handler == "on_awe_restore":
+                    self.assertTrue(any(isinstance(value, str) and "No evaluation session settings applied." in value
+                                        for value in outputs))
+
 
 class SettingsDefaultPrivacyTests(unittest.TestCase):
     def test_credential_bearing_environment_url_never_reaches_browser_defaults(self):

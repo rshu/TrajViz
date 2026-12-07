@@ -46,6 +46,9 @@ def _display_history(history) -> list:
 
 
 def layout() -> SidebarRefs:
+    # The preference component must mount before the page-load callback,
+    # even when the analysis panel is closed and Settings is inactive.
+    settings_preferences = settings_ui.preferences_browser_state()
     with gr.Sidebar(
         label="AI Trajectory Analysis",
         position="right",
@@ -94,7 +97,7 @@ def layout() -> SidebarRefs:
                     )
                 analysis_clear = gr.Button("Clear chat", size="sm", variant="secondary")
             with gr.Tab("Settings", elem_id="analysis-settings-tab"):
-                settings_refs = settings_ui.layout()
+                settings_refs = settings_ui.layout(settings_preferences)
     return SidebarRefs(
         analysis_sidebar=analysis_sidebar,
         analysis_status=analysis_status,

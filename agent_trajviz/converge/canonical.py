@@ -526,7 +526,8 @@ def assign_effect_labels(
             continue
         if own_tc is not None:
             metadata = own_tc.get("metadata", {})
-            if isinstance(metadata, dict) and metadata.get("exit") not in (None, 0):
+            if (isinstance(metadata, dict) and metadata.get("exit") not in (None, 0)
+                    and tool_call_failed(own_tc)):
                 a.effect_label = "failed"
                 a.effect_detail["reason"] = f"exit_code_{metadata['exit']}"
                 continue
