@@ -26,14 +26,14 @@ logger = logging.getLogger(__name__)
 # Maximum steps to process — keeps rendering, metrics, and charts bounded.
 MAX_STEPS = 2000
 
-LoadErrorCode = Literal["not_found", "mismatch", "unknown", "read_error", "analysis_error"]
+LoadErrorCode = Literal["not_found", "mismatch", "unknown", "read_error", "analysis_error", "choose_session"]
 
 _NOISY_ROOT_CAUSE_FORMATS = NOISY_ROOT_CAUSE_FORMATS  # kept for importers of the old name
 
 
 @dataclass(frozen=True)
 class LoadError:
-    """Failed ingest. Messages are plain text — the UI packer wraps HTML."""
+    """Ingest awaiting a choice or blocked by an error. Messages are plain text."""
 
     code: LoadErrorCode
     message: str
@@ -127,6 +127,8 @@ def load_session(path: str, format_hint: str = "", *, session_id: str | None = N
     except TrajectoryLoadError as exc:
         if exc.code == "mismatch":
             return LoadError(code="mismatch", message=str(exc), selected=hint, detected=exc.detected)
+        if exc.code == "ambiguous_session" and exc.sessions:
+            return LoadError(code="choose_session", message=str(exc))
         if exc.code == "unknown_format":
             return LoadError(
                 code="unknown",

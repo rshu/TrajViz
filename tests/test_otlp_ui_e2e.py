@@ -148,6 +148,30 @@ def test_selection_error_clears_the_previous_capture_and_export(tmp_path, browse
     assert disabled["value"] is None and disabled["interactive"] is False
 
 
+def test_valid_multi_session_capture_prompts_and_clears_previous_trajectory(tmp_path, browser_session):
+    _, archive = _bundle(tmp_path)
+    first = load.do_load(str(archive), session_id="demo-session", request=browser_session)
+    export = upload.prepare_html_export(first["state_run"], request=browser_session)
+    assert export["interactive"] is True
+
+    waiting = load.do_load(str(archive), request=browser_session)
+    assert waiting["state_run"] is None and waiting["state_steps"] == [] and waiting["state_raw"] == {}
+    assert waiting["export_btn"]["interactive"] is False and waiting["export_btn"]["value"] is None
+    assert waiting["issues_html"] == "" and waiting["metrics_md"] == ""
+    banner = waiting["summary_banner"]["value"]
+    assert "role='status'" in banner
+    assert "Choose one in Captured session to continue." in banner
+    assert "Error" not in banner and "session_id" not in banner
+    assert not upload.prepare_html_export(waiting["state_run"], request=browser_session)["interactive"]
+
+    second = load.do_load(str(archive), session_id="second-session", request=browser_session)
+    assert second["state_run"].raw["_otel"]["session_id"] == "second-session"
+    assert "Choose one" not in second["summary_banner"]["value"]
+    replacement = upload.prepare_html_export(second["state_run"], request=browser_session)
+    assert replacement["interactive"] is True
+    assert not Path(export["value"]).exists()
+
+
 def test_late_otlp_envelope_ui_session_inspection_is_not_prefix_limited(tmp_path):
     source = tmp_path / "late-capture.json"
     batches = [json.loads(line) for line in (FIXTURE / "claude_code_traces.jsonl").read_text().splitlines()]

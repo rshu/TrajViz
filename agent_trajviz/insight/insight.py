@@ -90,6 +90,9 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
 
         sidebar_refs = sidebar.layout()
         settings_refs = sidebar_refs.settings
+        # AWE's saved workspace is hidden on startup. Restore its browser
+        # preferences from a component that mounts with the dashboard.
+        awe_preferences = awe_tab.preferences_browser_state() if allow_server_paths else None
         configured_library = library_path if allow_server_paths else None
         upload_refs = upload.layout(library_path=configured_library) if configured_library else upload.layout()
         with upload_refs.upload_accordion:
@@ -129,7 +132,8 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
                     ):
                         attribution = attribution_tab.layout(allow_server_paths=allow_server_paths, embedded=True)
                 with gr.Column(visible=False, elem_id="awe-saved-workspace") as saved_workspace:
-                    awe = awe_tab.layout(allow_server_paths=allow_server_paths, embedded=True)
+                    awe = awe_tab.layout(allow_server_paths=allow_server_paths, embedded=True,
+                                         browser_state=awe_preferences)
             comparison = comparison_tab.layout()
             workflow = workflow_tab.layout(workflow_load_record)
             prompt = prompt_tab.layout()
@@ -156,9 +160,12 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
 
         def on_awe_workspace_select(run, mode):
             mode = "saved" if mode == "saved" else "inspection"
+            # A preceding tab selection may still return the old radio value.
+            # Reaffirm this event's selection along with its workspace update.
             return (
                 mode, *_workspace_visibility(run, mode, is_awe=True),
                 gr.update(visible=mode == "inspection"), gr.update(visible=mode == "saved"),
+                gr.update(value=mode),
             )
 
         # The two AWE views retain their own data. Only the saved-run view hides
@@ -175,7 +182,8 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
                            outputs=[*workspace_outputs, awe_source], api_name=False, **workspace_events)
         awe_source.input(
             fn=on_awe_workspace_select, inputs=[shared.state_run, awe_source],
-            outputs=[state_awe_mode, *workspace_outputs, trajectory_workspace, saved_workspace], api_name=False,
+            outputs=[state_awe_mode, *workspace_outputs, trajectory_workspace, saved_workspace, awe_source],
+            api_name=False,
             trigger_mode="always_last", **workspace_events,
         )
 

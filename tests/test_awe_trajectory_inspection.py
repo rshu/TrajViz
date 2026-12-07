@@ -67,6 +67,8 @@ def test_uses_bundled_ledger_and_symptoms_without_reference_execution_or_source_
     assert result["workflow_indices"] == [17, 29]
     assert result["summary"]["failed_calls"] == 1
     assert result["summary"]["later_successes"] == 1
+    recovery_finding = next(finding for finding in result["findings"] if finding["kind"] == "later_success")
+    assert recovery_finding["title"] == "1 failed action has a later successful call"
     assert result["recovery"][0]["step_indices"] == [17, 29]
     json.dumps(result, allow_nan=False)
 

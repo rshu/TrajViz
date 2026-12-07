@@ -113,7 +113,36 @@ def test_misaligned_pairwise_labels_do_not_invent_phase_charts(app, tmp_path):
         result = _handler(app, "on_run_comparison").fn(str(reference), None, "", str(bad), str(good), run, False)
     assert result[0] == "core comparison"
     assert "Label comparison unavailable" in result[3]
-    assert not result[1].data and not result[2].data
+    for chart in result[1:3]:
+        assert not chart["visible"] and chart["value"] is None
+
+
+def test_pairwise_labels_keep_opencode_source_identity(app, tmp_path):
+    from tests.test_concurrency_isolation import _write_opencode
+
+    reference = tmp_path / "reference.json"
+    compared = tmp_path / "compared.json"
+    _write_opencode(reference, title="Reference run", assistant_steps=1, input_tokens=100)
+    _write_opencode(compared, title="Compared run", assistant_steps=1, input_tokens=200)
+    ref_labels = tmp_path / "reference-labels.json"
+    ref_labels.write_text(json.dumps({"taxonomy_version": "v1", "steps": [
+        {"index": 1, "phase": "understand", "action": "code_reading", "duration_s": 2.0},
+    ]}), encoding="utf-8")
+    cmp_labels = tmp_path / "compared-labels.json"
+    cmp_labels.write_text(json.dumps({"taxonomy_version": "v1", "steps": [
+        {"index": 1, "phase": "understand", "action": "code_reading", "duration_s": 3.0},
+    ]}), encoding="utf-8")
+    loaded = tv.load(compared)
+    assert loaded.format == "opencode" and loaded.sha256
+    handler = _handler(app, "on_run_comparison").fn
+    report, counts, durations, status = handler(str(reference), None, "", str(ref_labels), str(cmp_labels), loaded, False)
+    assert "Comparison complete" in status and "Label comparison unavailable" not in status
+    assert "reference.json" in report and "compared.json" in report
+    assert counts["visible"] and [list(trace.y) for trace in counts["value"].data] == [[1], [1]]
+    assert durations["visible"] and [list(trace.y) for trace in durations["value"].data] == [[2.0], [3.0]]
+    _, counts, durations, _ = handler(str(reference), None, "", None, str(cmp_labels), loaded, False)
+    assert not counts["visible"] and counts["value"] is None
+    assert not durations["visible"] and durations["value"] is None
 
 
 def test_label_badge_stays_mounted_and_reflects_the_sidecar(app, tmp_path):

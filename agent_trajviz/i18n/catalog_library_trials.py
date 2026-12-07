@@ -129,11 +129,16 @@ ZH_CN = {
     "{partial} partial observations": "{partial} 条部分已知的观测",
     "{count} sub-agent transcripts missing": "缺少 {count} 个子智能体对话记录",
     "Known subtotal change: {value}": "已知小计变化：{value}",
-    "{pairs} matched pairs · {members} pinned recordings · {excluded} excluded recordings":
-        "{pairs} 个匹配对 · {members} 个固定记录 · {excluded} 个排除记录",
+    "{count} matched pair": "{count} 个匹配对",
+    "{count} matched pairs": "{count} 个匹配对",
+    "{count} pinned recording": "{count} 个固定记录",
+    "{count} pinned recordings": "{count} 个固定记录",
+    "{count} excluded recording": "{count} 个排除记录",
+    "{count} excluded recordings": "{count} 个排除记录",
     "Matching uses the saved, user-declared metadata.": "匹配使用已保存的用户声明元数据。",
     "Differences describe these pinned recordings. Independence, causal effect and official outcomes are not established.":
         "差异描述这些固定记录。尚未确定独立性、因果效果或正式结果。",
+    "Measured page: {first}–{last} of {total} matched pair.": "本页测量：共 {total} 个匹配对中的第 {first}–{last} 个。",
     "Measured page: {first}–{last} of {total} matched pairs.": "本页测量：共 {total} 个匹配对中的第 {first}–{last} 个。",
     "No matched pairs for these variants.": "这些方案没有匹配对。",
     "Candidate minus baseline · this measured page": "候选减去基线 · 本页测量",

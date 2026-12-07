@@ -7,7 +7,7 @@ from typing import Literal, TypedDict
 
 from agent_trajviz.tool_vocab import SPAWN_TOOL_NAMES
 
-from .tool_failure import tool_call_failed
+from .tool_failure import step_tool_error_count, tool_call_failed
 from .native_evidence import get_field_evidence, is_copied_context, is_deterministic_step, spans_atif_archive_members
 from .telemetry_quality import (complete_field, evidence_quality, is_atif_step, is_evidence_step, measurement_step, usable_count)
 
@@ -580,7 +580,7 @@ def build_message_metrics(steps: list[dict]) -> list[dict]:
             # replaces published the output count itself as a ratio.
             "output_input_ratio": (tok_output / tok_input) if tok_input > 0 else None,
             "tool_calls": s.get("tool_call_count", 0),
-            "errors": s.get("error_count", 0),
+            "errors": step_tool_error_count(s),
             "tool_time_sum": tool_time_sum,
             "tool_time_share": (tool_time_sum / duration) if duration and duration > 0 else 0.0,
             "reasoning_parts": part_counts.get("reasoning", 0),
@@ -1621,7 +1621,7 @@ def compute_agent_summary(steps: list[dict], raw: dict) -> list[dict]:
         if isinstance(dur, (int, float)) and (not is_otel_step(s) or s["_otel"].get("kind") == "model_request"):
             d["total_duration_s"] += dur
         d["tool_call_count"] += s.get("tool_call_count", 0)
-        d["error_count"] += s.get("error_count", 0)
+        d["error_count"] += step_tool_error_count(s)
 
     # Build spawning map from native Claude Code child transcripts.
     spawned_by_map: dict[str, str] = {}  # agent_id -> spawned_by_tool_call_id

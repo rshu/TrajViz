@@ -31,11 +31,28 @@ _SAVED_VIEWS = (
 # wrapper. Track the native radio for display while retaining lazy mounting.
 CSS = (
     "#awe-saved-layout:has(#awe-saved-view input:checked) .awe-saved-pane {display:none!important;}\n"
+    "#awe-case-selector .wrap {max-height:12rem;overflow-y:auto;overscroll-behavior:contain;}\n"
+    "#awe-case-selector .wrap label {min-width:0;overflow-wrap:anywhere;}\n"
+    "@media(max-width:620px){#awe-saved-import{flex-direction:column;align-items:stretch;}"
+    "#awe-saved-import>*{width:100%;min-width:0!important;}}\n"
 ) + "\n".join(
     f'#awe-saved-layout:has(#awe-saved-view input[value={json.dumps(view)}]:checked) '
     f'#awe-saved-pane-{name} {{display:flex!important;}}'
     for view, name in _SAVED_VIEWS
 )
+
+# Gradio gives each radio choice its own input name. Restore a common group name
+# on focus and before keyboard navigation in case Gradio has refreshed the labels.
+_CASE_RADIO_GROUP = """() => {
+    const groupCaseChoices = (event) => {
+        if (!event.target.matches?.('#awe-case-selector input[type="radio"]')) return;
+        document.querySelectorAll('#awe-case-selector input[type="radio"]').forEach((radio) => {
+            radio.name = 'trajviz-awe-case';
+        });
+    };
+    document.addEventListener('focusin', groupCaseChoices);
+    document.addEventListener('keydown', groupCaseChoices, true);
+}"""
 
 _PREF_FIELDS = ("reference_root", "project_data", "output_root", "agents", "benchmark_name",
                 "benchmark_profile", "execution_context", "judge_model", "base_url", "temperature", "max_tokens", "timeout", "judge_min_agree")
@@ -56,7 +73,7 @@ class AWERefs:
     agent: gr.Dropdown
     outcome: gr.Dropdown
     query: gr.Textbox
-    case: gr.Dropdown
+    case: gr.Radio
     case_html: gr.HTML
     graph_kind: gr.Dropdown
     node: gr.Dropdown
@@ -97,7 +114,13 @@ def _loaded_outcome(language: str) -> Any:
     return gr.update(choices=_outcome_choices(language), value="All outcomes")
 
 
-def layout(*, allow_server_paths: bool = True, embedded: bool = False) -> AWERefs:
+def preferences_browser_state() -> gr.BrowserState:
+    return gr.BrowserState({}, storage_key="trajviz-awe-settings-v1",
+                           secret="trajviz-awe-nonsecret-preferences-v1")
+
+
+def layout(*, allow_server_paths: bool = True, embedded: bool = False,
+           browser_state: gr.BrowserState | None = None) -> AWERefs:
     """Build the saved-run viewer and operations, optionally in an existing workspace."""
     root = {"elem_id": "awe-saved-layout"}
     with (gr.Column(min_width=0, **root) if embedded else gr.Tab("AWE", **root)):
@@ -105,7 +128,7 @@ def layout(*, allow_server_paths: bool = True, embedded: bool = False) -> AWERef
                     "then read its finding and evidence. To inspect the current loaded session, "
                     "use **Trajectory**. Viewing a saved run sends no model requests.")
         run, settings, export_state = gr.State(None), gr.State(None), gr.State(None)
-        with gr.Row():
+        with gr.Row(elem_id="awe-saved-import"):
             file = gr.File(label="Saved AWE run (.zip / .json)", file_types=[".zip", ".json"], type="filepath", scale=3, height=110)
             directory = gr.Textbox(label="Saved run folder", visible=allow_server_paths,
                                    interactive=allow_server_paths, scale=3)
@@ -116,7 +139,10 @@ def layout(*, allow_server_paths: bool = True, embedded: bool = False) -> AWERef
             outcome = gr.Dropdown(label="Outcome", choices=_outcome_choices(),
                                   value="All outcomes", scale=1)
             query = gr.Textbox(label="Find a case", placeholder="Agent or task ID", scale=2)
-        case = gr.Dropdown(label="AWE case", choices=[], value=None)
+        # Dynamic Dropdown options can lose their backing indices while the
+        # keyboard moves from search into the menu. Native radio labels remain
+        # keyed to their own values when the case list changes.
+        case = gr.Radio(label="AWE case", choices=[], value=None, elem_id="awe-case-selector")
         evidence_views = tuple(view for view, _ in _SAVED_VIEWS)
         evidence_view = gr.Radio(
             evidence_views, value=evidence_views[0], label="Saved evaluation view",
@@ -184,7 +210,7 @@ def layout(*, allow_server_paths: bool = True, embedded: bool = False) -> AWERef
                 runtime["judge_min_agree"] = gr.Number(label="AWE minimum panel agreement", value=0.0, minimum=0, maximum=1,
                                                        info="Fraction from 0 to 1. Higher thresholds allow the judge panel to abstain on contested verdicts.")
             runtime["remember"] = gr.Checkbox(label="Remember AWE connection details in this browser", value=True)
-            runtime["browser"] = gr.BrowserState({}, storage_key="trajviz-awe-settings-v1", secret="trajviz-awe-nonsecret-preferences-v1")
+            runtime["browser"] = browser_state if browser_state is not None else preferences_browser_state()
             with gr.Row():
                 runtime["apply"] = gr.Button("Apply AWE settings", variant="secondary", scale=0)
                 runtime["reset"] = gr.Button("Clear AWE settings", scale=0)
@@ -233,15 +259,15 @@ def _case_outputs(run: Any, key: str | None, kind: str = "Attribution") -> tuple
 def _load_outputs(run: Any, message: str, *, language: str = "en", **params: Any) -> tuple[Any, ...]:
     if run is None:
         return (None, _status(message, **params), gr.Dropdown(choices=_agent_choices(language=language), value="All agents"),
-                _loaded_outcome(language), "", gr.Dropdown(choices=[], value=None),
+                _loaded_outcome(language), "", gr.Radio(choices=[], value=None),
                 *_case_outputs(None, None), gr.Dropdown(choices=[], value=None), "", "", "", None)
-    options = render.case_options(run)
+    options = render.case_options(run, language=language)
     selected = options[0][1] if options else None
     reports = render.report_options(run)
     report = next((name for name in reports if name.endswith("INSIGHTS.md")),
                   next((name for name in reports if name.lower().endswith((".md", ".txt"))), None))
     return (run, _status(message, **params), gr.Dropdown(choices=_agent_choices(run, language), value="All agents"),
-            _loaded_outcome(language), "", gr.Dropdown(choices=options, value=selected), *_case_outputs(run, selected),
+            _loaded_outcome(language), "", gr.Radio(choices=options, value=selected), *_case_outputs(run, selected),
             gr.Dropdown(choices=reports, value=report), render.report_html(run, report), render.provenance_html(run),
             render.rsi_html(run), None)
 
@@ -360,37 +386,40 @@ def bind(refs: AWERefs, app: gr.Blocks, *, allow_server_paths: bool = True,
                              outputs=load_outputs, api_name="awe_import")
 
     if language is not None:
-        def on_awe_language_change(run, language):
+        def on_awe_language_change(run, language, agent="All agents", outcome="All outcomes", query=""):
             # These are choices-only updates. Gradio retains selected canonical
             # values, case/node selection and the imported run itself.
+            options = render.case_options(run, agent, outcome, query, language=language) if run is not None else []
             return (gr.update(choices=_agent_choices(run, language)),
-                    gr.update(choices=_outcome_choices(language)))
+                    gr.update(choices=_outcome_choices(language)), gr.update(choices=options))
 
-        language.change(fn=on_awe_language_change, inputs=[refs.run, language],
-                        outputs=[refs.agent, refs.outcome], queue=False, api_name=False,
+        language.change(fn=on_awe_language_change, inputs=[refs.run, language, refs.agent, refs.outcome, refs.query],
+                        outputs=[refs.agent, refs.outcome, refs.case], queue=False, api_name=False,
                         show_progress="hidden")
 
-    def on_awe_filter(run, agent, outcome, query, kind):
-        options = render.case_options(run, agent, outcome, query) if run is not None else []
+    def on_awe_filter(run, agent, outcome, query, kind, language="en"):
+        options = render.case_options(run, agent, outcome, query, language=language) if run is not None else []
         selected = options[0][1] if options else None
-        return gr.Dropdown(choices=options, value=selected), *_case_outputs(run, selected, kind)
+        return gr.Radio(choices=options, value=selected), *_case_outputs(run, selected, kind)
 
     for component in (refs.agent, refs.outcome, refs.query):
-        component.change(fn=on_awe_filter, inputs=[refs.run, refs.agent, refs.outcome, refs.query, refs.graph_kind],
+        component.change(fn=on_awe_filter, inputs=[refs.run, refs.agent, refs.outcome, refs.query, refs.graph_kind, *language_inputs],
                          outputs=[refs.case, *case_outputs], api_name=False)
 
     def on_awe_case(run, key, kind):
         return _case_outputs(run, key, kind)
 
-    refs.case.change(fn=on_awe_case, inputs=[refs.run, refs.case, refs.graph_kind], outputs=case_outputs, api_name="awe_case")
+    refs.case.input(fn=on_awe_case, inputs=[refs.run, refs.case, refs.graph_kind], outputs=case_outputs, api_name="awe_case")
     refs.graph_kind.change(fn=on_awe_case, inputs=[refs.run, refs.case, refs.graph_kind], outputs=case_outputs, api_name=False)
 
     def on_awe_node(run, key, kind, node):
         graph = render.case_graph(run, render.selected_case(run, key), kind) if run is not None else None
         return render.graph_html(graph, node, run=run), render.node_html(graph, node, run=run)
 
-    refs.node.change(fn=on_awe_node, inputs=[refs.run, refs.case, refs.graph_kind, refs.node],
-                     outputs=[refs.graph_html, refs.node_html], api_name="awe_node")
+    # Case and graph changes supply both the node selection and its evidence.
+    # Only a user-selected node needs another callback.
+    refs.node.input(fn=on_awe_node, inputs=[refs.run, refs.case, refs.graph_kind, refs.node],
+                    outputs=[refs.graph_html, refs.node_html], api_name="awe_node")
 
     def on_awe_report(run, name):
         return render.report_html(run, name) if run is not None else ""
@@ -414,6 +443,7 @@ def bind(refs: AWERefs, app: gr.Blocks, *, allow_server_paths: bool = True,
 
     refs.export_button.click(fn=on_awe_export, inputs=[refs.run, refs.export_state],
                              outputs=[refs.export_file, refs.export_state], api_name="awe_export")
+    app.load(fn=None, js=_CASE_RADIO_GROUP, api_name=False, show_progress="hidden")
     _bind_runtime(refs, app, load_outputs, allow_server_paths=allow_server_paths, language=language)
 
 
@@ -451,7 +481,8 @@ def _bind_runtime(refs: AWERefs, app: gr.Blocks, load_outputs: list, *, allow_se
 
     def on_awe_restore(saved):
         values = dict(_DEFAULTS)
-        cleaned = {}
+        cleaned = gr.skip()
+        message = "No evaluation session settings applied."
         if allow_server_paths and isinstance(saved, dict) and saved.get("version") == 1 and isinstance(saved.get("values"), dict):
             candidate = saved["values"]
             for name in _PREF_FIELDS:
@@ -466,10 +497,12 @@ def _bind_runtime(refs: AWERefs, app: gr.Blocks, load_outputs: list, *, allow_se
                 _settings(values, "", clear_key=True)
             except (ValueError, TypeError, OSError):
                 values = dict(_DEFAULTS)
+                cleaned = {}
             else:
                 cleaned = {"version": 1, "values": values}
+                message = "AWE connection preferences restored. Enter a key and apply settings before running an operation."
         return (None, *(values[name] for name in _PREF_FIELDS), "", False,
-                text("AWE connection preferences restored. Enter a key and apply settings before running an operation."), cleaned)
+                text(message), cleaned)
 
     app.load(fn=on_awe_restore, inputs=[controls["browser"]],
              outputs=[refs.settings, *fields, controls["api_key"], controls["clear_key"], controls["settings_status"], controls["browser"]], api_name=False)

@@ -148,6 +148,21 @@ def test_reports_are_inert_and_all_output_families_are_accessible(run):
     assert "a" * 40 in render.provenance_html(run)
 
 
+def test_recommendations_put_readable_experiment_details_before_collapsed_raw_data(run):
+    candidate = run.recommendations["candidates"][0]
+    candidate.update(fault_types=["incorrect_patch"], matching_failed_cases=1, next_step="Compare a pilot with both controls.")
+    candidate["recipe"].update(type="guardrail", summary="Verify the failing reproduction first.", expected_effect=["fix rate"])
+    rendered = render.recommendations_html(run, run.cases[0])
+    visible, raw = rendered.split("<details class='awe-panel'><summary>", maxsplit=1)
+    assert "<h4>Proposed check</h4>" in visible
+    for value in ("guardrail", "Verify the failing reproduction first.", "incorrect_patch", "fix rate",
+                  "Compare a pilot with both controls."):
+        assert value in visible
+    assert "PREREQUISITE" not in visible and "PREREQUISITE" in raw
+    assert "Raw recommendation data" in raw
+    assert "<details class='awe-panel' open>" not in rendered
+
+
 def test_provenance_never_serializes_or_embeds_original_binary_payload(run):
     def forbidden():
         pytest.fail("Rendering provenance must not construct a full portable envelope")

@@ -93,7 +93,8 @@ def _finding_title(row: Mapping[str, Any]) -> str:
         match = re.search(r"\d+", title)
         if match and template.format(count=match.group()) == title:
             return text(template, count=match.group())
-    if (kind, title) in (("no_visible_tests", "No recognized test command is visible"),
+    if (kind, title) in (("later_success", "1 failed action has a later successful call"),
+                          ("no_visible_tests", "No recognized test command is visible"),
                           ("recording_summary", "Recorded workflow is ready to inspect")):
         return text(title)
     return _escape(title, "Recorded observation")

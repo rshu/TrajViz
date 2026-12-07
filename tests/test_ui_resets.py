@@ -87,9 +87,9 @@ class ComparisonResetOnLoadTests(unittest.TestCase):
         self.assertFalse(timeline["visible"])
         self.assertEqual(behavior, "")
         self.assertEqual(report, "")
-        # Empty figures rather than None, matching what the run callbacks return.
-        self.assertEqual(phase_count.data, ())
-        self.assertEqual(phase_duration.data, ())
+        for chart in (phase_count, phase_duration):
+            self.assertFalse(chart["visible"])
+            self.assertIsNone(chart["value"])
 
     def test_loading_a_trajectory_clears_the_comparison_panels(self):
         app, _ = _app()

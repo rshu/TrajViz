@@ -17,7 +17,7 @@ from collections.abc import Mapping
 from typing import Any
 from urllib.parse import urlsplit
 
-from ..i18n import attrs, text
+from ..i18n import attrs, text, translate
 from ..i18n.catalog_awe import ZH_CN
 from .summary import attribution_summary_html
 
@@ -41,6 +41,7 @@ _STYLE = """<style>
 .awe-node{display:block;text-decoration:none!important;color:inherit!important;border:1px solid #bfccdc;border-left:4px solid #7c66e8;border-radius:8px;padding:10px;margin:6px 0;overflow-wrap:anywhere}
 .awe-node.awe-selected{background:var(--background-fill-secondary,#f3f0ff);border-color:#7956d9}
 .awe-tag{display:inline-block;font-size:11px;padding:2px 7px;margin-right:5px;border-radius:4px;background:#eaf0f8;color:#344560}
+.awe-recommendation{overflow-wrap:anywhere}.awe-recommendation h4{margin:0 0 5px}
 .awe-edges{font-size:12px;overflow-wrap:anywhere}.awe-warning{border-left:4px solid #b7791f;padding:8px 12px;background:var(--background-fill-secondary,#fff8eb)}
 .awe-graph-scroll{max-width:100%;max-height:650px;overflow:auto;overscroll-behavior-x:contain;border:1px solid #dbe3ed;border-radius:10px;margin:10px 0;background:#fbfcff}
 .awe-graph-scroll svg{display:block;max-width:none;font-family:system-ui,sans-serif}
@@ -121,7 +122,8 @@ def outcome(case: Mapping[str, Any]) -> str:
     return "unknown"
 
 
-def case_options(run: Any, agent: str = "All agents", result: str = "All outcomes", query: str = "") -> list[tuple[str, str]]:
+def case_options(run: Any, agent: str = "All agents", result: str = "All outcomes", query: str = "",
+                 *, language: str = "en") -> list[tuple[str, str]]:
     options = []
     search = query.strip().casefold()
     for i, case in enumerate(all_cases(run)):
@@ -131,9 +133,11 @@ def case_options(run: Any, agent: str = "All agents", result: str = "All outcome
             continue
         if result != "All outcomes" and status != result:
             continue
-        label = f"{case.get('agent') or 'unknown agent'} / {case.get('instance_id') or key} · {status}"
-        if not search or search in label.casefold() or search in key.casefold():
-            options.append((label, key))
+        label = f"{case.get('agent') or 'unknown agent'} / {case.get('instance_id') or key}"
+        translated_label = f"{label} · {translate(status, language)}"
+        names = (key, f"{label} · {status}", f"{label} · {translate(status, 'zh-CN')}")
+        if not search or any(search in name.casefold() for name in names):
+            options.append((translated_label, key))
     return options
 
 
@@ -184,9 +188,11 @@ def case_html(case: Mapping[str, Any] | None) -> str:
     if case is None:
         return notice("Choose a case to inspect its recorded evidence.")
     title = f"{case.get('agent') or 'Unknown agent'} / {case.get('instance_id') or identity(case)}"
-    body = f"<h3>{_escape(title)}</h3><p><span class='awe-tag'>{_escape(outcome(case))}</span>"
-    if case.get("blame_status"):
-        body += "<span class='awe-tag'>" + _escape(case["blame_status"]) + "</span>"
+    body = f"<h3>{_escape(title)}</h3><p><span class='awe-tag'>{text(outcome(case))}</span>"
+    blame_status = case.get("blame_status")
+    if blame_status:
+        label = text(blame_status) if blame_status in ("primary", "conjunctive", "unattributed") else _escape(blame_status)
+        body += "<span class='awe-tag'>" + label + "</span>"
     body += ("</p><p class='awe-muted'>" + text('Recorded diagnostic attribution; causal effects remain untested unless explicitly documented.') + '</p>')
     body += attribution_summary_html(dict(case))
     task = case.get("task")
@@ -200,8 +206,8 @@ def case_html(case: Mapping[str, Any] | None) -> str:
             if not isinstance(fault, dict):
                 continue
             heading = f"{index + 1}. {fault.get('capability', 'Unknown capability')} → {fault.get('error_type', 'Unknown fault')}"
-            heading += " · primary" if fault.get("is_primary") else ""
-            body += f"<details class='awe-panel'{' open' if fault.get('is_primary') else ''}><summary>{_escape(heading)}</summary>"
+            primary = " · " + text("primary") if fault.get("is_primary") else ""
+            body += f"<details class='awe-panel'{' open' if primary else ''}><summary>{_escape(heading)}{primary}</summary>"
             body += "<p>" + text("Recorded blame weight:") + " " + _escape(fault.get("blame_weight", "unknown"))
             body += " · " + text("confidence:") + " " + _escape(fault.get("confidence", "unknown")) + "</p>"
             for key, label in (("detector_evidence", "Detector evidence"), ("code_evidence", "Agent and reference code"),
@@ -439,16 +445,46 @@ def recommendations_html(run: Any, case: Mapping[str, Any] | None = None) -> str
     if not isinstance(doc, dict):
         return notice("No recommendation plan was included. Case-level remedy fields remain available in the evidence panel.")
     body = ("<p class='awe-warning'>" + text('These are proposed experiments. Coverage rank does not estimate benefit, and a recipe is not an installed intervention.') + '</p>')
-    body += _details("Experimental shortlist", doc.get("shortlist"), opened=True)
-    candidates = doc.get("candidates", [])
+    candidates = doc.get("candidates")
+    candidates = [row for row in candidates if isinstance(row, dict)] if isinstance(candidates, list) else []
     if case is not None:
-        candidates = [c for c in candidates if isinstance(c, dict) and identity(case) in c.get("case_ids", [])]
+        case_id = identity(case)
+        candidates = [candidate for candidate in candidates
+                      if isinstance(candidate.get("case_ids"), list) and case_id in candidate["case_ids"]]
+    shortlist = doc.get("shortlist")
+    ranked = shortlist.get("overall") if isinstance(shortlist, dict) else None
+    if isinstance(ranked, list):
+        ranks = {item: index for index, item in enumerate(ranked) if isinstance(item, str)}
+        candidates.sort(key=lambda candidate: ranks.get(str(candidate.get("id")), len(ranked)))
     for candidate in candidates:
-        recipe = candidate.get("recipe") or {}
-        title = str(candidate.get("id", "Candidate")) + " · " + str(recipe.get("name") or recipe.get("title") or "Experimental remedy")
-        body += _details(title, candidate, opened=case is not None)
+        recipe = candidate.get("recipe")
+        recipe = recipe if isinstance(recipe, Mapping) else {}
+        title = recipe.get("name") or recipe.get("title") or recipe.get("summary")
+        body += "<article class='awe-panel awe-recommendation'><h4>"
+        body += _escape(title) if title else text("Experimental remedy")
+        body += "</h4>"
+        metadata = [_escape(value) for value in (candidate.get("id"), recipe.get("type")) if value]
+        matches = candidate.get("matching_failed_cases")
+        if type(matches) is int and matches >= 0:
+            metadata.append(text("Matching failed cases ({count})", count=matches))
+        if metadata:
+            body += "<p class='awe-muted'>" + " · ".join(metadata) + "</p>"
+        fields = (
+            ("What it proposes", recipe.get("summary") if recipe.get("summary") != title else None),
+            ("Matched fault types", candidate.get("fault_types")),
+            ("When to try it", recipe.get("applies_when")),
+            ("Measurement", recipe.get("expected_effect")),
+            ("Next step", candidate.get("next_step")),
+        )
+        for label, value in fields:
+            if isinstance(value, list):
+                value = ", ".join(item for item in value if isinstance(item, str))
+            if isinstance(value, str) and value.strip():
+                body += "<p><strong>" + text(label) + "</strong> · " + _escape(value) + "</p>"
+        body += _details("Raw recommendation data", candidate) + "</article>"
     if not candidates:
         body += ('<p>' + text('No selected recipe matches this case or run.') + '</p>')
+    body += _details("Experimental shortlist", shortlist)
     for key in ("prerequisites", "measurement", "limitations", "selection_decisions", "review_queues", "prioritization_policy"):
         if key in doc:
             body += _details(key.replace("_", " ").capitalize(), doc[key])

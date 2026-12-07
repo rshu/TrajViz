@@ -13,6 +13,8 @@ from agent_trajviz.i18n import attrs, catalog, normalize_language, text, transla
 from agent_trajviz.i18n.ui import bind_language, language_selector
 from agent_trajviz.insight.connection_test import ConnectionTestResult, _http_failure
 from agent_trajviz.insight.llm_config import AnalysisLLMConfig, config_status_html
+from agent_trajviz.insight.metrics import compute_health_verdict
+from agent_trajviz.insight.presenters.overview import build_overview_kpi_html
 from agent_trajviz.insight.ui.settings import _test_status_html
 
 
@@ -51,6 +53,18 @@ def test_owned_text_escapes_data_and_keeps_original_arguments():
     assert json.loads(attributes["data-tv-i18n-args"]) == {"count": value}
     assert "".join(parsed.data) == f"Input errors ({value})"
     assert "<img" not in rendered
+
+
+def test_tool_success_card_marks_its_filled_text_and_tooltip_for_translation():
+    metrics = {"tool_success_rate": 100.0, "tool_call_count": 207, "tool_fail": 0}
+    parsed = _HTML()
+    parsed.feed(build_overview_kpi_html(metrics, "5m", compute_health_verdict(metrics, [])))
+    key = "{rate}% success across {count} calls"
+    nodes = [attributes for _, attributes in parsed.tags if attributes.get("data-tv-i18n") == key]
+    assert len(nodes) == 2
+    assert {node.get("data-tv-i18n-attr") for node in nodes} == {"title", None}
+    assert all(node["data-tv-i18n-en"] == "100.0% success across 207 calls" for node in nodes)
+    assert translate(key, "zh-CN", rate="100.0", count="207") == "207 次调用，成功率 100.0%"
 
 
 def test_owned_attributes_are_restricted_and_escaped():
@@ -644,7 +658,7 @@ const protectedTabs = new Element('div', {class: 'tv-local-tab-captions'}, [
 const body = new Element('body', {}, [protectedTabs, outside]);
 const document = {body, readyState: 'complete', documentElement: {lang: 'en'},
     querySelector: () => null, dispatchEvent: () => {}};
-const window = {__tvTranslations: {'Settings': '设置'}};
+const window = {__tvTranslations: {'Settings': '设置', 'Raw Data': '原始数据', 'AWE': 'AWE'}};
 let observerCallback;
 vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), {
     window, document, Element, WeakMap, Promise, JSON, console,
@@ -655,6 +669,20 @@ window.tvSetLanguage('zh-CN');
 for (const button of [visible, overflow]) assert.equal(button.textContent, '设置');
 assert.equal(measured.textContent, 'Settings');
 assert.equal(outside.textContent, 'Settings');
+const overflowText = overflow.childNodes[0];
+// Gradio updates an existing menu entry when a tab moves in or out.
+overflowText.textContent = 'Raw Data';
+observerCallback([{type: 'characterData', target: overflowText, addedNodes: []}]);
+assert.equal(overflow.textContent, '原始数据');
+overflowText.textContent = 'AWE';
+observerCallback([{type: 'characterData', target: overflowText, addedNodes: []}]);
+assert.equal(overflow.textContent, 'AWE');
+overflowText.textContent = 'Extension view';
+observerCallback([{type: 'characterData', target: overflowText, addedNodes: []}]);
+assert.equal(overflow.textContent, 'Extension view');
+overflowText.textContent = 'Settings';
+observerCallback([{type: 'characterData', target: overflowText, addedNodes: []}]);
+assert.equal(overflow.textContent, '设置');
 const oldText = visible.childNodes[0], fresh = new Text('Settings');
 oldText.replaceWith(fresh);
 observerCallback([{type: 'childList', target: visible, addedNodes: [fresh]}]);

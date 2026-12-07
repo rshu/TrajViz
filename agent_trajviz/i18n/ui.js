@@ -126,8 +126,15 @@
         // navigation text without replacing nodes or changing selection.
         for (const child of button.childNodes) {
             if (child.nodeType !== 3) continue;
-            const key = tabCaptionKeys.get(child) ?? child.textContent.trim();
-            if (!Object.prototype.hasOwnProperty.call(translations, key)) continue;
+            const rendered = child.textContent.trim();
+            const previous = tabCaptionKeys.get(child);
+            // Gradio reuses text nodes when tabs enter or leave the overflow
+            // menu. An authored caption replaces the previous translation.
+            const key = previous && rendered === translations[previous] ? previous : rendered;
+            if (!Object.prototype.hasOwnProperty.call(translations, key)) {
+                tabCaptionKeys.delete(child);
+                continue;
+            }
             tabCaptionKeys.set(child, key);
             const caption = window.tvTranslate(key);
             if (child.textContent !== caption) child.textContent = caption;

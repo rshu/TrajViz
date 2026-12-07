@@ -45,7 +45,7 @@ from .patterns import (
     detect_tool_sequences,
 )
 from .telemetry_quality import field_observed
-from .tool_failure import tool_call_failed
+from .tool_failure import step_tool_error_count, tool_call_failed
 from .tool_output import tool_output_text
 
 if TYPE_CHECKING:
@@ -532,7 +532,7 @@ def _error_step_lines(steps: list[dict], limit: int = 16) -> list[str]:
             if len(lines) >= limit * 2:
                 lines.append("- …")
                 return lines
-        if not step.get("error_count"):
+        if not step_tool_error_count(step):
             continue
         for tool_call in step.get("tool_calls") or []:
             if not isinstance(tool_call, dict):
@@ -579,7 +579,7 @@ def _timeline_row(step: dict) -> str:
     tok = (step.get("tokens") or {}).get("total", 0) if isinstance(step.get("tokens"), dict) else 0
     # A failed model request is an error step without a failed tool call;
     # ERROR_STEPS lists it, so the index flags it too.
-    err = " ERR" if step.get("error_count") or step.get("finish") == "error" else ""
+    err = " ERR" if step_tool_error_count(step) or step.get("finish") == "error" else ""
     tool_s = ",".join(tools[:6]) if tools else "-"
     preview = ""
     if role == "user":
