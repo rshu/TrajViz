@@ -88,7 +88,7 @@ from .views import (
     view_schemas,
 )
 
-__version__ = "0.8.0"
+__version__ = "0.8.1"
 
 # A library never configures logging for its host application.
 logging.getLogger(__name__).addHandler(logging.NullHandler())
