@@ -10,6 +10,7 @@ from typing import Literal
 
 from agent_trajviz.tool_vocab import BASH_TOOL_NAMES, SYSTEM_TOOL_NAMES
 
+from .native_evidence import get_field_evidence
 from .shell_cmd import shell_is_match_query
 
 # Union of former metrics/diagnostics/patterns status sets (lowercased).
@@ -33,8 +34,14 @@ def tool_call_search_miss(tc: dict) -> bool:
             or not isinstance(name, str) or name not in BASH_TOOL_NAMES or tc.get("error") or tc.get("error_type")
             or not isinstance(meta, dict) or type(meta.get("exit")) is not int or meta["exit"] != 1
             or meta.get("stderr") or meta.get("truncated") or meta.get("_output_observed") is False
+            or meta.get("output_available") is False or meta.get("_outcome_observed") is False
+            or any(meta.get(key) not in (None, 1) for key in ("exit_code", "exitCode"))
             or not isinstance(args, dict)):
         return False
+    fields = meta.get("field_evidence")
+    if isinstance(meta.get("_otel"), dict) or isinstance(fields, dict) and "tool_outputs" in fields:
+        if get_field_evidence(tc, "tool_outputs", tool=True)["status"] not in {"observed", "derived"}:
+            return False
     command, output = args.get("command"), tc.get("output")
     # OpenCode appends an exit notice to the captured output. The absence of
     # diagnostics is significant if the command starts with a directory change.

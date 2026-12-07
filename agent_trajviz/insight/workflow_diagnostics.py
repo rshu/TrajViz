@@ -15,6 +15,7 @@ from .execution_evidence import _reference, _refs
 from .native_evidence import get_field_evidence, is_copied_context, is_deterministic_step
 from .task_evidence import evidence_context
 from .tasks import build_task_usage_ledger
+from .tool_failure import tool_call_search_miss
 
 if TYPE_CHECKING:
     from ..api import Trajectory
@@ -118,6 +119,8 @@ def _outcome(call):
     code = metadata.get("exit_code", metadata.get("exitCode", metadata.get("exit")))
     status = str(call.get("status") or "").lower()
     if type(code) is int and code != 0 or status in _FAIL or call.get("error") or call.get("error_type"):
+        if code == 1 and tool_call_search_miss(call):
+            return "succeeded"
         return "failed"
     if type(code) is int and code == 0 or status in _SUCCESS:
         return "succeeded"
@@ -285,7 +288,9 @@ def _build_workflow_diagnostics_index(run: Trajectory, *, label_positions: range
             if signature is None:
                 continue
             outcome = _outcome(call) if known["tool_outcomes"] else "unknown"
-            empty = _empty_output(call.get("output"), run.format) if known["tool_outputs"] else None
+            empty = None
+            if known["tool_outputs"]:
+                empty = tool_call_search_miss(call) or _empty_output(call.get("output"), run.format)
             read_result = _read_result_digest(call, step) if (
                 task_id is not None and outcome == "succeeded" and known["tool_outputs"]
                 and facts["tool_inputs"]["status"] == facts["tool_outputs"]["status"] == "observed"

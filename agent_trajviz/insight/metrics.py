@@ -7,7 +7,7 @@ from typing import Literal, TypedDict
 
 from agent_trajviz.tool_vocab import SPAWN_TOOL_NAMES
 
-from .tool_failure import step_tool_error_count, tool_call_failed
+from .tool_failure import step_tool_error_count, tool_call_failed, tool_call_search_miss
 from .native_evidence import get_field_evidence, is_copied_context, is_deterministic_step, spans_atif_archive_members
 from .telemetry_quality import (complete_field, evidence_quality, is_atif_step, is_evidence_step, measurement_step, usable_count)
 
@@ -650,7 +650,7 @@ def _compute_command_metrics(steps: list[dict]) -> dict:
                 cmd_total += 1
                 # exit=None (cancelled/unfinished, no exit code recorded) is not
                 # a failure — matches tool_call_failed / cluster_errors.
-                if meta["exit"] not in (None, 0):
+                if meta["exit"] not in (None, 0) and not tool_call_search_miss(tc):
                     cmd_failures += 1
     if cmd_total == 0:
         return {"command_success_rate": None, "command_call_count": None, "command_failures": None}

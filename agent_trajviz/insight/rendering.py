@@ -1028,7 +1028,7 @@ def _format_tool_call_detail(p: dict) -> str:
     if tc_error:
         err_str = tc_error if isinstance(tc_error, str) else json.dumps(tc_error, indent=2, ensure_ascii=False)
         error_html = html.escape(err_str)
-    elif type(exit_code) is int and exit_code != 0:
+    elif has_error and type(exit_code) is int and exit_code != 0:
         error_html = ui_text("Exit code {code}", code=exit_code)
     if error_html:
         error_detail = (

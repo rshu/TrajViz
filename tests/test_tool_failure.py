@@ -40,6 +40,9 @@ class ToolFailureTests(unittest.TestCase):
                 self.assertTrue(tool_call_failed({**search, "input": {"command": command}}))
         for evidence in ({"output": "cd: no such file or directory"}, {"error": "permission denied"},
                          {"metadata": {"exit": 2}}, {"metadata": {"exit": 1, "truncated": True}},
+                         {"metadata": {"exit": 1, "exit_code": 2}},
+                         {"metadata": {"exit": 1, "output_available": False}},
+                         {"metadata": {"exit": 1, "field_evidence": {"tool_outputs": {"status": "partial"}}}},
                          {"status": "error"}, {"tool_name": ["shell"]}):
             with self.subTest(evidence=evidence):
                 self.assertTrue(tool_call_failed({**search, **evidence}))
