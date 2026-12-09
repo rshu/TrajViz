@@ -7,6 +7,15 @@ change the public API (the names exported from `agent_trajviz`).
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-09
+
+### Fixed
+
+- Include offline charts in dashboard HTML downloads.
+- Translate Converge metric and pattern labels into Simplified Chinese.
+- Suggest another port when either dashboard cannot bind to its requested port.
+- Refresh the Session Library index in the quickstart so recordings appear on first launch.
+
 ## [0.8.1] - 2026-12-07
 
 ### Fixed
@@ -753,7 +762,8 @@ First release as the `agent-trajviz` package.
   passwords, authorization headers and generated-looking values of
   secret-named assignments become `[REDACTED]`.
 
-[Unreleased]: https://github.com/rshu/TrajViz/compare/v0.8.1...HEAD
+[Unreleased]: https://github.com/rshu/TrajViz/compare/v0.8.2...HEAD
+[0.8.2]: https://github.com/rshu/TrajViz/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/rshu/TrajViz/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/rshu/TrajViz/compare/v0.7.2...v0.8.0
 [0.7.2]: https://github.com/rshu/TrajViz/compare/v0.7.1...v0.7.2
