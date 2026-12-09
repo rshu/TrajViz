@@ -345,6 +345,9 @@ def test_export_download_is_real_html_and_model_features_use_only_mock_transport
     document = Path(target).read_text(encoding="utf-8")
     assert "TrajViz" in document and "<html" in document
     assert "wf-card" in document
+    assert "plotly.js v" in document
+    assert "Plotly.newPlot(" in document
+    assert '<script src="https://cdn.plot.ly/' not in document
     calls = []
 
     def complete(config, system, messages):

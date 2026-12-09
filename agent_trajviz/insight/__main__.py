@@ -219,6 +219,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                        max_file_size=args.max_file_size, **launch_options)
     except SourceReadError as exc:
         parser.error(str(exc))
+    except OSError as exc:
+        parser.exit(1, f"{parser.prog}: error: {_serve.launch_error_message(exc, args.port)}\n")
     return 0
 
 

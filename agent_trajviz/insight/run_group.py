@@ -33,6 +33,7 @@ from agent_trajviz.converge.canonical import (
     canonicalize_steps,
 )
 from agent_trajviz.converge.divergence import classify_divergences
+from agent_trajviz.converge.labels import PATTERN_LABELS as _PATTERN_LABELS
 from agent_trajviz.insight.context_usage import (
     context_pressure_series,
     context_pressure_stats,
@@ -45,18 +46,6 @@ from agent_trajviz.plugins import format_label
 from agent_trajviz.tool_vocab import parse_skill_name as _parse_skill_name
 
 logger = logging.getLogger(__name__)
-
-# Pattern labels shown in the UI (omit low-signal names when empty).
-_PATTERN_LABELS = {
-    "reverted_and_rewritten": "reverted writes",
-    "iterative_refinement": "iterative refinement",
-    "broad_exploration": "broad exploration",
-    "error_recovery_overhead": "error recovery",
-    "redundant_search": "redundant search",
-    "ordering_inefficiency": "reordered vs baseline",
-    "dead_end_branch": "dead-end branch",
-    "premature_validation": "premature validation",
-}
 
 
 def _file_path(entry: Any) -> str | None:

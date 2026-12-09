@@ -13,9 +13,12 @@ switched off for exposed launches.
 from __future__ import annotations
 
 import argparse
+import errno
+import io
 import logging
 import os
 import unittest
+from contextlib import redirect_stderr
 from unittest import mock
 
 from agent_trajviz import _serve
@@ -194,6 +197,36 @@ class ConvergeLauncherTests(unittest.TestCase):
         with self.assertRaises(SystemExit) as ctx:
             self._run("--data-root", "/definitely/not/here")
         self.assertEqual(ctx.exception.code, 2)
+
+
+class LaunchErrorTests(unittest.TestCase):
+    def test_cli_reports_an_unavailable_port_without_a_traceback(self):
+        from agent_trajviz import dashboard
+        from agent_trajviz.converge.__main__ import main as converge_main
+        from agent_trajviz.insight.__main__ import main as insight_main
+
+        cases = (
+            (insight_main, "launch_insight", OSError("Cannot find empty port in range: 8123-8123.")),
+            (converge_main, "launch_converge", OSError(errno.EADDRINUSE, "Address already in use")),
+        )
+        for main, launcher, error in cases:
+            stderr = io.StringIO()
+            with (
+                self.subTest(launcher=launcher),
+                mock.patch.object(dashboard, launcher, side_effect=error),
+                mock.patch.object(_serve, "auth_from_env", return_value=None),
+                redirect_stderr(stderr),
+                self.assertRaises(SystemExit) as ctx,
+            ):
+                main(["--port", "8123"])
+            self.assertEqual(ctx.exception.code, 1)
+            self.assertIn("Cannot bind to port 8123. Choose another port with --port.", stderr.getvalue())
+            self.assertNotIn("Traceback", stderr.getvalue())
+
+    def test_other_launch_failures_keep_the_original_reason(self):
+        message = _serve.launch_error_message(OSError(errno.ENOSPC, "No space left"), 8123)
+        self.assertIn("No space left", message)
+        self.assertNotIn("--port", message)
 
 
 class ServerPathInputTests(unittest.TestCase):

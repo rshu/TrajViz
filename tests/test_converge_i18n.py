@@ -2,7 +2,9 @@
 
 from html.parser import HTMLParser
 
-from agent_trajviz.converge.charts import build_anchor_class_chart, build_segment_cost_chart
+from agent_trajviz.converge.charts import (
+    build_anchor_class_chart, build_divergence_waterfall_chart, build_segment_cost_chart,
+)
 from agent_trajviz.converge.rendering import build_anchor_analysis_html, build_comparison_report_html
 from agent_trajviz.i18n import catalog, translate
 
@@ -80,3 +82,21 @@ def test_chart_localization_metadata_does_not_rewrite_plotted_categories():
     assert list(segments.data[0].x) == ["Comparison Report"]
     assert list(segments.data[0].y) == [1.75]
     assert segments.layout.meta["tv_i18n"]["traces"] == {"0": "Overhead Ratio"}
+
+
+def test_displayed_pattern_labels_translate_without_touching_chart_categories():
+    patterns = [
+        {"type": "reverted_and_rewritten", "estimated_extra_cost": {"tokens": 80}},
+        {"type": "reverted writes", "estimated_extra_cost": {"tokens": 20}},
+    ]
+    chart = build_divergence_waterfall_chart(patterns)
+    assert list(chart.data[0].x) == ["reverted_and_rewritten", "reverted writes", "Total"]
+    assert list(chart.data[0].y) == [80, 20, 100]
+    assert chart.layout.meta["tv_i18n"]["layout_labels"]["xaxis.ticktext"] == [
+        "reverted writes", {"literal": "reverted writes"}, "Total",
+    ]
+    report = build_comparison_report_html({"patterns": patterns})
+    parsed = _Markers()
+    parsed.feed(report)
+    assert parsed.keys.count("reverted writes") == 2  # Glossary and known pattern row
+    assert "<td>reverted writes</td>" in report  # Unknown pattern identifier remains literal.

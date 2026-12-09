@@ -47,8 +47,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error(str(exc))
     from ..dashboard import launch_converge
 
-    launch_converge(host=args.host, port=args.port, share=args.share, auth=auth,
-                    max_file_size=args.max_file_size, data_root=args.data_root.resolve())
+    try:
+        launch_converge(host=args.host, port=args.port, share=args.share, auth=auth,
+                        max_file_size=args.max_file_size, data_root=args.data_root.resolve())
+    except OSError as exc:
+        parser.exit(1, f"{parser.prog}: error: {_serve.launch_error_message(exc, args.port)}\n")
     return 0
 
 

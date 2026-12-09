@@ -71,9 +71,9 @@ agent-trajviz --json trajectory.json -o out/
 agent-trajviz --report trajectory.json -o report.html --inline-plotly
 ```
 
-JSON exports can be reopened in TrajViz. The HTML report is a snapshot of
-Overview, charts, and patterns. `--inline-plotly` embeds the chart runtime for
-offline use.
+JSON exports can be reopened in TrajViz. **Export HTML** in the dashboard
+includes the charts for offline viewing. Use `--inline-plotly` for offline
+CLI reports.
 
 The batch comparison dashboard runs on port 7861. Start it with
 `python -m agent_trajviz.converge --data-root /path/to/trajectories` or use
@@ -143,11 +143,11 @@ prints readiness and aggregate counts in a compact JSON response.
 ```sh
 agent-trajviz-library --db catalog.sqlite init
 agent-trajviz-library --db catalog.sqlite add-files trajectory.json
+agent-trajviz-library --db catalog.sqlite refresh
 agent-trajviz --library catalog.sqlite
 ```
 
-Add `--index-text` at registration to enable text search, and run
-`agent-trajviz-library --db catalog.sqlite refresh` to refresh the index.
+Add `--index-text` at registration to enable text search.
 Pruning or forgetting entries leaves the source recordings in place.
 
 **Session library → Matched trials** compares pinned variants with declared

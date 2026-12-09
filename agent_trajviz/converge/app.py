@@ -21,8 +21,10 @@ from pathlib import Path
 import gradio as gr
 
 from ..errors import TrajVizError
+from ..i18n import paired_text, translate
 from ..i18n import text as ui_text
 from ..i18n.ui import bind_language, language_selector, presentation
+from .labels import METRIC_LABELS, PATTERN_LABELS, label_html
 from .styles import CONVERGE_CSS
 
 logger = logging.getLogger(__name__)
@@ -109,12 +111,24 @@ def _input_errors_html(errors: list[dict], shown: dict[str, str]) -> str:
     return f"<h3>{ui_text('Input errors ({count})', count=len(errors))}</h3><ul class='cvg-warning'>{''.join(rows)}</ul>"
 
 
-def _recommendation_html(report: dict) -> str:
-    """Localize only recommendations reconstructed from owned report fields.
+def _metric_prose(template: str, metric_groups: dict[str, list[str]], **params: str) -> str:
+    """Render a localized sentence using known metric captions as parameters."""
+    english = {
+        field: ", ".join(METRIC_LABELS.get(name, name) for name in names)
+        for field, names in metric_groups.items()
+    }
+    chinese = {
+        field: "、".join(translate(METRIC_LABELS[name], "zh-CN") if name in METRIC_LABELS else name
+                         for name in names)
+        for field, names in metric_groups.items()
+    }
+    if english == chinese:
+        return ui_text(template, **params, **english)
+    return paired_text(template.format(**params, **english), translate(template, "zh-CN", **params, **chinese))
 
-    Metric identifiers stay literal parameters. Unrecognized report prose is
-    escaped rather than treated as a translation template.
-    """
+
+def _recommendation_html(report: dict) -> str:
+    """Localize recommendations reconstructed from the report's metric fields."""
     recommendation = str(report.get("recommendation", ""))
     fixed = (
         "No comparable metric observations are available.",
@@ -131,17 +145,15 @@ def _recommendation_html(report: dict) -> str:
     guarded = [warning["metric"] for warning in report.get("guardrail_warnings", []) if "metric" in warning]
     candidates = (
         ("Intervention improved {improved} with minor regressions in {regressed} (below guardrail thresholds).",
-         {"improved": ", ".join(improved[:2]), "regressed": ", ".join(regressed[:2])}),
-        ("Intervention improved {improved} without regressions.",
-         {"improved": ", ".join(improved[:3])}),
+         {"improved": improved[:2], "regressed": regressed[:2]}),
+        ("Intervention improved {improved} without regressions.", {"improved": improved[:3]}),
         ("Intervention improved {improved} but regressed {regressed}. Review tradeoffs.",
-         {"improved": ", ".join(improved[:2]), "regressed": ", ".join(guarded[:2])}),
-        ("Intervention regressed {regressed} without improvements.",
-         {"regressed": ", ".join(regressed[:3])}),
+         {"improved": improved[:2], "regressed": guarded[:2]}),
+        ("Intervention regressed {regressed} without improvements.", {"regressed": regressed[:3]}),
     )
-    for template, params in candidates:
-        if recommendation == template.format(**params):
-            return ui_text(template, **params)
+    for template, groups in candidates:
+        if recommendation == template.format(**{field: ", ".join(names) for field, names in groups.items()}):
+            return _metric_prose(template, groups)
     return html.escape(recommendation)
 
 
@@ -154,8 +166,8 @@ def _guardrail_warning_html(guardrail: dict) -> str:
         # Recompute from the original values, as the stored relative regression
         # is rounded and may differ at the display precision boundary.
         relative = delta / abs(before) if before else (1.0 if delta else 0.0)
+        metric = guardrail["metric"]
         params = {
-            "metric": guardrail["metric"],
             "before": f"{before:.4f}",
             "after": f"{guardrail['after_mean']:.4f}",
             "relative": f"{relative * 100:.1f}",
@@ -165,8 +177,8 @@ def _guardrail_warning_html(guardrail: dict) -> str:
         else:
             template = "{metric} regressed from {before} to {after} ({relative}% relative, p={p_value})"
             params["p_value"] = str(guardrail["p_value"])
-        if warning == template.format(**params):
-            return ui_text(template, **params)
+        if warning == template.format(metric=metric, **params):
+            return _metric_prose(template, {"metric": [metric]}, **params)
     except (KeyError, TypeError, ValueError, ZeroDivisionError):
         # Imported/extended reports may carry arbitrary warning details.
         pass
@@ -268,7 +280,7 @@ def batch_report_html(manifest_upload, rate, fuzzy, *, data_root: str | os.PathL
                      f'<th>{ui_text("Metric")}</th><th>{ui_text("Mean")}</th>'
                      f'<th>{ui_text("Median")}</th><th>P95</th></tr></thead><tbody>')
         for name, stats in metrics.items():
-            parts.append(f"<tr><td>{html.escape(name)}</td>"
+            parts.append(f"<tr><td>{label_html(name, METRIC_LABELS)}</td>"
                          f"<td>{stats.get('mean', 0):.4f}</td>"
                          f"<td>{stats.get('median', 0):.4f}</td>"
                          f"<td>{stats.get('p95', 0):.4f}</td></tr>")
@@ -282,7 +294,7 @@ def batch_report_html(manifest_upload, rate, fuzzy, *, data_root: str | os.PathL
         for ptype, data in sorted(frequency.items(), key=lambda x: -x[1].get("count", 0)):
             level = promoted.get(ptype, "hypothesis")
             badge = "supported_finding" if level == "supported_finding" else "hypothesis"
-            parts.append(f"<tr><td>{html.escape(ptype)}</td>"
+            parts.append(f"<tr><td>{label_html(ptype, PATTERN_LABELS)}</td>"
                          f"<td>{data.get('count', 0)}</td>"
                          f"<td>{data.get('prevalence', 0)*100:.0f}%</td>"
                          f"<td><span class='cvg-badge'>{ui_text(badge)}</span></td></tr>")
@@ -348,7 +360,7 @@ def before_after_report_html(before_upload, after_upload, rate, fuzzy, *, data_r
             color = "#059669" if d["direction"] == "improved" else (
                 "#dc2626" if d["direction"] == "regressed" else "#6b7280")
             parts.append(
-                f'<tr><td>{html.escape(name)}</td>'
+                f'<tr><td>{label_html(name, METRIC_LABELS)}</td>'
                 f'<td>{d["before_mean"]:.4f}</td>'
                 f'<td>{d["after_mean"]:.4f}</td>'
                 f'<td>{d["delta"]:+.4f}</td>'

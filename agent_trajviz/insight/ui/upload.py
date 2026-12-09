@@ -317,7 +317,8 @@ def prepare_html_export(source, _steps=None, dark=False, request: gr.Request | N
         cache_root = gr.utils.get_upload_folder()
         os.makedirs(cache_root, exist_ok=True)
         directory = tempfile.mkdtemp(prefix=_TEMP_EXPORT_PREFIX, dir=cache_root)
-        path = write_report_file(payload, dest=directory, dark=bool(dark))
+        # Dashboard downloads must render their charts without a CDN.
+        path = write_report_file(payload, dest=directory, dark=bool(dark), inline_plotly=True)
     except ReportError:
         return _export_off()
     except Exception:

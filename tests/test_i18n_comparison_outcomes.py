@@ -11,7 +11,10 @@ import pytest
 
 from agent_trajviz.converge import app
 from agent_trajviz.converge.batch import BatchResult
-from agent_trajviz.converge.intervention import detect_guardrail_regressions, generate_recommendation
+from agent_trajviz.converge.intervention import (
+    METRIC_DIRECTIONS, PATTERN_DIRECTIONS, detect_guardrail_regressions, generate_recommendation,
+)
+from agent_trajviz.converge.labels import METRIC_LABELS, PATTERN_LABELS
 from agent_trajviz.converge.rendering import build_comparison_report_html
 from agent_trajviz.i18n import catalog, translate, validate_catalog
 
@@ -61,15 +64,17 @@ def test_engine_recommendation_branches_are_localized_without_changing_values(de
     original = deepcopy(report)
     surface = _surface(app._recommendation_html(report))
     assert report == original
-    assert "".join(surface.visible) == original["recommendation"]
     assert len(surface.markers) == 1
     marker = surface.markers[0]
-    params = json.loads(marker["data-tv-i18n-args"])
-    key = marker["data-tv-i18n"]
-    assert key in catalog()
-    assert translate(key, "zh-CN", **params) != original["recommendation"]
-    for value in params.values():
-        assert value in translate(key, "zh-CN", **params)
+    recommendation = original["recommendation"]
+    english = recommendation
+    for name, caption in METRIC_LABELS.items():
+        english = english.replace(name, caption)
+        if name in recommendation:
+            assert translate(caption, "zh-CN") in marker["data-tv-i18n-zh"]
+    assert "".join(surface.visible) == english
+    if english == recommendation:
+        assert translate(marker["data-tv-i18n"], "zh-CN") != recommendation
 
 
 @pytest.mark.parametrize("message", [
@@ -112,13 +117,13 @@ def test_generated_guardrails_translate_and_preserve_exact_numbers(before, after
     rendered = app._guardrail_warning_html(warnings[0])
     surface = _surface(rendered)
     assert warnings[0] == original
-    assert "".join(surface.visible) == original["warning"]
-    marker = surface.markers[0]
-    params = json.loads(marker["data-tv-i18n-args"])
-    assert params["metric"] == "overhead_ratio"
-    assert params["before"] == f"{before:.4f}"
-    assert params["after"] == f"{after:.4f}"
-    assert translate(marker["data-tv-i18n"], "zh-CN", **params) != original["warning"]
+    assert "".join(surface.visible) == original["warning"].replace("overhead_ratio", "Overhead Ratio")
+    chinese = surface.markers[0]["data-tv-i18n-zh"]
+    assert "开销比" in chinese
+    assert f"{before:.4f}" in chinese
+    assert f"{after:.4f}" in chinese
+    if p_value is not None:
+        assert f"p={p_value}" in chinese
 
 
 def test_unknown_report_prose_and_directions_remain_literal():
@@ -157,6 +162,34 @@ def test_batch_callback_translates_evidence_levels_but_preserves_pattern_ids(mon
     assert "<td>supported_finding</td>" in rendered
 
 
+def test_every_owned_metric_and_pattern_has_a_localized_caption():
+    assert set(METRIC_LABELS) == set(METRIC_DIRECTIONS)
+    assert set(PATTERN_LABELS) == set(PATTERN_DIRECTIONS)
+    assert set(METRIC_LABELS.values()) | set(PATTERN_LABELS.values()) <= catalog().keys()
+
+
+def test_batch_callback_localizes_recorded_metrics_and_known_patterns(monkeypatch, tmp_path):
+    results = [
+        BatchResult("task", {
+            "alignment": {"reference_recall": 0.5, "alignment_f1": 0.6},
+            "anchor_analysis": {"reference": {"write_precision": 0.7}},
+            "patterns": [{"type": "reverted_and_rewritten"}],
+        }),
+    ]
+    original = deepcopy(results)
+    monkeypatch.setattr(app, "_run_manifest", lambda *args: results)
+    rendered = app.batch_report_html("manifest.json", 50, False, data_root=tmp_path)
+    surface = _surface(rendered)
+    captions = {marker["data-tv-i18n"] for marker in surface.markers}
+    assert {"Reference Recall", "Alignment F1", "Anchor Write Precision (Reference)", "reverted writes"} <= captions
+    assert translate("Reference Recall", "zh-CN") == "参考召回率"
+    assert translate("reverted writes", "zh-CN") == "回退后重写"
+    assert "reference_recall" not in rendered
+    assert "reverted_and_rewritten" not in rendered
+    assert "<td>0.5000</td>" in rendered
+    assert results == original
+
+
 def test_before_after_callback_marks_own_outcomes_and_keeps_report_unchanged(monkeypatch, tmp_path):
     from agent_trajviz.converge import intervention
 
@@ -174,10 +207,12 @@ def test_before_after_callback_marks_own_outcomes_and_keeps_report_unchanged(mon
     keys = [marker["data-tv-i18n"] for marker in _surface(rendered).markers]
     assert report == original
     assert {"improved", "regressed"} <= set(keys)
-    assert "Intervention improved {improved} but regressed {regressed}. Review tradeoffs." in keys
+    assert "Overhead Ratio" in keys
     assert "<td>Reference</td>" in rendered
     assert "Reference" not in keys
-    assert any(key.startswith("{metric} regressed from") for key in keys)
+    chinese = [marker["data-tv-i18n-zh"] for marker in _surface(rendered).markers if "data-tv-i18n-zh" in marker]
+    assert any("Reference" in item and "开销比" in item for item in chinese)
+    assert any("开销比" in item and "1.2000" in item for item in chinese)
 
 
 def test_missing_milestone_is_a_localized_empty_value_and_steps_stay_numeric():

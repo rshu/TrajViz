@@ -13,6 +13,7 @@ lets an app switch its server-path inputs off.
 from __future__ import annotations
 
 import argparse
+import errno
 import ipaddress
 import logging
 import os
@@ -43,6 +44,14 @@ def add_server_arguments(parser: argparse.ArgumentParser, *, default_port: int) 
         metavar="SIZE",
         help="Largest accepted upload, e.g. 200mb or 2gb (default: %(default)s)",
     )
+
+
+def launch_error_message(exc: OSError, port: int) -> str:
+    """Explain an OS launch failure in terms of the dashboard CLI options."""
+    # Gradio wraps its bind failures in a plain OSError without an errno.
+    if exc.errno == errno.EADDRINUSE or str(exc).startswith("Cannot find empty port in range:"):
+        return f"Cannot bind to port {port}. Choose another port with --port."
+    return f"Cannot start the dashboard: {exc}"
 
 
 def is_loopback(host: str) -> bool:

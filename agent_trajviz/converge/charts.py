@@ -15,6 +15,7 @@ import textwrap
 import plotly.graph_objects as go
 
 from ..i18n import localize_figure
+from .labels import PATTERN_LABELS
 from .milestones import MILESTONE_LABELS, MILESTONE_NAMES
 
 
@@ -300,7 +301,7 @@ def build_divergence_waterfall_chart(patterns: list[dict]) -> go.Figure:
         yaxis_range=[low - padding if low < 0 else 0, high + padding],
     )
     return localize_figure(fig, trace_names=True, annotations=True, layout_labels={
-        "xaxis.ticktext": [{"literal": html.escape(label)} for label in labels[:-1]] + ["Total"],
+        "xaxis.ticktext": [PATTERN_LABELS.get(label, {"literal": html.escape(label)}) for label in labels[:-1]] + ["Total"],
     })
 
 
