@@ -153,7 +153,17 @@ def scan_sources(path: str | Path, *, recursive: bool = True, excluded_paths: It
                 pending.clear()
                 break
             if stat.S_ISREG(info.st_mode) and source_name_allowed(child):
-                result["candidates"].append({"path": str(child), "relative_source": child.relative_to(selected).as_posix(), "kind": "file"})
+                # Flag possible sidecars only for directory scans. The scoped
+                # reader checks their contents before omitting any candidate.
+                kind = "file"
+                if (directory.name == "subagents" and name.startswith("agent-")
+                        and name.endswith(".meta.json") and name.removesuffix(".meta.json") + ".jsonl" in names):
+                    kind = "agent_metadata"
+                elif name.endswith("_labeled.json"):
+                    stem = name.removesuffix("_labeled.json")
+                    if any(stem + ext in names for ext in (".json", ".jsonl", ".zip", ".zstd")):
+                        kind = "step_labels"
+                result["candidates"].append({"path": str(child), "relative_source": child.relative_to(selected).as_posix(), "kind": kind})
                 counts["candidates"] += 1
             else:
                 counts["skipped"] += 1

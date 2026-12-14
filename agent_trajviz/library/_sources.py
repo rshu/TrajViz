@@ -24,9 +24,10 @@ _NON_TRAJECTORY_FILES = frozenset({"package.json", "package-lock.json", "tsconfi
 class SourceSessions(list[dict[str, Any]]):
     """Session choices plus actual physical discovery bytes, including empty lists."""
 
-    def __init__(self, rows: Iterable[dict[str, Any]] = (), *, read_bytes: int = 0) -> None:
+    def __init__(self, rows: Iterable[dict[str, Any]] = (), *, read_bytes: int = 0, sidecar: bool = False) -> None:
         super().__init__(rows)
         self.read_bytes = read_bytes
+        self.sidecar = sidecar
 
 
 def source_name_allowed(path: Path, *, directory: bool = False) -> bool:
@@ -165,8 +166,26 @@ def load_source(path: str | Path, *, approved_roots: Iterable[str | Path] = (), 
         raise _translate_error(exc, scope) from None
 
 
+def _is_sidecar(scope: SourceReadScope, kind: str) -> bool:
+    """Confirm a paired file using the same bounded bytes as format discovery."""
+    if kind not in {"agent_metadata", "step_labels"}:
+        return False
+    try:
+        with scope.open(scope.selected) as stream:
+            data = json.load(stream)
+    except (ValueError, RecursionError):
+        return False
+    if not isinstance(data, dict) or any(key in data for key in ("type", "messages", "resourceSpans")):
+        return False
+    if kind == "agent_metadata":
+        return isinstance(data.get("agentType"), str) and "steps" not in data
+    return (isinstance(data.get("taxonomy_version"), str) and bool(data["taxonomy_version"])
+            and isinstance(data.get("trajectory_file"), str) and isinstance(data.get("steps"), list))
+
+
 def list_source_sessions(path: str | Path, *, approved_roots: Iterable[str | Path] = (),
-                         remaining_bytes: int | None = None, excluded_paths: Iterable[str | Path] = ()) -> SourceSessions:
+                         remaining_bytes: int | None = None, excluded_paths: Iterable[str | Path] = (),
+                         candidate_kind: str = "file") -> SourceSessions:
     """List saved OTLP session selectors; native sources have no selector rows."""
     from ..api import list_sessions
     from ..insight.formats.otlp_files import looks_like_otlp_source
@@ -176,7 +195,8 @@ def list_source_sessions(path: str | Path, *, approved_roots: Iterable[str | Pat
     try:
         with scope:
             rows = list_sessions(path) if looks_like_otlp_source(path) else []
-        return SourceSessions(rows, read_bytes=scope.read_bytes)
+            sidecar = not rows and _is_sidecar(scope, candidate_kind)
+        return SourceSessions(rows, read_bytes=scope.read_bytes, sidecar=sidecar)
     except Exception as exc:
         raise _translate_error(exc, scope) from None
 

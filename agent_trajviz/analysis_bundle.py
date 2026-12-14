@@ -59,10 +59,10 @@ def _check(condition: bool, code: str = "invalid_analysis_bundle") -> None:
         raise BundleError(code)
 
 
-def _json_bytes(value: Any, *, maximum: int) -> bytes:
+def _json_bytes(value: Any, *, maximum: int, sort_keys: bool = True) -> bytes:
     try:
         owned = copy_json(value, name="analysis bundle", max_bytes=maximum, max_nodes=8_000_000, max_depth=64)
-        result = json.dumps(owned, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        result = json.dumps(owned, ensure_ascii=False, sort_keys=sort_keys, separators=(",", ":"), allow_nan=False).encode("utf-8")
     except (ValueError, TypeError, OverflowError, RecursionError, UnicodeError):
         raise BundleError("bundle_json_limit_or_invalid") from None
     _check(len(result) <= maximum, "bundle_json_limit_or_invalid")
@@ -176,6 +176,9 @@ def _privacy(recording: Mapping[str, Any], notes: Mapping[str, Any] | None) -> d
             break
         except StopIteration:
             stack.pop()
+    # Order the bounded preview samples independently of the source maps.
+    for item in classes.values():
+        item["paths"].sort()
     note_counts = None
     if notes is not None:
         note_counts = {"total_notes": len(notes["notes"]),
@@ -333,7 +336,9 @@ def prepare_analysis_bundle(
         chosen = run if include_request_capture else run.with_request_capture(None)
         chosen = chosen if include_wait_capture else chosen.with_wait_capture(None)
         recording = chosen.to_dict(include_raw=profile == "recorded")
-        recording_bytes = _json_bytes(recording, maximum=_MAX_RECORDING)
+        # Keep native Pi prompt sections and structured tool output in
+        # source order. Sorting changes prompt hashes and evidence excerpts.
+        recording_bytes = _json_bytes(recording, maximum=_MAX_RECORDING, sort_keys=False)
         recording = _decode(recording_bytes, maximum=_MAX_RECORDING)
         _check_source_identity(recording)
         replay = Trajectory.from_dict(recording)

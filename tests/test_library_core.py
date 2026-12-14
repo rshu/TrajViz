@@ -248,6 +248,32 @@ def test_metadata_only_never_persists_auto_title_warning_or_hidden_message(tmp_p
     assert all(item["entry"]["title"] in {path.name, hidden.name} for item in library.search()["items"])
 
 
+def test_text_index_respects_step_part_and_nested_visibility_including_previews(tmp_path):
+    marker = "not-visible-7b3d84"
+    hidden = {"type": "text", "text": marker}
+    visible = {"type": "text", "text": "Visible response"}
+    run = tv.Trajectory.from_steps([
+        {"role": "user", "parts": [hidden], "hidden": True},
+        {"role": "assistant", "parts": [hidden], "metadata": {"encrypted": True}},
+        {"role": "assistant", "text_preview": marker, "metadata": {"observability": "hidden"}},
+        {"role": "assistant", "parts": [
+            {**hidden, "metadata": {"redacted": True}},
+            {**hidden, "_atif": {"visibility": "hidden"}},
+            {**hidden, "observability": "unavailable"},
+            visible,
+        ]},
+    ])
+    path = tmp_path / "saved.json"
+    path.write_text(json.dumps(run.to_dict()), encoding="utf-8")
+    with SessionLibrary(tmp_path / "catalog.sqlite", create=True) as library:
+        library.add_files([path], index_text=True)
+        assert library.refresh()["complete"]
+        assert library.search(marker)["total_matches"] == 0
+        assert marker.encode() not in library.path.read_bytes()
+        [match] = library.search("Visible response")["items"]
+        assert match["entry"]["indexing"]["indexed_bytes"] == len(visible["text"])
+
+
 def test_facets_and_pagination_cover_full_population_and_mixed_models(tmp_path):
     root = tmp_path / "recordings"
     root.mkdir()
@@ -341,6 +367,27 @@ def _marker_on_disk(library):
             blobs += [row[0] or b"" for row in connection.execute(
                 "SELECT block FROM text_fts_data UNION ALL SELECT term FROM text_fts_idx")]
     return [char for char in _MARKER if any(char.encode("utf-8") in blob for blob in blobs)]
+
+
+def test_refresh_reindexes_unchanged_sources_and_purges_old_hidden_text(tmp_path):
+    from agent_trajviz.library import _index
+
+    path = source(tmp_path / "recorded.json", (_MARKER,))
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["steps"][0]["metadata"] = {"hidden": True}
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with SessionLibrary(tmp_path / "catalog.sqlite", create=True) as library:
+        library.add_files([path], index_text=True)
+        with (patch.object(_index, "_PROFILE_VERSION", "visible-messages-v1"),
+              patch.object(_index, "_visible_message", return_value=True)):
+            assert library.refresh()["complete"]
+            [old] = library.search(_MARKER)["items"]
+            assert _marker_on_disk(library) == list(_MARKER)
+        assert library.refresh()["counts"]["updated"] == 1
+        assert library.get(old["entry_id"])["revision"] != old["revision"]
+        assert library.search(_MARKER, include_stale=True)["total_matches"] == 0
+        assert _marker_on_disk(library) == []
+        assert library.refresh()["counts"]["unchanged"] == 1
 
 
 def _marked_catalog(tmp_path, *, others=3, private_root=True):
@@ -641,6 +688,44 @@ def test_incomplete_scan_never_invents_deleted_sources(tmp_path):
     assert report["complete"] is False
     assert library.get(entry["id"])["status"] in {"not_checked", "ready"}
     assert report["counts"]["missing"] == 0
+
+
+def test_directory_refresh_skips_paired_claude_subagent_metadata_only(tmp_path):
+    from tests.test_claude_native import make_tree
+
+    root = tmp_path / "recordings"
+    parent, child = make_tree(root)
+    child.with_suffix(".meta.json").write_text('{"agentType":"Explore"}', encoding="utf-8")
+    standalone = source(root / "agent-a.meta.json")
+    with SessionLibrary(tmp_path / "catalog.sqlite", create=True) as library:
+        library.add_root(root)
+        first = library.refresh()
+        assert first["complete"] and first["counts"]["skipped"] == 0
+        assert first["roots"][0]["counts"]["candidates"] == 4
+        entries = {item["entry"]["relative_source"]: item["entry"] for item in library.search(include_stale=True)["items"]}
+        assert set(entries) == {parent.name, standalone.name}
+        assert len(library.open(entries[parent.name]["id"]).steps) == 6
+        second = library.refresh()
+        assert second["complete"] and second["counts"]["unchanged"] == 2
+
+
+def test_refresh_checks_paired_label_contents_and_keeps_real_recordings(tmp_path):
+    root = tmp_path / "recordings"
+    root.mkdir()
+    sidecar = root / "run_labeled.json"
+    sidecar.write_text(json.dumps({"taxonomy_version": "v1", "trajectory_file": "run.json", "steps": []}),
+                       encoding="utf-8")
+    with SessionLibrary(tmp_path / "catalog.sqlite", create=True) as library:
+        library.add_root(root)
+        assert library.refresh()["counts"]["skipped"] == 1
+        source(root / "run.json")
+        assert library.refresh()["complete"]
+        assert library.search(include_stale=True)["total_matches"] == 1
+        source(sidecar, ("A real recording with a similar name",))
+        assert library.refresh()["complete"]
+        assert library.search()["total_matches"] == 2
+        sidecar.write_text("{", encoding="utf-8")
+        assert library.refresh()["counts"]["skipped"] == 1
 
 
 def test_family_refresh_detects_new_child_with_unchanged_parent_and_avoids_duplicate_entries(tmp_path):

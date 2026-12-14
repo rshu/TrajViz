@@ -22,7 +22,7 @@ from ..model import SourceRef
 from ._models import CohortManifest, IndexReport, LibraryEntry, LibraryError, MATCH_FIELDS, SearchPage, checked_limits
 
 _APPLICATION_ID = 0x54564C42
-_PROFILE_VERSION = "visible-messages-v1"
+_PROFILE_VERSION = "visible-messages-v2"
 _ADAPTER_PROFILE = "library-import-v1"
 
 
@@ -158,19 +158,32 @@ def _metadata(run: Trajectory, source: Path, project: str, *, index_text: bool) 
                          (["The source adapter recorded import limitations."] if run.warnings else []))}
 
 
+def _visible_message(value: Mapping[str, Any]) -> bool:
+    """Honor visibility restrictions on both the message and its text parts."""
+    for owner in (value, value.get("metadata"), value.get("_atif")):
+        if not isinstance(owner, Mapping):
+            continue
+        if any(owner.get(flag) is not False and owner.get(flag) is not None
+               for flag in ("hidden", "redacted", "encrypted")):
+            return False
+        if any(owner.get(key) not in (None, "visible", "recorded", "observed", "public")
+               for key in ("visibility", "observability")):
+            return False
+    return True
+
+
 def _chunks(run: Trajectory, enabled: bool, limits: dict[str, int]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     from ..insight.native_evidence import is_copied_context
 
     chunks: list[dict[str, Any]] = []
     indexed, omitted, eligible, preview_only = 0, 0, 0, False
     for position, step in enumerate(run.steps):
-        if step.get("role") not in {"user", "assistant", "system"}:
+        if step.get("role") not in {"user", "assistant", "system"} or not _visible_message(step):
             continue
         parts = step.get("parts") or []
         visible: list[tuple[int | None, str]] = [(part_index, part["text"]) for part_index, part in enumerate(parts)
                    if isinstance(part, dict) and part.get("type") in {"text", "message"}
-                   and isinstance(part.get("text"), str)
-                   and not (part.get("hidden") or part.get("redacted") or part.get("encrypted") or part.get("observability") == "hidden")]
+                   and isinstance(part.get("text"), str) and _visible_message(part)]
         if not visible and not parts and isinstance(step.get("text_preview"), str):
             visible = [(None, step["text_preview"])]
             preview_only = preview_only or bool(step["text_preview"])
@@ -724,8 +737,12 @@ class SessionLibrary:
                                     report["entries"].append({"entry_id": row["id"], "status": "ready", "changed": False})
                             continue
                     listed = list_source_sessions(source, approved_roots=approved, remaining_bytes=remaining,
-                                                  excluded_paths=self._exclusions())
+                                                  excluded_paths=self._exclusions(), candidate_kind=candidate["kind"])
                     remaining -= listed.read_bytes
+                    if listed.sidecar:
+                        # Fold prior failed entries into the family on refresh.
+                        owned.add(source)
+                        continue
                     if listed:
                         selectors = [item["id"] for item in listed]
                     elif candidate.get("kind") == "otlp_directory":

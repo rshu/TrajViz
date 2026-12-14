@@ -108,6 +108,37 @@ def test_profile_and_overlay_omissions_are_explicit_and_do_not_mutate_attached_s
     assert run.to_dict(include_raw=True) == original
 
 
+@pytest.mark.parametrize("profile", ["canonical", "recorded"])
+def test_bundle_preserves_structured_test_output_order(profile):
+    call = {"tool_name": "shell", "tool_id": "check", "input": {"command": "pytest tests"},
+            "status": "success", "output": {"stdout": "7 passed", "exit_code": 0}}
+    run = tv.Trajectory.from_steps([{"role": "user", "text_preview": "Run tests"},
+                                    {"role": "assistant", "tool_calls": [call]}], format="codex")
+    before = run.view("session_tasks").data
+    assert before["tasks"][0]["evidence"]["tests"][0]["output_excerpt"].startswith('{"stdout"')
+    plan = prepare_analysis_bundle(run, profile=profile)
+    replay = read_analysis_bundle(plan.to_zip_bytes())
+    assert replay.run.view("session_tasks").data == before
+
+
+def test_recorded_bundle_preserves_pi_prompt_section_order(tmp_path):
+    from tests.test_prompt_pi import entry, header
+
+    events = [header(),
+              entry("sys", None, "system", sections={"preamble": "Base", "tools": "Tools", "cwd": "/project"}),
+              entry("u", "sys", "user", "Fix the regression"),
+              entry("a", "u", "assistant", "Done")]
+    source = tmp_path / "pi.jsonl"
+    source.write_text("".join(json.dumps(event) + "\n" for event in events), encoding="utf-8")
+    run = tv.load(source)
+    before = run.view("prompt_construction").data
+    assert [item["section"] for item in before["selected_request"]["system"]] == ["preamble", "tools", "cwd"]
+    plan = prepare_analysis_bundle(run, profile="recorded")
+    replay = read_analysis_bundle(plan.to_zip_bytes())
+    assert replay.run.view("prompt_construction").data == before
+    assert replay.preview() == plan.preview()
+
+
 def test_unavailable_requested_capture_is_unknown_availability_not_fake_inclusion():
     run = controlled_run(6)
     plan = prepare_analysis_bundle(run, include_request_capture=True, include_wait_capture=True)
