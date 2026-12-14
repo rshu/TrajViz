@@ -18,8 +18,10 @@ from agent_trajviz.insight.token_explain import (
 from agent_trajviz.insight.tool_failure import step_has_success, tool_call_failed
 from agent_trajviz.tool_vocab import (
     BASH_TOOL_NAMES,
+    PLAN_SNAPSHOT_TOOLS,
     WRITE_PATH_KEYS,
     WRITE_TOOL_NAMES as _WRITE_TOOL_NAMES,
+    plan_snapshot,
     write_target_path,
     write_target_paths,
 )
@@ -35,16 +37,7 @@ _PHASE_RANK: dict[str, int] = {name: i for i, name in enumerate(_PHASE_ORDER)}
 # Cap to avoid pathological inputs
 _MAX_STEPS = 2000
 
-# Lowercased, and compared only through _is_plan_tool. This vocabulary used to
-# be written twice — an exact-spelling set here for the phase classifier and a
-# separate lowercase tuple inside extract_plan_history — so the two disagreed in
-# both directions: "TodoUpdate" set the plan phase but produced no plan history,
-# "todo_write" produced plan history but never the plan phase. One set, one
-# comparison, so a new spelling only has to be added here.
-_PLAN_TOOL_NAMES = frozenset({
-    "todowrite", "todo_write", "todoupdate", "taskcreate", "taskupdate",
-    "tasklist", "enterplanmode",
-})
+_PLAN_TOOL_NAMES = PLAN_SNAPSHOT_TOOLS | {"taskcreate", "taskupdate", "tasklist", "enterplanmode"}
 _READ_TOOL_NAMES = {"Read", "read", "WebFetch"}
 _SEARCH_TOOL_NAMES = {
     *BASH_TOOL_NAMES,
@@ -123,7 +116,7 @@ def _smoke_runs_command(command: str) -> bool:
 
 def _is_plan_tool(tool_name: object) -> bool:
     """Return True when a tool name is a plan/TODO tool, in any export's casing."""
-    return str(tool_name or "").lower() in _PLAN_TOOL_NAMES
+    return str(tool_name or "").rsplit(".", 1)[-1].lower() in _PLAN_TOOL_NAMES
 
 
 def _has_plan_snapshot(step: dict) -> bool:
@@ -510,23 +503,17 @@ def extract_plan_history(steps: list[dict]) -> list[dict]:
     for s in steps[:_MAX_STEPS]:
         for tc in s.get("tool_calls", []):
             name = tc.get("tool_name") or tc.get("name", "")
-            # Same vocabulary as the phase classifier: TodoWrite (Claude Code),
-            # todowrite (OpenCode), TaskCreate, EnterPlanMode, ... Plan-mode
-            # tools that carry no todo list are dropped by the guard below, so a
-            # wider vocabulary cannot invent snapshots.
-            if not _is_plan_tool(name):
+            if str(name).rsplit(".", 1)[-1].lower() not in PLAN_SNAPSHOT_TOOLS or tool_call_failed(tc):
                 continue
-            inp = tc.get("input", tc.get("arguments", {}))
-            if not isinstance(inp, dict):
-                continue
-            todos = inp.get("todos", [])
-            if not isinstance(todos, list) or not todos:
+            todos = plan_snapshot(tc)
+            if not todos:
                 continue
             items = [
-                {"content": as_text(t.get("content")), "status": as_text(t.get("status")) or "?"}
+                {"content": as_text(t.get("content") or t.get("step")), "status": as_text(t.get("status")) or "?"}
                 for t in todos if isinstance(t, dict)
             ]
-            history.append({"step": s.get("index", 0), "items": items})
+            if items:
+                history.append({"step": s.get("index", 0), "items": items})
     return history
 
 

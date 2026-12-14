@@ -311,6 +311,36 @@ def test_overnight_advisory_remains_unexecuted_and_scoped_to_main_handoff():
     assert second["evidence"]["advisory"]["status"] == "blocked"
 
 
+@pytest.mark.parametrize("finish", ["error", "length", "max_tokens", "aborted", "cancelled", "interrupted"])
+@pytest.mark.parametrize("text", ["", "Next: run pytest tests/test_cache.py"])
+def test_interrupted_response_is_evidence_but_not_a_handoff(finish, text):
+    run = _run(_prompt("Fix cache"), _assistant(text=text, finish=finish))
+    evidence = analyze_session_tasks(run)["tasks"][0]["evidence"]
+    assert (evidence["latest_reply"] or {}).get("text", "") == text
+    assert evidence["handoff"] is None
+    assert not evidence["followup"]
+    assert evidence["advisory"] == {
+        "status": "review", "reason_code": "incomplete_response", "execution": "not_run",
+    }
+
+
+def test_completed_retry_supersedes_interruption_and_late_child_is_independent():
+    run = _run(_prompt("Fix cache"), _assistant(finish="error"),
+               _assistant(text="Next: run pytest tests/test_cache.py", finish="stop"),
+               _assistant(is_sub_agent=True, finish="length"))
+    evidence = analyze_session_tasks(run)["tasks"][0]["evidence"]
+    assert evidence["advisory"]["status"] == "candidate"
+
+
+def test_interruption_requires_review_even_when_a_plan_proposes_a_check():
+    todo = {"content": "Run pytest tests/test_cache.py", "status": "pending"}
+    run = _run(_prompt("Fix cache"), _assistant(_call("TodoWrite", {"todos": [todo]})),
+               _assistant(finish="length"))
+    evidence = analyze_session_tasks(run)["tasks"][0]["evidence"]
+    assert evidence["followup"][0]["command"] == "pytest tests/test_cache.py"
+    assert evidence["advisory"]["status"] == "review"
+
+
 def _handoff_evidence(*steps, reply):
     run = _run(_prompt("Fix"), _assistant(_call("Write", {"file_path": "src/a.py"}, output="ok")),
                *steps, _assistant(text=reply))

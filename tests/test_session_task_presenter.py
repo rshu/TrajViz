@@ -28,6 +28,13 @@ def _render(*steps):
     return tasks.build_tasks_html(run, analyze_session_tasks(run))
 
 
+def test_truncated_reply_explains_why_review_is_needed_in_both_languages():
+    rendered = _render(_step(0, "user", "Review"), _step(1, text="Partial reply", finish="length"))
+    assert "Needs review" in rendered and "The last response ended early" in rendered
+    assert "最后一次回复提前结束" in rendered and "Partial reply" in rendered
+    assert "1 missing usage record" in rendered and "1 missing usage records" not in rendered
+
+
 def test_report_distinguishes_attempts_outcomes_and_escaped_reply():
     command = {"command": "pytest tests/test_cache.py -q"}
     result = _render(

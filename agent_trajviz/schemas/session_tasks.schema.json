@@ -1502,6 +1502,7 @@
               "enum": [
                 "recorded_local_checks_require_review",
                 "scope_or_prerequisites_need_review",
+                "incomplete_response",
                 "recorded_blocker",
                 "no_explicit_remaining_work"
               ]

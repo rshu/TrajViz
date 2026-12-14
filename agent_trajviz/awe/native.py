@@ -12,7 +12,7 @@ import shlex
 from pathlib import Path
 from typing import Any
 
-from agent_trajviz.tool_vocab import write_target_paths
+from agent_trajviz.tool_vocab import PLAN_SNAPSHOT_TOOLS, plan_snapshot, write_target_paths
 
 ADAPTER_VERSION = "trajviz-native-v1"
 _INSTALLED_FOR = None
@@ -126,7 +126,7 @@ def project_native(run, agent: str, instance_id: str, *, verify_source: bool = T
              "write": t.WRITE, "write_file": t.WRITE, "writefile": t.WRITE,
              "grep": t.SEARCH, "glob": t.SEARCH, "ls": t.SEARCH, "search": t.SEARCH,
              "agent": t.DELEGATE, "task": t.DELEGATE, "spawn_agent": t.DELEGATE,
-             "todowrite": t.PLAN, "update_plan": t.PLAN}
+             **dict.fromkeys(PLAN_SNAPSHOT_TOOLS, t.PLAN)}
 
     def add(step: dict, part_index: int, **kw):
         source = {"workflow_step": step["index"], "part": part_index,
@@ -209,7 +209,7 @@ def project_native(run, agent: str, instance_id: str, *, verify_source: bool = T
             if action == t.SEARCH:
                 args.update(pattern=inp.get("pattern", inp.get("query")), path=path)
             if action == t.PLAN:
-                args["items"] = t.plan_items(inp.get("todos", inp.get("plan", inp.get("items"))))
+                args["items"] = t.plan_items(plan_snapshot(part))
             if action == t.DELEGATE:
                 args.update(subagent_type=inp.get("subagent_type"), description=inp.get("description"))
             metadata = part.get("metadata") if isinstance(part.get("metadata"), dict) else {}

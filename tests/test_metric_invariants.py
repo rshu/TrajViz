@@ -44,7 +44,8 @@ DURATION_KEYS = (
 # Metrics that count things. None of them can be negative.
 COUNT_KEYS = (
     "total_steps", "assistant_steps", "user_steps", "tool_call_count",
-    "tool_success", "tool_fail", "delegated_call_count", "multi_tool_steps",
+    "tool_success", "tool_fail", "tool_observed_outcomes", "tool_unknown_outcomes",
+    "delegated_call_count", "multi_tool_steps",
     "no_tool_assistant_steps", "reasoning_parts", "text_parts", "snapshot_parts",
     "patch_steps", "patch_lines", "output_tokens", "cache_read_tokens",
     "output_throughput_timed_steps", "output_throughput_total_steps",
@@ -132,10 +133,14 @@ class _InvariantMixin:
         success, fail = _num(metrics, "tool_success"), _num(metrics, "tool_fail")
         count = _num(metrics, "tool_call_count")
         if None not in (success, fail, count):
-            self.assertEqual(
-                success + fail, count,
-                f"{label}: tool_success+tool_fail={success + fail} but tool_call_count={count}",
-            )
+            # Cursor chat mirrors can record every call but omit every result.
+            # All calls must still be accounted for exactly once.
+            unknown = 0
+            if "tool_unknown_outcomes" in metrics or "tool_observed_outcomes" in metrics:
+                unknown = _num(metrics, "tool_unknown_outcomes")
+                self.assertIsNotNone(unknown, label)
+                self.assertEqual(success + fail, _num(metrics, "tool_observed_outcomes"), label)
+            self.assertEqual(success + fail + unknown, count, f"{label}: unaccounted tool calls")
 
         total, wall = _num(metrics, "tool_time_total"), _num(metrics, "wall_clock")
         if None not in (total, wall) and wall > 0:
@@ -188,6 +193,22 @@ class SyntheticSessionInvariantTests(_InvariantMixin, unittest.TestCase):
             ]),
         ]
         self.assert_metric_invariants(_metrics(steps), "plain")
+
+    def test_calls_with_and_without_recorded_outcomes(self):
+        steps = [_assistant_step(0, tool_calls=[
+            {"tool_name": "read", "status": "completed"},
+            {"tool_name": "read", "status": "error"},
+            {"tool_name": "read", "status": "unknown",
+             "metadata": {"_outcome_observed": False}},
+        ])]
+        metrics = _metrics(steps)
+        self.assertEqual(metrics["tool_observed_outcomes"], 2)
+        self.assertEqual(metrics["tool_unknown_outcomes"], 1)
+        self.assertIsNone(metrics["tool_success_rate"])
+        self.assert_metric_invariants(metrics, "partial outcomes")
+        for key in ("tool_observed_outcomes", "tool_unknown_outcomes", "tool_call_count"):
+            with self.subTest(key=key), self.assertRaises(AssertionError):
+                self.assert_metric_invariants({**metrics, key: metrics[key] + 1}, "inconsistent outcomes")
 
     def test_session_without_any_timing(self):
         """Formats that stamp no durations must not fabricate numbers that break the battery."""

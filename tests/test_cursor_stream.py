@@ -109,9 +109,15 @@ def test_terminal_usage_is_reported_without_assigning_it_to_steps(tmp_path, usag
     assert run.metrics["tokens"] == before.metrics["tokens"]
     assert run.steps == before.steps
     assert run.tokens_estimated
-    summary = run.view("summary")
-    jsonschema.validate(summary.to_dict(), tv.view_schema("summary"))
-    assert summary.data["reported_usage"] == reported
+    for view_id in ("summary", "metrics"):
+        view = run.view(view_id)
+        schema = tv.view_schema(view_id)
+        jsonschema.validate(view.to_dict(), schema)
+        assert view.data["reported_usage"] == reported
+        invalid = deepcopy(view.to_dict())
+        invalid["data"]["reported_usage"]["tokens"]["cache_read"] = -1
+        with pytest.raises(jsonschema.ValidationError):
+            jsonschema.validate(invalid, schema)
     restored = tv.Trajectory.from_dict(run.to_dict(include_raw=True))
     assert restored.view("summary").data["reported_usage"] == reported
 
@@ -253,3 +259,43 @@ def test_function_payload_and_json_arguments_support_extension_tools():
     call, = step["tool_calls"]
     assert call["tool_name"] == "Bash" and call["input"]["command"] == "pwd"
     assert call["output"] == "/workspace" and call["status"] == "completed"
+
+
+def test_cursor_plan_uses_completed_snapshot_without_replacing_merge_arguments(tmp_path):
+    from agent_trajviz.awe.native import project_native
+    from agent_trajviz.insight.task_evidence import _latest_plan
+
+    done = {"content": "Inspect", "status": "TODO_STATUS_COMPLETED"}
+    todo = {"content": "Run tests", "status": "TODO_STATUS_PENDING"}
+    stream = [header(), assistant("Working"), tool(
+        "completed", name="updateTodosToolCall", args={"todos": [done], "merge": True},
+        result={"success": {"todos": [done, todo], "totalCount": 2, "wasMerge": True}},
+    ), terminal()]
+    path = tmp_path / "cursor.jsonl"
+    path.write_text("".join(json.dumps(event) + "\n" for event in stream))
+    run = tv.load(path)
+    call, = run.steps[0]["tool_calls"]
+    assert call["tool_name"] == "TodoWrite"
+    assert call["input"] == {"todos": [done], "merge": True}
+    items = [{"content": "Inspect", "status": "completed"}, {"content": "Run tests", "status": "pending"}]
+    assert run.view("plan").data["history"] == [{"step": 0, "items": items}]
+    assert _latest_plan(run.steps) == (0, items)
+    assert run.metrics["plan_update_count"] == 1
+    assert run.metrics["plan_items"] == 2 and run.metrics["plan_completion_ratio"] == 0.5
+    projected = project_native(run, "cursor", "case", verify_source=False)
+    plan, = [step for step in projected.steps if step.canonical_action == "plan"]
+    assert plan.args["items"] == items and plan.native_input == call["input"]
+
+
+@pytest.mark.parametrize("result", [
+    None, {"failure": {"message": "denied"}}, {"success": {"totalCount": 4, "todos": []}},
+])
+def test_cursor_partial_update_does_not_replace_a_plan(result, tmp_path):
+    event = tool("completed", name="updateTodosToolCall", args={
+        "merge": True, "todos": [{"content": "Test", "status": "TODO_STATUS_COMPLETED"}],
+    }, result=result)
+    path = tmp_path / "cursor.jsonl"
+    path.write_text("".join(json.dumps(e) + "\n" for e in [header(), event, terminal()]))
+    run = tv.load(path)
+    assert run.view("plan").data["history"] == []
+    assert run.metrics["plan_completion_ratio"] is None

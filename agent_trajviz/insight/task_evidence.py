@@ -17,6 +17,7 @@ from ..awe._engine.trajectory import EDIT, READ, RUN_COMMAND, SEARCH, WRITE, pla
 from ..awe._engine.verification import tool_observations
 from ..awe.inspection import _inspect, _parts, _projection
 from ..awe.native import _execution_tool
+from ..tool_vocab import PLAN_SNAPSHOT_TOOLS, plan_snapshot
 from .tasks import _is_child
 from .shell_cmd import _shell_segments
 from .telemetry_quality import field_observed, tool_field_observed
@@ -31,9 +32,11 @@ _BLOCKED = re.compile(
 
 _NO_FOLLOWUP = re.compile(r"^(?:none|nothing(?: remaining)?|n/a|无|没有)[.。]?$", re.I)
 
-_OPEN_TODO_STATES = {"pending", "in_progress", "in progress", "todo", "blocked"}
+_INCOMPLETE_FINISHES = {
+    "aborted", "cancelled", "canceled", "error", "interrupted", "length", "max_tokens", "max_output_tokens",
+}
 
-_PLAN_SNAPSHOT_TOOLS = {"todowrite", "todo_write", "update_plan", "write_todos"}
+_OPEN_TODO_STATES = {"pending", "in_progress", "in progress", "todo", "blocked"}
 
 _LOCAL_TARGET = r"(?:\./)?[\w-]+(?:[/.][\w-]+)*(?:::[\w.-]+)*"
 
@@ -63,12 +66,11 @@ def _latest_plan(steps: list[dict]) -> tuple[int | None, list[dict]]:
         for call in reversed(_parts(step)):
             name = str(call.get("tool_name") or "").lower().rsplit(".", 1)[-1]
             args = call.get("input")
-            if (name not in _PLAN_SNAPSHOT_TOOLS or not isinstance(args, dict)
+            if (name not in PLAN_SNAPSHOT_TOOLS or not isinstance(args, dict)
                     or not tool_field_observed(call, "tool_inputs") or tool_call_failed(call)):
                 continue
-            for key in ("todos", "plan", "items"):
-                if isinstance(args.get(key), list):
-                    return step.get("index"), plan_items(args[key])
+            if (snapshot := plan_snapshot(call)) is not None:
+                return step.get("index"), plan_items(snapshot)
     return None, []
 
 def _states_blocker(text: str) -> bool:
@@ -434,9 +436,15 @@ def build_task_evidence(run, task: dict, *, context: dict | None = None) -> dict
     reply_step, reply = replies[-1] if replies else ({}, "")
     reply_position = reply_step.get("index")
     latest_reply = {"text": reply, "source_ref": source_reference(context, reply_position)} if reply else None
-    handoff = latest_reply if main_steps and reply_step is main_steps[-1] else None
+    # A truncated response can end in a valid-looking command. Keep its text
+    # for inspection without treating it as a completed handoff.
+    finish = main_steps[-1].get("finish") if main_steps else None
+    incomplete = isinstance(finish, str) and finish.strip().lower() in _INCOMPLETE_FINISHES
+    handoff = latest_reply if main_steps and reply_step is main_steps[-1] and not incomplete else None
     followup, blocked, conflicting = _recorded_followup(main_steps, handoff["text"] if handoff else "", reply_position)
     status = _overnight_status(followup, blocked, conflicting, steps, bool(main_steps or inspection["summary"]["tool_calls"]))
+    if incomplete and status != "blocked":
+        status = "review"
     summary = dict(inspection["summary"])
     summary.update(files=len(files), write_targets=sum(bool({EDIT, WRITE}.intersection(row["actions"])) for row in files),
                    tool_failures=len(failures))
@@ -449,7 +457,8 @@ def build_task_evidence(run, task: dict, *, context: dict | None = None) -> dict
         "followup": [{"text": text, "source_ref": source_reference(context, position),
                       "command": _local_check(text) or None} for position, text in followup],
         "advisory": {"status": status, "reason_code": {
-            "candidate": "recorded_local_checks_require_review", "review": "scope_or_prerequisites_need_review",
+            "candidate": "recorded_local_checks_require_review",
+            "review": "incomplete_response" if incomplete else "scope_or_prerequisites_need_review",
             "blocked": "recorded_blocker", "none": "no_explicit_remaining_work",
         }[status], "execution": "not_run"},
         "coverage": inspection["coverage"],

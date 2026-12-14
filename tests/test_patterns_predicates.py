@@ -92,6 +92,44 @@ class PlanToolVocabularyIsShared(unittest.TestCase):
         self.assertEqual(classify_structural_phase(steps[0]), "plan")
         self.assertEqual(extract_plan_history(steps), [])
 
+    def test_full_plan_aliases_match_across_history_metrics_tasks_and_awe(self):
+        from agent_trajviz import Trajectory
+        from agent_trajviz.awe.native import project_native
+        from agent_trajviz.insight.metrics import _compute_plan_metrics
+        from agent_trajviz.insight.task_evidence import _latest_plan
+
+        for name in ("todowrite", "TodoWrite", "todo_write", "TodoUpdate", "write_todos",
+                     "update_plan", "functions.update_plan"):
+            with self.subTest(name=name):
+                key, title = ("plan", "step") if name.endswith("update_plan") else ("todos", "content")
+                steps = []
+                for index, status in enumerate(("in_progress", "completed", "pending"), 1):
+                    items = [{title: "Check", "status": status}, {title: "Publish", "status": "pending"}]
+                    call = {"tool_name": name, "status": "error" if index == 3 else "completed", "input": {key: items}}
+                    steps.append(_step(index, calls=[call]))
+                self.assertEqual(classify_structural_phase(steps[0]), "plan")
+                history = extract_plan_history(steps)
+                self.assertEqual([row["step"] for row in history], [1, 2])
+                self.assertEqual(_compute_plan_metrics(steps), {
+                    "plan_items": 2, "plan_update_count": 2, "plan_completion_ratio": 0.5,
+                })
+                self.assertEqual(_latest_plan(steps), (2, history[-1]["items"]))
+                run = Trajectory(format="codex", steps=steps[:2])
+                projected = project_native(run, "codex", "test", verify_source=False)
+                plans = [step.args["items"] for step in projected.steps if step.canonical_action == "plan"]
+                self.assertEqual(plans, [row["items"] for row in history])
+
+    def test_incremental_edits_do_not_replace_the_full_plan(self):
+        from agent_trajviz.insight.task_evidence import _latest_plan
+
+        delta = _plan_call("TodoUpdate", "one edit")
+        delta["input"]["merge"] = True
+        steps = [_step(1, calls=[_plan_call("TodoWrite", "check", "publish")]),
+                 _step(2, calls=[delta, _plan_call("TaskUpdate", "one edit")])]
+        history = extract_plan_history(steps)
+        self.assertEqual(len(history), 1)
+        self.assertEqual(_latest_plan(steps), (1, history[0]["items"]))
+
 
 class PhaseAnomalySpanIsNotConfidence(unittest.TestCase):
     def test_phase_anomaly_reports_span_not_confidence(self):

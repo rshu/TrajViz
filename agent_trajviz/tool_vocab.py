@@ -52,6 +52,40 @@ def write_target_paths(tool_input: dict) -> list[str]:
     return list(dict.fromkeys(paths))
 
 
+# Lowercase, unqualified names. TaskCreate and TaskUpdate describe individual
+# operations and can signal a planning phase without replacing the checklist.
+PLAN_SNAPSHOT_TOOLS = frozenset({"todowrite", "todo_write", "todoupdate", "update_plan", "write_todos"})
+
+
+def plan_snapshot(call: dict) -> list | None:
+    """The recorded checklist for a plan tool, preserving the original arguments.
+
+    Cursor's updateTodos request can be a delta. Only its successful response
+    carries the whole list, including pending items omitted from the request.
+    """
+    metadata = call.get("metadata")
+    wrapper = metadata.get("cursor_raw_tool") if isinstance(metadata, dict) else None
+    if isinstance(wrapper, dict) and "updateTodosToolCall" in wrapper:
+        result = metadata.get("cursor_raw_result")
+        success = result.get("success") if isinstance(result, dict) else None
+        if call.get("status") != "completed" or not isinstance(success, dict):
+            return None
+        todos = success.get("todos")
+        count = success.get("totalCount")
+        if not isinstance(todos, list) or type(count) is not int or count != len(todos):
+            return None
+        if not all(isinstance(item, dict) for item in todos):
+            return None
+        return [{**item, "status": str(item.get("status") or "").removeprefix("TODO_STATUS_").lower()}
+                for item in todos]
+    args = call.get("input", call.get("arguments"))
+    if isinstance(args, dict) and args.get("merge") is not True:
+        for key in ("todos", "plan", "items"):
+            if isinstance(args.get(key), list):
+                return args[key]
+    return None
+
+
 # Tool names whose input names a Skill (Claude Code Skill, Cursor Skill, etc.).
 SKILL_TOOL_NAMES: frozenset[str] = frozenset(
     {

@@ -22,6 +22,7 @@ _TOOLS = {
     "editFileToolCall": "Edit", "strReplaceToolCall": "Edit", "deleteToolCall": "Delete",
     "shellToolCall": "Bash", "grepToolCall": "Grep", "globToolCall": "Glob",
     "taskToolCall": "Task", "todoToolCall": "TodoWrite", "writeTodosToolCall": "TodoWrite",
+    "updateTodosToolCall": "TodoWrite",
     "getMcpToolsToolCall": "GetDynamicTools", "callMcpToolCall": "CallDynamicTool",
     "webSearchToolCall": "WebSearch", "webFetchToolCall": "WebFetch", "readLintsToolCall": "ReadLints",
 }

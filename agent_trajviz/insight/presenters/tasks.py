@@ -49,13 +49,13 @@ def _usage(usage: dict) -> str:
     observed, missing, partial = usage["observed"], usage["missing"], usage.get("partial", 0)
     if partial:
         total = paired_text(f"At least {usage['tokens']:,} tokens recorded", f"至少记录了 {usage['tokens']:,} 个令牌")
-        total += " · " + paired_text(f"{partial:,} partial usage records", f"{partial:,} 条用量记录不完整")
+        total += " · " + paired_text("1 partial usage record" if partial == 1 else f"{partial:,} partial usage records", f"{partial:,} 条用量记录不完整")
     elif not observed:
         total = paired_text("Token usage unavailable", "暂无令牌用量") if missing else paired_text("No usage records", "没有用量记录")
     else:
         total = paired_text(f"{usage['tokens']:,} observed tokens", f"已记录 {usage['tokens']:,} 个令牌")
     if missing:
-        total += " · " + paired_text(f"{missing:,} missing usage records", f"缺少 {missing:,} 条用量记录")
+        total += " · " + paired_text("1 missing usage record" if missing == 1 else f"{missing:,} missing usage records", f"缺少 {missing:,} 条用量记录")
     cache_records = usage.get("cached_input_observed", 0)
     if cache_records:
         cached = usage["cached_input"]
@@ -339,6 +339,9 @@ def _task_html(task: dict, number: int, links: _TaskLinks) -> str:
         details = f"<p class='ai-muted'>{work} · {paired_text('No file, test, failure, or reply evidence recorded.', '未记录文件、测试、失败或回复。')}</p>"
     advisory = evidence.get("advisory") or {}
     title, title_zh, reason, reason_zh = _STATUS.get(advisory.get("status"), _STATUS["review"])
+    if advisory.get("reason_code") == "incomplete_response":
+        reason = "The last response ended early. Check what remains before scheduling."
+        reason_zh = "最后一次回复提前结束。安排运行前，请确认剩余工作。"
     followup = _list("Recorded follow-up", "记录中的后续工作", [
         f"{_quote(row['text'])} {_ref(row, links)}" for row in evidence.get("followup") or []
     ])

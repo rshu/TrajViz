@@ -819,6 +819,13 @@ def _compute_plan_metrics(steps: list[dict]) -> dict:
                 if isinstance(data, dict) and ("todos" in data or "items" in data):
                     snapshots.append(data)
     if not snapshots:
+        # Most native logs record checklist updates as tool calls. Use the
+        # same snapshots as the plan timeline, without double-counting logs
+        # that already provide explicit snapshot parts.
+        from .patterns import extract_plan_history
+
+        snapshots = extract_plan_history(steps)
+    if not snapshots:
         return {"plan_items": None, "plan_completion_ratio": None, "plan_update_count": None}
 
     # First snapshot for plan_items count
