@@ -148,3 +148,35 @@ def test_non_measurements_do_not_enter_best_worst_rankings(invalid):
         ]
     )
     assert flags["peak_occupancy"] == {"best": {"recorded-zero"}, "worst": {"recorded-ten"}}
+
+
+def test_group_ranks_only_complete_usage_and_preserves_observed_zero():
+    def run(*amounts, estimated=False):
+        return tv.Trajectory.from_steps([
+            {"role": "assistant", "tokens": {"total": n}} if n is not None else {"role": "assistant"}
+            for n in amounts
+        ], tokens_estimated=estimated)
+
+    supplied = [run(11, None), run(12), run(0), run(None), run(55, estimated=True)]
+    rows = tv.compare_runs(supplied)["rows"]
+    assert [(r["tokens"], r["token_bound"]) for r in rows] == [
+        (11, "lower_bound"), (12, "complete"), (0, "complete"), (None, "unrecorded"), (None, "unrecorded"),
+    ]
+    flags = _best_worst_flags(rows)
+    assert flags["tokens"] == {"best": {rows[2]["run_id"]}, "worst": {rows[1]["run_id"]}}
+    output = build_run_group_scorecard_html({"rows": rows}, include_behavior=False)
+    cells = [row[5] for row in _Rows(output).rows]
+    assert [cell["text"] for cell in cells] == ["≥ 11", "12", "0", "N/A", "N/A"]
+    assert all("style" not in cells[i]["attrs"] for i in (0, 3, 4))
+    assert "Token rankings use complete recorded totals only." in output
+
+
+def test_overview_baseline_propagates_the_loaded_estimate_flag():
+    from agent_trajviz.insight.run_group import build_run_group_scorecard, loaded_run
+
+    steps = [{"role": "assistant", "tokens": {"total": 25}}]
+    estimated = tv.Trajectory.from_steps(steps, tokens_estimated=True)
+    recorded = tv.Trajectory.from_steps(steps)
+    result = build_run_group_scorecard([loaded_run(recorded)], baseline_raw=loaded_run(estimated))
+    assert [row["tokens"] for row in result["rows"]] == [None, 25]
+    assert "tokens" not in _best_worst_flags(result["rows"])

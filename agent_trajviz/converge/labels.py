@@ -18,6 +18,14 @@ METRIC_LABELS = {
     "off_patch_write_ratio_cmp": "Off-Patch Write Ratio (Compared)",
 }
 
+FILE_CLASS_LABELS = {
+    "source": "Source files",
+    "test": "Test files",
+    "fixture": "Test fixtures",
+    "generated": "Generated files",
+    "spec": "Specifications",
+}
+
 PATTERN_LABELS = {
     "reverted_and_rewritten": "reverted writes",
     "iterative_refinement": "iterative refinement",

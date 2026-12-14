@@ -6,8 +6,8 @@ from collections.abc import Mapping
 import html
 from typing import Any
 
-from ..i18n import text as ui_text
-from .labels import PATTERN_LABELS, label_html
+from ..i18n import paired_text, text as ui_text, translate
+from .labels import FILE_CLASS_LABELS, PATTERN_LABELS, label_html
 from .milestones import MILESTONE_LABELS
 from .styles import CONVERGE_CSS
 
@@ -44,6 +44,10 @@ def headline_token_bound(counters: Mapping[str, int]) -> str:
     return "lower_bound" if counters["partial"] or counters["missing"] else "complete"
 
 
+def _anchor_rate(value: float | None, counts: str = "") -> str:
+    return ui_text("N/A") if value is None else f"{value * 100:.1f}%{counts}"
+
+
 def build_anchor_analysis_html(anchor_analysis: dict) -> str:
     """Render anchor analysis data as an HTML section.
 
@@ -59,14 +63,20 @@ def build_anchor_analysis_html(anchor_analysis: dict) -> str:
     total_anchor = anchor_analysis.get("total_anchor_files", 0)
 
     # File class summary
-    file_classes = anchor_analysis.get("file_classes", {})
+    file_classes = {k: v for k, v in anchor_analysis.get("file_classes", {}).items() if v != 0}
     if file_classes:
         sorted_classes = sorted(file_classes.items(), key=lambda x: x[1], reverse=True)
         total = sum(v for _, v in sorted_classes)
-        summary = ", ".join(f"{count} {name}" for name, count in sorted_classes)
-        parts.append('<p class="cvg-anchor-metric">'
-                     + ui_text("File classes: {summary} ({total} total)", summary=summary, total=total)
-                     + '</p>')
+
+        def summary(language: str) -> str:
+            names = []
+            for name, count in sorted_classes:
+                label = translate(FILE_CLASS_LABELS[name], language) if name in FILE_CLASS_LABELS else name
+                names.append(f"{count} {label}" if language == "zh-CN" else f"{label} ({count})")
+            return translate("File classes: {summary} ({total} total)", language,
+                             summary=(", " if language == "en" else "，").join(names), total=total)
+
+        parts.append('<p class="cvg-anchor-metric">' + paired_text(summary("en"), summary("zh-CN")) + '</p>')
 
     # Side-by-side metrics table
     ref_data = anchor_analysis.get("reference", {})
@@ -78,29 +88,29 @@ def build_anchor_analysis_html(anchor_analysis: dict) -> str:
     parts.append("<tbody>")
 
     # Write precision
-    ref_wp = ref_data.get("write_precision") or 0
-    cmp_wp = cmp_data.get("write_precision") or 0
+    ref_wp = ref_data.get("write_precision")
+    cmp_wp = cmp_data.get("write_precision")
     ref_aw = ref_data.get("anchor_files_written", 0)
     ref_tw = ref_data.get("files_written", 0)
     cmp_aw = cmp_data.get("anchor_files_written", 0)
     cmp_tw = cmp_data.get("files_written", 0)
     parts.append(f"<tr><td>{ui_text('Write Precision')}</td>"
-                 f"<td>{ref_wp * 100:.1f}% ({ref_aw}/{ref_tw})</td>"
-                 f"<td>{cmp_wp * 100:.1f}% ({cmp_aw}/{cmp_tw})</td></tr>")
+                 f"<td>{_anchor_rate(ref_wp, f' ({ref_aw}/{ref_tw})')}</td>"
+                 f"<td>{_anchor_rate(cmp_wp, f' ({cmp_aw}/{cmp_tw})')}</td></tr>")
 
     # Write recall
-    ref_wr = ref_data.get("write_recall") or 0
-    cmp_wr = cmp_data.get("write_recall") or 0
+    ref_wr = ref_data.get("write_recall")
+    cmp_wr = cmp_data.get("write_recall")
     parts.append(f"<tr><td>{ui_text('Write Recall')}</td>"
-                 f"<td>{ref_wr * 100:.1f}% ({ref_aw}/{total_anchor})</td>"
-                 f"<td>{cmp_wr * 100:.1f}% ({cmp_aw}/{total_anchor})</td></tr>")
+                 f"<td>{_anchor_rate(ref_wr, f' ({ref_aw}/{total_anchor})')}</td>"
+                 f"<td>{_anchor_rate(cmp_wr, f' ({cmp_aw}/{total_anchor})')}</td></tr>")
 
     # Off-patch ratio
-    ref_opr = ref_data.get("off_patch_write_ratio") or 0
-    cmp_opr = cmp_data.get("off_patch_write_ratio") or 0
+    ref_opr = ref_data.get("off_patch_write_ratio")
+    cmp_opr = cmp_data.get("off_patch_write_ratio")
     parts.append(f"<tr><td>{ui_text('Off-Patch Ratio')}</td>"
-                 f"<td>{ref_opr * 100:.1f}%</td>"
-                 f"<td>{cmp_opr * 100:.1f}%</td></tr>")
+                 f"<td>{_anchor_rate(ref_opr)}</td>"
+                 f"<td>{_anchor_rate(cmp_opr)}</td></tr>")
 
     # First anchor read
     ref_fr = ref_data.get("time_to_first_anchor_read")
@@ -134,12 +144,12 @@ def build_anchor_analysis_html(anchor_analysis: dict) -> str:
         parts.append("<tbody>")
         for cls_name in all_classes:
             anchor_count = file_classes.get(cls_name, 0)
-            ref_recall = ref_by_class.get(cls_name) or 0
-            cmp_recall = cmp_by_class.get(cls_name) or 0
-            parts.append(f"<tr><td>{_esc(cls_name)}</td>"
+            ref_recall = ref_by_class.get(cls_name)
+            cmp_recall = cmp_by_class.get(cls_name)
+            parts.append(f"<tr><td>{label_html(cls_name, FILE_CLASS_LABELS)}</td>"
                          f"<td>{anchor_count}</td>"
-                         f"<td>{ref_recall * 100:.1f}%</td>"
-                         f"<td>{cmp_recall * 100:.1f}%</td></tr>")
+                         f"<td>{_anchor_rate(ref_recall)}</td>"
+                         f"<td>{_anchor_rate(cmp_recall)}</td></tr>")
         parts.append("</tbody></table>")
 
     parts.append("</div>")

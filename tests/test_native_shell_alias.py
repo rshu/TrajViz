@@ -35,7 +35,14 @@ def _step(command, *, exit_code=0, observed=True):
     ("cd /repo && sed -n '1,30p' /repo/src/app.py", "FILE_READ", "/repo/src/app.py", "sed"),
     ("cd /repo && grep -n 'def run' /repo/src/app.py", "SEARCH", "def run@/repo/src/app.py", "grep"),
     ("env -u grep /usr/bin/grep needle /repo/src/app.py", "SEARCH", "needle@/repo/src/app.py", "grep"),
-    ("cd /repo && sed -n '1,30p' src/app.py", "COMMAND", "sed", "sed"),
+    ("cd /repo && sed -n '1,30p' src/app.py", "FILE_READ", "/repo/src/app.py", "sed"),
+    ("cd /repo && sed -n '1,30p' src/app.py > /tmp/head.py", "FILE_READ", "/repo/src/app.py", "sed"),
+    ("cd /repo && grep -A 3 'class A' src/app.py", "SEARCH", "class A@/repo/src/app.py", "grep"),
+    ("cd /repo && cat 'file with spaces.py'", "FILE_READ", "/repo/file with spaces.py", "cat"),
+    ("cd /repo || cat src/app.py", "COMMAND", "cat", "cat"),
+    ("cd /repo && cat $UNKNOWN > /tmp/output", "COMMAND", "cat", "cat"),
+    ("head -n 80 > /tmp/output", "COMMAND", "head", "head"),
+    ("sed -n '1,30p' src/app.py", "COMMAND", "sed", "sed"),
 ])
 def test_native_shell_classification_preserves_work_and_original_record(command, action_type, target, chart):
     step = _step(command)
@@ -78,3 +85,27 @@ def test_native_shell_uses_existing_search_detection_without_renaming():
 def test_unresolved_shell_script_arguments_remain_a_command():
     actions = canonicalize_steps([_step("sh -lc 'cd /repo && grep needle src/app.py'")])
     assert (actions[0].action_type, actions[0].target) == ("COMMAND", "grep")
+
+
+def test_guarded_shell_read_matches_the_anchor_without_reading_the_redirect():
+    from agent_trajviz.converge.alignment import build_comparison_report_from_steps
+
+    read = _step("cd /run/one && sed -n '1,30p' src/app.py > /tmp/head.py")
+    other = _step("cat src/app.py")
+    other["tool_calls"][0]["input"]["workdir"] = "/run/two"
+    report = build_comparison_report_from_steps(
+        {"metadata": {"directory": "/run/one"}}, {"metadata": {"directory": "/run/two"}},
+        [read], [other], anchor_files={"src/app.py"},
+    )
+    assert report["alignment"]["alignment_f1"] == 1
+    for side in ("reference", "compared"):
+        assert report["anchor_analysis"][side]["time_to_first_anchor_read"] == 0
+
+
+@pytest.mark.parametrize(("drive", "expected"), [("C", "src/app.py"), ("D", "/repo/src/app.py")])
+def test_scoped_reader_retains_drive_identity_before_workspace_comparison(drive, expected):
+    from agent_trajviz.converge.canonical import _comparison_actions
+
+    actions = canonicalize_steps([_step(f"cd {drive}:/repo && cat src/app.py")])
+    compared = _comparison_actions(actions, {"metadata": {"directory": "C:/repo"}})
+    assert compared[0].target == expected

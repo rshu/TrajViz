@@ -97,6 +97,10 @@
               "integer"
             ]
           },
+          "token_bound": {
+            "description": "Coverage of the recorded token subtotal. Only complete totals enter rankings.",
+            "enum": ["complete", "lower_bound", "unrecorded"]
+          },
           "tokens": {
             "type": [
               "null",

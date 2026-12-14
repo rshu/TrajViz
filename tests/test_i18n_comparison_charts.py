@@ -88,9 +88,10 @@ def test_anchor_hover_owns_recall_prefix_but_not_recorded_class_names_or_percent
     figure = build_anchor_class_chart(source)
     for index, trace in enumerate(figure.data):
         labels = figure.layout.meta["tv_i18n"]["trace_labels"][str(index)]
-        assert set(labels) == {"hovertemplate"}
+        assert labels["hovertext"] == [{"literal": "Reference"}, {"literal": "Total"}]
+        assert list(trace.hovertext) == ["Reference", "Total"]
         assert "召回率：%{y}%" in translate(labels["hovertemplate"], "zh-CN")
-        assert "%{x}" in translate(labels["hovertemplate"], "zh-CN")
+        assert "%{hovertext}" in translate(labels["hovertemplate"], "zh-CN")
         assert list(trace.x) == ["Reference", "Total"]
     assert list(figure.data[0].y) == [25, 100]
     assert list(figure.data[1].y) == [50, 0]

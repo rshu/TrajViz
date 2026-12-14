@@ -84,3 +84,32 @@ def test_text_only_history_needs_no_tool_matching():
         assign_effect_labels(actions, run.steps)
     assert len(actions) == 2500
     assert all(action.effect_label == 'unknown' for action in actions)
+
+
+def test_rewrite_evidence_keeps_observed_same_step_edits_and_skips_unknowns():
+    from agent_trajviz.converge.divergence import classify_divergences
+
+    run = tv.Trajectory.from_steps([
+        {"role": "assistant", "tool_calls": [_write(), _write()]},
+        {"role": "assistant", "tool_calls": [_write(status="error")]},
+        {"role": "assistant", "tool_calls": [_write(observed=False)]},
+        {"role": "assistant", "tool_calls": [_write()]},
+    ])
+    actions = canonicalize_steps(run.steps)
+    assign_effect_labels(actions, run.steps)
+    patterns = classify_divergences(actions[:2], [], actions)
+    assert [p["type"] for p in patterns] == ["iterative_refinement", "reverted_and_rewritten"]
+    assert [p["evidence"][0].split("#")[-1] for p in patterns] == ["0", "3"]
+    assert not classify_divergences([actions[1]], [], actions[:2])
+
+
+def test_anchor_html_distinguishes_no_writes_from_zero_recall():
+    from agent_trajviz.converge.rendering import build_anchor_analysis_html
+
+    run = tv.Trajectory.from_steps([{"role": "assistant", "text_preview": "Read only"}])
+    report = build_comparison_report_from_steps(run.raw, run.raw, run.steps, run.steps,
+                                               anchor_files={"example.py"})
+    rendered = build_anchor_analysis_html(report["anchor_analysis"])
+    assert "(0/0)" not in rendered and "0.0% (0/1)" in rendered
+    for row in ("Write Precision", "Off-Patch Ratio"):
+        assert rendered.split(f">{row}</span>", 1)[1].split("</tr>", 1)[0].count(">N/A</span>") == 2

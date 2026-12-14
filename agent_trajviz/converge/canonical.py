@@ -9,10 +9,10 @@ from agent_trajviz.tool_vocab import BASH_TOOL_NAMES as _BASH_TOOLS, WRITE_TOOL_
 # insight/patterns.py and bash path extraction in insight/diagnostics.py (the
 # quoted + Windows-drive-aware implementation). Both modules import only
 # stdlib/tool_vocab at module level, so there is no import cycle.
-from agent_trajviz.insight.diagnostics import _extract_bash_paths
+from agent_trajviz.insight.diagnostics import _extract_bash_paths, _shell_file_operands
 from agent_trajviz.insight.patterns import _is_validation_command
 from agent_trajviz.insight.shell_cmd import (
-    _is_shell_assignment, _shell_segments, _skip_wrapper_options, primary_shell_command,
+    _is_shell_assignment, _read_operands, _search_operands, _shell_segments, _skip_wrapper_options, primary_shell_command,
 )
 from agent_trajviz.insight.tool_failure import status_failed, tool_call_failed
 from agent_trajviz.insight.telemetry_quality import tool_field_observed
@@ -188,7 +188,11 @@ def _comparison_actions(actions: list[CanonicalAction], raw: dict) -> list[Canon
         if isinstance(action.args.get("file_paths"), list):
             candidates.extend(action.args["file_paths"])
         if action.tool in _BASH_TOOLS:
-            candidates.extend(_extract_bash_paths(action.args.get("command", "")))
+            command = action.args.get("command", "")
+            if re.match(r"^[a-z]:/", root):
+                workdir = action.args.get("workdir") or action.args.get("cwd")
+                candidates.extend(path for _, path, _ in _shell_file_operands(command, workdir))
+            candidates.extend(_extract_bash_paths(command))
         source = next((path for path in candidates
                        if isinstance(path, str) and _normalize_target(path) == action.target), action.target)
         path = absolute(source)
@@ -221,6 +225,22 @@ def _fuzzy_command_parts(command: str, base_cmd: str) -> list[str]:
                 return parts[index:]
             break
     return []
+
+
+def _selected_shell_paths(command: str, operands: list[str], workdir: object, kind: str) -> list[str]:
+    """Limit the canonical target to the selected stage's literal file operands.
+
+    Diagnostics already resolves guarded directory changes. A redirect or a
+    later shell command must never supply a missing reader or search target.
+    """
+    if not operands:
+        return []
+    names = {value.replace("\\", "/") for value in operands}
+    resolved = [path for name, path, interaction in _shell_file_operands(command, workdir)
+                if interaction == kind and name in names]
+    if resolved:
+        return resolved
+    return [path for path in _extract_bash_paths(command) if path.replace("\\", "/") in names]
 
 
 # ---------------------------------------------------------------------------
@@ -318,19 +338,27 @@ def canonicalize_steps(
                     action_type = _FUZZY_KEYWORDS[base_cmd]
                     if action_type == "FILE_READ" and _is_in_place_edit(base_cmd, command):
                         action_type = "FILE_WRITE"  # sed -i / gawk -i inplace
-                    paths = _extract_bash_paths(command)
-                    if action_type in ("FILE_READ", "FILE_WRITE") and paths:
-                        target = _normalize_target(paths[0])
-                    elif action_type == "SEARCH":
-                        non_flag_args = [p for p in parts[1:] if not p.startswith("-")]
-                        pattern = non_flag_args[0] if non_flag_args else ""
+                    workdir = inp.get("workdir") or inp.get("cwd") or step.get("cwd")
+                    if action_type == "SEARCH":
+                        if base_cmd in {"grep", "rg"}:
+                            pattern, operands = _search_operands(parts)
+                            paths = _selected_shell_paths(command, operands, workdir, "search")
+                        else:
+                            pattern = next((p for p in parts[1:] if not p.startswith("-")), "")
+                            paths = _extract_bash_paths(command)
                         scope = _normalize_target(paths[0]) if paths else ""
                         target = f"{pattern}@{scope}" if scope else pattern
                     else:
-                        # A read-like executable is not a file path. Keep
-                        # unqualified/ambiguous arguments out of file coverage.
-                        action_type = "COMMAND"
-                        target = base_cmd
+                        if action_type == "FILE_READ" and base_cmd in {"cat", "head", "tail", "sed"}:
+                            paths = _selected_shell_paths(command, _read_operands(parts), workdir, "read")
+                        else:
+                            paths = _extract_bash_paths(command)
+                        if paths:
+                            target = _normalize_target(paths[0])
+                        else:
+                            # Keep unqualified or ambiguous arguments out of file coverage.
+                            action_type = "COMMAND"
+                            target = base_cmd
                 else:
                     action_type = "COMMAND"
                     target = base_cmd

@@ -15,7 +15,7 @@ import textwrap
 import plotly.graph_objects as go
 
 from ..i18n import localize_figure
-from .labels import PATTERN_LABELS
+from .labels import FILE_CLASS_LABELS, PATTERN_LABELS
 from .milestones import MILESTONE_LABELS, MILESTONE_NAMES
 
 
@@ -319,13 +319,14 @@ def build_anchor_class_chart(anchor_analysis: dict | None) -> go.Figure:
     # Per-class data is in reference/compared write_recall_by_class dicts
     ref_by_class = anchor_analysis.get("reference", {}).get("write_recall_by_class", {})
     cmp_by_class = anchor_analysis.get("compared", {}).get("write_recall_by_class", {})
-    file_classes = anchor_analysis.get("file_classes", {})
+    file_classes = {k: v for k, v in anchor_analysis.get("file_classes", {}).items() if v != 0}
     all_classes = sorted(set(ref_by_class.keys()) | set(cmp_by_class.keys()) | set(file_classes.keys()))
 
     if not all_classes:
         return _empty_figure(message="No per-class anchor data")
 
     classes = all_classes
+    labels = [FILE_CLASS_LABELS.get(name, {"literal": html.escape(name)}) for name in classes]
     ref_recalls = [(ref_by_class.get(c) or 0) * 100 for c in classes]
     cmp_recalls = [(cmp_by_class.get(c) or 0) * 100 for c in classes]
 
@@ -340,7 +341,7 @@ def build_anchor_class_chart(anchor_analysis: dict | None) -> go.Figure:
         textposition=["inside" if v >= 10 else "outside" for v in ref_recalls], textangle=-90,
         textfont=dict(size=11), insidetextfont=dict(color="#ffffff"), outsidetextfont=dict(color="#334155"),
         constraintext="none", cliponaxis=False,
-        hovertemplate="%{x}<br>Recall: %{y}%<extra>Reference</extra>",
+        hovertemplate="%{hovertext}<br>Recall: %{y}%<extra>Reference</extra>",
     ))
 
     fig.add_trace(go.Bar(
@@ -352,15 +353,17 @@ def build_anchor_class_chart(anchor_analysis: dict | None) -> go.Figure:
         textposition=["inside" if v >= 10 else "outside" for v in cmp_recalls], textangle=-90,
         textfont=dict(size=11), insidetextfont=dict(color="#111827"), outsidetextfont=dict(color="#334155"),
         constraintext="none", cliponaxis=False,
-        hovertemplate="%{x}<br>Recall: %{y}%<extra>Compared</extra>",
+        hovertemplate="%{hovertext}<br>Recall: %{y}%<extra>Compared</extra>",
     ))
 
     _apply_chart_layout(
         fig, "Anchor Write Recall by File Class",
-        xaxis="File Class", yaxis="Recall (%)",
+        xaxis="File Class", yaxis="Recall (%)", xaxis_tickmode="array", xaxis_tickvals=classes,
         barmode="group", yaxis_range=[0, max(100, *ref_recalls, *cmp_recalls) * 1.14],
         uniformtext=dict(minsize=11, mode="show"),
     )
-    return localize_figure(fig, trace_names=True, annotations=True, trace_labels={
-        index: {"hovertemplate": trace.hovertemplate} for index, trace in enumerate(fig.data)
+    return localize_figure(fig, trace_names=True, annotations=True, layout_labels={
+        "xaxis.ticktext": labels,
+    }, trace_labels={
+        index: {"hovertemplate": trace.hovertemplate, "hovertext": labels} for index, trace in enumerate(fig.data)
     })

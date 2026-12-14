@@ -189,43 +189,42 @@ def classify_divergences(
         anchor_subtrees = {_get_subtree(f) for f in anchor_files}
 
     # ── write_retry split: reverted_and_rewritten vs iterative_refinement ──
-    write_targets_seen: dict[str, list[tuple[int, CanonicalAction]]] = {}
-    for i, a in enumerate(extra_actions):
-        if a.action_type == "FILE_WRITE" and a.effect_label == "reverted":
-            write_targets_seen.setdefault(a.target, []).append((i, a))
+    # Keep action order even when several edits share a workflow step.
+    # Only a subsequent observed write can replace an earlier one.
+    next_write: dict[str, CanonicalAction] = {}
+    replacements: dict[int, CanonicalAction] = {}
+    for action in reversed(all_compared_actions):
+        if action.action_type != "FILE_WRITE" or action.effect_label not in {"reverted", "survived"}:
+            continue
+        if action.target in next_write:
+            replacements[id(action)] = next_write[action.target]
+        next_write[action.target] = action
 
-    for target, reverted_entries in write_targets_seen.items():
-        all_writes_to_target = [
-            a for a in all_compared_actions
-            if a.action_type == "FILE_WRITE" and a.target == target
-        ]
-        for extra_idx, ra in reverted_entries:
-            if _is_classified(ra, extra_idx):
-                continue
-            replacement = None
-            for w in all_writes_to_target:
-                if w.step_index > ra.step_index:
-                    replacement = w
-                    break
+    for extra_idx, ra in enumerate(extra_actions):
+        if ra.action_type != "FILE_WRITE" or ra.effect_label != "reverted":
+            continue
+        replacement = replacements.get(id(ra))
+        if replacement is None:
+            continue
+        step_distance = replacement.step_index - ra.step_index
+        if 0 < step_distance <= _CLOSE_REWRITE_STEPS:
+            ptype = "reverted_and_rewritten"
+            conf = min(0.9, 0.7 + ((_CLOSE_REWRITE_STEPS - step_distance) * 0.1))
+        else:
+            # Several edits in one response need not be a retry.
+            ptype = "iterative_refinement"
+            conf = (DEFAULT_PATTERN_CONFIDENCE[ptype] if step_distance <= 0 else
+                    max(0.3, 0.5 - (step_distance - _CLOSE_REWRITE_STEPS) * 0.02))
 
-            step_distance = (replacement.step_index - ra.step_index) if replacement else 999
-
-            if step_distance <= _CLOSE_REWRITE_STEPS:
-                ptype = "reverted_and_rewritten"
-                conf = min(0.9, 0.7 + ((_CLOSE_REWRITE_STEPS - step_distance) * 0.1))
-            else:
-                ptype = "iterative_refinement"
-                conf = max(0.3, 0.5 - (step_distance - _CLOSE_REWRITE_STEPS) * 0.02)
-
-            patterns.append(_make_pattern(
-                ptype=ptype,
-                evidence=[f"FILE_WRITE({target}) [reverted] → rewrite at +{step_distance} steps"],
-                steps=[ra.step_index],
-                tokens=ra.cost.token_share,
-                confidence=conf,
-                parent_type="write_retry",
-            ))
-            _mark_classified(ra, extra_idx)
+        patterns.append(_make_pattern(
+            ptype=ptype,
+            evidence=[f"FILE_WRITE({ra.target}) #{ra.step_index} → #{replacement.step_index}"],
+            steps=[ra.step_index],
+            tokens=ra.cost.token_share,
+            confidence=conf,
+            parent_type="write_retry",
+        ))
+        _mark_classified(ra, extra_idx)
 
     # ── error_recovery_overhead ──
     for i, a in enumerate(extra_actions):

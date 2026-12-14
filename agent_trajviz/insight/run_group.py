@@ -21,6 +21,7 @@ from agent_trajviz.i18n import attrs as _ui_attrs, text as _ui
 
 from agent_trajviz.converge.alignment import (
     _detect_success,
+    _runtime_accounting,
     align_trajectories,
     compute_alignment_metrics,
 )
@@ -33,6 +34,7 @@ from agent_trajviz.converge.canonical import (
     canonicalize_steps,
 )
 from agent_trajviz.converge.divergence import classify_divergences
+from agent_trajviz.converge.rendering import headline_token_bound
 from agent_trajviz.converge.labels import PATTERN_LABELS as _PATTERN_LABELS
 from agent_trajviz.insight.context_usage import (
     context_pressure_series,
@@ -473,6 +475,7 @@ def build_run_scorecard_row(
     run_id: str | None = None,
     steps: list[dict] | None = None,
     fmt: str | None = None,
+    tokens_estimated: bool | None = None,
 ) -> dict:
     """Compute one scorecard row from an already-loaded trajectory dict (*fmt*: its known format)."""
     if "_error" in raw:
@@ -504,6 +507,9 @@ def build_run_scorecard_row(
     has_context = any(agent.get("points") for agent in pressure_series.get("agents", []))
     success_rate = metrics.get("tool_success_rate")
     fmt = fmt or detect_format(raw)
+    # Match pairwise comparison even for snapshots with no estimate marker in raw.
+    usage = _runtime_accounting(raw, steps, estimated=tokens_estimated, format_id=fmt)["usage"]
+    bound = headline_token_bound({"known": usage["observed"], "partial": usage["partial"], "missing": usage["missing"]})
     rid = run_id or default_run_label(path) or "run"
     return {
         "run_id": rid,
@@ -514,7 +520,8 @@ def build_run_scorecard_row(
         "steps": int(metrics.get("total_steps") or 0),
         "wall_clock_s": wall_s,
         "wall_clock_fmt": wall_fmt,
-        "tokens": int((metrics.get("tokens") or {}).get("total") or 0),
+        "tokens": usage["tokens"] if bound != "unrecorded" else None,
+        "token_bound": bound,
         "tool_calls": int(metrics.get("tool_call_count") or 0),
         # Calls can be recorded while their outcomes are unavailable. Preserve
         # the metrics layer's abstention rather than inventing a 0% rate.
@@ -728,10 +735,12 @@ def build_run_group_scorecard(
     paths = list(paths or [])
     baseline_steps: list[dict] | None = None
     baseline_format: str | None = None
+    baseline_estimated: bool | None = None
     baseline_src = ""
     if isinstance(baseline_raw, LoadedRun):
         # Already loaded (any format, even one the converters do not know): no re-parse.
         baseline_steps, baseline_format, baseline_src = baseline_raw.steps, baseline_raw.format, baseline_raw.path
+        baseline_estimated = baseline_raw.tokens_estimated
         has_baseline = bool(baseline_steps) and "_error" not in baseline_raw.raw
         baseline_raw = baseline_raw.raw
     else:
@@ -781,6 +790,7 @@ def build_run_group_scorecard(
         prefer_id: str | None = None,
         steps: list[dict] | None = None,
         fmt: str | None = None,
+        tokens_estimated: bool | None = None,
     ) -> None:
         base_id = prefer_id or default_run_label(path) or f"run-{len(used_ids) + 1}"
         run_id = base_id
@@ -829,6 +839,7 @@ def build_run_group_scorecard(
                 run_id=run_id,
                 steps=steps,
                 fmt=fmt,
+                tokens_estimated=tokens_estimated,
             )
             actions = canonicalize_steps(steps)
             assign_effect_labels(actions, steps, None)
@@ -878,6 +889,7 @@ def build_run_group_scorecard(
             prefer_id=baseline_id,
             steps=baseline_steps,
             fmt=baseline_format,
+            tokens_estimated=baseline_estimated,
         )
 
     for i, ((path, raw, steps, fmt), run_id) in enumerate(zip(uploads, run_ids, strict=True)):
@@ -885,7 +897,9 @@ def build_run_group_scorecard(
         # labels list aligns with uploaded paths only (not baseline)
         if labels and i < len(labels) and labels[i]:
             label = labels[i]
-        _append_raw(raw, path=path, label=label, prefer_id=run_id, steps=steps, fmt=fmt)
+        upload = paths[i]
+        _append_raw(raw, path=path, label=label, prefer_id=run_id, steps=steps, fmt=fmt,
+                    tokens_estimated=upload.tokens_estimated if isinstance(upload, LoadedRun) else None)
 
     if not loaded_runs:
         return {
@@ -937,7 +951,8 @@ def _best_worst_flags(rows: list[dict]) -> dict[str, dict[str, set[str]]]:
     higher_better = ("tool_success_pct",)
 
     def _collect(key: str, prefer_low: bool) -> None:
-        vals = [(r["run_id"], r[key]) for r in usable if _finite_number(r.get(key))]
+        vals = [(r["run_id"], r[key]) for r in usable if _finite_number(r.get(key))
+                and (key != "tokens" or r.get("token_bound", "complete") == "complete")]
         if len(vals) < 2:
             return
         numbers = [v for _, v in vals]
@@ -1681,6 +1696,9 @@ def build_run_group_scorecard_html(
         f" &middot; {_ui('N/A metrics lack evidence and are excluded from ranking')}"
         f"</div>"
     )
+    if any(row.get("token_bound") in {"lower_bound", "unrecorded"} for row in rows):
+        note = "Token rankings use complete recorded totals only. ≥ marks an incomplete subtotal. Estimates are excluded."
+        parts.append(f"<div style='font-size:12px;color:var(--ov-muted);margin-bottom:6px;'>{_ui(note)}</div>")
     context_note = ("Context percentages may use capacity inferred from the model name or an assumed default "
                     "when the session does not report it; these percentages are estimates.")
     parts.append(f"<div style='font-size:12px;color:var(--ov-muted);margin-bottom:6px;'>{_ui(context_note)}</div>")
@@ -1728,6 +1746,10 @@ def build_run_group_scorecard_html(
         else:
             peak_txt = f"{peak:,}"
 
+        tokens = row.get("tokens")
+        token_text = f"{tokens:,}" if _finite_number(tokens) else _ui("N/A")
+        if row.get("token_bound") == "lower_bound" and _finite_number(tokens):
+            token_text = "≥ " + token_text
         success = row.get("tool_success_pct")
         success_txt = f"{success:g}%" if _finite_number(success) else _ui("N/A")
         compactions = row.get("compactions")
@@ -1738,7 +1760,7 @@ def build_run_group_scorecard_html(
             (finished, fin_style),
             (f"{row.get('steps') or 0}", _cell_class(rid, "steps", flags)),
             (html.escape(str(row.get("wall_clock_fmt") or "—")), _cell_class(rid, "wall_clock_s", flags)),
-            (f"{row.get('tokens') or 0:,}", _cell_class(rid, "tokens", flags)),
+            (token_text, _cell_class(rid, "tokens", flags)),
             (f"{row.get('tool_calls') or 0}", ""),
             (success_txt, _cell_class(rid, "tool_success_pct", flags)),
             (_ui("N/A") if not _finite_number(peak) else html.escape(peak_txt), _cell_class(rid, "peak_occupancy", flags)),

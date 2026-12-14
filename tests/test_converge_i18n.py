@@ -100,3 +100,24 @@ def test_displayed_pattern_labels_translate_without_touching_chart_categories():
     parsed.feed(report)
     assert parsed.keys.count("reverted writes") == 2  # Glossary and known pattern row
     assert "<td>reverted writes</td>" in report  # Unknown pattern identifier remains literal.
+
+
+def test_anchor_classes_localize_present_categories_and_skip_absent_denominators():
+    anchor = {
+        "total_anchor_files": 4,
+        "file_classes": {"source": 3, "test": 1, "spec": 0, "fixture": 0, "generated": 0},
+        "reference": {"write_recall_by_class": {"source": 0.6667, "test": 0.0}},
+        "compared": {"write_recall_by_class": {"source": 1.0, "test": 1.0}},
+    }
+    rendered = build_anchor_analysis_html(anchor)
+    parsed = _Markers()
+    parsed.feed(rendered)
+    assert {"Source files", "Test files"} <= set(parsed.keys)
+    assert "3 源文件，1 测试文件" in rendered
+    assert "0 fixture" not in rendered and ">Specifications<" not in rendered
+    chart = build_anchor_class_chart(anchor)
+    assert list(chart.data[0].x) == ["source", "test"]
+    assert list(chart.data[0].y) == [66.67, 0]
+    assert list(chart.layout.xaxis.ticktext) == ["Source files", "Test files"]
+    assert all(trace.hovertext == chart.layout.xaxis.ticktext for trace in chart.data)
+    assert translate(chart.layout.xaxis.ticktext[0], "zh-CN") == "源文件"
