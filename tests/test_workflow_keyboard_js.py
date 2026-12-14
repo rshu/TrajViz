@@ -552,6 +552,19 @@ for(const select of selections){
   assert.deepEqual(recorded[0].options,{behavior:'smooth',block:'center'});
 }
 """,
+    "jump_tracks_selected_entry_in_the_step_list_without_moving_focus": r"""
+window.innerHeight=1000; toc.classList.add('wf-toc-sidebar'); toc.clientHeight=100;
+toc.getBoundingClientRect=()=>({top:100,bottom:200});
+Element.prototype.getBoundingClientRect=function(){
+  const top=108+toc.children.indexOf(this)*60-toc.scrollTop;return {top,bottom:top+24};};
+toolbar.focus();
+window.tvNavigateWorkflow('position',2104);receipt(2104);
+assert.equal(toc.scrollTop,120);
+assert.equal(document.activeElement,toolbar);
+window.tvNavigateWorkflow('position',0);receipt(0);
+assert.equal(toc.scrollTop,0);
+assert.equal(document.activeElement,toolbar);
+""",
     "playback_receipts_scroll_only_the_card_list": r"""
 // The card list is a 300px scroll box at y=100 of a 1000px viewport; its cards
 // stack 200px apart. Any scrollIntoView call would also scroll the page past the transport.

@@ -50,6 +50,10 @@ body:has(#prompt-construction-tab-button[aria-selected="true"]) .overview-kpi-st
 #prompt-construction-tab:not(:has(#prompt-evidence-view input[value="Evidence JSON"]:checked)) .pc-json-view {
     display:none!important;
 }
+#prompt-request-json textarea {
+    font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    white-space: pre; overflow: auto;
+}
 .pc-navigation {align-items:flex-end!important;}.pc-navigation>button {margin-bottom:10px;}
 @media(max-width:640px){.pc-stats,.pc-change-grid{grid-template-columns:repeat(2,minmax(0,1fr));}.pc-summary{padding:12px;}}
 """ + prompt_text.CSS + prompt_composition.CSS + prompt_capture.CSS
@@ -67,7 +71,7 @@ class PromptRefs:
     summary: gr.HTML
     components: gr.HTML
     changes: gr.HTML
-    detail: gr.JSON
+    detail: gr.Textbox
     previous: gr.Button
     next: gr.Button
     bridge: gr.Textbox
@@ -101,7 +105,10 @@ def layout() -> PromptRefs:
             components = gr.HTML("", elem_id="prompt-components")
         with gr.Column(elem_classes=["pc-json-view"]):
             gr.Markdown("Original prompt content is shown as recorded and is never translated.")
-            detail = gr.JSON(value=None, show_label=False, elem_id="prompt-request-json")
+            # A hidden tree or syntax highlighter can mount a node per
+            # token on each step change. Keep the complete JSON as one value.
+            detail = gr.Textbox(label="JSON", interactive=False, buttons=["copy"], autoscroll=False,
+                                lines=18, max_lines=18, elem_id="prompt-request-json")
     return PromptRefs(request, chart, summary, components, changes, detail,
                       previous, next_button, bridge, select, capture)
 
@@ -339,7 +346,8 @@ def bind(refs: PromptRefs, shared: SharedState, load_events, *, language: Any, n
         controls = (None, gr.update(interactive=state["has_capture"]),
                     gr.update(choices=prompt_capture.source_choices(locale), value=source, interactive=state["has_capture"]),
                     prompt_capture.status_html(state.get("message", "")), state)
-        return (*controls, *result)
+        detail = result[-1]
+        return (*controls, *result[:-1], _json(detail) if detail is not None else None)
 
     def evidence_state(run, state, source):
         state = prompt_capture.selected_state(run, state)

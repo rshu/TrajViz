@@ -271,6 +271,7 @@ function write(object, path, value) {
     for (const key of parts.slice(0, -1)) object = object[key] ??= {};
     object[parts.at(-1)] = value;
 }
+let observePlotMutations;
 const window = {__tvTranslations: {Chart: '图表', Step: '步骤', Reference: '参考', Recall: '召回率'}};
 window.Plotly = {
     relayout(node, updates) {
@@ -296,7 +297,7 @@ window.Plotly = {
 };
 vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), {
     window, document, Element, WeakMap, Promise, JSON, console,
-    MutationObserver: class { observe() {} },
+    MutationObserver: class { constructor(callback) { observePlotMutations = callback; } observe() {} },
     CustomEvent: class { constructor(name, options) { this.name = name; this.detail = options.detail; } },
 });
 const flush = async () => { for (let index = 0; index < 8; index++) await new Promise(setImmediate); };
@@ -305,6 +306,11 @@ const flush = async () => { for (let index = 0; index < 8; index++) await new Pr
     window.tvSetLanguage('zh-CN'); await flush();
     assert.equal(graph.layout.title.text, '图表');
     assert.equal(graph.data[0].name, '参考');
+    let reads = 0;
+    const originalMetadata = graph.layout.meta.tv_i18n;
+    Object.defineProperty(graph.layout.meta, 'tv_i18n', {get(){ reads++; return originalMetadata; }});
+    observePlotMutations(Array.from({length:1000}, () => ({type:'childList', target:graph, addedNodes:[]})));
+    assert.equal(reads, 1, 'inspect chart metadata once per mutation batch');
     // A new Gradio Plotly.react render can retain identical localization
     // metadata while restoring English chrome and changing only plot data.
     graph.layout.title.text = 'Chart'; graph.layout.xaxis.title.text = 'Step';
@@ -494,6 +500,8 @@ class Element {
         if (selector === 'pre, code, textarea, .analysis-chatbot, .wf-preview')
             return ['pre', 'code', 'textarea'].includes(this.tag)
                 || (this.attributes.class || '').split(' ').some(name => ['analysis-chatbot', 'wf-preview'].includes(name));
+        if (selector === '.overflow-menu > button')
+            return this.tag === 'button' && this.parentElement?.attributes.class === 'overflow-menu';
         if (selector === '#main-tabs > .tab-wrapper > .overflow-menu > button') {
             const menu = this.parentElement;
             const wrapper = menu?.parentElement;
@@ -522,6 +530,7 @@ class Element {
     closest(selector) { for (let node = this; node; node = node.parentElement)
         if (node.matches(selector)) return node; return null; }
     querySelectorAll(selector) {
+        assert(!selector.startsWith('#main-tabs '), 'limit upload and overflow searches to the added subtree');
         const result = [];
         for (const node of this.childNodes) if (node instanceof Element) {
             if (node.matches(selector)) result.push(node);

@@ -61,6 +61,12 @@ def _load_http(app, client, path):
     return client.predict(*inputs, api_name="/" + fn.api_name)
 
 
+def _decode_prompt_output(values):
+    """Read the same JSON document a user can copy from the evidence viewer."""
+    *controls, document = values
+    return [*controls, json.loads(document) if document is not None else None]
+
+
 def _private_callback(app, client, name, *, selection=None, language="en"):
     fn = _function(app, name)
     inputs = []
@@ -78,7 +84,8 @@ def _private_callback(app, client, name, *, selection=None, language="en"):
         request=gr.Request(session_hash=client.session_hash), session_hash=client.session_hash))["data"]
     # Existing checks inspect the six prompt-view outputs, which follow the
     # new attachment controls/state in the atomic callback result.
-    return [value.model_dump() if hasattr(value, "model_dump") else value for value in values[-6:]]
+    return _decode_prompt_output([value.model_dump() if hasattr(value, "model_dump") else value
+                                  for value in values[-6:]])
 
 
 def test_served_prompt_click_bridge_rebinds_without_loading_indicator_starvation(served_prompt_app):
@@ -199,6 +206,10 @@ def test_served_upload_family_selection_language_and_session_switch_share_real_s
         components.get(identity, {}).get("props", {}).get("elem_id") == "prompt-request-json"
         for identity in event.get("outputs", []))]
     assert prompt_functions and all(event["trigger_mode"] == "always_last" for event in prompt_functions)
+    viewer = components[prompt_functions[0]["outputs"][-1]]
+    assert viewer["type"] == "textbox" and viewer["props"]["buttons"] == ["copy"]
+    assert viewer["props"]["autoscroll"] is False
+    assert viewer["props"]["interactive"] is False
     archive = tmp_path / "native-family.zip"
     family = _FIXTURES / "claude_current"
     with zipfile.ZipFile(archive, "w") as handle:

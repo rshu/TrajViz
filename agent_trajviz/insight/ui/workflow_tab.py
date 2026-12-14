@@ -242,8 +242,8 @@ WORKFLOW_JS = r"""
                             /* Playback scrolls only the card list. scrollIntoView would also scroll
                                the page and carry the playback controls, Pause included, out of view.
                                A card shows only in the part of the list that is on screen. */
-                            window.tvRevealWorkflowCardInScroller = function(card) {
-                                var list = card && card.closest('.wf-scroll');
+                            window.tvRevealWorkflowCardInScroller = function(card, scroller) {
+                                var list = card && card.closest(scroller || '.wf-scroll');
                                 if (!list) return false;
                                 var box = list.getBoundingClientRect(), rect = card.getBoundingClientRect();
                                 var top = box.top + (list.clientTop || 0);
@@ -397,6 +397,10 @@ WORKFLOW_JS = r"""
                                     window.tvRecordWorkflowLocation?.(meta.location_kind, meta.location_value, options);
                                     var card = document.querySelector('.wf-card[data-step-position="' + meta.selected_position + '"]');
                                     if (card && !meta.selected_hidden) {
+                                        // Follow jumps and playback within the step list without moving page focus.
+                                        var entry = document.querySelector('#wf-toc-container .toc-entry[data-step-position="' +
+                                            meta.selected_position + '"]');
+                                        window.tvRevealWorkflowCardInScroller(entry, '.wf-toc-sidebar');
                                         if (options.playbackControl) window.tvRevealWorkflowCardInScroller(card);
                                         else if (window.tvFocusWorkflowCard) window.tvFocusWorkflowCard(card, {select:false, focusTarget:options.focusTarget});
                                         else card.scrollIntoView({block:'nearest', behavior:'auto'});
@@ -517,7 +521,7 @@ def layout(wf_load_record: gr.HTML) -> WorkflowRefs:
             position = gr.Number(label="Workflow position", value=0, precision=0, minimum=0, min_width=100)
             go = gr.Button("Go to step", min_width=100)
         with gr.Row(equal_height=False, elem_id="wf-window-layout"):
-            with gr.Column(scale=0, min_width=150):
+            with gr.Column(scale=0, min_width=178):
                 toc_html = gr.HTML("", elem_id="wf-toc-container")
             with gr.Column(scale=3, min_width=400):
                 workflow_html = gr.HTML("<div></div>", elem_id="wf-window", js_on_load=WORKFLOW_JS)

@@ -763,8 +763,12 @@ body, p, td, li { font-size: 13px; font-weight: 400; }
 #wf-toc-container .toc-entry { padding-inline: 3px; }
 #wf-toc-container .toc-entry .wf-badge {
     min-width: 0; font-size: 9px !important; padding-inline: 4px !important;
-    white-space: normal; overflow-wrap: anywhere;
+    margin-right: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+#wf-toc-container .toc-entry[aria-current="step"] {
+    background: var(--ov-link-hover-bg); box-shadow: inset 3px 0 var(--ov-accent);
+}
+.wf-navigation-controls { align-items: center !important; }
 .wf-navigation-controls > button { font-size: 13px; min-height: 40px; }
 #wf-window .wf-select-step {
     font: inherit; font-size: 11px; font-weight: 700; border: 1px solid transparent;
@@ -2238,6 +2242,16 @@ html.tv-theme-dark {
         content: "AI analysis";
     }
 }
+/* Gradio's desktop gutters narrow to 32px at each container breakpoint. */
+#analysis-sidebar.right[data-tv-compact]:not(.open) button.toggle-button {
+    width: 30px; min-width: 0; padding: 10px 0; justify-content: center;
+}
+#analysis-sidebar.right[data-tv-compact]:not(.open) button.toggle-button .chevron {
+    display: none;
+}
+#analysis-sidebar.right[data-tv-compact]:not(.open) button.toggle-button::after {
+    content: "AI";
+}
 /* Consistent control surfaces and compact dashboard rhythm. */
 .gradio-container {
     --color-accent: #1d4ed8;
@@ -2322,7 +2336,6 @@ html.tv-theme-dark {
         width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box;
     }
     .wf-toolbar > button { align-self: flex-start; }
-    .wf-navigation-controls { align-items: center !important; }
     #wf-window-layout { flex-direction: column !important; }
     #wf-window-layout > .column { width: 100%; min-width: 0 !important; }
     #wf-window-layout > .detail-panel { order: -1; }

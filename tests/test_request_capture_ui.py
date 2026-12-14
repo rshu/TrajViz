@@ -17,7 +17,9 @@ from agent_trajviz.i18n import catalog, translate
 from agent_trajviz.i18n.catalog_request_capture import ZH_CN
 from agent_trajviz.insight.ui import prompt_capture, prompt_tab
 from agent_trajviz.insight.ui.shared import record_latest_run
-from test_prompt_browser_regressions import _function, _load_http, served_prompt_app as served_prompt_app
+from test_prompt_browser_regressions import (
+    _decode_prompt_output, _function, _load_http, served_prompt_app as served_prompt_app,
+)
 
 
 def prompt_data(captured=False):
@@ -127,20 +129,20 @@ def test_local_attachment_source_switch_detach_and_failure_leave_shared_run_unto
     loaded = functions["on_prompt_load"](run, "en")
     attached = functions["capture_attach"](run, "opaque-upload", loaded[4], "en")
     assert attached[0] is None and attached[1]["interactive"] is True
-    assert attached[-1]["id"] == "captured-1" and attached[4]["shown"] is not run
+    assert json.loads(attached[-1])["id"] == "captured-1" and attached[4]["shown"] is not run
     assert run.request_capture is None and "opaque-upload" not in str(attached[4])
     original = functions["capture_source"](run, attached[4], "trajectory", "en")
-    assert original[-1]["id"] == "native-1" and original[4]["has_capture"]
+    assert json.loads(original[-1])["id"] == "native-1" and original[4]["has_capture"]
     captured = functions["capture_source"](run, original[4], "captured", "en")
-    assert captured[-1]["id"] == "captured-1"
+    assert json.loads(captured[-1])["id"] == "captured-1"
     detached = functions["capture_detach"](run, captured[4], "en")
-    assert detached[-1]["id"] == "native-1" and detached[1]["interactive"] is False
+    assert json.loads(detached[-1])["id"] == "native-1" and detached[1]["interactive"] is False
     marker = "CONTROLLED_PRIVATE_UPLOAD_CANARY.json"
     def failed(_value, _request):
         raise OSError(marker)
     monkeypatch.setattr(prompt_capture, "read_upload", failed)
     failure = functions["capture_attach"](run, marker, attached[4], "en")
-    assert failure[-1]["id"] == "native-1" and failure[4]["has_capture"] is False
+    assert json.loads(failure[-1])["id"] == "native-1" and failure[4]["has_capture"] is False
     assert "could not be attached" in failure[3] and marker not in failure[3]
     assert run.request_capture is None
 
@@ -149,12 +151,12 @@ def test_saved_capture_loads_automatically_but_clear_is_local():
     run = Run({"capture_id": "already-saved"})
     functions, _refs = callbacks(run)
     loaded = functions["on_prompt_load"](run, "en")
-    assert loaded[-1]["id"] == "captured-1" and loaded[1]["interactive"]
+    assert json.loads(loaded[-1])["id"] == "captured-1" and loaded[1]["interactive"]
     assert "saved with the recording" in loaded[3]
     detached = functions["capture_detach"](run, loaded[4], "en")
-    assert detached[-1]["id"] == "native-1" and run.request_capture is not None
+    assert json.loads(detached[-1])["id"] == "native-1" and run.request_capture is not None
     replaced = functions["on_prompt_load"](run, "en")
-    assert replaced[-1]["id"] == "captured-1"
+    assert json.loads(replaced[-1])["id"] == "captured-1"
 
 
 def test_failed_upload_keeps_the_saved_capture_of_a_loaded_export(monkeypatch):
@@ -167,14 +169,14 @@ def test_failed_upload_keeps_the_saved_capture_of_a_loaded_export(monkeypatch):
     native = functions["capture_source"](run, loaded[4], "trajectory", "en")
     for state in (loaded[4], native[4]):
         failure = functions["capture_attach"](run, "another-capture.json", state, "en")
-        assert failure[-1]["id"] == "captured-1" and failure[4]["has_capture"] is True
+        assert json.loads(failure[-1])["id"] == "captured-1" and failure[4]["has_capture"] is True
         assert failure[1]["interactive"] is True and failure[2]["interactive"] is True
         assert failure[2]["value"] == "auto" and "could not be attached" in failure[3]
     assert run.request_capture == {"capture_id": "already-saved"}
     real = actual_run()
     saved = real.with_request_capture(capture_document(real))
     failure = functions["capture_attach"](saved, "another-capture.json", prompt_capture.initial_state(saved), "en")
-    assert failure[-1]["capture_basis"] == "recorded_client_json" and failure[4]["has_capture"] is True
+    assert json.loads(failure[-1])["capture_basis"] == "recorded_client_json" and failure[4]["has_capture"] is True
 
 
 def test_two_clients_language_and_replacement_do_not_share_local_capture(monkeypatch):
@@ -183,13 +185,13 @@ def test_two_clients_language_and_replacement_do_not_share_local_capture(monkeyp
     monkeypatch.setattr(prompt_capture, "read_upload", lambda _value, _request: {"capture_id": "local"})
     first = functions["capture_attach"](run, "upload", prompt_capture.initial_state(run), "en")
     second = functions["on_prompt_load"](run, "en")
-    assert first[-1]["id"] == "captured-1" and second[-1]["id"] == "native-1"
+    assert json.loads(first[-1])["id"] == "captured-1" and json.loads(second[-1])["id"] == "native-1"
     chinese = functions["on_prompt_select"](run, "captured-1", first[4], "auto", "zh-CN")
-    assert chinese[-1]["id"] == "captured-1" and chinese[2]["choices"][1][0] == "客户端请求记录"
-    assert chinese[-1]["messages"][0]["content"] == "Original Settings 文本"
+    assert json.loads(chinese[-1])["id"] == "captured-1" and chinese[2]["choices"][1][0] == "客户端请求记录"
+    assert json.loads(chinese[-1])["messages"][0]["content"] == "Original Settings 文本"
     replacement = Run()
     replaced = functions["on_prompt_select"](replacement, "captured-1", first[4], "auto", "en")
-    assert replaced[-1]["id"] == "native-1" and replaced[4]["base"] is replacement
+    assert json.loads(replaced[-1])["id"] == "native-1" and replaced[4]["base"] is replacement
     cleared = functions["on_prompt_load"](None, "en")
     assert cleared[-1] is None and cleared[4]["shown"] is None and not cleared[4]["has_capture"]
 
@@ -215,7 +217,7 @@ def test_explicit_capture_source_without_attachment_keeps_fallback():
     run = Run()
     functions, _refs = callbacks(run)
     values = functions["capture_source"](run, prompt_capture.initial_state(run), "captured", "en")
-    assert values[-1]["id"] == "native-1" and "Attach a request capture" in values[3]
+    assert json.loads(values[-1])["id"] == "native-1" and "Attach a request capture" in values[3]
 
 
 def test_upload_scope_refuses_arbitrary_server_file_before_read(monkeypatch, tmp_path):
@@ -373,7 +375,7 @@ def _session_callback(app, client, name, *, file=None, source="auto", selection=
             inputs.append(selection)
     response = asyncio.run(app.process_api(fn, inputs, state=app.state_holder[client.session_hash],
         request=gr.Request(session_hash=client.session_hash), session_hash=client.session_hash))["data"]
-    return [item.model_dump() if hasattr(item, "model_dump") else item for item in response]
+    return _decode_prompt_output([item.model_dump() if hasattr(item, "model_dump") else item for item in response])
 
 
 def _upload_capture(client, path):

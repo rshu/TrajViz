@@ -819,6 +819,14 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
                         attributes: true,
                         attributeFilter: ['style', 'class', 'hidden'],
                     });
+                    // Keep the full label beside the header. After scrolling,
+                    // leave room for controls at the right edge of the page.
+                    const header = document.querySelector('.tv-header');
+                    if (header && window.IntersectionObserver) {
+                        new IntersectionObserver(([entry]) => {
+                            document.getElementById('analysis-sidebar')?.toggleAttribute('data-tv-compact', !entry.isIntersecting);
+                        }).observe(header);
+                    }
                     window.addEventListener('resize', schedule);
                     [0, 80, 250, 600].forEach((ms) => setTimeout(schedule, ms));
                 }

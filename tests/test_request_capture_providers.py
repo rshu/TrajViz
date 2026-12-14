@@ -18,7 +18,9 @@ import pytest
 import agent_trajviz as tv
 from agent_trajviz.i18n import translate
 from agent_trajviz.insight.request_capture import ANTHROPIC_MESSAGES, OPENAI_RESPONSES, PROFILE, read_request_capture_file
-from test_prompt_browser_regressions import _function, _load_http, served_prompt_app as served_prompt_app
+from test_prompt_browser_regressions import (
+    _decode_prompt_output, _function, _load_http, served_prompt_app as served_prompt_app,
+)
 from test_request_capture_ui import _upload_capture
 from test_view_schemas import _strict
 
@@ -251,7 +253,7 @@ def _queue(app, client, name, *, file=None, language="en"):
             packet = json.loads(line[6:])
             if packet.get("event_id") == event and packet.get("msg") == "process_completed":
                 assert packet["success"], packet.get("output", {}).get("error")
-                return packet["output"]["data"]
+                return _decode_prompt_output(packet["output"]["data"])
     pytest.fail(f"Missing served completion for {name}")
 
 

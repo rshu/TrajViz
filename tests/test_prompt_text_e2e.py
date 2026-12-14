@@ -345,7 +345,7 @@ def test_prompt_callbacks_keep_selection_and_language_input_arity():
             assert arguments[-1] is request
             values = callback.fn(*arguments)
             assert len(values) == len(callback.outputs)
-            assert values[-1]["id"] == selected_id
+            assert json.loads(values[-1])["id"] == selected_id
     finally:
         record_latest_run(request.session_hash, None)
 
