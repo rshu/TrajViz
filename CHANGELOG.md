@@ -7,6 +7,16 @@ change the public API (the names exported from `agent_trajviz`).
 
 ## [Unreleased]
 
+## [0.8.3] - 2026-12-14
+
+### Fixed
+
+- Keep Prompt Evolution responsive on long sessions and the selected Workflow step in view.
+- Show incomplete token totals as lower bounds and exclude them from rankings.
+- Improve file and rewrite detection and correct Simplified Chinese labels in comparison charts.
+- Keep plan updates consistent across Tasks and AWE, and flag interrupted replies for review.
+- Preserve evidence order in saved analyses and exclude hidden messages and companion files from Session Library searches.
+
 ## [0.8.2] - 2026-12-09
 
 ### Fixed
@@ -762,7 +772,8 @@ First release as the `agent-trajviz` package.
   passwords, authorization headers and generated-looking values of
   secret-named assignments become `[REDACTED]`.
 
-[Unreleased]: https://github.com/rshu/TrajViz/compare/v0.8.2...HEAD
+[Unreleased]: https://github.com/rshu/TrajViz/compare/v0.8.3...HEAD
+[0.8.3]: https://github.com/rshu/TrajViz/compare/v0.8.2...v0.8.3
 [0.8.2]: https://github.com/rshu/TrajViz/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/rshu/TrajViz/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/rshu/TrajViz/compare/v0.7.2...v0.8.0
