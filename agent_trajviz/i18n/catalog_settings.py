@@ -17,12 +17,7 @@ ZH_CN = {
     "Saved connection details were invalid; using environment defaults.": "保存的连接信息无效，正在使用环境默认值。",
     "Connection details restored. Enter your API key and apply settings to enable analysis.":
         "已恢复连接信息。请输入 API 密钥并应用设置，以启用分析。",
-    "Leave blank to keep the active key for this endpoint. Session only.":
-        "留空可保留此接口当前使用的密钥。密钥仅保存在当前会话中。",
-    "Includes hidden thinking. Increase if replies are empty or cut off.":
-        "包含模型内部思考消耗。若回复为空或被截断，请提高此值。",
     "API keys stay in this session and are never remembered.": "API 密钥仅保存在当前会话中，不会被记住。",
-    "Ready": "已就绪",
     "sends to": "发送至",
     "UI settings": "界面设置",
     "using LABEL_*": "使用 LABEL_*",

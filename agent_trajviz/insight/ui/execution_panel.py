@@ -12,6 +12,7 @@ from ..._fileio import write_json_atomic
 from ..presenters.execution import build_execution_outputs, execution_status
 from ..presenters.wait_accounting import build_wait_accounting_outputs, wait_accounting_status
 from ..wait_binding import read_wait_capture_file
+from .local_artifact_upload import LocalUploadButton, is_verified_upload
 from .shared import SharedState, is_latest_run
 from .upload import _TEMP_WAIT_EXPORT_PREFIX, _export_off, clear_staged_download, stage_gradio_download
 
@@ -71,7 +72,7 @@ def layout() -> ExecutionRefs:
                 waits_following = gr.Button("Next wait page", size="sm", scale=0, min_width=150, interactive=False)
                 waits_focus = gr.Checkbox(label="Focus waits on selected step", value=False, scale=1, min_width=0)
             with gr.Row(elem_id="wait-capture-controls"):
-                attach = gr.UploadButton("Attach timing capture", type="filepath", file_types=[".json"], size="sm", min_width=160)
+                attach = LocalUploadButton("Attach timing capture", type="filepath", file_types=[".json"], size="sm", min_width=160)
                 detach = gr.Button("Clear timing capture", size="sm", interactive=False, min_width=160)
                 export = gr.DownloadButton("Export trajectory with timing capture", size="sm", interactive=False, min_width=200)
             attachment_status = gr.HTML("", elem_id="wait-capture-status")
@@ -218,10 +219,9 @@ def _bind_inspector(refs: EvidenceRefs, shared: SharedState, workflow_navigation
             try:
                 value = None
                 if not clear:
-                    path = Path(uploaded)
-                    if session_hash is not None and not path.resolve().is_relative_to(Path(gr.utils.get_upload_folder()).resolve()):
+                    if not is_verified_upload(uploaded, session_hash):
                         raise ValueError("Expected an uploaded file.")
-                    value = read_wait_capture_file(path)
+                    value = read_wait_capture_file(Path(uploaded))
                 attachment = run.with_wait_capture(value)
                 rendered = show(run, workflow_state, {**_empty_state(), "epoch": epoch, "attachment": attachment},
                                 follow, request=request)

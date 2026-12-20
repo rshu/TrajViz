@@ -57,10 +57,10 @@ def _input_fields() -> dict[str, Any]:
             min_width=140,
         )
         with gr.Column(scale=2, min_width=200):
-            file_upload = gr.File(
+            file_upload = LocalArtifactUpload(
                 label="Trajectory (.json / .jsonl / .zstd / .zip)",
                 file_types=[".json", ".jsonl", ".zstd", ".zip"],
-                height=96,
+                height=134,
             )
             gr.Markdown(
                 "For subagents, include the session and its logs in one ZIP.",
@@ -86,7 +86,7 @@ def _input_fields() -> dict[str, Any]:
             label_file_upload = LocalArtifactUpload(
                 label="Labels (optional)",
                 file_types=[".json"],
-                height=96,
+                height=134,
             )
             label_load_btn = gr.Button("Load Labels", variant="secondary", size="sm", min_width=120, scale=0)
 

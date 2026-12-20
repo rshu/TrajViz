@@ -24,6 +24,7 @@ from ..errors import TrajVizError
 from ..i18n import paired_text, translate
 from ..i18n import text as ui_text
 from ..i18n.ui import bind_language, language_selector, presentation
+from ..insight.ui.local_artifact_upload import LocalArtifactUpload
 from .labels import METRIC_LABELS, PATTERN_LABELS, label_html
 from .styles import CONVERGE_CSS
 
@@ -354,7 +355,7 @@ def before_after_report_html(before_upload, after_upload, rate, fuzzy, *, data_r
     if deltas:
         parts.append(f"<h3>{ui_text('Metric Deltas')}</h3>")
         parts.append('<table class="cvg-outcome-table"><thead><tr>'
-                     f'<th>{ui_text("Metric")}</th><th>{ui_text("Before")}</th><th>{ui_text("After")}</th>'
+                     f'<th>{ui_text("Metric")}</th><th>{paired_text("Before", "干预前")}</th><th>{paired_text("After", "干预后")}</th>'
                      f'<th>{ui_text("Delta")}</th><th>{ui_text("Direction")}</th></tr></thead><tbody>')
         for name, d in deltas.items():
             color = "#059669" if d["direction"] == "improved" else (
@@ -380,79 +381,118 @@ def build_ui(*, data_root: str | os.PathLike | None = None) -> gr.Blocks:
     root = Path(data_root) if data_root is not None else Path.cwd()
 
     # No Gradio telemetry, as in the Insight app.
-    with gr.Blocks(title="Converge", analytics_enabled=False) as app:
+    with gr.Blocks(title="Converge", elem_classes=["cvg-app"], analytics_enabled=False) as app:
         with gr.Row(elem_id="tv-converge-header", equal_height=False):
-            gr.Markdown("# Converge\nCross-agent trajectory comparison and alignment analysis.")
+            gr.HTML(
+                "<div class='tv-header'>"
+                "<span class='tv-brand'>Converge</span>"
+                "<span class='tv-subtitle'>Cross-agent trajectory comparison and alignment analysis.</span>"
+                "</div>",
+                elem_classes=["app-title"],
+            )
             language = language_selector()
 
-        with gr.Row():
-            with gr.Column(scale=1):
-                ref_file = gr.File(label="Reference Trajectory", file_types=[".json", ".jsonl", ".zstd", ".zip"])
-            with gr.Column(scale=1):
-                cmp_file = gr.File(label="Compared Trajectory", file_types=[".json", ".jsonl", ".zstd", ".zip"])
+        with gr.Tabs(elem_id="converge-tabs") as converge_tabs:
+            with gr.Tab("Pairwise comparison"):
+                with gr.Column(elem_classes=["cvg-input-card"]):
+                    with gr.Row(equal_height=True):
+                        with gr.Column(scale=1):
+                            ref_file = LocalArtifactUpload(
+                                label="Reference Trajectory",
+                                file_types=[".json", ".jsonl", ".zstd", ".zip"],
+                                height=124,
+                            )
+                        with gr.Column(scale=1):
+                            cmp_file = LocalArtifactUpload(
+                                label="Compared Trajectory",
+                                file_types=[".json", ".jsonl", ".zstd", ".zip"],
+                                height=124,
+                            )
+                    with gr.Row(equal_height=False, elem_classes=["cvg-options-row"]):
+                        anchor_patch = LocalArtifactUpload(
+                            label="Anchor Patch (optional)",
+                            file_types=[".patch", ".diff", ".txt"],
+                            height=124,
+                            scale=2,
+                        )
+                        with gr.Column(scale=1, min_width=220, elem_classes=["cvg-settings-col"]):
+                            token_rate = gr.Number(label="Token Rate", value=50.0, precision=1)
+                            fuzzy_commands = gr.Checkbox(label="Fuzzy Commands", value=False)
+                    with gr.Row(elem_classes=["cvg-action-row"]):
+                        compare_btn = gr.Button("Compare", variant="primary", scale=0, min_width=160)
 
-        with gr.Row():
-            anchor_patch = gr.File(label="Anchor Patch (optional)", file_types=[".patch", ".diff", ".txt"])
-            token_rate = gr.Number(label="Token Rate", value=50.0, precision=1)
-            fuzzy_commands = gr.Checkbox(label="Fuzzy Commands", value=False)
+                report_html = gr.HTML(label="Comparison Report")
+                with gr.Row():
+                    milestone_plot = gr.Plot(show_label=False, label="Milestone Timeline")
+                with gr.Row():
+                    segment_plot = gr.Plot(show_label=False, label="Segment Costs")
+                with gr.Row():
+                    waterfall_plot = gr.Plot(show_label=False, label="Divergence Waterfall")
+                with gr.Row():
+                    anchor_class_plot = gr.Plot(show_label=False, label="Anchor Write Recall by Class", visible=False)
 
-        compare_btn = gr.Button("Compare", variant="primary")
-        report_html = gr.HTML(label="Comparison Report")
-        with gr.Row():
-            milestone_plot = gr.Plot(show_label=False, label="Milestone Timeline")
-        with gr.Row():
-            segment_plot = gr.Plot(show_label=False, label="Segment Costs")
-        with gr.Row():
-            waterfall_plot = gr.Plot(show_label=False, label="Divergence Waterfall")
-        with gr.Row():
-            anchor_class_plot = gr.Plot(show_label=False, label="Anchor Write Recall by Class", visible=False)
+                compare_btn.click(
+                    fn=compare_uploads,
+                    inputs=[ref_file, cmp_file, anchor_patch, token_rate, fuzzy_commands],
+                    outputs=[report_html, milestone_plot, segment_plot, waterfall_plot, anchor_class_plot],
+                )
 
-        compare_btn.click(
-            fn=compare_uploads,
-            inputs=[ref_file, cmp_file, anchor_patch, token_rate, fuzzy_commands],
-            outputs=[report_html, milestone_plot, segment_plot, waterfall_plot, anchor_class_plot],
-        )
+            with gr.Tab("Batch Comparison"):
+                with gr.Column(elem_classes=["cvg-input-card"]):
+                    gr.Markdown(
+                        "Upload a manifest JSON file to compare multiple trajectory pairs. Its paths are "
+                        "resolved against the directory the app was started in (`--data-root`) and must stay inside it."
+                    )
+                    with gr.Row(equal_height=False, elem_classes=["cvg-options-row"]):
+                        batch_file = LocalArtifactUpload(
+                            label="Batch Manifest (JSON)",
+                            file_types=[".json"],
+                            height=124,
+                            scale=2,
+                        )
+                        with gr.Column(scale=1, min_width=220, elem_classes=["cvg-settings-col"]):
+                            batch_token_rate = gr.Number(label="Token Rate", value=50.0, precision=1)
+                            batch_fuzzy = gr.Checkbox(label="Fuzzy Commands", value=False)
+                    with gr.Row(elem_classes=["cvg-action-row"]):
+                        batch_btn = gr.Button("Run Batch", variant="primary", scale=0, min_width=160)
 
-        # ── Batch ──────────────────────────────────────────
-        gr.Markdown("---")
-        gr.Markdown("## Batch Comparison")
-        gr.Markdown(
-            "Upload a manifest JSON file to compare multiple trajectory pairs. Its paths are "
-            "resolved against the directory the app was started in (`--data-root`) and must stay inside it."
-        )
-        with gr.Row():
-            batch_file = gr.File(label="Batch Manifest (JSON)", file_types=[".json"])
-            batch_token_rate = gr.Number(label="Token Rate", value=50.0, precision=1)
-            batch_fuzzy = gr.Checkbox(label="Fuzzy Commands", value=False)
-        batch_btn = gr.Button("Run Batch", variant="primary")
-        batch_report = gr.HTML(label="Batch Report")
+                batch_report = gr.HTML(label="Batch Report")
 
-        def do_batch(manifest_upload, rate, fuzzy):
-            return batch_report_html(manifest_upload, rate, fuzzy, data_root=root)
+                def do_batch(manifest_upload, rate, fuzzy):
+                    return batch_report_html(manifest_upload, rate, fuzzy, data_root=root)
 
-        batch_btn.click(fn=do_batch, inputs=[batch_file, batch_token_rate, batch_fuzzy], outputs=[batch_report])
+                batch_btn.click(fn=do_batch, inputs=[batch_file, batch_token_rate, batch_fuzzy], outputs=[batch_report])
 
-        # ── Before/After ───────────────────────────────────
-        gr.Markdown("---")
-        gr.Markdown("## Before/After Comparison")
-        gr.Markdown("Upload two manifest files to compare pre- and post-intervention batches.")
-        with gr.Row():
-            before_file = gr.File(label="Before Manifest (JSON)", file_types=[".json"])
-            after_file = gr.File(label="After Manifest (JSON)", file_types=[".json"])
-        with gr.Row():
-            ba_token_rate = gr.Number(label="Token Rate", value=50.0, precision=1)
-            ba_fuzzy = gr.Checkbox(label="Fuzzy Commands", value=False)
-        ba_btn = gr.Button("Compare Before/After", variant="primary")
-        ba_report = gr.HTML(label="Intervention Report")
+            with gr.Tab("Before/After Comparison"):
+                with gr.Column(elem_classes=["cvg-input-card"]):
+                    gr.Markdown("Upload two manifest files to compare pre- and post-intervention batches.")
+                    with gr.Row(equal_height=True):
+                        before_file = LocalArtifactUpload(
+                            label="Before Manifest (JSON)",
+                            file_types=[".json"],
+                            height=124,
+                        )
+                        after_file = LocalArtifactUpload(
+                            label="After Manifest (JSON)",
+                            file_types=[".json"],
+                            height=124,
+                        )
+                    with gr.Row(equal_height=False, elem_classes=["cvg-options-row"]):
+                        ba_token_rate = gr.Number(label="Token Rate", value=50.0, precision=1, scale=1)
+                        ba_fuzzy = gr.Checkbox(label="Fuzzy Commands", value=False, scale=1)
+                    with gr.Row(elem_classes=["cvg-action-row"]):
+                        ba_btn = gr.Button("Compare Before/After", variant="primary", scale=0, min_width=190)
 
-        def do_before_after(before_upload, after_upload, rate, fuzzy):
-            return before_after_report_html(before_upload, after_upload, rate, fuzzy, data_root=root)
+                ba_report = gr.HTML(label="Intervention Report")
 
-        ba_btn.click(
-            fn=do_before_after,
-            inputs=[before_file, after_file, ba_token_rate, ba_fuzzy],
-            outputs=[ba_report],
-        )
-        bind_language(app, language)
+                def do_before_after(before_upload, after_upload, rate, fuzzy):
+                    return before_after_report_html(before_upload, after_upload, rate, fuzzy, data_root=root)
+
+                ba_btn.click(
+                    fn=do_before_after,
+                    inputs=[before_file, after_file, ba_token_rate, ba_fuzzy],
+                    outputs=[ba_report],
+                )
+        bind_language(app, language, client_tab_groups=(converge_tabs,))
 
     return app

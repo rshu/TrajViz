@@ -45,6 +45,11 @@ CONVERGE_CSS = """
 
 /* Shared control rhythm with the trajectory dashboard. */
 .gradio-container {
+    background: var(--cvg-bg) !important;
+    --body-background-fill: var(--cvg-bg);
+    --background-fill-primary: var(--cvg-card);
+    --background-fill-secondary: #f8fafc;
+    --border-color-primary: var(--cvg-border);
     --button-primary-background-fill: #1d4ed8;
     --button-primary-background-fill-hover: #1e40af;
     --button-primary-border-color: #1d4ed8;
@@ -53,6 +58,117 @@ CONVERGE_CSS = """
     --button-large-radius: 8px;
     --block-radius: 12px;
     --input-radius: 8px;
+}
+#tv-converge-header .tv-header {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+}
+#tv-converge-header .tv-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 21px;
+    font-weight: 800;
+    letter-spacing: -0.03em;
+    color: var(--cvg-text);
+}
+#tv-converge-header .tv-brand::before {
+    content: "";
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+    background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+    flex-shrink: 0;
+}
+#tv-converge-header .tv-subtitle {
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--cvg-muted);
+}
+#converge-tabs > .tab-wrapper {
+    background: var(--cvg-card);
+    border: 1px solid var(--cvg-border);
+    border-radius: 12px;
+    padding: 4px 8px 0;
+    margin-bottom: 14px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+#converge-tabs > .tab-wrapper > .tab-container {
+    border-bottom: 0;
+    gap: 4px;
+}
+#converge-tabs button[role="tab"] {
+    padding: 9px 14px;
+    font-size: 13.5px;
+    font-weight: 550;
+    color: var(--cvg-muted);
+    border-radius: 8px 8px 0 0;
+    transition: color 0.15s ease, background-color 0.15s ease;
+}
+#converge-tabs button[role="tab"]:hover {
+    color: var(--cvg-text);
+    background: var(--cvg-bg);
+}
+#converge-tabs button[role="tab"][aria-selected="true"] {
+    color: var(--cvg-accent);
+    border-bottom: 2.5px solid var(--cvg-accent);
+    font-weight: 700;
+}
+.cvg-input-card {
+    background: var(--cvg-card) !important;
+    border: 1px solid var(--cvg-border) !important;
+    border-radius: 14px !important;
+    padding: 16px 18px !important;
+    margin-bottom: 16px !important;
+    gap: 12px !important;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04), 0 4px 14px rgba(15, 23, 42, 0.03) !important;
+}
+.cvg-input-card button[aria-dropeffect="copy"] {
+    padding: 24px 12px 10px !important;
+    border: 1.5px dashed #cbd5e1 !important;
+    border-radius: 10px !important;
+    background: #f8fafc !important;
+    transition: border-color 0.15s ease, background-color 0.15s ease !important;
+}
+.cvg-input-card button[aria-dropeffect="copy"] .wrap {
+    font-size: 12.5px !important;
+    gap: 2px !important;
+}
+.cvg-input-card button[aria-dropeffect="copy"] .icon-wrap {
+    transform: scale(0.8);
+    margin-bottom: 0 !important;
+}
+.cvg-input-card button[aria-dropeffect="copy"]:hover {
+    border-color: var(--cvg-accent) !important;
+    background: #f0f5ff !important;
+}
+.cvg-input-card .cvg-options-row {
+    align-items: stretch !important;
+    gap: 14px !important;
+}
+.cvg-input-card .cvg-settings-col {
+    justify-content: center;
+    gap: 10px !important;
+}
+.cvg-input-card .cvg-action-row {
+    justify-content: flex-start !important;
+    padding-top: 2px;
+}
+.cvg-input-card .cvg-action-row > button {
+    flex: 0 0 auto !important;
+    min-height: 38px;
+    font-weight: 600;
+    box-shadow: 0 1px 2px rgba(29, 78, 216, 0.25);
+}
+#converge-tabs [data-testid="plot"] {
+    background: var(--cvg-card);
+    border-radius: 12px;
+    border: 1px solid var(--cvg-border);
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
 }
 .cvg-report table th { white-space: nowrap; word-break: normal; overflow-wrap: normal; }
 .cvg-report table td { word-break: normal; overflow-wrap: normal; }

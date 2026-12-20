@@ -425,3 +425,18 @@ class NativeOpenCodeV2CollectionTests(unittest.TestCase):
             self.assertIn("depth limit", result["_load_warnings"][0])
             with self.assertRaisesRegex(ValueError, "Session not found"):
                 export_session_and_collect_children(conn, "missing", set())
+
+    def test_null_time_created_does_not_crash_message_sort(self):
+        with closing(sqlite3.connect(":memory:")) as conn:
+            conn.executescript(V2_SCHEMA)
+            conn.execute("INSERT INTO session_v2 (id) VALUES ('ses_null')")
+            conn.execute(
+                "INSERT INTO session_message VALUES (?,?,?,?,?,?,?)",
+                ("m1", "ses_null", "user", 1, None, None, '{"content":[]}'),
+            )
+            conn.execute(
+                "INSERT INTO session_message VALUES (?,?,?,?,?,?,?)",
+                ("m2", "ses_null", "assistant", 2, 1700000000, 1700000000, '{"content":[]}'),
+            )
+            result = export_session_and_collect_children(conn, "ses_null", set())
+            self.assertEqual([m["id"] for m in result["messages"]], ["m1", "m2"])

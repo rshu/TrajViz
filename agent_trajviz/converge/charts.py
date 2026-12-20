@@ -51,9 +51,17 @@ def _empty_figure(height: int = 380, message: str | None = None) -> go.Figure:
     if message:
         fig.add_annotation(
             text=message, xref="paper", yref="paper",
-            x=0.5, y=0.5, showarrow=False, font_size=16,
+            x=0.5, y=0.5, showarrow=False, font=dict(size=14, color="#64748b"),
         )
-    fig.update_layout(template=_TPL, height=height)
+    fig.update_layout(
+        template=_TPL,
+        height=height,
+        margin=dict(l=24, r=24, t=24, b=24),
+        xaxis=dict(visible=False),
+        yaxis=dict(visible=False),
+        hovermode=False,
+        dragmode=False,
+    )
     return localize_figure(fig, trace_names=True, annotations=True)
 
 

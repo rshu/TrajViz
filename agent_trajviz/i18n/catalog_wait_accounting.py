@@ -74,7 +74,6 @@ ZH_CN = {
     "Eligible": "适用",
     "Qualified": "满足条件",
     "Requested": "已请求",
-    "Captured": "已采集",
     "Showing {shown} of {total} targets.": "显示 {total} 个目标中的 {shown} 个。",
     "Value": "数值",
     "Join semantics are not recorded": "未记录汇合条件",

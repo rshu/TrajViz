@@ -15,7 +15,13 @@ from pathlib import Path
 from typing import Any
 
 from .._endpoints import anthropic_messages_url
-from .._llm_http import env_headers_for_connection, keep_explicit_auth, merge_llm_headers, raise_for_llm_status
+from .._llm_http import (
+    _clean_env_scalar,
+    env_headers_for_connection,
+    keep_explicit_auth,
+    merge_llm_headers,
+    raise_for_llm_status,
+)
 from .._redact import redact
 
 logger = logging.getLogger(__name__)
@@ -24,14 +30,6 @@ logger = logging.getLogger(__name__)
 # configure unrelated process settings such as proxy or import locations.
 _DOTENV_PREFIXES = ("ANALYZE_", "LABEL_")
 _DOTENV_KEY = re.compile(r"^[A-Z][A-Z0-9_]*$")
-
-
-def _clean_env_scalar(raw: str) -> str:
-    value = raw.strip()
-    value = re.split(r"\s+#", value, maxsplit=1)[0].strip()
-    if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
-        value = value[1:-1]
-    return value
 
 
 def _load_dotenv(path: str = ".env") -> None:

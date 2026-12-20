@@ -23,6 +23,7 @@ from ..run_group import (
     loaded_run,
     normalize_run_paths,
 )
+from .local_artifact_upload import LocalArtifactUpload
 from .shared import SharedState, format_choices, safe_callback
 from .upload import UploadRefs
 
@@ -110,7 +111,7 @@ def layout() -> ComparisonRefs:
                     scale=1,
                     min_width=140,
                 )
-                rg_file_upload = gr.File(
+                rg_file_upload = LocalArtifactUpload(
                     label="Comparison runs (.json / .jsonl / .zstd / .zip) — select one or more",
                     file_types=[".json", ".jsonl", ".zstd", ".zip"],
                     file_count="multiple",
@@ -141,12 +142,12 @@ def layout() -> ComparisonRefs:
                     scale=1,
                     min_width=140,
                 )
-                cmp_file_upload = gr.File(
+                cmp_file_upload = LocalArtifactUpload(
                     label="Reference Trajectory (.json / .jsonl / .zstd / .zip)",
                     file_types=[".json", ".jsonl", ".zstd", ".zip"],
                     scale=2,
                 )
-                cmp_anchor_upload = gr.File(
+                cmp_anchor_upload = LocalArtifactUpload(
                     label="Anchor Patch (optional, .patch/.diff)",
                     file_types=[".patch", ".diff"],
                     scale=1,
@@ -154,7 +155,7 @@ def layout() -> ComparisonRefs:
             cmp_session_selector = gr.Dropdown(label="Reference captured session", choices=[], value=None,
                                                visible=False, interactive=True)
             with gr.Row(equal_height=True):
-                cmp_ref_labels_upload = gr.File(
+                cmp_ref_labels_upload = LocalArtifactUpload(
                     label="Reference Labels (optional, *_labeled.json)",
                     file_types=[".json"],
                     scale=4,

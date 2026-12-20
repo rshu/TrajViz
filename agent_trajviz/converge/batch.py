@@ -92,9 +92,9 @@ def parse_manifest(
         cmp_path = _resolve("compared", item["compared"])
         anchor_path = _resolve("anchor", item["anchor"]) if item.get("anchor") else None
 
-        # Validate files exist
+        # Validate trajectory sources exist (files or native session directories)
         for label, path in [("reference", ref_path), ("compared", cmp_path)]:
-            if not os.path.isfile(path):
+            if not (os.path.isfile(path) or os.path.isdir(path)):
                 raise FileNotFoundError(f"{where}: {label} file not found: {path}")
         if anchor_path and not os.path.isfile(anchor_path):
             raise FileNotFoundError(f"{where}: anchor file not found: {anchor_path}")

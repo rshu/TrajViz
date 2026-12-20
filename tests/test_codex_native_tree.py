@@ -243,3 +243,17 @@ def test_collector_counts_failed_child_inspections_toward_limit(tmp_path, monkey
 def test_session_header_is_first_even_when_parent_copy_is_later():
     events = _events(FIXTURE / "root/subagents/agent-child.jsonl")
     assert session_meta(events)["id"] == "child"
+
+
+def test_collector_accepts_symlinked_codex_home_with_canonical_rollout_path(tmp_path):
+    home, database, root_rollout, _ = _store(tmp_path)
+    link_home = tmp_path / "codex-home-link"
+    try:
+        link_home.symlink_to(home, target_is_directory=True)
+    except OSError as exc:
+        pytest.skip(f"Symlinks unavailable: {exc}")
+    # DB stores canonical path under home.resolve(); caller passes symlinked CODEX_HOME.
+    with sqlite3.connect(database) as connection:
+        connection.execute("UPDATE threads SET rollout_path = ? WHERE id = 'root'", (str(root_rollout.resolve()),))
+    result, _ = collect_codex_session("root", codex_home=link_home)
+    assert result["token_usage"]["total_tokens"] == 22

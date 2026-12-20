@@ -183,19 +183,19 @@ def layout(overview_kpi_html: gr.HTML) -> OverviewRefs:
         issues_html = gr.HTML("")
         # Judging sends trajectory excerpts (prompts, commands, file paths,
         # tool output) to the configured LLM endpoint on this explicit action.
-        with gr.Row():
+        with gr.Row(elem_classes=["overview-actions-row"]):
             suggest_fixes_btn = gr.Button(
                 "Suggest fixes with LLM (sends trajectory excerpts to the configured provider)",
                 size="sm",
                 variant="secondary",
-                scale=3,
+                scale=0,
             )
             export_issues_btn = gr.DownloadButton(
                 label="Export issues into JSON",
                 variant="secondary",
                 size="sm",
                 interactive=False,
-                scale=1,
+                scale=0,
                 min_width=160,
             )
         session_detail_html = gr.HTML("")

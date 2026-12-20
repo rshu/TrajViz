@@ -16,10 +16,21 @@ logger = logging.getLogger(__name__)
 
 def _clean_env_scalar(raw: str) -> str:
     value = raw.strip()
-    value = re.split(r"\s+#", value, maxsplit=1)[0].strip()
-    if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
-        value = value[1:-1]
-    return value
+    if len(value) >= 2 and value[0] in {"'", '"'}:
+        quote = value[0]
+        escaped = False
+        for idx in range(1, len(value)):
+            ch = value[idx]
+            if quote == '"' and ch == "\\" and not escaped:
+                escaped = True
+                continue
+            if ch == quote and not escaped:
+                trailing = value[idx + 1:].strip()
+                if not trailing or trailing.startswith("#"):
+                    return value[1:idx]
+                break
+            escaped = False
+    return re.split(r"\s+#", value, maxsplit=1)[0].strip()
 
 
 def env_json_dict(name: str) -> dict[str, str]:

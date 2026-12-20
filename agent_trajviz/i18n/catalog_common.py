@@ -2,6 +2,7 @@
 
 ZH_CN = {
     "Overview": "概览", "Workflow": "工作流", "Comparison": "对比", "Raw Data": "原始数据", "Tasks": "任务",
+    "Before": "变更前", "After": "变更后",
     "Upload file": "上传文件", "Session library": "会话库",
     "Browse the configured local catalog. Message search covers only sources explicitly indexed with visible text.": "浏览已配置的本地会话库。消息搜索仅覆盖明确选择了可见文本索引的源记录。",
     "Search indexed messages": "搜索已索引的消息", "Literal text, including 简体中文": "按原文搜索，支持简体中文",

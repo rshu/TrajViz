@@ -86,7 +86,7 @@ def _source_path(value: str | os.PathLike[str]) -> Path:
 def _parser_revision() -> str:
     """Version incremental data against the installed source mapping code."""
     base = Path(__file__).resolve().parents[1]
-    paths = [base / "api.py", base / "model.py", Path(__file__), *(base / "insight" / name for name in
+    paths = [base / "api.py", base / "model.py", Path(__file__).resolve(), *(base / "insight" / name for name in
              ("loaders.py", "parser.py", "native_evidence.py", "import_report.py")),
              *sorted((base / "insight" / "formats").glob("*.py"))]
     digest = hashlib.sha256()
@@ -123,6 +123,14 @@ def _metadata(run: Trajectory, source: Path, project: str, *, index_text: bool) 
     times: list[str] = []
     runtime_steps, calls = 0, 0
     title = None
+    fallback_title = None
+    if index_text:
+        info = run.raw.get("info")
+        if isinstance(info, dict):
+            title = _text(info.get("title"))
+        metadata_dict = run.raw.get("metadata")
+        if isinstance(metadata_dict, dict):
+            title = title or _text(metadata_dict.get("title"))
     for step in run.steps:
         sid = _text(step.get("session_id"))
         if sid:
@@ -132,7 +140,12 @@ def _metadata(run: Trajectory, source: Path, project: str, *, index_text: bool) 
             if value:
                 found.add(value)
         if index_text:
-            title = title or _text(step.get("session_title"))
+            step_title = _text(step.get("session_title"))
+            if step_title:
+                if not step.get("is_sub_agent"):
+                    title = title or step_title
+                else:
+                    fallback_title = fallback_title or step_title
         if is_copied_context(dict(step)):
             continue
         runtime_steps += 1
@@ -149,7 +162,7 @@ def _metadata(run: Trajectory, source: Path, project: str, *, index_text: bool) 
             value = _text(metadata.get(key))
             if value:
                 found.add(value)
-    return {"format": run.format, "title": title or source.name, "models": sorted(models),
+    return {"format": run.format, "title": title or fallback_title or source.name, "models": sorted(models),
             "providers": sorted(providers), "agents": sorted(agents), "native_session_ids": sorted(sessions),
             "project": project, "source_time": {"started_at": min(times) if times else None,
                 "finished_at": max(times) if times else None, "basis": "recorded" if times else "unknown"},

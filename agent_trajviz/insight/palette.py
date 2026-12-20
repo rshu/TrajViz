@@ -71,6 +71,7 @@ PLOTLY_DARK_TEMPLATE: dict = {
     "paper_bgcolor": "rgba(0,0,0,0)",
     "plot_bgcolor": "rgba(0,0,0,0)",
     "font": {"color": "#e2e8f0"},
+    "title": {"font": {"color": "#f1f5f9"}},
     "xaxis": {
         "gridcolor": "rgba(255,255,255,0.08)",
         "zerolinecolor": "rgba(255,255,255,0.12)",

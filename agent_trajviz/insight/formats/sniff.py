@@ -57,14 +57,50 @@ def _looks_like_codex_jsonl(events: list) -> bool:
     return bool(events) and isinstance(events[0], dict) and events[0].get("type") == "session_meta"
 
 
+_DSH_HEADLESS_TYPES = frozenset({"status", "thinking", "tool_call", "tool_result", "text", "final"})
+_DSH_HEADLESS_PHASES = frozenset({"turn_start", "step_start", "step_end", "turn_end"})
+
+
+def _looks_like_dsh_headless_jsonl(events: list) -> bool:
+    """True when an event stream is ``dsh headless --json`` NDJSON output.
+
+    Headless DSH leads with ``{"type": "session", "sessionId": "..."}`` (without
+    an ``id`` key) followed by ``status`` / ``thinking`` / ``tool_call`` /
+    ``tool_result`` / ``text`` / ``final`` records.
+    """
+    if not events or not isinstance(events[0], dict):
+        return False
+    first = events[0]
+    if first.get("type") != "session" or "id" in first:
+        return False
+    sid = first.get("sessionId")
+    if not isinstance(sid, str) or not sid:
+        return False
+    for event in events[1:12]:
+        if not isinstance(event, dict):
+            continue
+        etype = event.get("type")
+        if etype == "status" and event.get("phase") in _DSH_HEADLESS_PHASES:
+            return True
+        if etype == "tool_call" and isinstance(event.get("callId"), str) and isinstance(event.get("tool"), str):
+            return True
+        if etype == "tool_result" and isinstance(event.get("callId"), str):
+            return True
+        if etype in ("thinking", "final") and isinstance(event.get("text"), str):
+            return True
+    return False
+
+
 def _looks_like_dsh_jsonl(events: list) -> bool:
     """True when an event stream is a DeepSeek Harness session log.
 
     DSH and Pi both lead with ``type: session`` plus a string ``id``. DSH
     headers carry ``createdAt`` (epoch ms) and/or ``delegationDepth`` /
     ``agentPreset`` / ``origin: subagent``; body events use slash-separated
-    types (``user/message``, ``tool/call``).
+    types (``user/message``, ``tool/call``). Also matches ``dsh headless --json``.
     """
+    if _looks_like_dsh_headless_jsonl(events):
+        return True
     if not events or not isinstance(events[0], dict):
         return False
     first = events[0]

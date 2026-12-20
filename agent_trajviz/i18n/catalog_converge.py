@@ -6,6 +6,8 @@ Report data, filenames, metric keys and pattern identifiers remain unchanged.
 ZH_CN = {
     "# Converge\nCross-agent trajectory comparison and alignment analysis.":
         "# Converge\n跨智能体轨迹比较与对齐分析。",
+    "Cross-agent trajectory comparison and alignment analysis.":
+        "跨智能体轨迹比较与对齐分析。",
     "Reference Trajectory": "参考轨迹",
     "Compared Trajectory": "对比轨迹",
     "Anchor Patch (optional)": "锚点补丁（可选）",
@@ -53,14 +55,11 @@ ZH_CN = {
     "Pattern Frequency": "模式出现频率",
     "Pattern": "模式",
     "Tasks": "任务",
-    "Prevalence": "覆盖比例",
     "Level": "级别",
     "Paired tasks: {paired} · Unpaired before: {before} · Unpaired after: {after}":
         "已配对任务：{paired} · 干预前未配对：{before} · 干预后未配对：{after}",
     "Recommendation:": "建议：",
     "Metric Deltas": "指标变化",
-    "Before": "干预前",
-    "After": "干预后",
     "Delta": "变化量",
     "Direction": "变化方向",
     "Anchor Analysis": "锚点分析",

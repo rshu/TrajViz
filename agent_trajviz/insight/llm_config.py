@@ -15,18 +15,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlparse
 
-from .._llm_http import env_headers_for_connection
+from .._llm_http import _clean_env_scalar, env_headers_for_connection
 from ..i18n import text as ui_text
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-
-
-def _clean_env_scalar(raw: str) -> str:
-    value = raw.strip()
-    value = re.split(r"\s+#", value, maxsplit=1)[0].strip()
-    if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
-        value = value[1:-1]
-    return value
 
 
 # The dashboard's .env configures the analysis LLM (ANALYZE_*) and shares the

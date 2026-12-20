@@ -13,6 +13,7 @@ from typing import Any
 import gradio as gr
 
 from ...i18n import text, translate
+from .local_artifact_upload import LocalUploadButton, is_verified_upload
 
 SOURCES = frozenset({"auto", "captured", "trajectory"})
 CSS = """
@@ -69,7 +70,7 @@ def layout() -> CaptureRefs:
     with gr.Accordion("Recorded client requests", open=False, elem_id="prompt-capture-panel"):
         gr.Markdown("Attach recorded client request JSON. Inspection is local.")
         with gr.Row(elem_id="prompt-capture-controls"):
-            upload = gr.UploadButton("Attach request capture", type="filepath", file_types=[".json"], size="sm", min_width=160,
+            upload = LocalUploadButton("Attach request capture", type="filepath", file_types=[".json"], size="sm", min_width=160,
                                      elem_id="prompt-capture-upload")
             detach = gr.Button("Clear request capture", size="sm", interactive=False, min_width=160, elem_id="prompt-capture-detach")
             source = gr.Dropdown(source_choices(), value="auto", label="Prompt evidence source", interactive=False, min_width=160,
@@ -82,12 +83,9 @@ def layout() -> CaptureRefs:
 def read_upload(value: Any, request: Any) -> Mapping[str, Any]:
     from ..request_capture import RequestCaptureError, read_request_capture_file
 
-    if not isinstance(value, (str, Path)):
+    if not is_verified_upload(value, getattr(request, "session_hash", None)):
         raise RequestCaptureError("invalid_capture_upload")
-    path = Path(value)
-    if getattr(request, "session_hash", None) is not None and not path.resolve().is_relative_to(Path(gr.utils.get_upload_folder()).resolve()):
-        raise RequestCaptureError("invalid_capture_upload")
-    return read_request_capture_file(path)
+    return read_request_capture_file(Path(value))
 
 
 def error_message(error: Exception) -> str:

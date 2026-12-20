@@ -13,6 +13,7 @@ from ...i18n import normalize_language, text, translate
 from ..presenters.task_review import render_reviewed_groups
 from ..task_review_history import TaskReviewHistoryError, replay_task_review_revision, validate_task_review_history_import
 from . import task_history_panel as history_panel
+from .local_artifact_upload import LocalUploadButton, is_verified_upload
 from .shared import is_latest_run
 from .upload import _TEMP_TASK_GROUP_HISTORY_PREFIX, clear_staged_download
 
@@ -66,7 +67,7 @@ def layout() -> ReviewRefs:
     with gr.Accordion("Review task definitions", open=False, elem_id="tasks-review-panel"):
         gr.HTML("<style>" + CSS + "</style>" + status(
             "Group whole recorded requests locally. Preview edits before applying them."))
-        upload = gr.UploadButton("Upload task definitions JSON", type="filepath", file_types=[".json"],
+        upload = LocalUploadButton("Upload task definitions JSON", type="filepath", file_types=[".json"],
                                  interactive=False, size="sm", elem_id="tasks-review-upload")
         with gr.Row(elem_id="tasks-review-controls"):
             group = gr.Dropdown(label="Draft group", choices=[("New group", "")], value="", interactive=False,
@@ -212,12 +213,9 @@ def _error_message(action: str, exc: Exception) -> str:
 def _read_upload(value, request):
     from ..task_definitions import read_task_definitions_file
 
-    if not isinstance(value, (str, Path)):
+    if not is_verified_upload(value, getattr(request, "session_hash", None)):
         raise ValueError("invalid_upload")
-    path = Path(value)
-    if getattr(request, "session_hash", None) is not None and not path.resolve().is_relative_to(Path(gr.utils.get_upload_folder()).resolve()):
-        raise ValueError("invalid_upload")
-    return read_task_definitions_file(path)
+    return read_task_definitions_file(Path(value))
 
 
 def bind(refs: ReviewRefs, shared, task_refs, *, export, load_events=(), language=None) -> None:

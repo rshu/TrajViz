@@ -16,6 +16,7 @@ import gradio as gr
 
 from ...awe import render
 from ...i18n import normalize_language, text, translate
+from .local_artifact_upload import LocalArtifactUpload
 
 _SAVED_VIEWS = (
     ("Case evidence", "case"),
@@ -129,7 +130,7 @@ def layout(*, allow_server_paths: bool = True, embedded: bool = False,
                     "use **Trajectory**. Viewing a saved run sends no model requests.")
         run, settings, export_state = gr.State(None), gr.State(None), gr.State(None)
         with gr.Row(elem_id="awe-saved-import"):
-            file = gr.File(label="Saved AWE run (.zip / .json)", file_types=[".zip", ".json"], type="filepath", scale=3, height=110)
+            file = LocalArtifactUpload(label="Saved AWE run (.zip / .json)", file_types=[".zip", ".json"], type="filepath", scale=3, height=110)
             directory = gr.Textbox(label="Saved run folder", visible=allow_server_paths,
                                    interactive=allow_server_paths, scale=3)
         import_button = gr.Button("Import saved run", variant="primary", scale=0)

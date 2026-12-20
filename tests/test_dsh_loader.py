@@ -1342,5 +1342,150 @@ class AgentDisplayLabelTests(unittest.TestCase):
         self.assertNotIn("90768b91…", html)
 
 
+class DshRealSessionRegressionTests(unittest.TestCase):
+    def test_v4_stream_finish_reason_and_v1_turn_end_finish(self):
+        v4_events = [
+            {"type": "session", "version": 4, "id": "session-v4", "createdAt": 1700000000000},
+            {
+                "type": "assistant/message", "seq": 1, "time": 1700000001000,
+                "data": {
+                    "turn": 1, "step": 1,
+                    "message": {"role": "assistant", "content": [{"type": "tool-call", "id": "c1", "name": "read", "arguments": '{"file_path":"a.py"}'}]},
+                    "stream": [{"type": "chunk", "time": 1700000001000, "chunk": {"type": "finish", "reason": {"kind": "tool-calls"}}}],
+                },
+            },
+            {
+                "type": "assistant/message", "seq": 2, "time": 1700000002000,
+                "data": {
+                    "turn": 1, "step": 2,
+                    "message": {"role": "assistant", "content": [{"type": "text", "text": "Done."}]},
+                    "stream": [{"type": "chunk", "time": 1700000002000, "chunk": {"type": "finish", "reason": {"kind": "stop"}}}],
+                },
+            },
+        ]
+        v1_events = [
+            {"type": "session", "id": "session-v1", "createdAt": 1700000000000},
+            {
+                "type": "assistant/message", "seq": 1, "time": 1700000001000,
+                "data": {"turn": 1, "step": 1, "message": {"role": "assistant", "content": [{"type": "text", "text": "All fixed."}]}},
+            },
+            {"type": "turn/end", "seq": 2, "time": 1700000002000, "data": {"turn": 1, "reason": {"kind": "completed"}}},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            p4 = os.path.join(tmp, "session.v4.jsonl")
+            p1 = os.path.join(tmp, "session.jsonl")
+            with open(p4, "w", encoding="utf-8") as fh:
+                fh.write("\n".join(json.dumps(e) for e in v4_events) + "\n")
+            with open(p1, "w", encoding="utf-8") as fh:
+                fh.write("\n".join(json.dumps(e) for e in v1_events) + "\n")
+            r4 = tv.load(p4)
+            r1 = tv.load(p1)
+        self.assertEqual([s["finish"] for s in r4.steps], ["tool-calls", "stop"])
+        self.assertEqual([s["finish"] for s in r1.steps], ["stop"])
+
+    def test_job_settled_and_bash_output_exit_codes(self):
+        events = [
+            {"type": "session", "version": 4, "id": "session-exit", "createdAt": 1700000000000},
+            {
+                "type": "assistant/message", "seq": 1, "time": 1700000001000,
+                "data": {
+                    "turn": 1, "step": 1,
+                    "message": {"role": "assistant", "content": [
+                        {"type": "tool-call", "id": "c-fail", "name": "bash", "arguments": '{"command":"pytest"}'},
+                        {"type": "tool-call", "id": "c-ok", "name": "bash", "arguments": '{"command":"pytest -q"}'},
+                        {"type": "tool-call", "id": "c-fallback", "name": "bash", "arguments": '{"command":"false"}'},
+                    ]},
+                },
+            },
+            {"type": "job/settled", "seq": 2, "time": 1700000001100,
+             "data": {"kind": "bash", "toolCall": {"callId": "c-fail"}, "status": "completed", "detail": "exit code: 1"}},
+            {"type": "tool/result", "seq": 3, "time": 1700000001101,
+             "data": {"message": {"role": "tool", "toolCallId": "c-fail", "isError": False,
+                                  "content": [{"type": "text", "text": "FAILED\n[exit code: 1]"}]}}},
+            {"type": "tool/result", "seq": 4, "time": 1700000001200,
+             "data": {"message": {"role": "tool", "toolCallId": "c-ok", "isError": False,
+                                  "content": [{"type": "text", "text": "1 passed"}]}}},
+            {"type": "job/settled", "seq": 5, "time": 1700000001201,
+             "data": {"kind": "bash", "toolCall": {"callId": "c-ok"}, "status": "completed", "detail": "exit code: 0"}},
+            {"type": "tool/result", "seq": 6, "time": 1700000001300,
+             "data": {"message": {"role": "tool", "toolCallId": "c-fallback", "isError": False,
+                                  "content": [{"type": "text", "text": "boom\n[exit code: 2]"}]}}},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "session.v4.jsonl")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("\n".join(json.dumps(e) for e in events) + "\n")
+            run = tv.load(path)
+        calls = {tc["tool_id"]: tc for tc in run.steps[0]["tool_calls"]}
+        self.assertEqual(calls["c-fail"]["status"], "error")
+        self.assertEqual(calls["c-fail"]["metadata"]["exit"], 1)
+        self.assertEqual(calls["c-ok"]["status"], "success")
+        self.assertEqual(calls["c-ok"]["metadata"]["exit"], 0)
+        self.assertEqual(calls["c-fallback"]["status"], "error")
+        self.assertEqual(calls["c-fallback"]["metadata"]["exit"], 2)
+
+    def test_dsh_headless_json_stream_and_live_source(self):
+        from agent_trajviz.insight.live_source import LiveSource
+
+        stream = [
+            {"type": "session", "sessionId": "session-hl-1", "cwd": "/tmp/demo"},
+            {"type": "status", "phase": "turn_start", "turn": 1},
+            {"type": "status", "phase": "step_start", "turn": 1, "step": 1},
+            {"type": "thinking", "text": "Check tests."},
+            {"type": "tool_call", "callId": "call-1", "tool": "bash", "input": {"command": "pytest"}},
+            {"type": "tool_result", "callId": "call-1", "status": "completed", "result": "FAILED\n[exit code: 1]"},
+            {"type": "status", "phase": "step_end", "turn": 1, "step": 1,
+             "usage": {"inputTokens": 100, "outputTokens": 20, "cacheReadTokens": 0, "cacheWriteTokens": 0, "totalTokens": 120}},
+            {"type": "status", "phase": "step_start", "turn": 1, "step": 2},
+            {"type": "text", "text": "Fixed."},
+            {"type": "status", "phase": "step_end", "turn": 1, "step": 2,
+             "usage": {"inputTokens": 110, "outputTokens": 15, "cacheReadTokens": 80, "cacheWriteTokens": 0, "totalTokens": 205}},
+            {"type": "status", "phase": "turn_end", "turn": 1, "reason": {"kind": "completed"}},
+            {"type": "final", "text": "Fixed."},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(os.path.realpath(tmp), "headless.jsonl")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("\n".join(json.dumps(e) for e in stream[:7]) + "\n")
+            src = LiveSource(path)
+            first = src.refresh()
+            self.assertEqual(first.status, "opened")
+            assert first.revision is not None
+            self.assertEqual(len(first.revision.run.steps), 1)
+            self.assertEqual(first.revision.run.steps[0]["tool_calls"][0]["status"], "error")
+            with open(path, "a", encoding="utf-8") as fh:
+                fh.write("\n".join(json.dumps(e) for e in stream[7:]) + "\n")
+            second = src.refresh(first.revision)
+            self.assertEqual(second.status, "appended")
+            assert second.revision is not None
+            self.assertEqual(len(second.revision.run.steps), 2)
+            self.assertEqual(second.revision.run.steps[-1]["finish"], "stop")
+
+    def test_parse_dsh_zip_v4_sibling_family(self):
+        parent_events = [
+            {"type": "session", "version": 4, "id": "session-parent-1", "createdAt": 1700000000000},
+            {"type": "user/message", "seq": 1, "time": 1700000000100, "data": {"content": [{"type": "text", "text": "Audit."}]}},
+            {"type": "subagent/catalog", "seq": 2, "time": 1700000000200, "data": {"childId": "child-1", "label": "Reviewer"}},
+            {"type": "assistant/message", "seq": 3, "time": 1700000000900,
+             "data": {"turn": 1, "step": 1, "message": {"role": "assistant", "content": [{"type": "text", "text": "Done."}]},
+                      "stream": [{"type": "chunk", "time": 1700000000900, "chunk": {"type": "finish", "reason": {"kind": "stop"}}}]}},
+        ]
+        child_events = [
+            {"type": "session", "version": 4, "id": "child-1", "parentSession": "session-parent-1",
+             "origin": "subagent", "createdAt": 1700000000250},
+            {"type": "assistant/message", "seq": 1, "time": 1700000000500,
+             "data": {"turn": 1, "step": 1, "message": {"role": "assistant", "content": [{"type": "text", "text": "Reviewed."}]}}},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            zpath = os.path.join(tmp, "dsh_family.zip")
+            with zipfile.ZipFile(zpath, "w") as zf:
+                zf.writestr("child-1/session.v4.jsonl", "\n".join(json.dumps(e) for e in child_events) + "\n")
+                zf.writestr("session-parent-1/session.v4.jsonl", "\n".join(json.dumps(e) for e in parent_events) + "\n")
+            run = tv.load(zpath)
+        self.assertEqual(run.format, "dsh")
+        self.assertEqual(len(run.steps), 3)
+        self.assertEqual(len(run.view("agents").data), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

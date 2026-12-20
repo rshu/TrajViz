@@ -57,7 +57,7 @@ ZH_CN = {
     "Repeat markers describe matching recorded text; they do not establish unnecessary work.":
         "重复标记表示记录中的文本相同，无法据此判断工作是否多余。",
     "Repeats content from": "重复来源",
-    "Content preview": "内容预览", "Before": "改写前", "After": "改写后",
+    "Content preview": "内容预览",
     "Before rewrite": "改写前", "After rewrite": "改写后", "Branch summary": "分支摘要",
     "Rewrites also appear in the added and removed content counts.": "改写内容也计入新增和移除内容的数量。",
     "Estimated candidate changes": "候选上下文变化估算",
@@ -188,8 +188,7 @@ ZH_CN = {
     "Logical identity": "逻辑标识", "Identity basis": "标识依据", "Content version": "内容版本",
     "Identity and provenance": "标识与来源", "Token estimate details": "Token 估算详情",
     "Occurrence": "本次出现标识", "Field location": "字段位置", "Segment JSON pointer": "片段 JSON 指针",
-    "Category basis": "分类依据", "Provenance": "来源信息", "Prompt evidence": "提示词证据",
-    "Segment": "片段",
+    "Category basis": "分类依据", "Prompt evidence": "提示词证据",
     "Serialization framing contributes to the estimate and has no separate source text.":
         "序列化结构计入估算，但没有独立的原文。",
     "Explorer preview shortened. Evidence JSON keeps the full recorded data.": "浏览器预览已截短，证据 JSON 保留完整记录。",

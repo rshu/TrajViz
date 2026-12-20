@@ -891,3 +891,22 @@ console.log('owned attribute refresh preserves nested labels, raw content and pr
 def test_in_place_owned_attribute_and_argument_updates_settle_without_touching_raw_content():
     _run_frontend_test(_ATTRIBUTE_MUTATION_TEST,
                        "owned attribute refresh preserves nested labels, raw content and protected regions")
+
+
+def test_catalog_modules_have_no_conflicting_duplicate_translations():
+    import importlib
+
+    i18n_dir = Path(__file__).resolve().parents[1] / "agent_trajviz" / "i18n"
+    seen: dict[str, tuple[str, str]] = {}
+    conflicts: list[str] = []
+    for path in sorted(i18n_dir.glob("catalog_*.py")):
+        module = importlib.import_module(f"agent_trajviz.i18n.{path.stem}")
+        for key, value in module.ZH_CN.items():
+            previous = seen.get(key)
+            if previous is not None and previous[1] != value:
+                conflicts.append(f"{key!r}: {previous[0]}={previous[1]!r} vs {path.stem}={value!r}")
+            else:
+                seen[key] = (path.stem, value)
+    assert conflicts == [], "Conflicting duplicate i18n keys: " + "; ".join(conflicts)
+    assert translate("Before", "zh-CN") == "变更前"
+    assert translate("After", "zh-CN") == "变更后"

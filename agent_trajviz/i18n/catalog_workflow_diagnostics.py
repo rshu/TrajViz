@@ -44,8 +44,6 @@ ZH_CN = {
     "The recording shows a long model-request or residual interval. Its cause is unknown.":
         "记录显示模型请求或剩余时间较长。原因未知。",
     "Inspect workflow observations": "查看工作流观察",
-    "Previous observations": "上一页观察",
-    "Next observations": "下一页观察",
     "Workflow observations are unavailable for this session.": "此会话无法提供工作流观察。",
     "Explore": "探索",
     "Modify": "修改",
@@ -64,7 +62,6 @@ ZH_CN = {
     "Incomplete recording": "记录不完整",
     "Purpose unavailable in the recording": "记录未说明操作目的",
     "Structural phases": "按操作结构划分的阶段",
-    "Recorded steps": "已记录的步骤",
     "Showing {shown} of {total} phase segments.": "显示 {total} 个阶段片段中的 {shown} 个。",
     "{count} recorded invocations": "已记录 {count} 次调用",
     "{count} more recorded positions": "另有 {count} 个记录位置",

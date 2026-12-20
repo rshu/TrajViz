@@ -432,3 +432,48 @@ def test_mounted_dashboard_previews_only_uploaded_files(mounted_dashboard, tmp_p
     preview = _session_review(app, client, "preview_local_artifact",
                               {"artifact-reference": text_ref, "artifact-upload": _upload(client, selected)})
     assert "UPLOADED_NOTES 原文" in preview["artifact-selected"]
+
+
+def test_local_upload_button_refuses_forged_paths_on_unlaunched_blocks(tmp_path, monkeypatch):
+    import asyncio
+    from gradio import processing_utils
+    from gradio.context import LocalContext
+
+    from agent_trajviz.insight.ui.local_artifact_upload import LocalUploadButton
+
+    uploads = tmp_path / "uploads"
+    monkeypatch.setenv("GRADIO_TEMP_DIR", str(uploads))
+    secret = tmp_path / "server" / "secret.json"
+    secret.parent.mkdir()
+    secret.write_text('{"secret": true}', encoding="utf-8")
+    uploaded = uploads / "0" / "ok.json"
+    uploaded.parent.mkdir(parents=True)
+    uploaded.write_text('{"ok": true}', encoding="utf-8")
+    with gr.Blocks() as blocks:
+        button = LocalUploadButton("Upload", type="filepath")
+    assert not blocks.has_launched
+    blocks.upload_file_set.add(str(uploaded))
+
+    def move(path):
+        return asyncio.run(processing_utils.async_move_files_to_cache(
+            {"path": str(path), "meta": {"_type": "gradio.FileData"}}, button, check_in_upload_folder=True))
+
+    token = LocalContext.blocks.set(blocks)
+    try:
+        with pytest.raises(gr.Error, match="Choose a local file"):
+            move(secret)
+        assert move(uploaded)["path"] == str(uploaded)
+    finally:
+        LocalContext.blocks.reset(token)
+
+
+def test_all_dashboard_upload_inputs_use_local_upload_guards():
+    from agent_trajviz.dashboard import converge_app, insight_app
+    from agent_trajviz.insight.ui.local_artifact_upload import LocalArtifactUpload, LocalUploadButton
+
+    for app in (insight_app(allow_server_paths=False), converge_app()):
+        for block in app.blocks.values():
+            if isinstance(block, gr.File) and getattr(block, "interactive", True) is not False:
+                assert isinstance(block, LocalArtifactUpload), f"Unprotected gr.File input: {block.label!r}"
+            if isinstance(block, gr.UploadButton):
+                assert isinstance(block, LocalUploadButton), f"Unprotected gr.UploadButton input: {block.label!r}"

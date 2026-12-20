@@ -17,6 +17,7 @@ from ..presenters.charges import (
 from ..pricing_bindings import MAX_POSITION, MAX_SELECTED_POSITIONS, PricingBindingsError, resolve_pricing_bindings, validate_pricing_bindings
 from ..pricing_receipts import PricingReceipt, load_pricing_input
 from ..pricing_terms import PricingTermsError, ensure_pricing_revision_compatible, validate_pricing_terms
+from .local_artifact_upload import LocalUploadButton, is_verified_upload
 from .shared import SharedState, is_latest_run
 
 logger = logging.getLogger(__name__)
@@ -74,7 +75,7 @@ def layout() -> ChargesRefs:
             previous = gr.Button("Previous charge window", size="sm", interactive=False)
             following = gr.Button("Next charge window", size="sm", interactive=False)
         with gr.Accordion("Pricing JSON or saved receipt", open=False, elem_id="charges-pricing-controls"):
-            upload = gr.UploadButton("Load pricing JSON", file_types=[".json"], type="filepath", size="sm")
+            upload = LocalUploadButton("Load pricing JSON", file_types=[".json"], type="filepath", size="sm")
             status = gr.HTML(charges_status("No pricing terms loaded."), elem_id="charges-pricing-status")
             preview = gr.HTML(render_pricing_terms_preview(None), elem_id="charges-pricing-preview")
             with gr.Row(elem_classes=["charges-form-row"]):
@@ -156,12 +157,9 @@ def _receipt(index, terms, selections) -> PricingReceipt:
 
 
 def _pricing_upload(value, request):
-    if not isinstance(value, (str, Path)):
+    if not is_verified_upload(value, getattr(request, "session_hash", None)):
         raise PricingTermsError("not_local_path")
-    path = Path(value)
-    if getattr(request, "session_hash", None) is not None and not path.resolve().is_relative_to(Path(gr.utils.get_upload_folder()).resolve()):
-        raise PricingTermsError("not_local_path")
-    return load_pricing_input(path)
+    return load_pricing_input(Path(value))
 
 
 def bind(refs: ChargesRefs, shared: SharedState, workflow_state: gr.State, group_by: gr.Dropdown) -> None:

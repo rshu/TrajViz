@@ -25,6 +25,5 @@ ZH_CN = {
         "此记录包含操作观测，不包含原生对话轨迹，因此未计算对话对齐和差异评分。",
     "Inspect observed token usage, timing and tool metrics in Overview, or compare those measurements in Run group. Use native session logs for transcript alignment.":
         "可在“概览”中查看已记录的 Token、计时和工具指标，或在多轨迹对比中比较这些指标。进行对话轨迹对齐需要原生会话日志。",
-    "Comparison failed:": "对比失败：",
     "Details are in the server log.": "详细信息已记录在服务器日志中。",
 }

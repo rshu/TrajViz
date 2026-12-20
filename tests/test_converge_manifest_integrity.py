@@ -132,3 +132,23 @@ def test_disjoint_batches_have_no_basis_for_intervention_recommendations():
 def test_empty_metric_observations_are_not_a_no_change_verdict():
     from agent_trajviz.converge.intervention import generate_recommendation
     assert generate_recommendation({}, []) == 'No comparable metric observations are available.'
+
+
+def test_parse_manifest_accepts_native_session_directories(tmp_path):
+    dsh_dir = REPO / 'tests/fixtures/dsh_native_v4/root'
+    manifest = tmp_path / 'dir_batch.json'
+    manifest.write_text(
+        json.dumps([{'task_id': 'dsh-dir', 'reference': str(dsh_dir), 'compared': str(dsh_dir)}]),
+        encoding='utf-8',
+    )
+    entries = parse_manifest(manifest)
+    assert len(entries) == 1
+    assert entries[0].reference == str(dsh_dir)
+
+
+def test_converge_empty_figure_hides_axes():
+    from agent_trajviz.converge.charts import _empty_figure
+
+    fig = _empty_figure(message='Upload both trajectory files to compare')
+    assert fig.layout.xaxis.visible is False
+    assert fig.layout.yaxis.visible is False

@@ -124,6 +124,14 @@ class LlmApiTests(unittest.TestCase):
         proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120)
         self.assertEqual(proc.stdout.strip(), "MISSING llm", proc.stderr)
 
+    def test_clean_env_scalar_preserves_hash_inside_quotes(self):
+        from agent_trajviz._llm_http import _clean_env_scalar
+
+        self.assertEqual(_clean_env_scalar('\'{"X-Note": "foo #bar"}\''), '{"X-Note": "foo #bar"}')
+        self.assertEqual(_clean_env_scalar('\'{"X-Note": "foo #bar"}\' # trailing comment'), '{"X-Note": "foo #bar"}')
+        self.assertEqual(_clean_env_scalar('"hello #world" # "quoted comment"'), "hello #world")
+        self.assertEqual(_clean_env_scalar("plain-value # inline comment"), "plain-value")
+
 
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

@@ -258,7 +258,10 @@ def test_every_authored_caption_and_template_has_chinese_translation():
     parser.feed(html)
     for _tag, attributes in parser.items:
         key = attributes.get("data-tv-i18n")
-        assert key is None or key in translated, key
+        if key == "":
+            assert attributes.get("data-tv-i18n-en") and attributes.get("data-tv-i18n-zh"), attributes
+        else:
+            assert key is None or key in translated, key
     assert 'data-tv-i18n=' in html and 'style="color:inherit"' in html
     assert json.dumps(data(), allow_nan=False)
 

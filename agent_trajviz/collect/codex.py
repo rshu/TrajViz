@@ -37,12 +37,19 @@ def _rollout_path(value: object, home: Path) -> Path:
     path = Path(value)
     if not path.is_absolute():
         path = home / path
+    resolved_home = home.resolve()
     resolved = path.resolve()
-    roots = [home.resolve() / "sessions", home.resolve() / "archived_sessions"]
+    roots = [resolved_home / "sessions", resolved_home / "archived_sessions"]
     if not any(resolved.is_relative_to(root) for root in roots):
         raise ValueError("Codex rollout path escapes the selected Codex session store")
-    relative = path.relative_to(home)
-    if any(home.joinpath(*relative.parts[:index]).is_symlink() for index in range(1, len(relative.parts) + 1)):
+    if path.is_relative_to(home):
+        base = home
+    elif path.is_relative_to(resolved_home):
+        base = resolved_home
+    else:
+        raise ValueError("Codex rollout path contains a symlink")
+    relative = path.relative_to(base)
+    if any(base.joinpath(*relative.parts[:index]).is_symlink() for index in range(1, len(relative.parts) + 1)):
         raise ValueError("Codex rollout path contains a symlink")
     return path
 

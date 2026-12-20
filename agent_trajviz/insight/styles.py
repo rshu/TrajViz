@@ -192,19 +192,46 @@ APP_CSS = """
 }
 :root {
     color-scheme: light;
+    --body-background-fill: #f6f8fc;
+    --background-fill-primary: #ffffff;
+    --background-fill-secondary: #f8fafc;
+    --border-color-primary: #dce3ef;
 """ + _LIGHT_TOKENS + """
 }
 /* Header stays clear of the right-edge analysis control. */
 .tv-header {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     flex-wrap: wrap;
-    gap: 8px 12px;
+    gap: 6px 12px;
     padding-right: 190px;
     margin-bottom: 4px;
 }
-.tv-brand { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
-.tv-subtitle { font-size: 12px; color: var(--ov-muted); }
+.tv-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 21px;
+    font-weight: 800;
+    letter-spacing: -0.03em;
+    color: var(--ov-text);
+}
+.tv-brand::before {
+    content: "";
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+    background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+    flex-shrink: 0;
+}
+.tv-subtitle {
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--ov-muted);
+    letter-spacing: -0.005em;
+}
 /* Gradio repeats elem_classes on the block and its inner prose wrapper. */
 .app-title > .html-container,
 .summary-banner > .html-container,
@@ -373,12 +400,14 @@ body, p, td, li { font-size: 13px; font-weight: 400; }
     gap: 14px;
 }
 .ov-kpi-card {
+    display: flex;
+    flex-direction: column;
     background: var(--ov-card);
     border: 1px solid var(--ov-border);
     border-radius: 12px;
-    padding: 12px 12px 10px;
-    box-shadow: 0 1px 6px rgba(15, 23, 42, 0.04);
-    transition: transform 0.15s, box-shadow 0.15s;
+    padding: 14px 16px 12px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 12px rgba(15, 23, 42, 0.03);
+    transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
 }
 .ov-kpi-card--issues {
     cursor: pointer;
@@ -389,21 +418,27 @@ body, p, td, li { font-size: 13px; font-weight: 400; }
 }
 .ov-kpi-card:hover {
     transform: translateY(-2px);
-    box-shadow: 0 4px 14px rgba(15, 23, 42, 0.10);
+    box-shadow: 0 6px 18px rgba(15, 23, 42, 0.08);
 }
 .ov-kpi-label {
     color: var(--ov-muted);
     font-size: 11px;
     text-transform: uppercase;
-    letter-spacing: 0.7px;
+    letter-spacing: 0.06em;
     font-weight: 700;
-    margin-bottom: 5px;
+    margin-bottom: 6px;
+}
+.ov-kpi-label[data-help] {
+    display: inline-block;
+    width: fit-content;
+    border-bottom: 1px dotted color-mix(in srgb, var(--ov-muted) 55%, transparent);
+    padding-bottom: 1px;
 }
 .ov-kpi-value {
     color: var(--ov-text);
-    font-size: 23px;
-    font-weight: 700;
-    line-height: 1.1;
+    font-size: 25px;
+    font-weight: 750;
+    line-height: 1.12;
 }
 .ov-kpi-sub {
     color: var(--ov-muted);
@@ -789,36 +824,63 @@ body, p, td, li { font-size: 13px; font-weight: 400; }
     margin: 0 0 8px; font-size: 14px;
 }
 
-/* ===== Upload row compact styling ===== */
+/* ===== Upload workbench card styling ===== */
 .upload-row {
-    padding: 0 !important;
-    margin-bottom: 8px !important;
-    gap: 4px !important;
-}
-.upload-row > .row {
-    align-items: flex-start !important;
+    background: var(--ov-card) !important;
+    border: 1px solid var(--ov-border) !important;
+    border-radius: 14px !important;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04), 0 4px 14px rgba(15, 23, 42, 0.03) !important;
+    padding: 14px 16px !important;
+    margin-bottom: 14px !important;
     gap: 10px !important;
+    box-sizing: border-box !important;
+    max-width: 100% !important;
+}
+.upload-row > .row,
+.upload-row .row {
+    align-items: flex-start !important;
+    gap: 12px !important;
+    min-width: 0 !important;
+}
+.upload-row .column,
+.upload-row .form {
+    min-width: 0 !important;
 }
 .upload-row .file-upload, .upload-row .upload-button {
     min-height: auto !important;
 }
-/* Format dropdown: align to top, let it size naturally */
+/* Format dropdown: align to top, clean borderless container inside the workbench card */
 .upload-row > .row > .form:first-child {
     align-self: flex-start !important;
     margin-top: 0 !important;
 }
-/* Smaller drop zone text and icon for compact layout */
-.upload-row button[aria-label*="upload"] .wrap {
-    font-size: 13px !important;
+/* Keep Gradio's floating top-left file label pill clear of the upload icon and copy */
+.upload-row button[aria-dropeffect="copy"] {
+    padding: 26px 12px 14px !important;
+    border: 1.5px dashed #cbd5e1 !important;
+    border-radius: 10px !important;
+    background: #f8fafc !important;
+    transition: border-color 0.15s ease, background-color 0.15s ease !important;
 }
-.upload-row button[aria-label*="upload"] .icon-wrap {
-    transform: scale(0.75);
+.upload-row button[aria-dropeffect="copy"]:hover {
+    border-color: var(--ov-accent) !important;
+    background: #f0f5ff !important;
 }
-/* Compact load buttons — don't stretch full column width */
+.upload-row button[aria-label*="upload"] .wrap,
+.upload-row button[aria-dropeffect="copy"] .wrap {
+    font-size: 12.5px !important;
+    gap: 2px !important;
+}
+.upload-row button[aria-label*="upload"] .icon-wrap,
+.upload-row button[aria-dropeffect="copy"] .icon-wrap {
+    transform: scale(0.8);
+    margin-bottom: 0 !important;
+}
+/* Compact load buttons — clean left-aligned action rhythm */
 .upload-row button.primary, .upload-row button.secondary {
     flex-grow: 0 !important;
-    max-width: 180px !important;
-    align-self: center !important;
+    max-width: 190px !important;
+    align-self: flex-start !important;
     margin-top: 4px !important;
 }
 
@@ -1727,55 +1789,79 @@ html.tv-theme-dark {
     align-items: start;
     gap: 18px;
 }
+.overview-actions-row {
+    align-items: center !important;
+    justify-content: flex-start !important;
+    flex-wrap: wrap !important;
+    gap: 8px !important;
+    margin-bottom: 12px !important;
+}
+.overview-actions-row > button,
+.overview-actions-row > a {
+    flex: 0 0 auto !important;
+    width: auto !important;
+    max-width: 100% !important;
+    white-space: normal !important;
+}
 .overview-section-nav {
     position: sticky;
     top: 12px;
-    flex: 0 0 160px !important;
-    min-width: 160px !important;
-    padding: 8px;
-    background: var(--ov-nav-bg);
+    flex: 0 0 176px !important;
+    min-width: 176px !important;
+    padding: 10px 8px;
+    background: var(--ov-card);
     border: 1px solid var(--ov-border);
-    border-radius: 10px;
+    border-radius: 12px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 .overview-nav-title {
-    padding: 6px 10px 8px;
-    color: var(--ov-text);
-    font-size: 13px;
+    padding: 4px 10px 8px;
+    color: var(--ov-muted);
+    font-size: 11px;
     font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
     border-bottom: 1px solid var(--ov-border);
-    margin-bottom: 4px;
+    margin-bottom: 6px;
 }
 .overview-section-radio {
     min-width: 0 !important;
     padding: 0 !important;
     border: 0 !important;
     background: transparent !important;
+    box-shadow: none !important;
     overflow: visible !important;
 }
 .overview-section-radio > .wrap {
     flex-direction: column;
     align-items: stretch;
-    gap: 4px;
+    gap: 2px;
 }
 .overview-section-radio label {
     width: 100%;
-    min-height: 32px;
-    margin: 0;
-    padding: 7px 10px;
+    min-height: 34px;
+    margin: 0 !important;
+    padding: 7px 11px !important;
     justify-content: flex-start !important;
-    color: var(--ov-muted);
-    border-radius: 6px;
+    color: var(--ov-muted) !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    background: transparent !important;
+    border-radius: 8px !important;
+    font-size: 13px !important;
+    font-weight: 500;
     cursor: pointer;
-    transition: background 0.15s, color 0.15s;
+    transition: background-color 0.15s ease, color 0.15s ease;
 }
 .overview-section-radio label:hover {
-    background: var(--ov-link-hover-bg);
-    color: var(--ov-accent);
+    background: var(--ov-nav-bg) !important;
+    color: var(--ov-text) !important;
 }
 .overview-section-radio label.selected {
     background: var(--ov-link-hover-bg) !important;
     color: var(--ov-accent) !important;
-    font-weight: 600;
+    font-weight: 650 !important;
+    box-shadow: inset 3px 0 0 var(--ov-accent) !important;
 }
 .overview-section-radio input {
     position: absolute;
@@ -2211,24 +2297,30 @@ html.tv-theme-dark {
     transform: none;
     width: auto;
     height: auto;
-    min-height: 44px;
-    padding: 12px 16px 12px 12px;
-    gap: 10px;
+    min-height: 40px;
+    padding: 9px 15px 9px 12px;
+    gap: 8px;
     border-radius: 10px 0 0 10px;
-    border: 1px solid var(--ov-ai-accent);
+    border: 1px solid #c2410c;
     border-right: none;
-    box-shadow: -3px 3px 12px color-mix(in srgb, var(--ov-ai-accent) 28%, transparent);
-    background: var(--ov-ai-accent);
+    box-shadow: -3px 4px 14px color-mix(in srgb, var(--ov-ai-accent) 26%, transparent);
+    background: linear-gradient(135deg, #ea580c 0%, #c2410c 100%);
     color: #fff;
+    transition: padding-right 0.15s ease, box-shadow 0.15s ease, filter 0.15s ease;
+}
+#analysis-sidebar.right:not(.open) .toggle-button:hover {
+    padding-right: 19px;
+    filter: brightness(1.04);
+    box-shadow: -4px 6px 18px color-mix(in srgb, var(--ov-ai-accent) 36%, transparent);
 }
 #analysis-sidebar.right:not(.open) .toggle-button .chevron {
-    transform: rotate(180deg) scale(1.25);
+    transform: rotate(180deg) scale(1.15);
     padding: 0;
     color: #fff;
 }
 #analysis-sidebar.right:not(.open) .toggle-button::after {
     content: "AI Trajectory Analysis";
-    font-size: 15px;
+    font-size: 13.5px;
     font-weight: 700;
     letter-spacing: -0.01em;
     color: #fff;
@@ -2236,10 +2328,16 @@ html.tv-theme-dark {
     line-height: 1.25;
 }
 @media (max-width: 600px) {
-    .tv-header { min-height: 28px; padding-right: 125px; }
+    .tv-header { min-height: 28px; padding-right: 120px; }
     .tv-subtitle { display: none; }
+    #analysis-sidebar.right:not(.open) .toggle-button {
+        min-height: 34px;
+        padding: 7px 10px 7px 8px;
+        gap: 5px;
+    }
     #analysis-sidebar.right:not(.open) .toggle-button::after {
         content: "AI analysis";
+        font-size: 12px;
     }
 }
 /* Gradio's desktop gutters narrow to 32px at each container breakpoint. */
@@ -2254,6 +2352,11 @@ html.tv-theme-dark {
 }
 /* Consistent control surfaces and compact dashboard rhythm. */
 .gradio-container {
+    background: var(--ov-bg) !important;
+    --body-background-fill: #f6f8fc;
+    --background-fill-primary: #ffffff;
+    --background-fill-secondary: #f8fafc;
+    --border-color-primary: #dce3ef;
     --color-accent: #1d4ed8;
     --color-accent-soft: #eef2ff;
     --button-primary-background-fill: #1d4ed8;
@@ -2272,21 +2375,65 @@ html.tv-theme-dark {
 .gradio-container .info-text,
 .gradio-container button[aria-dropeffect="copy"] .wrap .or { color: var(--ov-muted); }
 .gradio-container button.primary,
-.gradio-container button.secondary { min-height: 34px; }
-.gradio-container button.secondary { border: 1px solid var(--ov-border); }
+.gradio-container button.secondary {
+    min-height: 36px;
+    font-weight: 600;
+    transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.gradio-container button.primary {
+    box-shadow: 0 1px 2px rgba(29, 78, 216, 0.25);
+}
+.gradio-container button.secondary {
+    border: 1px solid var(--ov-border);
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+.gradio-container button.secondary:hover:not(:disabled) {
+    border-color: #cbd5e1;
+}
 .label-status-badge:not(:has(.label-coverage, [role="alert"])) { display: none !important; }
+#main-tabs > .tab-wrapper {
+    background: var(--ov-card);
+    border: 1px solid var(--ov-border);
+    border-radius: 12px;
+    padding: 4px 8px 0;
+    margin-bottom: 12px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+#main-tabs > .tab-wrapper > .tab-container {
+    border-bottom: 0;
+    gap: 4px;
+}
+.gradio-container button[role="tab"] {
+    padding: 9px 14px;
+    font-size: 13.5px;
+    font-weight: 550;
+    color: var(--ov-muted);
+    border-radius: 8px 8px 0 0;
+    transition: color 0.15s ease, background-color 0.15s ease;
+}
+.gradio-container button[role="tab"]:hover {
+    color: var(--ov-text);
+    background: var(--ov-nav-bg);
+}
 .gradio-container button[role="tab"][aria-selected="true"] {
     color: var(--ov-accent);
-    border-bottom-color: var(--ov-accent);
-    font-weight: 650;
+    border-bottom: 2.5px solid var(--ov-accent);
+    background: transparent;
+    font-weight: 700;
 }
 .gradio-container button:focus-visible,
 .gradio-container summary:focus-visible {
     outline: 2px solid var(--ov-accent);
     outline-offset: 3px;
 }
-.upload-row { margin-bottom: 2px !important; }
-.upload-row .prose p { font-size: 12px; line-height: 1.45; color: var(--ov-muted); }
+.upload-row .prose p { font-size: 12px; line-height: 1.45; color: var(--ov-muted); margin: 4px 0 2px; }
+/* Elevated plot containers for crisp figure-ground contrast */
+.gradio-container [data-testid="plot"] {
+    background: var(--ov-card);
+    border: 1px solid var(--ov-border);
+    border-radius: 12px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+}
 .overview-kpi-strip { margin-bottom: 14px; }
 .ov-kpi-grid { gap: 12px; }
 .ov-kpi-card { min-width: 0; }
@@ -2294,9 +2441,9 @@ html.tv-theme-dark {
 .ov-kpi-methodology { margin-top: 6px; font-size: 11px; line-height: 1.45; }
 .ov-kpi-methodology summary { color: var(--ov-accent); cursor: pointer; font-weight: 600; }
 .ov-kpi-methodology[open] { padding-top: 5px; border-top: 1px solid var(--ov-border); }
-.overview-issues-panel { border-radius: 10px; }
+.overview-issues-panel { border-radius: 12px; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04); }
 .overview-issues-body { max-height: 28rem; overflow-y: auto; scrollbar-gutter: stable; }
-.overview-issue-head { min-width: 0; gap: 3px; }
+.overview-issue-head { min-width: 0; gap: 4px 8px; }
 .overview-issue-title { flex-basis: 100%; overflow-wrap: anywhere; }
 .overview-issue-detail { flex-basis: 100%; overflow-wrap: anywhere; line-height: 1.5; }
 .overview-section-nav { border-radius: 12px; }
@@ -2316,12 +2463,41 @@ html.tv-theme-dark {
 @media (max-width: 1100px) and (min-width: 769px) {
     .ov-kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+@media (max-width: 768px) {
+    .upload-row {
+        padding: 12px !important;
+    }
+    .upload-row > .row,
+    .upload-row .tabitem > .row {
+        flex-direction: column !important;
+        align-items: stretch !important;
+    }
+    .upload-row > .row > *,
+    .upload-row .tabitem > .row > * {
+        width: 100% !important;
+        min-width: 0 !important;
+        max-width: 100% !important;
+        flex: 1 1 auto !important;
+    }
+    .upload-row button.primary,
+    .upload-row button.secondary {
+        max-width: none !important;
+    }
+    .overview-actions-row {
+        flex-direction: column !important;
+        align-items: stretch !important;
+    }
+    .overview-actions-row > button,
+    .overview-actions-row > a {
+        width: 100% !important;
+    }
+}
 @media (max-width: 600px) {
     .ov-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
     .ov-kpi-card:last-child:nth-child(odd) { grid-column: 1 / -1; }
     .ov-kpi-value { overflow-wrap: anywhere; }
     .overview-issues-body { max-height: 24rem; }
-    .gradio-container button[role="tab"] { min-height: 40px; }
+    .gradio-container button[role="tab"] { min-height: 40px; padding: 8px 10px; font-size: 13px; }
 }
 
 /* Keep Workflow chips usable when the desktop toolbar no longer fits. */

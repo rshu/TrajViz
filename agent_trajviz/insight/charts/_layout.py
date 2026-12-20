@@ -26,6 +26,8 @@ def _apply_dark(fig: go.Figure, dark: bool) -> go.Figure:
     """Apply dark-mode layout overrides when *dark* is True."""
     if dark:
         fig.update_layout(**PLOTLY_DARK_TEMPLATE)
+        fig.update_xaxes(gridcolor="rgba(255,255,255,0.08)", zerolinecolor="rgba(255,255,255,0.12)")
+        fig.update_yaxes(gridcolor="rgba(255,255,255,0.08)", zerolinecolor="rgba(255,255,255,0.12)")
     return localize_figure(fig)
 
 
@@ -57,7 +59,24 @@ def _apply_chart_layout(
     left-aligned title.
     """
     layout = dict(
-        title=dict(text=title, y=0.99, x=0.5, xanchor="center", yanchor="top", font=dict(size=16)),
+        title=dict(
+            text=title,
+            y=0.99,
+            x=0.5,
+            xanchor="center",
+            yanchor="top",
+            font=dict(size=15, color="#0f172a"),
+        ),
+        font=dict(
+            family="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans SC', 'PingFang SC', sans-serif",
+            size=12,
+            color="#334155",
+        ),
+        hoverlabel=dict(
+            bgcolor="#0f172a",
+            bordercolor="#334155",
+            font=dict(color="#f8fafc", size=12),
+        ),
         template=_TPL,
         height=height,
         autosize=True,
@@ -69,6 +88,8 @@ def _apply_chart_layout(
         layout["yaxis_title"] = yaxis
     layout.update(kwargs)
     fig.update_layout(**layout)
+    fig.update_xaxes(gridcolor="#eef2f6", zerolinecolor="#cbd5e1")
+    fig.update_yaxes(gridcolor="#eef2f6", zerolinecolor="#cbd5e1")
     localize_figure(fig)
 
 

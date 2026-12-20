@@ -47,6 +47,17 @@ def _outgoing(value, *, literal_secret=True):
     return value
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse 3xx redirects so credentials and prompt payloads never leave the selected host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_DEFAULT_URLOPEN = urllib.request.urlopen
+_NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirectHandler)
+
+
 def _post(url: str, payload: dict, headers: dict, timeout: float) -> dict:
     data = json.dumps(_outgoing(payload), ensure_ascii=False, allow_nan=False).encode("utf-8")
     # urllib forwards ordinary headers when following a 301/302/303 redirect.
@@ -56,7 +67,8 @@ def _post(url: str, payload: dict, headers: dict, timeout: float) -> dict:
     for name, value in headers.items():
         if name.lower() == "authorization":
             req.add_unredirected_header(name, value)
-    with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310 (trusted URL)
+    opener = _NO_REDIRECT_OPENER.open if urllib.request.urlopen is _DEFAULT_URLOPEN else urllib.request.urlopen
+    with opener(req, timeout=timeout) as r:  # noqa: S310 (trusted URL)
         return json.loads(r.read().decode("utf-8"))
 
 

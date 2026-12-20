@@ -114,7 +114,12 @@ def export_v2_session(conn: sqlite3.Connection, session_id: str, max_depth: int 
         info = collect(session_id, 0)
     finally:
         conn.execute("RELEASE SAVEPOINT trajviz_opencode_export")
-    messages.sort(key=lambda item: (item.get("time", {}).get("created", 0), str(item.get("id", ""))))
+    def _sort_created(item: dict) -> float:
+        timestamp = item.get("time")
+        created = timestamp.get("created") if isinstance(timestamp, dict) else None
+        return created if isinstance(created, (int, float)) and not isinstance(created, bool) else 0
+
+    messages.sort(key=lambda item: (_sort_created(item), str(item.get("id", ""))))
     result: dict[str, Any] = {"info": info, "messages": messages, "session_manifest": manifest,
                               "statistics": {"subagent_sessions": max(0, len(manifest) - 1)},
                               "export_metadata": {"source_format": "opencode_v2", "schema_version": 2}}

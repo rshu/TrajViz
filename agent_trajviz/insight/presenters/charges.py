@@ -11,7 +11,7 @@ import html
 import re
 from typing import Any
 
-from ...i18n import attrs, text
+from ...i18n import attrs, paired_text, text
 from ..pricing_terms import PricingTerms
 
 MAX_ROWS = 200
@@ -167,11 +167,15 @@ def _refs(value: Any, total: int, epoch: str) -> str:
     return " · ".join(links) if links else text("Not linked")
 
 
-def _table(title: str, headers: list[str], rows: list[list[str]]) -> str:
+def _table(title: str, headers: list[str | tuple[str, str]], rows: list[list[str]]) -> str:
     if not rows:
         return "<p>" + text("No recorded entries in this window.") + "</p>"
+    rendered_headers = "".join(
+        "<th scope='col'>" + (paired_text(*label) if isinstance(label, tuple) else text(label)) + "</th>"
+        for label in headers
+    )
     return ("<div class='ch-scroll' tabindex='0'><table><caption>" + text(title) + "</caption><thead><tr>"
-            + "".join("<th scope='col'>" + text(label) + "</th>" for label in headers) + "</tr></thead><tbody>"
+            + rendered_headers + "</tr></thead><tbody>"
             + "".join("<tr>" + "".join("<td>" + cell + "</td>" for cell in row) + "</tr>" for row in rows)
             + "</tbody></table></div>")
 
@@ -335,7 +339,8 @@ def _calculations(modeled: Mapping[str, Any], total: int, epoch: str, *, limit: 
                    + "<dt>" + text("Selected billing identity") + "</dt><dd>" + _identity(row.get("billing_identity")) + "</dd>")
         calculations.append("<details><summary>" + _literal(row.get("rule_id")) + " · "
                             + _refs(row.get("source_refs"), total, epoch) + "</summary><dl>" + details + "</dl>"
-                            + _table("Calculation details", ["Component", "Quantity", "Rate per million tokens", "Amount", "Evidence"], components)
+                            + _table("Calculation details", [("Component", "计价分项"), ("Quantity", "用量"),
+                                                             "Rate per million tokens", "Amount", "Evidence"], components)
                             + _reasons(result.get("reason_codes")) + "</details>")
     count = _count(modeled.get("calculation_count")) or 0
     if modeled.get("calculations_truncated") is True or count > len(calculations):

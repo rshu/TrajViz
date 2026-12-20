@@ -14,6 +14,7 @@ from ...i18n import text, translate
 from ..presenters import review_notes as present
 from ..review_notes import (ReviewNotesError, _text, build_review_notes, create_review_notes, read_review_notes_file, revise_review_note,
                             validate_review_notes, validate_review_notes_import)
+from .local_artifact_upload import LocalUploadButton, is_verified_upload
 from .shared import is_latest_run
 
 _PAGE = 20
@@ -87,7 +88,7 @@ def layout() -> NotesRefs:
             history_previous = gr.Button("Previous note revisions", interactive=False, elem_id="review-notes-history-previous")
             history_following = gr.Button("Next note revisions", interactive=False, elem_id="review-notes-history-next")
         with gr.Row(elem_classes=["review-notes-controls"]):
-            upload = gr.UploadButton("Import review notes JSON", type="filepath", file_types=[".json"], interactive=False, elem_id="review-notes-upload")
+            upload = LocalUploadButton("Import review notes JSON", type="filepath", file_types=[".json"], interactive=False, elem_id="review-notes-upload")
             apply_import = gr.Button("Apply imported notes", interactive=False, elem_id="review-notes-apply-import")
             download = gr.Button("Download applied review notes JSON", interactive=False, elem_id="review-notes-download")
         payload = gr.Textbox(value="", visible=False, interactive=False, elem_id="review-notes-payload")
@@ -235,12 +236,9 @@ def bind(refs: NotesRefs, shared, navigation, *, language=None, load_events=()):
                     state["history_offset"] = max(0, state["history_offset"] - _PAGE) if action == "history_previous" else state["history_next_offset"]
                 values = _refresh(run, state)
             elif action == "upload":
-                if not isinstance(value, (str, Path)):
+                if not is_verified_upload(value, session):
                     raise ValueError("invalid_upload")
-                path = Path(value)
-                if session is not None and not path.resolve().is_relative_to(Path(gr.utils.get_upload_folder()).resolve()):
-                    raise ValueError("invalid_upload")
-                candidate = validate_review_notes_import(run, state["document"], read_review_notes_file(path))
+                candidate = validate_review_notes_import(run, state["document"], read_review_notes_file(Path(value)))
                 state["imported"] = {"document": candidate.to_dict(), "base_sha": validate_review_notes(run, state["document"]).sha256 if state["document"] else None}
                 state["draft"] = None
                 values = {"state": state, "upload": None, "preview_html": present.preview_html(candidate.to_dict(), epoch=state["epoch"]),

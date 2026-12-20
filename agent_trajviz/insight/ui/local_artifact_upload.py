@@ -25,6 +25,27 @@ def is_client_upload(value: object) -> bool:
     return any(os.path.abspath(upload) == path for upload in uploads.copy())
 
 
+def is_verified_upload(value: object, session_hash: str | None) -> bool:
+    """Validate an uploaded path under the upload cache and active app upload set."""
+    if not isinstance(value, (str, Path)):
+        return False
+    if session_hash is None:
+        return True
+    path = Path(value)
+    if path.is_symlink() or not path.resolve().is_relative_to(Path(gr.utils.get_upload_folder()).resolve()):
+        return False
+    return LocalContext.blocks.get(None) is None or is_client_upload(value)
+
+
+def _require_local_upload(value: str | Path | None) -> None:
+    # Gradio resolves FileData before invoking the callback, and skips its own
+    # uploaded-file check until launch(), which a mounted app never calls.
+    # Refuse anything the upload route did not store, before copying it.
+    if value is not None and (is_http_url_like(str(value)) or not is_client_upload(value)
+                              or not gr.utils.is_in_or_equal(value, gr.utils.get_upload_folder())):
+        raise gr.Error("Choose a local file to preview.")
+
+
 class LocalArtifactUpload(gr.File):
     """Native File frontend with local uploads only."""
 
@@ -36,13 +57,7 @@ class LocalArtifactUpload(gr.File):
 
     @staticmethod
     def _require_local(value: str | Path | None) -> None:
-        # Gradio resolves FileData before invoking the preview callback, and
-        # skips its own uploaded-file check until launch(), which a mounted app
-        # never calls. Refuse anything the upload route did not store, before
-        # copying it.
-        if value is not None and (is_http_url_like(str(value)) or not is_client_upload(value)
-                                  or not gr.utils.is_in_or_equal(value, gr.utils.get_upload_folder())):
-            raise gr.Error("Choose a local file to preview.")
+        _require_local_upload(value)
 
     def move_resource_to_block_cache(self, url_or_file_path: str | Path | None) -> str | None:
         self._require_local(url_or_file_path)
@@ -50,4 +65,22 @@ class LocalArtifactUpload(gr.File):
 
     async def async_move_resource_to_block_cache(self, url_or_file_path: str | Path | None) -> str | None:
         self._require_local(url_or_file_path)
+        return await super().async_move_resource_to_block_cache(url_or_file_path)
+
+
+class LocalUploadButton(gr.UploadButton):
+    """Native UploadButton frontend with local uploads only."""
+
+    is_template = True
+
+    @classmethod
+    def get_component_class_id(cls) -> str:
+        return gr.UploadButton.get_component_class_id()
+
+    def move_resource_to_block_cache(self, url_or_file_path: str | Path | None) -> str | None:
+        _require_local_upload(url_or_file_path)
+        return super().move_resource_to_block_cache(url_or_file_path)
+
+    async def async_move_resource_to_block_cache(self, url_or_file_path: str | Path | None) -> str | None:
+        _require_local_upload(url_or_file_path)
         return await super().async_move_resource_to_block_cache(url_or_file_path)

@@ -106,5 +106,4 @@ ZH_CN = {
     "Success %": "成功率",
     "Peak ctx": "上下文峰值",
     "Compacts": "压缩次数",
-    "N/A": "N/A",
 }

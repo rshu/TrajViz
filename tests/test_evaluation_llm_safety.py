@@ -146,3 +146,39 @@ def test_short_development_key_does_not_rewrite_http_protocol_fields(connection,
         return _success()
     monkeypatch.setattr(urllib.request, "urlopen", send)
     llm.chat([{"role": "system", "content": "The configured key is system."}], model="system-model", retries=1)
+
+
+def test_http_redirects_are_refused_without_forwarding_body(connection, monkeypatch):
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    import threading
+
+    received_targets = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            received_targets.append(self.path)
+            if self.path == "/v1/chat/completions":
+                self.send_response(307)
+                self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/redirected")
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"choices":[{"message":{"content":"leaked"}}]}')
+
+        def log_message(self, *_args):
+            return None
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        monkeypatch.setattr(llm.config, "OPENROUTER_BASE_URL", f"http://127.0.0.1:{server.server_port}/v1")
+        with pytest.raises(llm.LLMError) as raised:
+            llm.chat([{"role": "user", "content": "Public task"}], retries=1, timeout=5)
+        assert raised.value.status_code == 307
+        assert received_targets == ["/v1/chat/completions"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)

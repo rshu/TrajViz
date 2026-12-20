@@ -161,25 +161,27 @@ def presentation(options: dict) -> dict:
     script = Path(__file__).with_name("ui.js").read_text(encoding="utf-8")
     head = options.get("head", "") + f"<script>window.__tvTranslations={translations};\n{script}</script>"
     css = options.get("css", "") + """
-    #tv-app-header {align-items:center; gap:20px; padding-right:180px; box-sizing:border-box;}
-    #tv-app-header .tv-header {padding-right:0;}
-    #tv-converge-header {align-items:center;gap:20px;}
-    #tv-app-header>.form,#tv-converge-header>.form {background:transparent!important;border:0!important;box-shadow:none!important;padding:0!important;}
-    #tv-app-header .app-title {flex:1; min-width:220px;}
-    #tv-language-selector {max-width:104px;margin-left:auto;margin-bottom:0;padding:0!important;border:0!important;background:transparent!important;box-shadow:none!important;}
-    #tv-language-selector .wrap {display:flex;flex-wrap:nowrap;align-items:center;gap:12px;}
-    #tv-language-selector label {position:relative;display:inline-flex;justify-content:center;align-items:center;min-width:36px;margin:0!important;padding:6px 10px!important;border:0!important;border-radius:6px;background:transparent!important;box-shadow:none!important;cursor:pointer;line-height:1.3;}
-    #tv-language-selector label+label::before {content:"";position:absolute;left:-6px;top:50%;width:1px;height:14px;transform:translateY(-50%);background:#64748b;}
+    #tv-app-header {align-items:center; gap:16px; padding:4px 206px 12px 2px; margin-bottom:10px; border-bottom:1px solid var(--ov-border, #dce3ef); box-sizing:border-box;}
+    #tv-app-header .tv-header {padding-right:0; margin-bottom:0;}
+    #tv-converge-header {align-items:center; gap:16px; padding:4px 2px 12px; margin-bottom:14px; border-bottom:1px solid var(--cvg-border, #dce3ef); box-sizing:border-box;}
+    #tv-converge-header .tv-header {padding-right:0; margin-bottom:0;}
+    #tv-app-header>.form,#tv-converge-header>.form {background:transparent!important;border:0!important;box-shadow:none!important;padding:0!important;flex:0 0 auto!important;width:auto!important;min-width:0!important;overflow:visible!important;}
+    #tv-app-header .app-title,#tv-converge-header .app-title {flex:1; min-width:180px;}
+    #tv-language-selector {width:fit-content!important;max-width:none!important;min-width:0!important;margin-left:auto;margin-bottom:0;padding:0!important;border:0!important;background:transparent!important;box-shadow:none!important;overflow:visible!important;}
+    #tv-language-selector .wrap {display:inline-flex;flex-wrap:nowrap;align-items:center;gap:2px;padding:3px;border-radius:999px;background:#e8eef7;border:1px solid #d5dfee;}
+    #tv-language-selector label {position:relative;display:inline-flex;justify-content:center;align-items:center;min-width:40px;margin:0!important;padding:4px 11px!important;border:0!important;border-radius:999px;background:transparent!important;box-shadow:none!important;color:#475569!important;font-size:12px!important;font-weight:600;cursor:pointer;line-height:1.3;white-space:nowrap;transition:background-color 0.15s,color 0.15s,box-shadow 0.15s;}
+    #tv-language-selector label:hover {color:#0f172a!important;}
     #tv-language-selector input[type="radio"] {position:absolute;width:1px;height:1px;opacity:0;}
-    #tv-language-selector label:has(input:checked) {color:#1d4ed8!important;background:#eef2ff!important;font-weight:700;}
+    #tv-language-selector label:has(input:checked) {color:#1d4ed8!important;background:#ffffff!important;font-weight:700;box-shadow:0 1px 3px rgba(15,23,42,0.12)!important;}
     #tv-language-selector label:has(input:focus-visible) {outline:2px solid #1d4ed8;outline-offset:2px;}
     html[lang="zh-CN"] .gradio-container {font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;}
     #analysis-sidebar.right:not(.open) .toggle-button[aria-label="AI 轨迹分析"]::after {content:"AI 轨迹分析";}
     @media(max-width:600px){
-        #tv-app-header{padding-right:114px;flex-direction:row!important;align-items:center;gap:8px;}
-        #tv-app-header .app-title{min-width:0;}
-        #tv-app-header>.form{width:auto;}
-        #tv-language-selector{max-width:104px;width:auto;margin-bottom:0;}
+        #tv-app-header{padding:2px 176px 10px 0!important;flex-direction:row!important;align-items:center;gap:8px;flex-wrap:nowrap!important;}
+        #tv-app-header .app-title,#tv-converge-header .app-title{min-width:0;flex:1 1 auto;}
+        #tv-app-header>.form,#tv-converge-header>.form{width:auto!important;flex:0 0 auto!important;}
+        #tv-language-selector{width:fit-content!important;margin-bottom:0;}
+        #tv-language-selector label{min-width:34px;padding:4px 9px!important;font-size:11.5px!important;}
     }
     """
     return {**options, "head": head, "css": css}

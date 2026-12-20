@@ -246,6 +246,48 @@ def _dsh_apply_tool_result(
                 meta["parentSessionId"] = session_id
 
 
+_DSH_JOB_EXIT_RE = re.compile(r"\bexit\s+code:\s*(-?\d+)\b", re.IGNORECASE)
+_DSH_OUTPUT_EXIT_RE = re.compile(r"(?:^|\n)\[exit code:\s*(-?\d+)\]\s*\Z")
+
+
+def _dsh_parse_exit_code_detail(detail: Any) -> int | None:
+    if isinstance(detail, int) and not isinstance(detail, bool):
+        return detail
+    if not isinstance(detail, str):
+        return None
+    match = _DSH_JOB_EXIT_RE.search(detail)
+    return int(match.group(1)) if match else None
+
+
+def _dsh_parse_exit_code_output(output: str) -> int | None:
+    if not output:
+        return None
+    match = _DSH_OUTPUT_EXIT_RE.search(output)
+    return int(match.group(1)) if match else None
+
+
+def _dsh_apply_exit_code(part: dict, exit_code: int, *, basis: str) -> None:
+    """Record a Bash exit code and surface non-zero exits as tool errors."""
+    state = part.setdefault("state", {})
+    if isinstance(state, dict):
+        metadata = state.setdefault("metadata", {})
+        if isinstance(metadata, dict):
+            metadata["exit"] = exit_code
+            if exit_code != 0:
+                metadata.setdefault("field_evidence", {})["tool_outcomes"] = field_evidence(
+                    "observed" if basis == "dsh_job_settled_exit_code" else "derived",
+                    basis=basis,
+                )
+        if exit_code != 0:
+            state["status"] = "error"
+            if not state.get("error"):
+                state["error"] = state.get("output") or f"Command exited with code {exit_code}"
+    if exit_code != 0:
+        part["status"] = "error"
+        if not part.get("error"):
+            part["error"] = part.get("output") or f"Command exited with code {exit_code}"
+
+
 def _dsh_capture_tool_result(state: dict, output: str, source_result: dict | None) -> None:
     """Capture result presence without inventing invocation clocks or ancestry."""
     metadata = state.setdefault("metadata", {})
@@ -411,13 +453,34 @@ def _dsh_turn(data: dict) -> int | None:
 
 
 def _dsh_attempt_finish_reason(data: dict) -> Any:
-    """The ``reason`` of an ``assistant/attempt``'s finish chunk, if it streamed one."""
+    """The ``reason`` of an ``assistant/attempt`` or ``assistant/message`` finish chunk."""
     stream = data.get("stream")
     for entry in reversed(stream) if isinstance(stream, list) else ():
         chunk = entry.get("chunk") if isinstance(entry, dict) else None
         if isinstance(chunk, dict) and chunk.get("type") == "finish":
             return chunk.get("reason")
     return None
+
+
+def _dsh_finish_kind(reason: Any) -> str:
+    """Normalize a DSH finish / turn-end reason into TrajViz's step finish label."""
+    kind = reason.get("kind") if isinstance(reason, dict) else reason
+    if not isinstance(kind, str):
+        return ""
+    norm = kind.strip().lower()
+    if not norm:
+        return ""
+    if norm in ("stop", "completed", "end_turn"):
+        return "stop"
+    if norm in ("tool-calls", "tool_calls", "tool_use"):
+        return "tool-calls"
+    if norm in ("length", "max_tokens"):
+        return "length"
+    if norm in ("interrupted", "aborted", "cancelled", "canceled"):
+        return "interrupted"
+    if norm in ("error", "failed"):
+        return "error"
+    return kind.strip()
 
 
 def _dsh_failure_code(reason: Any) -> str | None:
@@ -447,6 +510,159 @@ def _dsh_failure_texts(turn: int | None, code: str) -> tuple[str, str]:
     return f"Model request failed ({code})", f"DSH turn {turn_label} ended with error {code}"
 
 
+def _dsh_headless_to_messages(
+    events: list[dict],
+    *,
+    warnings: list[str] | None = None,
+) -> tuple[dict, list[dict], str, str, str]:
+    """Convert ``dsh headless --json`` NDJSON run events into internal messages."""
+    header = events[0] if events and isinstance(events[0], dict) else {}
+    session_id = str(header.get("sessionId") or "")
+    cwd = str(header.get("cwd") or "")
+    session: dict[str, Any] = {"type": "session", "id": session_id, "cwd": cwd}
+
+    messages: list[dict] = []
+    pending_tools: dict[str, dict] = {}
+    current_parts: list[dict] = []
+    current_has_tools = False
+    in_step = False
+    last_text = ""
+
+    def _flush(usage: Any = None, *, finish: str = "") -> None:
+        nonlocal current_parts, current_has_tools, in_step, last_text
+        if not current_parts and not usage:
+            in_step = False
+            return
+        tokens = _dsh_extract_usage(usage)
+        step_finish = finish or ("tool-calls" if current_has_tools else "stop")
+        source_content = [
+            {"type": p["type"], "text": p.get("text", "")}
+            for p in current_parts
+            if p.get("type") in ("text", "reasoning")
+        ]
+        fields = _dsh_message_fields(usage, source_content, None, None)
+        info: dict[str, Any] = {
+            "role": "assistant",
+            "time": {"created": 0},
+            "sessionID": session_id,
+            "isSubAgent": False,
+            "agent": "",
+            "finish": step_finish,
+            "field_evidence": fields,
+        }
+        if cwd:
+            info["path"] = {"cwd": cwd}
+        if tokens:
+            info["tokens"] = tokens
+        messages.append({"info": info, "parts": current_parts})
+        for p in reversed(current_parts):
+            if p.get("type") == "text" and p.get("text"):
+                last_text = str(p["text"])
+                break
+        current_parts = []
+        current_has_tools = False
+        in_step = False
+
+    for event in events[1:]:
+        if not isinstance(event, dict):
+            continue
+        etype = event.get("type")
+        if etype == "status":
+            phase = event.get("phase")
+            if phase == "step_start":
+                if in_step:
+                    _flush()
+                in_step = True
+            elif phase == "step_end":
+                _flush(usage=event.get("usage"))
+            elif phase == "turn_end":
+                if in_step:
+                    _flush()
+                reason = event.get("reason")
+                code = _dsh_failure_code(reason)
+                if code:
+                    turn = _dsh_turn(event)
+                    text_msg, warning = _dsh_failure_texts(turn, code)
+                    fields = _dsh_message_fields(None, None, None, None)
+                    fields["text"] = field_evidence("derived", basis="dsh_recorded_failure_summary")
+                    messages.append({
+                        "info": {
+                            "role": "assistant", "time": {"created": 0}, "sessionID": session_id,
+                            "isSubAgent": False, "agent": "", "finish": "error",
+                            "field_evidence": fields, **({"path": {"cwd": cwd}} if cwd else {}),
+                        },
+                        "parts": [{"type": "text", "text": text_msg}],
+                    })
+                    if warnings is not None:
+                        warnings.append(warning)
+                else:
+                    turn_finish = _dsh_finish_kind(reason)
+                    if turn_finish and messages and messages[-1]["info"].get("role") == "assistant":
+                        messages[-1]["info"]["finish"] = turn_finish
+            continue
+        if etype == "thinking":
+            text_val = event.get("text")
+            if isinstance(text_val, str) and text_val:
+                in_step = True
+                current_parts.append({"type": "reasoning", "text": text_val})
+            continue
+        if etype == "text":
+            text_val = event.get("text")
+            if isinstance(text_val, str) and text_val:
+                in_step = True
+                current_parts.append({"type": "text", "text": text_val})
+            continue
+        if etype == "tool_call":
+            in_step = True
+            current_has_tools = True
+            call_id = str(event.get("callId") or "")
+            part = _dsh_tool_part(event.get("tool") or "?", event.get("input"), call_id)
+            current_parts.append(part)
+            if call_id:
+                pending_tools[call_id] = part
+            continue
+        if etype == "tool_result":
+            call_id = str(event.get("callId") or "")
+            raw_res = event.get("result")
+            output = raw_res if isinstance(raw_res, str) else (
+                json.dumps(raw_res, ensure_ascii=False) if raw_res is not None else ""
+            )
+            status_val = str(event.get("status") or "").lower()
+            is_error = bool(event.get("isError")) or status_val in ("error", "failed")
+            part = pending_tools.pop(call_id, None) if call_id else None
+            source_payload = {"message": {"content": [{"type": "text", "text": output}], "isError": is_error}}
+            if part is not None:
+                _dsh_apply_tool_result(part, output, is_error, None, session_id=session_id, source_result=source_payload)
+                if part.get("tool_name") == "Bash":
+                    exit_code = _dsh_parse_exit_code_output(output)
+                    if exit_code is not None:
+                        _dsh_apply_exit_code(part, exit_code, basis="dsh_bash_output_exit_code")
+            continue
+        if etype == "final":
+            if in_step:
+                _flush()
+            text_val = event.get("text")
+            if isinstance(text_val, str) and text_val and text_val != last_text:
+                current_parts = [{"type": "text", "text": text_val}]
+                _flush(finish="stop")
+            continue
+
+    if in_step:
+        _flush(finish="tool-calls" if current_has_tools else "")
+
+    for part in pending_tools.values():
+        if part.get("status") == "pending":
+            part["status"] = "error"
+            state = part.get("state")
+            if isinstance(state, dict):
+                state["status"] = "error"
+                state.setdefault("metadata", {}).setdefault("field_evidence", {})["tool_outcomes"] = field_evidence(
+                    "unavailable", basis="dsh_unfinished_tool", reason="tool_result_not_recorded",
+                )
+
+    return session, messages, "", "", ""
+
+
 def _dsh_session_to_messages(
     events: list[dict],
     *,
@@ -462,6 +678,11 @@ def _dsh_session_to_messages(
     which ``step_errors`` counts as a system error, and its warning is added
     to *warnings*. Without it a run whose only request failed looked healthy.
     """
+    from .sniff import _looks_like_dsh_headless_jsonl
+
+    if _looks_like_dsh_headless_jsonl(events):
+        return _dsh_headless_to_messages(events, warnings=warnings)
+
     session: dict = {}
     body: list[dict] = []
     for event in events:
@@ -489,13 +710,19 @@ def _dsh_session_to_messages(
 
     messages: list[dict] = []
     pending_tools: dict[str, dict] = {}
+    applied_tools: dict[str, dict] = {}
+    settled_exit_codes: dict[str, int] = {}
     early_calls: dict[str, dict] = {}
     current_model = ""
     current_provider = ""
     title = ""
-    modern = isinstance(session.get("version"), int) and session["version"] >= 4
+    version = session.get("version")
+    modern = isinstance(version, int) and version >= 4
+    legacy_turn_finish = not (isinstance(version, int) and version >= 3)
     request_starts: dict[tuple[Any, Any], int | None] = {}
     failed_turns: set[int | None] = set()
+    last_assistant_by_turn: dict[int | None, dict] = {}
+    last_assistant: dict | None = None
 
     def _append(role: str, ts: int | None, parts: list, tokens: dict | None = None, extra: dict | None = None,
                 *, usage: Any = None, source_content: Any = None) -> None:
@@ -577,9 +804,21 @@ def _dsh_session_to_messages(
                     "start": ts,
                 }
             continue
+        if etype == "job/settled":
+            tool_call = data.get("toolCall")
+            call_id = str(tool_call.get("callId") or "") if isinstance(tool_call, dict) else ""
+            exit_code = _dsh_parse_exit_code_detail(data.get("exitCode") if "exitCode" in data else data.get("detail"))
+            if call_id and exit_code is not None:
+                applied = applied_tools.get(call_id)
+                if applied is not None:
+                    _dsh_apply_exit_code(applied, exit_code, basis="dsh_job_settled_exit_code")
+                else:
+                    settled_exit_codes[call_id] = exit_code
+            continue
         if etype == "tool/result":
             call_id, output, is_error = _dsh_tool_result_payload(data)
             part = pending_tools.pop(call_id, None) if call_id else None
+            settled_exit = settled_exit_codes.pop(call_id, None) if call_id else None
             if part is None and call_id:
                 early = early_calls.pop(call_id, None)
                 if early:
@@ -593,6 +832,13 @@ def _dsh_session_to_messages(
                         session_id=session_id,
                         source_result=data,
                     )
+                    if settled_exit is not None:
+                        _dsh_apply_exit_code(part, settled_exit, basis="dsh_job_settled_exit_code")
+                    elif part.get("tool_name") == "Bash":
+                        parsed_exit = _dsh_parse_exit_code_output(output)
+                        if parsed_exit is not None:
+                            _dsh_apply_exit_code(part, parsed_exit, basis="dsh_bash_output_exit_code")
+                    applied_tools[call_id] = part
                     _append("assistant", ts, [part])
                     continue
             if part is not None:
@@ -604,6 +850,14 @@ def _dsh_session_to_messages(
                     session_id=session_id,
                     source_result=data,
                 )
+                if settled_exit is not None:
+                    _dsh_apply_exit_code(part, settled_exit, basis="dsh_job_settled_exit_code")
+                elif part.get("tool_name") == "Bash":
+                    parsed_exit = _dsh_parse_exit_code_output(output)
+                    if parsed_exit is not None:
+                        _dsh_apply_exit_code(part, parsed_exit, basis="dsh_bash_output_exit_code")
+                if call_id:
+                    applied_tools[call_id] = part
             else:
                 unmatched = {
                     "type": "tool", "tool_name": "?", "tool_id": call_id,
@@ -613,6 +867,10 @@ def _dsh_session_to_messages(
                               "metadata": {"field_evidence": capture_tool_fields({}, format_id="dsh")}},
                 }
                 _dsh_capture_tool_result(unmatched["state"], output, data)
+                if settled_exit is not None:
+                    _dsh_apply_exit_code(unmatched, settled_exit, basis="dsh_job_settled_exit_code")
+                if call_id:
+                    applied_tools[call_id] = unmatched
                 _append(
                     "assistant",
                     ts,
@@ -646,6 +904,11 @@ def _dsh_session_to_messages(
             turn = _dsh_turn(data)
             if code and turn not in failed_turns:
                 _append_failure(ts, turn, code)
+            elif not code and legacy_turn_finish:
+                turn_finish = _dsh_finish_kind(data.get("reason"))
+                target = last_assistant_by_turn.get(turn) or last_assistant
+                if turn_finish and target is not None and not target["info"].get("finish"):
+                    target["info"]["finish"] = turn_finish
             continue
         if etype != "assistant/message":
             continue
@@ -678,6 +941,12 @@ def _dsh_session_to_messages(
             "modelID": current_model,
             "providerID": current_provider,
         }
+        finish = (
+            _dsh_finish_kind(_dsh_attempt_finish_reason(data))
+            or _dsh_finish_kind(message.get("stopReason") or data.get("finishReason"))
+        )
+        if finish:
+            extra["finish"] = finish
         if modern:
             # A v4 message is persisted after its model stream settles and
             # before its tools execute. The enclosing step starts the request
@@ -689,6 +958,8 @@ def _dsh_session_to_messages(
         if parts or tokens:
             _append("assistant", ts, parts, tokens=tokens, extra=extra,
                     usage=data.get("usage"), source_content=message.get("content"))
+            last_assistant = messages[-1]
+            last_assistant_by_turn[_dsh_turn(data)] = messages[-1]
 
     for part in pending_tools.values():
         if part.get("status") == "pending":
@@ -1271,9 +1542,21 @@ def _zip_normalize_member(name: str) -> str:
     return name
 
 
+def _zip_session_generation(name: str) -> int | None:
+    """Return canonical DSH generation number for a zip member basename, or None."""
+    from .dsh_native import MAX_VERSION, _GENERATION
+
+    clean = _zip_normalize_member(name).rstrip("/")
+    basename = clean.rsplit("/", 1)[-1]
+    match = _GENERATION.fullmatch(basename)
+    if not match:
+        return None
+    version = int(match[1] or 0)
+    return version if version <= MAX_VERSION else None
+
+
 def _zip_is_session_jsonl(name: str) -> bool:
-    name = _zip_normalize_member(name).rstrip("/")
-    return name == "session.jsonl" or name.endswith("/session.jsonl")
+    return _zip_session_generation(name) is not None
 
 
 def _zip_subagent_suffix(name: str) -> str | None:
@@ -1290,12 +1573,12 @@ def _zip_subagent_suffix(name: str) -> str | None:
 def _zip_nested_child_id(rest: str) -> str:
     """Child id from the path after the first ``subagents/`` component.
 
-    Accepts ``<id>/session.jsonl`` and nested
-    ``<id>/subagents/<id>/session.jsonl``. Rejects extra path segments
+    Accepts ``<id>/session*.jsonl[.zstd]`` and nested
+    ``<id>/subagents/<id>/session*.jsonl[.zstd]``. Rejects extra path segments
     (``<id>/extra/session.jsonl``) and ``..``.
     """
     parts = [part for part in rest.split("/") if part]
-    if len(parts) < 2 or parts[-1] != "session.jsonl":
+    if len(parts) < 2 or _zip_session_generation(parts[-1]) is None:
         return ""
     body = parts[:-1]
     if len(body) % 2 != 1:
@@ -1309,21 +1592,26 @@ def _zip_nested_child_id(rest: str) -> str:
     return body[-1]
 
 
-def _zip_dsh_members(names: list[str]) -> tuple[str | None, list[tuple[str, str]]]:
-    """Pick the parent ``session.jsonl`` and ``subagents/<id>/session.jsonl`` members.
+def _zip_member_rank(name: str) -> tuple[int, int, int, str]:
+    """Prefer higher DSH generation within a folder, then shallower/shorter paths."""
+    gen = _zip_session_generation(name)
+    return (-(gen if gen is not None else -1), name.count("/"), len(name), name)
 
-    Parent is the shortest path whose basename is exactly ``session.jsonl`` and
-    that is not under a ``subagents`` directory. Children are
-    ``subagents/<id>/session.jsonl`` (DSH GUI zip root),
-    ``.../subagents/<id>/session.jsonl`` (folder zip), or nested
-    ``.../subagents/<id>/subagents/<id>/session.jsonl``. Duplicate child ids
-    keep the shorter path.
+
+def _zip_dsh_members(names: list[str]) -> tuple[str | None, list[tuple[str, str]]]:
+    """Pick the parent session log and ``subagents/<id>/session*`` members.
+
+    Parent is the shortest path whose basename is a canonical DSH session file
+    (``session.jsonl``, ``session.v4.jsonl.zstd``, etc.) and that is not under a
+    ``subagents`` directory. Children are ``subagents/<id>/session*`` or nested
+    ``.../subagents/<id>/subagents/<id>/session*``. Duplicate child ids keep the
+    highest generation and shortest path deterministically.
     """
     jsonl_members = [
         _zip_normalize_member(name) for name in names if _zip_is_session_jsonl(name) and not name.endswith("/")
     ]
     parents = [name for name in jsonl_members if _zip_subagent_suffix(name) is None]
-    parents.sort(key=lambda name: (name.count("/"), len(name)))
+    parents.sort(key=lambda name: (name.count("/"), -(_zip_session_generation(name) or 0), len(name), name))
     parent = parents[0] if parents else None
     by_id: dict[str, str] = {}
     for name in jsonl_members:
@@ -1334,10 +1622,33 @@ def _zip_dsh_members(names: list[str]) -> tuple[str | None, list[tuple[str, str]
         if not child_id:
             continue
         prev = by_id.get(child_id)
-        if prev is None or (name.count("/"), len(name)) < (prev.count("/"), len(prev)):
+        if prev is None or _zip_member_rank(name) < _zip_member_rank(prev):
             by_id[child_id] = name
     children = sorted(by_id.items(), key=lambda item: item[0])
     return parent, children
+
+
+def _zip_folder_members(names: list[str]) -> dict[tuple[str, str], str]:
+    """Map ``(project_prefix, session_folder) -> newest canonical member`` for sibling v4 discovery."""
+    by_dir: dict[str, str] = {}
+    for raw_name in names:
+        if raw_name.endswith("/") or not _zip_is_session_jsonl(raw_name):
+            continue
+        norm = _zip_normalize_member(raw_name)
+        if _zip_subagent_suffix(norm) is not None or "/" not in norm:
+            continue
+        folder_path = norm.rsplit("/", 1)[0]
+        prev = by_dir.get(folder_path)
+        if prev is None or _zip_member_rank(norm) < _zip_member_rank(prev):
+            by_dir[folder_path] = norm
+    out: dict[tuple[str, str], str] = {}
+    for folder_path, member in by_dir.items():
+        if "/" in folder_path:
+            prefix, folder = folder_path.rsplit("/", 1)
+        else:
+            prefix, folder = "", folder_path
+        out[(prefix, folder)] = member
+    return out
 
 
 def _zip_member_over_budget(archive: zipfile.ZipFile, member: str, used: list[int]) -> bool:
@@ -1397,8 +1708,21 @@ def _read_zip_member(archive: zipfile.ZipFile, member: str) -> bytes:
 _ZIP_MEMBER_ERRORS = (KeyError, RuntimeError, zipfile.BadZipFile, OSError, EOFError, zlib.error)
 
 
+def _decode_zip_member_bytes(raw: bytes, member: str, expanded_budget: list[int] | None = None) -> bytes:
+    """Decompress a ``.zstd`` zip member with strict expanded-size budgets."""
+    from .dsh_native import decode_dsh_native_bytes
+
+    decoded = decode_dsh_native_bytes(raw, member)
+    if expanded_budget is not None:
+        if len(decoded) > _DSH_ZIP_MAX_MEMBER_BYTES or expanded_budget[0] + len(decoded) > _DSH_ZIP_MAX_TOTAL_BYTES:
+            raise LoadError("Zip member exceeds expanded size limit", code="size_limit", path=member)
+        expanded_budget[0] += len(decoded)
+    return decoded
+
+
 def _parse_zip_member_events(archive: zipfile.ZipFile, member: str,
-                              source_members: list[dict] | None = None) -> list[dict]:
+                              source_members: list[dict] | None = None,
+                              *, expanded_budget: list[int] | None = None) -> list[dict]:
     # Every failure mode of a single member degrades to "no events" here, which
     # the callers turn into a clean `_error` for the parent and a skipped child;
     # one escaping would break the never-raise ingest contract over one damaged
@@ -1410,18 +1734,19 @@ def _parse_zip_member_events(archive: zipfile.ZipFile, member: str,
             source_members.append(manifest_member(member, "parent", status="skipped", reason="unreadable"))
         return []
     try:
-        text = decode_session_text(raw)
-    except UnicodeDecodeError:
+        decoded = _decode_zip_member_bytes(raw, member, expanded_budget)
+        text = decode_session_text(decoded)
+    except (UnicodeDecodeError, LoadError):
         if source_members is not None:
             source_members.append(manifest_member(member, "parent", data=raw, status="skipped", reason="invalid_encoding"))
         return []
-    payload, err = _parse_trajectory_text(text, member)
+    payload, err = _parse_trajectory_text(text, member.removesuffix(".zstd"))
     if err:
         if source_members is not None:
             source_members.append(manifest_member(member, "parent", data=raw, status="skipped", reason="invalid_json"))
         return []
     source_records = len(payload) if isinstance(payload, list) else None
-    payload = _normalize_payload(payload, member)
+    payload = _normalize_payload(payload, member.removesuffix(".zstd"))
     if isinstance(payload, list):
         events = [event for event in payload if isinstance(event, dict)]
         if source_members is not None:
@@ -1433,18 +1758,20 @@ def _parse_zip_member_events(archive: zipfile.ZipFile, member: str,
 
 
 def _parse_zip_child_events(archive: zipfile.ZipFile, member: str,
-                             source_members: list[dict] | None = None) -> tuple[list[dict], str | None]:
+                             source_members: list[dict] | None = None,
+                             *, expanded_budget: list[int] | None = None) -> tuple[list[dict], str | None]:
     """A child member's events plus a warning, with the same tolerance as on disk."""
     label = _dsh_child_label(member)
     raw = None
     try:
         raw = _read_zip_member(archive, member)
-        text = decode_session_text(raw)
-    except (*_ZIP_MEMBER_ERRORS, UnicodeDecodeError) as exc:
+        decoded = _decode_zip_member_bytes(raw, member, expanded_budget)
+        text = decode_session_text(decoded)
+    except (*_ZIP_MEMBER_ERRORS, UnicodeDecodeError, LoadError) as exc:
         if source_members is not None:
             source_members.append(manifest_member(member, "child", data=raw, status="skipped", reason="unreadable"))
         return [], f"Sub-agent log {label} could not be read ({type(exc).__name__}); it is missing from this view."
-    events, warning = _dsh_child_events_from_text(text, label)
+    events, warning = _dsh_child_events_from_text(text, label.removesuffix(".zstd"))
     if source_members is not None:
         header = _dsh_session_header(events)
         source_members.append(manifest_member(member, "child", data=raw, payload=events if not warning else None,
@@ -1452,6 +1779,84 @@ def _parse_zip_child_events(archive: zipfile.ZipFile, member: str,
                                               status="included" if events else "skipped",
                                               reason="malformed_records" if warning else None))
     return events, warning
+
+
+def _discover_zip_v4_children(
+    archive: zipfile.ZipFile,
+    parent_member: str,
+    parent_events: list[dict],
+    folder_members: dict[tuple[str, str], str],
+    budget: list[int],
+    expanded_budget: list[int],
+    parsed_cache: dict[str, tuple[list[dict], list[dict]]] | None = None,
+) -> tuple[list[list[dict]], list[str], list[dict]]:
+    """Follow ``subagent/catalog`` sibling folders inside a zipped v4 DSH session tree."""
+    from .dsh_native import MAX_DEPTH, _encode_segment
+
+    header = _dsh_session_header(parent_events)
+    if header.get("version", 0) < 4 or "/" not in parent_member:
+        return [], [], []
+    folder_path = parent_member.rsplit("/", 1)[0]
+    prefix = folder_path.rsplit("/", 1)[0] if "/" in folder_path else ""
+    child_lists: list[list[dict]] = []
+    warnings: list[str] = []
+    child_sources: list[dict] = []
+    seen = {header.get("id")}
+    pending = [(parent_events, header.get("id"), 0)]
+    while pending:
+        ev_list, parent_id, depth = pending.pop(0)
+        for event in ev_list:
+            if event.get("type") != "subagent/catalog":
+                continue
+            data = event.get("data")
+            child_id = data.get("childId") if isinstance(data, dict) else None
+            if not isinstance(child_id, str) or not child_id or child_id in seen:
+                continue
+            seen.add(child_id)
+            if depth >= MAX_DEPTH or len(child_lists) >= _DSH_ZIP_MAX_CHILD_MEMBERS:
+                warnings.append("DeepSeek child discovery limit reached; additional descendants were omitted")
+                continue
+            member = folder_members.get((prefix, _encode_segment(child_id)))
+            if not member:
+                warnings.append(f"DeepSeek child {child_id!r} was omitted: Referenced child session is missing")
+                child_sources.append(manifest_member(
+                    f"{_encode_segment(child_id)}/<missing>", "child",
+                    session_id=child_id, parent_id=parent_id, status="skipped", reason="missing_file",
+                ))
+                continue
+            if parsed_cache is not None and member in parsed_cache:
+                child_events, cached_sources = parsed_cache[member]
+                warning = None
+                member_sources = [dict(cached_sources[0], role="child")] if cached_sources else []
+            else:
+                if _zip_member_over_budget(archive, member, budget):
+                    warnings.append(f"Sub-agent log {_dsh_child_label(member)} exceeds the zip size limit; skipped.")
+                    child_sources.append(manifest_member(member, "child", status="skipped", reason="size_limit"))
+                    continue
+                member_sources = []
+                child_events, warning = _parse_zip_child_events(
+                    archive, member, member_sources, expanded_budget=expanded_budget,
+                )
+            if warning:
+                warnings.append(warning)
+            child_header = _dsh_session_header(child_events)
+            if child_events and (
+                child_header.get("id") != child_id or child_header.get("parentSession") != parent_id
+            ):
+                warnings.append(f"DeepSeek child {child_id!r} was omitted: Child session header does not match catalog lineage")
+                if member_sources:
+                    member_sources[0]["status"] = "skipped"
+                    member_sources[0]["reason"] = "invalid_lineage"
+                    child_sources.append(member_sources[0])
+                continue
+            child_lists.append(child_events)
+            if member_sources:
+                entry = member_sources[0]
+                entry["_child_position"] = len(child_lists) - 1
+                child_sources.append(entry)
+            if child_events:
+                pending.append((child_events, child_id, depth + 1))
+    return child_lists, warnings, child_sources
 
 
 @dataclass(frozen=True)
@@ -1466,7 +1871,11 @@ class DshZipContents:
 
 
 def parse_dsh_zip(file_path: str, *, data: bytes | None = None) -> DshZipContents | dict:
-    """Open a DSH export zip and parse ``session.jsonl`` plus child members.
+    """Open a DSH export zip and parse its parent session plus child members.
+
+    Supports both legacy ``session.jsonl`` + ``subagents/<id>/session.jsonl``
+    archives and native v1/v3/v4 ``session*.jsonl[.zstd]`` archives (including
+    v4 sibling child directories referenced by ``subagent/catalog``).
 
     Returns ``DshZipContents`` or ``{"_error": ...}``. Format detection and
     conversion stay in the loaders facade so this module does not import it.
@@ -1476,19 +1885,50 @@ def parse_dsh_zip(file_path: str, *, data: bytes | None = None) -> DshZipContent
     except (OSError, zipfile.BadZipFile) as exc:
         return {"_error": f"Invalid zip archive: {exc}"}
     with archive:
-        parent_member, child_members = _zip_dsh_members(archive.namelist())
+        names = archive.namelist()
+        parent_member, child_members = _zip_dsh_members(names)
         if not parent_member:
             return {"_error": "Zip archive has no session.jsonl."}
+        folder_members = _zip_folder_members(names) if not child_members else {}
+        # When a zip packs sibling v4 session folders (root + children) without
+        # a ``subagents/`` directory, choose the root session rather than a
+        # lexically shorter child UUID folder.
+        parsed_cache: dict[str, tuple[list[dict], list[dict]]] = {}
         budget = [0]
-        if _zip_member_over_budget(archive, parent_member, budget):
-            return {"_error": f"Zip member too large: {parent_member}"}
-        parent_sources = []
-        events = _parse_zip_member_events(archive, parent_member, parent_sources)
+        expanded_budget = [0]
+        if not child_members and len(folder_members) > 1:
+            candidates: list[tuple[int, int, int, str, str]] = []
+            for (_prefix, _folder), member in sorted(folder_members.items(), key=lambda kv: kv[1]):
+                probe_budget = [budget[0]]
+                probe_expanded = [expanded_budget[0]]
+                if _zip_member_over_budget(archive, member, probe_budget):
+                    continue
+                msrc: list[dict] = []
+                evs = _parse_zip_member_events(archive, member, msrc, expanded_budget=probe_expanded)
+                if not evs:
+                    continue
+                hdr = _dsh_session_header(evs)
+                is_root = 0 if not hdr.get("parentSession") else 1
+                catalog_children = sum(1 for e in evs if e.get("type") == "subagent/catalog")
+                candidates.append((is_root, -catalog_children, -len(evs), member, member))
+                parsed_cache[member] = (evs, msrc)
+                budget[0] = probe_budget[0]
+                expanded_budget[0] = probe_expanded[0]
+            if candidates:
+                candidates.sort()
+                parent_member = candidates[0][3]
+        if parent_member in parsed_cache:
+            events, parent_sources = parsed_cache[parent_member]
+        else:
+            if _zip_member_over_budget(archive, parent_member, budget):
+                return {"_error": f"Zip member too large: {parent_member}"}
+            parent_sources = []
+            events = _parse_zip_member_events(archive, parent_member, parent_sources, expanded_budget=expanded_budget)
         if not events:
             return {"_error": f"Could not parse {parent_member} from zip."}
         child_lists: list[list[dict]] | None
         warnings: list[str] = []
-        child_sources = []
+        child_sources: list[dict] = []
         if child_members:
             child_lists = []
             if len(child_members) > _DSH_ZIP_MAX_CHILD_MEMBERS:
@@ -1502,13 +1942,22 @@ def parse_dsh_zip(file_path: str, *, data: bytes | None = None) -> DshZipContent
                     child_sources.append(manifest_member(member, "child", status="skipped", reason="size_limit"))
                     continue
                 member_sources = []
-                child_events, warning = _parse_zip_child_events(archive, member, member_sources)
+                child_events, warning = _parse_zip_child_events(
+                    archive, member, member_sources, expanded_budget=expanded_budget,
+                )
                 if warning:
                     warnings.append(warning)
                 child_lists.append(child_events)
                 entry = member_sources[0]
                 entry["_child_position"] = len(child_lists) - 1
                 child_sources.append(entry)
+        elif folder_members:
+            v4_children, v4_warnings, v4_sources = _discover_zip_v4_children(
+                archive, parent_member, events, folder_members, budget, expanded_budget, parsed_cache,
+            )
+            child_lists = v4_children if v4_children else None
+            warnings.extend(v4_warnings)
+            child_sources.extend(v4_sources)
         else:
             child_lists = None
     return DshZipContents(parent_events=events, child_event_lists=child_lists, child_warnings=tuple(warnings),

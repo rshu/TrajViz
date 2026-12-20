@@ -357,3 +357,37 @@ def test_tool_output_scope(tmp_path):
     lib.refresh()
     assert lib.search(MARKER)['total_matches'] == 0, 'tool output persisted despite advertised message-only scope'
     assert lib.search('Visible user request')['total_matches'] == 1
+
+
+def test_parser_revision_symlinked_install_prefix(tmp_path, monkeypatch):
+    from agent_trajviz.library import _index
+
+    real_file = Path(_index.__file__).resolve()
+    link = tmp_path / 'symlinked-pkg'
+    try:
+        link.symlink_to(real_file.parents[1], target_is_directory=True)
+    except OSError as exc:
+        pytest.skip(f'Symlinks unavailable: {exc}')
+    _index._parser_revision.cache_clear()
+    expected = _index._parser_revision()
+    monkeypatch.setattr(_index, '__file__', str(link / 'library' / '_index.py'))
+    _index._parser_revision.cache_clear()
+    try:
+        assert _index._parser_revision() == expected
+    finally:
+        _index._parser_revision.cache_clear()
+
+
+def test_metadata_prefers_root_session_title_over_subagent_step_title(tmp_path):
+    from agent_trajviz.library._index import _metadata
+
+    run = tv.Trajectory.from_steps(
+        [
+            {'role': 'user', 'session_id': 'root-1', 'is_sub_agent': False, 'session_title': ''},
+            {'role': 'assistant', 'session_id': 'child-1', 'is_sub_agent': True, 'session_title': 'Subagent review'},
+        ],
+        format='dsh',
+    )
+    run.raw['info'] = {'title': 'Fix calculator bugs'}
+    meta = _metadata(run, tmp_path / 'session.v4.jsonl', 'demo', index_text=True)
+    assert meta['title'] == 'Fix calculator bugs'
