@@ -1,20 +1,39 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 1536" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="1536" height="1100" viewBox="0 0 1536 1100" role="img" aria-labelledby="architecture-title architecture-desc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title id="architecture-title">TrajViz architecture</title>
+  <desc id="architecture-desc">TrajViz-Obs monitors live coding-agent sessions and exports trajectory.json for standalone TrajViz. Native sessions and saved Claude Code telemetry enter through format loaders, with analysis views based on available evidence. Saved evaluation results can be opened directly in AWE. The public API, dashboards and CLI expose analysis and export options.</desc>
   <defs>
+    <marker id="ah-purple" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 Z" fill="#7848ad"/></marker>
     <marker id="ah-blue" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 Z" fill="#2563eb"/></marker>
     <marker id="ah-grey" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 Z" fill="#64748b"/></marker>
     <marker id="ah-green" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 Z" fill="#17a673"/></marker>
   </defs>
 
-  <rect x="0" y="0" width="1240" height="1536" fill="#ffffff"/>
+  <rect x="0" y="0" width="1536" height="1100" fill="#ffffff"/>
 
   <!-- Title -->
-  <text x="40" y="48" font-size="30" font-weight="700" fill="#0f172a">TrajViz — Architecture</text>
-  <text x="42" y="74" font-size="13.5" fill="#64748b">Native sessions · saved captures · built-in workflow evaluation · Python API and dashboards</text>
+  <text x="24" y="57" font-size="34" font-weight="700" fill="#0f172a">TrajViz architecture</text>
+  <text x="26" y="83" font-size="14" fill="#64748b">Live observation · trajectory diagnosis · evidence export</text>
 
+
+  <g id="input-analysis" transform="translate(8 23) scale(.85)">
+  <!-- The live companion hands off a saved trajectory to the standalone loader. -->
+  <rect x="20" y="94" width="1200" height="116" rx="14" fill="#f6f0ff" stroke="#d6c4f5" stroke-width="1.5" stroke-dasharray="4 4"/>
+  <text x="40" y="120" font-size="15" font-weight="700" fill="#644099">LIVE OBSERVATION</text>
+  <rect x="40" y="132" width="650" height="60" rx="10" fill="#fff" stroke="#cbb8ee" stroke-width="1.5"/>
+  <text x="56" y="157" font-size="15" font-weight="700" fill="#0f172a">TrajViz-Obs</text>
+  <text x="56" y="178" font-size="12" fill="#475569">Claude Code · OpenCode · Pi</text>
+  <text x="363" y="157" font-size="14" font-weight="700" fill="#0f172a">Live pane and local dashboard</text>
+  <text x="363" y="178" font-size="12" fill="#475569">Health · tokens · tool calls</text>
+  <rect x="714" y="132" width="486" height="60" rx="10" fill="#fff" stroke="#cbb8ee" stroke-width="1.5"/>
+  <text x="732" y="157" font-size="15" font-weight="700" fill="#644099">/obs json → trajectory.json</text>
+  <text x="732" y="178" font-size="12" fill="#475569">Reload the export in standalone TrajViz</text>
+  <polyline points="951,192 951,225 12,225 12,442 84,442 84,454" fill="none" stroke="#7848ad" stroke-width="2" stroke-linejoin="round" marker-end="url(#ah-purple)"/>
+
+  <g transform="translate(0 146)">
   <!-- ============ 1. DATA SOURCES ============ -->
   <rect x="20" y="94" width="1200" height="150" rx="14" fill="#f5f8ff" stroke="#c7d7f5" stroke-width="1.5" stroke-dasharray="4 4"/>
   <circle cx="44" cy="120" r="11" fill="#334155"/><text x="44" y="125" font-size="13" font-weight="700" fill="#fff" text-anchor="middle">1</text>
-  <text x="64" y="125" font-size="15" font-weight="700" fill="#334155">DATA SOURCES — native sessions + saved Claude Code OTLP</text>
+  <text x="64" y="125" font-size="15" font-weight="700" fill="#334155">DATA SOURCES</text>
 
   <!-- Native Claude Code sessions and object exports -->
   <rect x="40" y="140" width="216" height="42" rx="8" fill="#ffffff" stroke="#bcd0f0" stroke-width="1.5"/>
@@ -27,11 +46,11 @@
 
   <rect x="512" y="140" width="216" height="42" rx="8" fill="#ffffff" stroke="#bcd0f0" stroke-width="1.5"/>
   <text x="528" y="157" font-size="14" font-weight="700" fill="#0f172a">CodeArts</text>
-  <text x="528" y="174" font-size="11" fill="#64748b">opencode.db · collect</text>
+  <text x="528" y="174" font-size="11" fill="#64748b">AgentKernel export</text>
 
   <rect x="748" y="140" width="216" height="42" rx="8" fill="#ffffff" stroke="#bcd0f0" stroke-width="1.5"/>
   <text x="764" y="157" font-size="14" font-weight="700" fill="#0f172a">ICode</text>
-  <text x="764" y="174" font-size="11" fill="#64748b">chrys expanded session</text>
+  <text x="764" y="174" font-size="11" fill="#64748b">Expanded session export</text>
 
   <rect x="984" y="140" width="216" height="42" rx="8" fill="#ffffff" stroke="#bcd0f0" stroke-width="1.5"/>
   <text x="1000" y="157" font-size="14" font-weight="700" fill="#0f172a">CodeAgent</text>
@@ -40,7 +59,7 @@
   <!-- Event-stream formats (normalized on load) -->
   <rect x="40" y="188" width="216" height="42" rx="8" fill="#eff4ff" stroke="#5b8def" stroke-width="1.5"/>
   <text x="56" y="205" font-size="14" font-weight="700" fill="#0f172a">Codex CLI</text>
-  <text x="56" y="222" font-size="11" fill="#64748b">jsonl · session_meta</text>
+  <text x="56" y="222" font-size="11" fill="#64748b">Native JSONL</text>
 
   <rect x="276" y="188" width="216" height="42" rx="8" fill="#eff4ff" stroke="#5b8def" stroke-width="1.5"/>
   <text x="292" y="205" font-size="14" font-weight="700" fill="#0f172a">Pi</text>
@@ -48,29 +67,23 @@
 
   <rect x="512" y="188" width="216" height="42" rx="8" fill="#eff4ff" stroke="#5b8def" stroke-width="1.5"/>
   <text x="528" y="205" font-size="14" font-weight="700" fill="#0f172a">DeepSeek Harness</text>
-  <text x="528" y="222" font-size="11" fill="#64748b">session family · jsonl[.zstd]</text>
+  <text x="528" y="222" font-size="11" fill="#64748b">Session family · compressed logs</text>
 
   <!-- Cursor: a consolidated object export (transcripts + Composer DB) -->
   <rect x="748" y="188" width="216" height="42" rx="8" fill="#ffffff" stroke="#bcd0f0" stroke-width="1.5"/>
   <text x="764" y="205" font-size="14" font-weight="700" fill="#0f172a">Cursor</text>
-  <text x="764" y="222" font-size="11" fill="#64748b">CLI stream · Composer DB</text>
+  <text x="764" y="222" font-size="11" fill="#64748b">CLI stream · desktop session</text>
 
-  <rect x="984" y="188" width="216" height="42" rx="8" fill="#fff7ec" stroke="#e0913a" stroke-width="1.8"/>
-  <text x="1000" y="205" font-size="14" font-weight="700" fill="#0f172a">LLM features · [llm]</text>
-  <text x="1000" y="222" font-size="11" fill="#64748b">step labels · on-demand analysis</text>
+  <rect x="984" y="188" width="216" height="42" rx="8" fill="#eff4ff" stroke="#5b8def" stroke-width="1.5"/>
+  <text x="1000" y="205" font-size="14" font-weight="700" fill="#0f172a">Saved OTLP</text>
+  <text x="1000" y="222" font-size="11" fill="#64748b">Claude Code · timing and usage</text>
 
-  <!-- collector bus: sources -> loaders -->
-  <polyline points="148,230 148,272" fill="none" stroke="#2563eb" stroke-width="2"/>
-  <polyline points="384,230 384,272" fill="none" stroke="#2563eb" stroke-width="2"/>
-  <polyline points="620,230 620,272" fill="none" stroke="#2563eb" stroke-width="2"/>
-  <polyline points="932,182 932,272" fill="none" stroke="#2563eb" stroke-width="2"/>
-  <polyline points="824,230 824,272" fill="none" stroke="#2563eb" stroke-width="2"/>
-  <polyline points="984,161 973,161 973,272 932,272" fill="none" stroke="#2563eb" stroke-width="2"/>
-  <polyline points="148,272 932,272" fill="none" stroke="#2563eb" stroke-width="2"/>
-  <polyline points="148,272 148,308" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#ah-blue)"/>
-  <rect x="331" y="256" width="106" height="17" fill="#ffffff"/><text x="384" y="269" font-size="12" fill="#2563eb" font-style="italic" text-anchor="middle">native / OTLP</text>
-  <polyline points="1092,230 1092,308" fill="none" stroke="#17a673" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#ah-green)"/>
-  <rect x="1100" y="256" width="52" height="17" fill="#ffffff"/><text x="1102" y="269" font-size="12" fill="#17a673" font-style="italic">sidecar</text>
+  <!-- Session files share the importer. Labels attach separately. -->
+  <path d="M148 230v42M384 230v42M620 230v42M856 230v42M1092 230v42M148 272h944" fill="none" stroke="#2563eb" stroke-width="2"/>
+  <path d="M148 272v36" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#ah-blue)"/>
+  <rect x="988" y="287" width="208" height="18" rx="5" fill="#fff7ec" stroke="#e0913a"/>
+  <text x="1092" y="300" fill="#784e24" font-size="11.5" text-anchor="middle">Optional step label sidecar</text>
+
 
   <!-- ============ 2. INGESTION ============ -->
   <rect x="20" y="310" width="1200" height="120" rx="14" fill="#eefaf4" stroke="#a7e0c8" stroke-width="1.5" stroke-dasharray="4 4"/>
@@ -78,46 +91,47 @@
   <text x="64" y="341" font-size="15" font-weight="700" fill="#0f7a54">INGESTION &amp; NORMALIZATION</text>
 
   <rect x="40" y="352" width="196" height="62" rx="10" fill="#ffffff" stroke="#8fd6b8" stroke-width="1.5"/>
-  <text x="56" y="379" font-size="15" font-weight="700" fill="#0f172a">load()</text>
-  <text x="56" y="400" font-size="11.5" fill="#64748b">detect format · read file</text>
+  <text x="56" y="379" font-size="15" font-weight="700" fill="#0f172a">Load session</text>
+  <text x="56" y="400" font-size="11.5" fill="#64748b">File and format detection</text>
 
   <rect x="252" y="352" width="196" height="62" rx="10" fill="#ffffff" stroke="#8fd6b8" stroke-width="1.5"/>
-  <text x="268" y="379" font-size="15" font-weight="700" fill="#0f172a">formats/</text>
-  <text x="268" y="400" font-size="11.5" fill="#64748b">per-format converters</text>
+  <text x="268" y="379" font-size="15" font-weight="700" fill="#0f172a">Native adapters</text>
+  <text x="268" y="400" font-size="11.5" fill="#64748b">Convert recordings</text>
   <polyline points="236,383 250,383" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#ah-grey)"/>
 
   <rect x="464" y="352" width="196" height="62" rx="10" fill="#ffffff" stroke="#8fd6b8" stroke-width="1.5"/>
-  <text x="480" y="379" font-size="15" font-weight="700" fill="#0f172a">parser.py</text>
-  <text x="480" y="400" font-size="11.5" fill="#64748b">parse_steps() → step dicts</text>
+  <text x="480" y="379" font-size="15" font-weight="700" fill="#0f172a">Parse evidence</text>
+  <text x="480" y="400" font-size="11.5" fill="#64748b">Steps and tool results</text>
   <polyline points="448,383 462,383" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#ah-grey)"/>
 
+  <path d="M1092 305v45" fill="none" stroke="#17a673" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#ah-green)"/>
   <rect x="984" y="352" width="216" height="62" rx="10" fill="#fff7ec" stroke="#e0913a" stroke-width="1.5"/>
-  <text x="1000" y="379" font-size="15" font-weight="700" fill="#0f172a">labels.py</text>
-  <text x="1000" y="400" font-size="11.5" fill="#64748b">load / aggregate labels</text>
+  <text x="1000" y="379" font-size="15" font-weight="700" fill="#0f172a">Step labels</text>
+  <text x="1000" y="400" font-size="11.5" fill="#64748b">Optional phases and actions</text>
 
   <!-- Formats of your own: register_format / plugins, parsed into steps -->
   <rect x="676" y="352" width="200" height="62" rx="10" fill="#ffffff" stroke="#8fd6b8" stroke-width="1.5" stroke-dasharray="5 3"/>
-  <text x="692" y="379" font-size="15" font-weight="700" fill="#0f172a">your formats</text>
-  <text x="692" y="400" font-size="11.5" fill="#64748b">register_format · plugins</text>
+  <text x="692" y="379" font-size="15" font-weight="700" fill="#0f172a">Custom formats</text>
+  <text x="692" y="400" font-size="11.5" fill="#64748b">Plugin adapters</text>
 
   <!-- ingestion -> step model (orthogonal) -->
   <polyline points="562,414 562,448 540,448 540,478" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#ah-blue)"/>
-  <rect x="408" y="440" width="64" height="17" fill="#ffffff"/><text x="440" y="453" font-size="12" fill="#2563eb" font-style="italic" text-anchor="middle">step dicts</text>
+  <rect x="408" y="440" width="64" height="17" fill="#ffffff"/><text x="440" y="453" font-size="12" fill="#2563eb" font-style="italic" text-anchor="middle">parsed steps</text>
   <polyline points="736,414 736,478" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#ah-blue)"/>
-  <rect x="742" y="432" width="78" height="17" fill="#ffffff"/><text x="781" y="445" font-size="12" fill="#2563eb" font-style="italic" text-anchor="middle">from_steps()</text>
+  <rect x="742" y="432" width="78" height="17" fill="#ffffff"/><text x="781" y="445" font-size="12" fill="#2563eb" font-style="italic" text-anchor="middle">custom inputs</text>
   <polyline points="1092,414 1092,460 812,460 812,478" fill="none" stroke="#17a673" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#ah-green)"/>
   <rect x="930" y="452" width="42" height="17" fill="#ffffff"/><text x="951" y="465" font-size="12" fill="#17a673" font-style="italic" text-anchor="middle">labels</text>
 
   <!-- ============ STEP MODEL ============ -->
   <rect x="400" y="480" width="440" height="64" rx="12" fill="#dbe8ff" stroke="#3b6fe0" stroke-width="2"/>
   <text x="620" y="509" font-size="16" font-weight="700" fill="#1e3a8a" text-anchor="middle">Normalized Step Model</text>
-  <text x="620" y="529" font-size="11.5" fill="#3b5b9e" text-anchor="middle">Step · ToolCall · TokenUsage — tokens · tools · timing · errors</text>
+  <text x="620" y="529" font-size="11.5" fill="#3b5b9e" text-anchor="middle">Steps · tools · tokens · timing · source evidence</text>
 
   <!-- step model -> panels (orthogonal split) -->
   <polyline points="620,544 620,572 320,572 320,600" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#ah-blue)"/>
   <rect x="392" y="564" width="44" height="17" fill="#ffffff"/><text x="414" y="577" font-size="12" fill="#2563eb" font-style="italic" text-anchor="middle">steps</text>
   <polyline points="620,544 620,572 905,572 905,600" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#ah-blue)"/>
-  <rect x="770" y="564" width="70" height="17" fill="#ffffff"/><text x="805" y="577" font-size="12" fill="#2563eb" font-style="italic" text-anchor="middle">ref vs cmp</text>
+  <rect x="766" y="564" width="86" height="17" fill="#ffffff"/><text x="809" y="577" font-size="12" fill="#2563eb" font-style="italic" text-anchor="middle">native runs</text>
 
   <!-- Saved AWE evidence bypasses trajectory normalization. -->
   <rect x="40" y="480" width="300" height="64" rx="10" fill="#f5f8ff" stroke="#bcd0f0" stroke-width="1.5"/>
@@ -133,144 +147,106 @@
   <rect x="40" y="646" width="560" height="204" rx="10" fill="#ffffff" stroke="#8b5cf6" stroke-width="1.5"/>
   <text x="60" y="672" font-size="14" font-weight="700" fill="#6b3fd4">Single-Trajectory Analysis</text>
   <rect x="60" y="684" width="252" height="66" rx="8" fill="#fbfaff" stroke="#cbb8ee" stroke-width="1.3"/>
-  <text x="76" y="711" font-size="14" font-weight="700" fill="#0f172a">metrics.py</text><text x="76" y="732" font-size="11.5" fill="#64748b">tokens · timing · health</text>
+  <text x="76" y="711" font-size="14" font-weight="700" fill="#0f172a">Run metrics</text><text x="76" y="732" font-size="11.5" fill="#64748b">tokens · timing · health</text>
   <rect x="328" y="684" width="252" height="66" rx="8" fill="#fbfaff" stroke="#cbb8ee" stroke-width="1.3"/>
-  <text x="344" y="711" font-size="14" font-weight="700" fill="#0f172a">analytics.py · prompt_*</text><text x="344" y="732" font-size="11.5" fill="#64748b">phases · components · request history</text>
+  <text x="344" y="711" font-size="14" font-weight="700" fill="#0f172a">Prompt Evolution</text><text x="344" y="732" font-size="11.5" fill="#64748b">native captures · transcript estimates</text>
   <rect x="60" y="766" width="252" height="66" rx="8" fill="#fbfaff" stroke="#cbb8ee" stroke-width="1.3"/>
-  <text x="76" y="793" font-size="14" font-weight="700" fill="#0f172a">diagnostics.py</text><text x="76" y="814" font-size="11.5" fill="#64748b">failure chains · root cause</text>
+  <text x="76" y="793" font-size="14" font-weight="700" fill="#0f172a">Issue diagnosis</text><text x="76" y="814" font-size="11.5" fill="#64748b">ranked issues · linked evidence</text>
   <rect x="328" y="766" width="252" height="66" rx="8" fill="#fbfaff" stroke="#cbb8ee" stroke-width="1.3"/>
-  <text x="344" y="793" font-size="14" font-weight="700" fill="#0f172a">patterns.py</text><text x="344" y="814" font-size="11.5" fill="#64748b">tool seqs · anti-patterns</text>
+  <text x="344" y="793" font-size="14" font-weight="700" fill="#0f172a">Tool-use patterns</text><text x="344" y="814" font-size="11.5" fill="#64748b">Sequences · inefficient patterns</text>
 
   <!-- Cross-Trajectory panel -->
   <rect x="640" y="646" width="560" height="204" rx="10" fill="#ffffff" stroke="#8b5cf6" stroke-width="1.5"/>
   <text x="660" y="672" font-size="14" font-weight="700" fill="#6b3fd4">Cross-Trajectory · Converge</text>
   <rect x="660" y="684" width="160" height="66" rx="8" fill="#fbfaff" stroke="#cbb8ee" stroke-width="1.3"/>
-  <text x="674" y="711" font-size="13.5" font-weight="700" fill="#0f172a">canonicalize</text><text x="674" y="732" font-size="11" fill="#64748b">steps → actions</text>
+  <text x="674" y="711" font-size="13.5" font-weight="700" fill="#0f172a">Action mapping</text><text x="674" y="732" font-size="11" fill="#64748b">steps → actions</text>
   <rect x="838" y="684" width="160" height="66" rx="8" fill="#fbfaff" stroke="#cbb8ee" stroke-width="1.3"/>
-  <text x="852" y="711" font-size="13.5" font-weight="700" fill="#0f172a">alignment</text><text x="852" y="732" font-size="11" fill="#64748b">DP · recall / prec</text>
+  <text x="852" y="711" font-size="13.5" font-weight="700" fill="#0f172a">Run alignment</text><text x="852" y="732" font-size="11" fill="#64748b">Recall and precision</text>
   <rect x="1016" y="684" width="160" height="66" rx="8" fill="#fbfaff" stroke="#cbb8ee" stroke-width="1.3"/>
-  <text x="1030" y="711" font-size="13.5" font-weight="700" fill="#0f172a">milestones</text><text x="1030" y="732" font-size="11" fill="#64748b">first edit · valid</text>
+  <text x="1030" y="711" font-size="13.5" font-weight="700" fill="#0f172a">Milestones</text><text x="1030" y="732" font-size="11" fill="#64748b">First edit · validation</text>
   <polyline points="820,717 836,717" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#ah-grey)"/>
   <polyline points="998,717 1014,717" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#ah-grey)"/>
   <rect x="660" y="766" width="160" height="66" rx="8" fill="#fbfaff" stroke="#cbb8ee" stroke-width="1.3"/>
-  <text x="674" y="793" font-size="13.5" font-weight="700" fill="#0f172a">divergence</text><text x="674" y="814" font-size="11" fill="#64748b">patterns · cost</text>
+  <text x="674" y="793" font-size="13.5" font-weight="700" fill="#0f172a">Differences</text><text x="674" y="814" font-size="11" fill="#64748b">patterns · cost</text>
   <rect x="838" y="766" width="160" height="66" rx="8" fill="#fbfaff" stroke="#cbb8ee" stroke-width="1.3"/>
-  <text x="852" y="793" font-size="13.5" font-weight="700" fill="#0f172a">anchor</text><text x="852" y="814" font-size="11" fill="#64748b">patch grounding</text>
+  <text x="852" y="793" font-size="13.5" font-weight="700" fill="#0f172a">Reference patch</text><text x="852" y="814" font-size="11" fill="#64748b">Match edits to the patch</text>
   <rect x="1016" y="766" width="160" height="66" rx="8" fill="#fbfaff" stroke="#cbb8ee" stroke-width="1.3"/>
-  <text x="1030" y="793" font-size="13.5" font-weight="700" fill="#0f172a">eval_layers</text><text x="1030" y="814" font-size="11" fill="#64748b">verdict layers</text>
+  <text x="1030" y="793" font-size="13.5" font-weight="700" fill="#0f172a">Evaluation</text><text x="1030" y="814" font-size="11" fill="#64748b">Outcome evidence</text>
   <polyline points="820,799 836,799" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#ah-grey)"/>
   <polyline points="998,799 1014,799" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#ah-grey)"/>
 
   <!-- Built-in evaluation is core, including saved imports and offline HTML. -->
   <rect x="40" y="866" width="1160" height="120" rx="10" fill="#ffffff" stroke="#8b5cf6" stroke-width="1.5"/>
-  <text x="60" y="891" font-size="14" font-weight="700" fill="#6b3fd4">AWE · bundled engine</text>
-  <text x="400" y="891" font-size="12" fill="#64748b">agent-trajviz-awe</text>
-  <text x="650" y="891" font-size="11.5" fill="#64748b">native inspection · optional references and judging</text>
+  <text x="60" y="891" font-size="14" font-weight="700" fill="#6b3fd4">Agent Workflow Evaluation (AWE)</text>
+    <text x="650" y="891" font-size="11.5" fill="#64748b">trajectory inspection · optional references</text>
   <rect x="60" y="904" width="268" height="62" rx="8" fill="#fbfaff" stroke="#cbb8ee" stroke-width="1.3"/>
   <text x="76" y="929" font-size="14" font-weight="700" fill="#0f172a">Saved analyses</text>
-  <text x="76" y="950" font-size="11.5" fill="#64748b">load_run · fingerprints</text>
+  <text x="76" y="950" font-size="11.5" fill="#64748b">Open case evidence</text>
   <rect x="344" y="904" width="268" height="62" rx="8" fill="#fbfaff" stroke="#cbb8ee" stroke-width="1.3"/>
   <text x="360" y="929" font-size="14" font-weight="700" fill="#0f172a">Evaluation engine</text>
-  <text x="360" y="950" font-size="11.5" fill="#64748b">catalog · isolated worker</text>
+  <text x="360" y="950" font-size="11.5" fill="#64748b">Evidence rules</text>
   <rect x="628" y="904" width="268" height="62" rx="8" fill="#fbfaff" stroke="#cbb8ee" stroke-width="1.3"/>
-  <text x="644" y="929" font-size="14" font-weight="700" fill="#0f172a">Explicit operations</text>
-  <text x="644" y="950" font-size="11.5" fill="#64748b">run_operation · reference data</text>
+  <text x="644" y="929" font-size="14" font-weight="700" fill="#0f172a">Optional attribution</text>
+  <text x="644" y="950" font-size="11.5" fill="#64748b">Reference evidence</text>
   <rect x="912" y="904" width="268" height="62" rx="8" fill="#fbfaff" stroke="#cbb8ee" stroke-width="1.3"/>
-  <text x="928" y="929" font-size="14" font-weight="700" fill="#0f172a">Safe exports</text>
+  <text x="928" y="929" font-size="14" font-weight="700" fill="#0f172a">Analysis exports</text>
   <text x="928" y="950" font-size="11.5" fill="#64748b">JSON · ZIP · offline HTML</text>
 
   <polyline points="190,544 190,556 28,556 28,935 58,935" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#ah-blue)"/>
   <polyline points="620,572 620,864" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#ah-blue)"/>
-  <!-- Analysis outputs share the public API; saved runs retain their own model. -->
-  <polyline points="320,850 320,858 336,858 336,1014 320,1014 320,1058" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#ah-blue)"/>
-  <polyline points="920,850 920,858 904,858 904,1014 920,1014 920,1058" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#ah-blue)"/>
-  <polyline points="620,986 620,1058" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#ah-blue)"/>
-  <rect x="286" y="1024" width="68" height="17" fill="#ffffff"/><text x="320" y="1037" font-size="12" fill="#2563eb" font-style="italic" text-anchor="middle">analyses</text>
-  <rect x="576" y="1024" width="88" height="17" fill="#ffffff"/><text x="620" y="1037" font-size="12" fill="#2563eb" font-style="italic" text-anchor="middle">AWE results</text>
-  <rect x="876" y="1024" width="88" height="17" fill="#ffffff"/><text x="920" y="1037" font-size="12" fill="#2563eb" font-style="italic" text-anchor="middle">comparisons</text>
+  <rect x="574" y="614" width="92" height="19" rx="4" fill="#f6f0ff"/><text x="620" y="627" font-size="11" fill="#2563eb" font-style="italic" text-anchor="middle">native evidence</text>
 
-  <g transform="translate(0 136)">
-  <!-- ============ 4. PUBLIC API ============ -->
-  <rect x="20" y="924" width="1200" height="150" rx="14" fill="#eef6ff" stroke="#9cc3f0" stroke-width="1.5" stroke-dasharray="4 4"/>
-  <circle cx="44" cy="950" r="11" fill="#1d4ed8"/><text x="44" y="955" font-size="13" font-weight="700" fill="#fff" text-anchor="middle">4</text>
-  <text x="64" y="955" font-size="15" font-weight="700" fill="#1d4ed8">PUBLIC API — import agent_trajviz (core: standard library only)</text>
-  <g>
-    <rect x="40" y="970" width="180" height="76" rx="10" fill="#ffffff" stroke="#5b8def" stroke-width="1.5"/>
-    <text x="56" y="995" font-size="14" font-weight="700" fill="#0f172a">Trajectory</text>
-    <text x="56" y="1015" font-size="11" fill="#64748b">metrics · health · agents</text>
-    <text x="56" y="1032" font-size="11" fill="#64748b">to_dict · from_dict</text>
-    <rect x="236" y="970" width="180" height="76" rx="10" fill="#ffffff" stroke="#5b8def" stroke-width="1.5"/>
-    <text x="252" y="995" font-size="14" font-weight="700" fill="#0f172a">views</text>
-    <text x="252" y="1015" font-size="11" fill="#64748b">chart + table data</text>
-    <text x="252" y="1032" font-size="11" fill="#64748b">VIEW_CATALOG · view(id)</text>
-    <rect x="432" y="970" width="180" height="76" rx="10" fill="#ffffff" stroke="#5b8def" stroke-width="1.5"/>
-    <text x="448" y="995" font-size="14" font-weight="700" fill="#0f172a">JSON + schemas</text>
-    <text x="448" y="1015" font-size="11" fill="#64748b">export_json · --json</text>
-    <text x="448" y="1032" font-size="11" fill="#64748b">view_schema(id)</text>
-    <rect x="628" y="970" width="180" height="76" rx="10" fill="#ffffff" stroke="#5b8def" stroke-width="1.5"/>
-    <text x="644" y="995" font-size="14" font-weight="700" fill="#0f172a">compare</text>
-    <text x="644" y="1015" font-size="11" fill="#64748b">compare · compare_runs</text>
-    <text x="644" y="1032" font-size="11" fill="#64748b">label_views · run groups</text>
-    <rect x="824" y="970" width="180" height="76" rx="10" fill="#ffffff" stroke="#5b8def" stroke-width="1.5"/>
-    <text x="840" y="995" font-size="14" font-weight="700" fill="#0f172a">awe</text>
-    <text x="840" y="1015" font-size="11" fill="#64748b">load_run · run_operation</text>
-    <text x="840" y="1032" font-size="11" fill="#64748b">SavedRun · write_report</text>
-    <rect x="1020" y="970" width="180" height="76" rx="10" fill="#ffffff" stroke="#5b8def" stroke-width="1.5" stroke-dasharray="5 3"/>
-    <text x="1036" y="995" font-size="14" font-weight="700" fill="#0f172a">extend</text>
-    <text x="1036" y="1015" font-size="11" fill="#64748b">register_view · figures</text>
-    <text x="1036" y="1032" font-size="11" fill="#64748b">load_plugins()</text>
-  </g>
-  <text x="40" y="1064" font-size="11.5" fill="#64748b">Dashboards and public views share trajectory data. AWE retains complete saved evidence in SavedRun.</text>
-
-  <!-- public API -> optional layers -->
-  <polyline points="210,1074 210,1114" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#ah-blue)"/>
-  <rect x="176" y="1086" width="68" height="17" fill="#ffffff"/><text x="210" y="1099" font-size="12" fill="#2563eb" font-style="italic" text-anchor="middle">views</text>
-  <polyline points="620,1074 620,1114" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#ah-blue)"/>
-  <rect x="586" y="1086" width="68" height="17" fill="#ffffff"/><text x="620" y="1099" font-size="12" fill="#2563eb" font-style="italic" text-anchor="middle">views</text>
-  <polyline points="1040,1074 1040,1114" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#ah-blue)"/>
-  <rect x="996" y="1086" width="88" height="17" fill="#ffffff"/><text x="1040" y="1099" font-size="12" fill="#2563eb" font-style="italic" text-anchor="middle">comparisons</text>
-
-  <!-- ============ 5. PRESENTATION ============ -->
-  <rect x="20" y="1114" width="1200" height="222" rx="14" fill="#fff4ea" stroke="#f2cea8" stroke-width="1.5" stroke-dasharray="4 4"/>
-  <circle cx="44" cy="1140" r="11" fill="#e07b39"/><text x="44" y="1145" font-size="13" font-weight="700" fill="#fff" text-anchor="middle">5</text>
-  <text x="64" y="1145" font-size="15" font-weight="700" fill="#c25f1f">OPTIONAL LAYERS — extras charts · app · llm</text>
-
-  <!-- Rendering -->
-  <rect x="40" y="1160" width="340" height="160" rx="10" fill="#ffffff" stroke="#e07b39" stroke-width="1.5"/>
-  <text x="60" y="1186" font-size="14" font-weight="700" fill="#c25f1f">figures · report · [charts]</text>
-  <rect x="60" y="1198" width="300" height="34" rx="7" fill="#fffaf4" stroke="#f0c79b" stroke-width="1.2"/><text x="76" y="1220" font-size="12.5" fill="#0f172a"><tspan font-weight="700">figures.figure(view)</tspan> · Plotly</text>
-  <rect x="60" y="1238" width="300" height="34" rx="7" fill="#fffaf4" stroke="#f0c79b" stroke-width="1.2"/><text x="76" y="1260" font-size="12.5" fill="#0f172a"><tspan font-weight="700">write_report()</tspan> · HTML report</text>
-  <rect x="60" y="1278" width="300" height="34" rx="7" fill="#fffaf4" stroke="#f0c79b" stroke-width="1.2"/><text x="76" y="1300" font-size="12.5" fill="#0f172a"><tspan font-weight="700">register_figure()</tspan> · your charts</text>
-
-  <!-- Dashboard -->
-  <rect x="400" y="1160" width="440" height="160" rx="10" fill="#ffffff" stroke="#e07b39" stroke-width="1.5"/>
-  <text x="420" y="1186" font-size="14" font-weight="700" fill="#c25f1f">Insight dashboard · [app]</text>
-  <g font-size="12.5">
-    <rect x="420" y="1198" width="124" height="24" rx="12" fill="#fffaf4" stroke="#e0913a" stroke-width="1.3"/><text x="482" y="1214" text-anchor="middle" fill="#0f172a">Overview</text>
-    <rect x="554" y="1198" width="124" height="24" rx="12" fill="#fffaf4" stroke="#e0913a" stroke-width="1.3"/><text x="616" y="1214" text-anchor="middle" fill="#0f172a">AWE</text>
-    <rect x="688" y="1198" width="124" height="24" rx="12" fill="#fffaf4" stroke="#e0913a" stroke-width="1.3"/><text x="750" y="1214" text-anchor="middle" fill="#0f172a">Comparison</text>
-    <rect x="420" y="1226" width="124" height="24" rx="12" fill="#fffaf4" stroke="#e0913a" stroke-width="1.3"/><text x="482" y="1242" text-anchor="middle" fill="#0f172a">Workflow</text>
-    <rect x="554" y="1226" width="124" height="24" rx="12" fill="#fffaf4" stroke="#e0913a" stroke-width="1.3"/><text x="616" y="1242" font-size="11.5" text-anchor="middle" fill="#0f172a">Prompt Evolution</text>
-    <rect x="688" y="1226" width="124" height="24" rx="12" fill="#fffaf4" stroke="#e0913a" stroke-width="1.3"/><text x="750" y="1242" text-anchor="middle" fill="#0f172a">Raw Data</text>
-    <rect x="420" y="1254" width="124" height="24" rx="12" fill="#fffaf4" stroke="#e0913a" stroke-width="1.3"/><text x="482" y="1270" text-anchor="middle" fill="#0f172a">Views (optional)</text>
-  </g>
-  <text x="420" y="1289" font-size="11.5" fill="#64748b">AI Trajectory Analysis sidebar · Settings</text>
-  <text x="420" y="1308" font-size="11.5" fill="#64748b">agent-trajviz · 127.0.0.1:7860</text>
-
-  <!-- Converge standalone -->
-  <rect x="860" y="1160" width="360" height="160" rx="10" fill="#ffffff" stroke="#e07b39" stroke-width="1.5"/>
-  <text x="880" y="1186" font-size="14" font-weight="700" fill="#c25f1f">Converge · CLI and [app]</text>
-  <rect x="880" y="1198" width="160" height="52" rx="8" fill="#fffaf4" stroke="#f0c79b" stroke-width="1.2"/><text x="896" y="1220" font-size="13" font-weight="700" fill="#0f172a">Gradio app</text><text x="896" y="1238" font-size="11" fill="#64748b">before / after</text>
-  <rect x="1052" y="1198" width="152" height="52" rx="8" fill="#fffaf4" stroke="#f0c79b" stroke-width="1.2"/><text x="1068" y="1220" font-size="13" font-weight="700" fill="#0f172a">CLI</text><text x="1068" y="1238" font-size="11" fill="#64748b">pairwise</text>
-  <rect x="880" y="1258" width="160" height="52" rx="8" fill="#fffaf4" stroke="#f0c79b" stroke-width="1.2"/><text x="896" y="1280" font-size="13" font-weight="700" fill="#0f172a">batch</text><text x="896" y="1298" font-size="11" fill="#64748b">manifest</text>
-  <rect x="1052" y="1258" width="152" height="52" rx="8" fill="#fffaf4" stroke="#f0c79b" stroke-width="1.2"/><text x="1068" y="1280" font-size="13" font-weight="700" fill="#0f172a">intervention</text><text x="1068" y="1298" font-size="11" fill="#64748b">guardrails</text>
-
-  <!-- Legend -->
-  <g font-size="12.5" fill="#334155">
-    <polyline points="40,1370 74,1370" fill="none" stroke="#2563eb" stroke-width="2.5" marker-end="url(#ah-blue)"/><text x="86" y="1374">Trajectory data / processing flow</text>
-    <polyline points="336,1370 370,1370" fill="none" stroke="#17a673" stroke-width="2.5" stroke-dasharray="6 4" marker-end="url(#ah-green)"/><text x="382" y="1374">Semantic labels (optional)</text>
-    <polyline points="612,1370 646,1370" fill="none" stroke="#64748b" stroke-width="2.5" marker-end="url(#ah-grey)"/><text x="658" y="1374">Internal / render flow</text>
-    <rect x="850" y="1362" width="34" height="16" rx="4" fill="#ffffff" stroke="#5b8def" stroke-width="1.5" stroke-dasharray="5 3"/><text x="896" y="1374">Registered by you (formats, views, figures)</text>
   </g>
   </g>
+<path d="M1045 751h21V349h23" fill="none" stroke="#2563eb" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ah-blue)"/>
+<g id="public-api">
+<rect x="1090" y="103" width="422" height="347" rx="14" fill="#eef6ff" stroke="#9cc3f0" stroke-width="1.4" stroke-dasharray="4 4"/>
+<circle cx="1114" cy="131" r="11" fill="#1d4ed8"/><text x="1114" y="136" font-size="13" font-weight="700" fill="#fff" text-anchor="middle">4</text><text x="1134" y="136" font-size="15" font-weight="700" fill="#1d4ed8">PUBLIC API</text>
+<rect x="1110" y="154" width="182" height="79" rx="10" fill="#fff" stroke="#90b2ef" stroke-width="1.4"/>
+<text x="1123" y="185" font-size="15" font-weight="700" fill="#0f172a">Trajectory</text>
+<text x="1123" y="208" font-size="12" font-weight="400" fill="#475569">Steps, tools and usage</text>
+<rect x="1310" y="154" width="182" height="79" rx="10" fill="#fff" stroke="#90b2ef" stroke-width="1.4"/>
+<text x="1323" y="185" font-size="15" font-weight="700" fill="#0f172a">Views</text>
+<text x="1323" y="208" font-size="12" font-weight="400" fill="#475569">Charts and tables</text>
+<rect x="1110" y="249" width="182" height="79" rx="10" fill="#fff" stroke="#90b2ef" stroke-width="1.4"/>
+<text x="1123" y="280" font-size="15" font-weight="700" fill="#0f172a">JSON and schemas</text>
+<text x="1123" y="303" font-size="12" font-weight="400" fill="#475569">Exportable evidence</text>
+<rect x="1310" y="249" width="182" height="79" rx="10" fill="#fff" stroke="#90b2ef" stroke-width="1.4"/>
+<text x="1323" y="280" font-size="15" font-weight="700" fill="#0f172a">Comparison</text>
+<text x="1323" y="303" font-size="12" font-weight="400" fill="#475569">Pairwise and batch runs</text>
+<rect x="1110" y="344" width="182" height="79" rx="10" fill="#fff" stroke="#90b2ef" stroke-width="1.4"/>
+<text x="1123" y="375" font-size="15" font-weight="700" fill="#0f172a">Saved AWE</text>
+<text x="1123" y="398" font-size="12" font-weight="400" fill="#475569">Cases, graphs and reports</text>
+<rect x="1310" y="344" width="182" height="79" rx="10" fill="#fff" stroke="#90b2ef" stroke-width="1.4" stroke-dasharray="4 4"/>
+<text x="1323" y="375" font-size="15" font-weight="700" fill="#0f172a">Extensions</text>
+<text x="1323" y="398" font-size="12" font-weight="400" fill="#475569">Custom formats and views</text>
+</g>
+<path d="M1301 450v48" fill="none" stroke="#2563eb" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ah-blue)"/>
+<g id="presentation">
+<rect x="1090" y="500" width="422" height="499" rx="14" fill="#fff4ea" stroke="#f2cea8" stroke-width="1.4" stroke-dasharray="4 4"/>
+<circle cx="1114" cy="527" r="11" fill="#a7501d"/><text x="1114" y="532" font-size="13" font-weight="700" fill="#fff" text-anchor="middle">5</text><text x="1134" y="532" font-size="15" font-weight="700" fill="#a7501d">PRESENTATION AND EXPORT</text>
+<rect x="1110" y="554" width="382" height="108" rx="10" fill="#fff" stroke="#e6a26d" stroke-width="1.4"/>
+<text x="1127" y="583" font-size="15" font-weight="700" fill="#a7501d">Charts and reports</text>
+<rect x="1127.0" y="602" width="170.0" height="27" rx="7" fill="#fffaf4" stroke="#e8b077" stroke-width="1.4"/><text x="1212.0" y="620.5" font-size="11.8" font-weight="400" fill="#0f172a" text-anchor="middle">Interactive charts</text><rect x="1305.0" y="602" width="170.0" height="27" rx="7" fill="#fffaf4" stroke="#e8b077" stroke-width="1.4"/><text x="1390.0" y="620.5" font-size="11.8" font-weight="400" fill="#0f172a" text-anchor="middle">Offline HTML</text>
+<rect x="1110" y="677" width="382" height="149" rx="10" fill="#fff" stroke="#e6a26d" stroke-width="1.4"/>
+<text x="1127" y="706" font-size="15" font-weight="700" fill="#a7501d">Insight dashboard</text>
+<rect x="1127.0" y="719" width="110.66666666666667" height="27" rx="7" fill="#fffaf4" stroke="#e8b077" stroke-width="1.4"/><text x="1182.3333333333333" y="737.5" font-size="11.8" font-weight="400" fill="#0f172a" text-anchor="middle">Overview</text><rect x="1245.6666666666667" y="719" width="110.66666666666667" height="27" rx="7" fill="#fffaf4" stroke="#e8b077" stroke-width="1.4"/><text x="1301.0" y="737.5" font-size="11.8" font-weight="400" fill="#0f172a" text-anchor="middle">Workflow</text><rect x="1364.3333333333333" y="719" width="110.66666666666667" height="27" rx="7" fill="#fffaf4" stroke="#e8b077" stroke-width="1.4"/><text x="1419.6666666666665" y="737.5" font-size="11.8" font-weight="400" fill="#0f172a" text-anchor="middle">Prompt Evolution</text><rect x="1127.0" y="754" width="110.66666666666667" height="27" rx="7" fill="#fffaf4" stroke="#e8b077" stroke-width="1.4"/><text x="1182.3333333333333" y="772.5" font-size="11.8" font-weight="400" fill="#0f172a" text-anchor="middle">AWE</text><rect x="1245.6666666666667" y="754" width="110.66666666666667" height="27" rx="7" fill="#fffaf4" stroke="#e8b077" stroke-width="1.4"/><text x="1301.0" y="772.5" font-size="11.8" font-weight="400" fill="#0f172a" text-anchor="middle">Comparison</text><rect x="1364.3333333333333" y="754" width="110.66666666666667" height="27" rx="7" fill="#fffaf4" stroke="#e8b077" stroke-width="1.4"/><text x="1419.6666666666665" y="772.5" font-size="11.8" font-weight="400" fill="#0f172a" text-anchor="middle">Raw Data</text>
+<text x="1127" y="809" font-size="12" font-weight="400" fill="#475569">Optional AI analysis · Issues JSON</text>
+<rect x="1110" y="841" width="382" height="137" rx="10" fill="#fff" stroke="#e6a26d" stroke-width="1.4"/>
+<text x="1127" y="870" font-size="15" font-weight="700" fill="#a7501d">Converge dashboard and CLI</text>
+<rect x="1127.0" y="887" width="170.0" height="27" rx="7" fill="#fffaf4" stroke="#e8b077" stroke-width="1.4"/><text x="1212.0" y="905.5" font-size="11.8" font-weight="400" fill="#0f172a" text-anchor="middle">Pairwise comparison</text><rect x="1305.0" y="887" width="170.0" height="27" rx="7" fill="#fffaf4" stroke="#e8b077" stroke-width="1.4"/><text x="1390.0" y="905.5" font-size="11.8" font-weight="400" fill="#0f172a" text-anchor="middle">Batch comparison</text><rect x="1127.0" y="922" width="170.0" height="27" rx="7" fill="#fffaf4" stroke="#e8b077" stroke-width="1.4"/><text x="1212.0" y="940.5" font-size="11.8" font-weight="400" fill="#0f172a" text-anchor="middle">Reference patches</text><rect x="1305.0" y="922" width="170.0" height="27" rx="7" fill="#fffaf4" stroke="#e8b077" stroke-width="1.4"/><text x="1390.0" y="940.5" font-size="11.8" font-weight="400" fill="#0f172a" text-anchor="middle">Regression checks</text>
+</g>
+<path d="M25 1030h27" fill="none" stroke="#2563eb" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ah-blue)"/>
+<text x="64" y="1035" font-size="12" font-weight="400" fill="#334155">Trajectory flow</text>
+<path d="M242 1030h27" fill="none" stroke="#7848ad" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ah-purple)"/>
+<text x="281" y="1035" font-size="12" font-weight="400" fill="#334155">TrajViz-Obs handoff</text>
+<path d="M488 1030h27" fill="none" stroke="#17a673" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#ah-green)"/>
+<text x="527" y="1035" font-size="12" font-weight="400" fill="#334155">Optional step labels</text>
+<path d="M748 1030h27" fill="none" stroke="#64748b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#ah-grey)"/>
+<text x="787" y="1035" font-size="12" font-weight="400" fill="#334155">Internal processing</text>
+<rect x="984" y="1023" width="27" height="14" rx="4" fill="#fff" stroke="#5b8def" stroke-width="1.4" stroke-dasharray="4 4"/>
+<text x="1023" y="1035" font-size="12" font-weight="400" fill="#334155">Custom extensions</text>
+<a href="https://github.com/rshu/TrajViz/tree/ae5fbcdd59c2ccf3bb19659c0f9ca48957a22d18"><text x="25" y="1070" font-size="12" font-weight="400" fill="#315dc1">TrajViz source</text></a>
+<a href="https://github.com/rshu/TrajViz-Obs#use"><text x="131" y="1070" font-size="12" font-weight="400" fill="#315dc1">TrajViz-Obs documentation</text></a>
+<text x="1512" y="1070" font-size="12" font-weight="400" fill="#475569" text-anchor="end">Saved OTLP supplies telemetry views</text>
 </svg>
