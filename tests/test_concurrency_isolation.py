@@ -299,7 +299,7 @@ class _SyntheticExportsMixin:
         dsh_dir.mkdir()
         _write_dsh(dsh_dir / "session.jsonl", input_tokens=100)
         cls.files += [str(pi), str(dsh_dir / "session.jsonl")]
-        for name in ("codearts_minimal.json", "cursor_minimal.json", "icode_minimal.json"):
+        for name in ("codearts_minimal.json", "cursor_minimal.json"):
             candidate = _REPO_FIXTURES / name
             if candidate.is_file():
                 cls.files.append(str(candidate))

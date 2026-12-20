@@ -191,9 +191,9 @@ Review bundle and masked replay content before sharing.
 | Cursor | CLI `stream-json` or a consolidated Agent family with Composer metadata. Reported CLI turn usage is shown separately from estimated step counts. |
 | OpenCode | Native v1 and v2 session exports and collected parent and child families. |
 | Pi | Native JSONL, single-session ZIP, or JSON progress stream. Session files use the active history branch. |
-| DeepSeek Harness | Native directories, `session.jsonl`, versioned `session.vN.jsonl[.zstd]`, and legacy exports. A directory selects the highest numbered generation. |
+| DeepSeek Harness | Native directories, `session.jsonl`, versioned `session.vN.jsonl[.zstd]`, session-family ZIPs, `dsh headless --json` streams, and legacy exports. A directory selects the highest numbered generation. |
 | ATIF | ATIF-v1.0 through v1.8 JSON or an explicit family ZIP with a root `atif-family.json` and SHA-256 hashes for included documents. |
-| Other inputs | CodeArts AgentKernel, CodeAgent, ICode Chrys, and normalized TrajViz JSON. |
+| Other inputs | CodeArts AgentKernel, CodeAgent, and normalized TrajViz JSON. |
 
 Session files and ZIP containers have a 256 MiB default limit. Set
 `TRAJVIZ_MAX_SOURCE_BYTES` for larger files. Dashboard uploads also observe

@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import pytest
 
-_FIXTURE = Path(__file__).parent / "fixtures" / "icode_minimal.json"
+_FIXTURE = Path(__file__).parent / "fixtures" / "cursor_minimal.json"
 
 
 @pytest.fixture(scope="module")

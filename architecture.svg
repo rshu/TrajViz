@@ -49,8 +49,8 @@
   <text x="528" y="174" font-size="11" fill="#64748b">AgentKernel export</text>
 
   <rect x="748" y="140" width="216" height="42" rx="8" fill="#ffffff" stroke="#bcd0f0" stroke-width="1.5"/>
-  <text x="764" y="157" font-size="14" font-weight="700" fill="#0f172a">ICode</text>
-  <text x="764" y="174" font-size="11" fill="#64748b">Expanded session export</text>
+  <text x="764" y="157" font-size="14" font-weight="700" fill="#0f172a">ATIF</text>
+  <text x="764" y="174" font-size="11" fill="#64748b">ATIF v1.0–v1.8 · family zip</text>
 
   <rect x="984" y="140" width="216" height="42" rx="8" fill="#ffffff" stroke="#bcd0f0" stroke-width="1.5"/>
   <text x="1000" y="157" font-size="14" font-weight="700" fill="#0f172a">CodeAgent</text>

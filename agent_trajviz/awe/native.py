@@ -74,7 +74,7 @@ def _native_candidate(path: Path):
         raise ValueError("AWE requires native transcript and benchmark evidence")
     if run.format == "claude_code" and path.suffix != ".jsonl":
         return None
-    if run.format not in {"claude_code", "codex", "cursor", "opencode", "pi", "dsh", "codearts", "icode"}:
+    if run.format not in {"claude_code", "codex", "cursor", "opencode", "pi", "dsh", "codearts"}:
         return None
     return run
 

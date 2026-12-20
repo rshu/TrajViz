@@ -25,7 +25,7 @@ from agent_trajviz import views as views_mod
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 CC = FIXTURES / "native_claude_code"
 RUNS = [CC / "django__django-11477.jsonl", CC / "astropy__astropy-13033.jsonl",
-        FIXTURES / "codearts_minimal.json", FIXTURES / "cursor_minimal.json", FIXTURES / "icode_minimal.json"]
+        FIXTURES / "codearts_minimal.json", FIXTURES / "cursor_minimal.json"]
 T0 = 1_700_000_000_000
 
 # Runs at the edges: one step, no tokens or timing, failures, sub-agents, a compaction.

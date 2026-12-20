@@ -15,7 +15,7 @@ import agent_trajviz as tv
 from agent_trajviz import plugins
 
 FIXTURES = Path(__file__).parent / "fixtures"
-NATIVE = ["codeagent_minimal.json", "codearts_minimal.json", "cursor_minimal.json", "icode_minimal.json",
+NATIVE = ["codeagent_minimal.json", "codearts_minimal.json", "cursor_minimal.json",
           "claude_current/session-current.jsonl", "codex_current/root.jsonl", "otlp/manifest.json"]
 
 

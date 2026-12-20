@@ -139,7 +139,7 @@ def test_malformed_native_display_id_does_not_replace_exact_charge_location_or_a
     assert fact["source_refs"] == [{"raw_index": 7, "json_pointer": "/messages/7/info/cost"}]
 
 
-@pytest.mark.parametrize("filename", ["icode_minimal.json", "codearts_minimal.json", "codeagent_minimal.json"])
+@pytest.mark.parametrize("filename", ["codearts_minimal.json", "codeagent_minimal.json"])
 def test_shared_metadata_helpers_do_not_declare_opencode_charges_for_other_formats(filename):
     run = tv.load(Path(__file__).parent / "fixtures" / filename)
     assert not any("_charge_evidence" in step for step in run.steps)

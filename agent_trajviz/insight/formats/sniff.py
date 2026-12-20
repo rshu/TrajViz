@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-_OBJECT_FORMATS = frozenset({"atif", "codeagent", "codearts", "cursor", "icode", "opencode", "otlp"})
+_OBJECT_FORMATS = frozenset({"atif", "codeagent", "codearts", "cursor", "opencode", "otlp"})
 _EVENT_FORMATS = frozenset({"claude_code", "cursor", "codex", "pi", "dsh"})
 _FORMAT_STAMPS = {
     "atif": "_atif_format",
@@ -11,12 +11,10 @@ _FORMAT_STAMPS = {
     "codeagent": "_codeagent_format",
     "codearts": "_codearts_format",
     "cursor": "_cursor_format",
-    "icode": "_icode_format",
     "codex": "_codex_format",
     "pi": "_pi_format",
     "dsh": "_dsh_format",
 }
-_CHRYS_EXPANDED_FORMAT = "chrys-expanded-session-v1"
 
 
 def _looks_like_atif_object(raw: dict) -> bool:
@@ -165,40 +163,6 @@ def _detect_event_stream_format(events: list) -> str:
     return "unknown"
 
 
-def _looks_like_icode_object(raw: dict) -> bool:
-    """True when a JSON object is an ICode / Chrys expanded session.
-
-    Distinct from OpenCode ``info + messages``: ICode uses ``meta`` +
-    ``state.messages`` with ``contents`` arrays, and stamps
-    ``_chrys_export.format = chrys-expanded-session-v1``.
-    """
-    export = raw.get("_chrys_export")
-    state = raw.get("state")
-    if isinstance(export, dict) and export.get("format") == _CHRYS_EXPANDED_FORMAT:
-        # The marker vouches for the dialect, not for the shape: a file that
-        # carries it without ICode's `state.messages` list used to be claimed
-        # anyway and handed to a converter that could only produce nothing.
-        return isinstance(state, dict) and isinstance(state.get("messages"), list)
-    meta = raw.get("meta")
-    if not isinstance(meta, dict) or not isinstance(state, dict):
-        return False
-    session_id = meta.get("session_id")
-    messages = state.get("messages")
-    if not (isinstance(session_id, str) and session_id and isinstance(messages, list)):
-        return False
-    for message in messages[:8]:
-        if not isinstance(message, dict):
-            continue
-        contents = message.get("contents")
-        if not isinstance(contents, list):
-            continue
-        if message.get("type") == "message":
-            return True
-        if message.get("role") in ("user", "assistant", "tool"):
-            return True
-    return False
-
-
 def _detect_object_format(raw: dict) -> str:
     """Detect format of a parsed JSON object (raw export or already-converted)."""
     from .otlp import looks_like_otlp_payload
@@ -217,8 +181,6 @@ def _detect_object_format(raw: dict) -> str:
         return "pi"
     if raw.get("_dsh_format") is True:
         return "dsh"
-    if raw.get("_icode_format") is True:
-        return "icode"
     if raw.get("_codeagent_format") is True:
         return "codeagent"
     if raw.get("_cursor_format") is True:
@@ -263,10 +225,6 @@ def _detect_object_format(raw: dict) -> str:
         and isinstance(raw.get("messages"), list)
     ):
         return "codearts"
-    # ICode before OpenCode: converted ICode files keep ``info + messages``
-    # plus ``_chrys_export``, and must not be mislabeled as OpenCode.
-    if _looks_like_icode_object(raw):
-        return "icode"
     if isinstance(raw.get("info"), dict) and isinstance(raw.get("messages"), list):
         return "opencode"
     return "unknown"

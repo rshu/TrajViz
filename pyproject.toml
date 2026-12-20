@@ -7,7 +7,7 @@ build-backend = "hatchling.build"
 name = "agent-trajviz"
 # Single source: agent_trajviz/__init__.py (see [tool.hatch.version]).
 dynamic = ["version"]
-description = "Analyze Claude Code, Cursor, OpenCode, CodeAgent, CodeArts, ICode, Codex CLI, Pi, and DeepSeek Harness sessions and saved Claude Code OpenTelemetry captures. Export metrics and charts as JSON or explore them in optional dashboards."
+description = "Analyze Claude Code, Cursor, OpenCode, CodeAgent, CodeArts, Codex CLI, Pi, and DeepSeek Harness sessions and saved Claude Code OpenTelemetry captures. Export metrics and charts as JSON or explore them in optional dashboards."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]

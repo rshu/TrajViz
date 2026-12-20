@@ -28,7 +28,6 @@ from .formats.codeagent import _convert_codeagent_to_internal
 from .formats.codearts import _convert_codearts_metadata
 from .formats.codex import _convert_codex_to_internal
 from .formats.cursor import _convert_cursor_to_internal
-from .formats.icode import _convert_icode_to_internal
 from .formats.common import (  # noqa: F401  (re-exported public / test API)
     _classify_tool_error,
     _iso_to_epoch_ms,
@@ -117,7 +116,6 @@ FORMAT_LABELS = {
     "cursor": "Cursor",
     "codeagent": "CodeAgent",
     "codearts": "CodeArts",
-    "icode": "ICode",
     "opencode": "OpenCode",
     "codex": "Codex CLI",
     "pi": "Pi",
@@ -226,7 +224,7 @@ def detect_format(raw: Any) -> str:
     """Detect trajectory format from parsed content.
 
     Accepts a JSON object or an event array. Returns ``claude_code``,
-    ``opencode``, ``codeagent``, ``codearts``, ``cursor``, ``icode``, ``codex``,
+    ``opencode``, ``codeagent``, ``codearts``, ``cursor``, ``codex``,
     ``pi``, ``dsh``, ``atif``, or ``unknown``.
     """
     if isinstance(raw, list):
@@ -365,8 +363,6 @@ def _apply_format(payload: Any, fmt: str, *, source_path: str | None = None) -> 
                 "session from the CodeArts SQLite database instead."
             }
         return _convert_codearts_metadata(payload)
-    if fmt == "icode":
-        return _convert_icode_to_internal(payload)
     if fmt == "cursor":
         return _convert_cursor_to_internal(payload)
     if fmt == "opencode":
@@ -732,7 +728,7 @@ def _load_trajectory_unguarded(file_path: str, format_hint: str | None = None) -
     if reason == "mismatch":
         return _format_mismatch_error(hint or "", detected)
 
-    if fmt in {"opencode", "codearts", "icode"}:
+    if fmt in {"opencode", "codearts"}:
         _discard_native_evidence_claims(payload)
     result = _apply_format(payload, fmt, source_path=file_path)
     merged_sources = result.pop("_dsh_merged_sources", None)

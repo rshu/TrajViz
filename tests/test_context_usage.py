@@ -525,7 +525,7 @@ class OccupancyEvidenceReadTests(unittest.TestCase):
         fixtures = Path(__file__).parent / "fixtures"
         sources = {name: tv.load(fixtures / name).steps for name in (
             "claude_current/session-current.jsonl", "codex_current/root.jsonl", "otlp",
-            "icode_minimal.json", "cursor_minimal.json", "codeagent_minimal.json",
+            "cursor_minimal.json", "codeagent_minimal.json",
             "codearts_minimal.json", "dsh_native_v4/root/session.v4.jsonl",
         )}
         sources["opencode"] = parse_steps({"messages": [{"info": {"role": "assistant", "tokens": {

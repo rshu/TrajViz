@@ -33,7 +33,7 @@ MAX_MATCH_FIELDS = 32
 _MAX_RECORDING = 134_217_728
 _MAX_NOTES = 1_048_576
 _RUN_TASK_PATHS = frozenset({"/recording/raw/input", "/recording/raw/output"})
-_KNOWN_FORMATS = frozenset({"custom", "opencode", "claude_code", "codex", "pi", "atif", "otlp", "codearts", "codeagent", "cursor", "cursor_cli", "dsh", "icode"})
+_KNOWN_FORMATS = frozenset({"custom", "opencode", "claude_code", "codex", "pi", "atif", "otlp", "codearts", "codeagent", "cursor", "cursor_cli", "dsh"})
 _SAFE_KEYS = frozenset({"type", "schema_version", "format", "format_label", "source", "sha256", "warnings", "tokens_estimated",
     "import_report", "steps", "raw", "telemetry", "metadata", "info", "parts", "text", "text_preview", "reasoning", "content",
     "tool_calls", "tool_name", "tool_id", "tool_call_count", "input", "output", "status", "error", "error_type", "tokens", "total",

@@ -495,7 +495,7 @@ def _diagnose_locked(*, agent, instance_id, source_path, fmt, expected_sha,
         return AttributionResult(False, mode="gold_free", agent=agent, instance_id=instance_id,
                                  reason="invalid instance id (must be a plain instance name)")
     native_agents = {"claude_code", "cursor", "opencode", "codex", "pi", "dsh", "deepseek_harness",
-                     "deepseek-harness", "codearts", "icode"}
+                     "deepseek-harness", "codearts"}
     declared_agent = ((config.TRAJECTORY_DIR / agent).is_dir()
                       and (config.DATA / f"eval_{agent}.json").is_file())
     if agent not in config.AGENTS and agent not in native_agents and not declared_agent:

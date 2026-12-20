@@ -507,7 +507,7 @@ def tool_chart_name(tc: dict) -> str:
     inp = tc.get("input")
     command = inp.get("command") if isinstance(inp, dict) else None
     if not (isinstance(command, str) and command.strip()):
-        # Split Chrys calls keep the intended command on the stub's title.
+        # Fall back to the tool call's title when input omits an explicit command.
         command = tc.get("title")
     if not (isinstance(command, str) and command.strip()):
         return name

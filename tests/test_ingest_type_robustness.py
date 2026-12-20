@@ -162,7 +162,7 @@ class SeededMutationSweepTests(unittest.TestCase):
     def _sources(self) -> list[tuple[str, object, bool]]:
         sources: list[tuple[str, object, bool]] = [("opencode.json", _opencode_doc(), False),
                                                   ("codex.jsonl", _codex_lines(), True)]
-        for name in ("icode_minimal.json", "cursor_minimal.json", "codearts_minimal.json"):
+        for name in ("cursor_minimal.json", "codearts_minimal.json"):
             sources.append((name, json.loads((_FIXTURES / name).read_text()), False))
         cc = _FIXTURES / "native_claude_code" / "django__django-11477.jsonl"
         sources.append(("cc.jsonl", [json.loads(line) for line in cc.read_text().splitlines()], True))

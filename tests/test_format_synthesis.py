@@ -1,11 +1,9 @@
-"""Realistic synthesized exports for the four formats added by PR #13.
+"""Realistic synthesized exports for the Cursor, DSH, and Pi formats.
 
-The repo ships only two hand-written minimal fixtures (``cursor_minimal.json``,
-``icode_minimal.json``) for ~2,900 lines of Cursor / ICode / DSH / Pi loader
-code, and no real export of those formats ships with the repository.  The exports
-built here are modelled on the structures the real producers emit — verified
-against live DeepSeek Harness ``session.jsonl`` logs, live Chrys/ICode
-``session.json`` state, and a live ``cursor_consolidator.py`` export — so they
+The repo ships only a minimal Cursor fixture (``cursor_minimal.json``) for
+Cursor / DSH / Pi loader code. The exports built here are modelled on the
+structures the real producers emit — verified against live DeepSeek Harness
+``session.jsonl`` logs and a live ``cursor_consolidator.py`` export — so they
 exercise multi-turn conversations, parallel tool calls, sub-agents, failures,
 unicode, JSON-string tool arguments and missing optional fields.
 
@@ -75,7 +73,7 @@ def _assert_token_accounting(case: unittest.TestCase, steps: list[dict], metrics
     minimum cover the disjoint components (fresh input, output, cache read) and
     must never exceed them by more than the reasoning count, whichever
     convention a format uses for reasoning-inside-output.  Formats that report
-    only a per-message total (ICode) are exempt from the upper bound.
+    only a per-message total are exempt from the upper bound.
     """
     for step in steps:
         tokens = step["tokens"]
@@ -479,222 +477,6 @@ class PiSyntheticExportTests(unittest.TestCase):
 
 
 # --------------------------------------------------------------------------
-# ICode / Chrys
-# --------------------------------------------------------------------------
-
-ICODE_SESSION_ID = "b6486c5d6d22"
-ICODE_CHILD_ID = "inv-explore-1"
-
-
-def _icode_msg(role, contents, props=None, message_id=""):
-    message = {"type": "message", "role": role, "contents": contents,
-               "additional_properties": props or {}}
-    if message_id:
-        message["message_id"] = message_id
-    return message
-
-
-def _icode_group(index, kind, tokens, created):
-    return {
-        "_group": {"id": f"group_msg_{index}", "kind": kind, "index": index,
-                   "token_count": tokens, "token_estimator_v": 4},
-        "_chrys_created_at": created,
-    }
-
-
-def icode_export() -> dict:
-    """A realistic Chrys expanded-session export with a nested sub-agent."""
-    child = {
-        "meta": {
-            "session_id": "child-sess-1",
-            "invocation_id": ICODE_CHILD_ID,
-            "parent_session_id": ICODE_SESSION_ID,
-            "parent_provider_call_id": "call_02_explore",
-            "agent_display_name": "explorer",
-            "agent_profile": "explore",
-            "model_id": "deepseek-v4-pro",
-            "model_provider": "openrouter",
-            "created_at": "2026-08-31T08:10:00+00:00",
-            "ended_at": "2026-08-31T08:12:30+00:00",
-        },
-        "state": {
-            "messages": [
-                _icode_msg("user", [{"type": "text", "text": "map the loaders"}],
-                           _icode_group(0, "user", 120, "2026-08-31T08:10:01+00:00")),
-                _icode_msg("assistant", [
-                    {"type": "function_call", "name": "grep", "call_id": "c-child-1",
-                     "arguments": '{"pattern": "detect_format"}',
-                     "additional_properties": {"_chrys_tool_kind": "search"}},
-                ], _icode_group(1, "tool_call", 60, "2026-08-31T08:10:02+00:00")),
-                _icode_msg("tool", [
-                    {"type": "function_result", "call_id": "c-child-1",
-                     "result": "loaders.py:94", "additional_properties": {}},
-                ], _icode_group(1, "tool_call", 30, None)),
-            ],
-            "last_usage": {"system_overhead_tokens": 500},
-        },
-    }
-    return {
-        "meta": {
-            "session_id": ICODE_SESSION_ID,
-            "generated_title": "Loader audit",
-            "primary_cwd": "/w/proj",
-            "agent_profile": "standard",
-            "model_id": "deepseek-v4-pro",
-            "model_provider": "openrouter",
-            "os_name": "darwin",
-            "app_version": "0.9.1",
-            "schema_version": 7,
-            "created_at": "2026-08-31T08:02:51.187943+00:00",
-            "updated_at": "2026-08-31T09:31:17.665203+00:00",
-        },
-        "state": {
-            "messages": [
-                _icode_msg("user", [{"type": "text", "text": UNICODE_PROMPT}],
-                           _icode_group(0, "user", 361, "2026-08-31T08:02:51.187943+00:00")),
-                _icode_msg("assistant", [
-                    {"type": "text", "text": "Reading first."},
-                    {"type": "text_reasoning", "protected_data": "opaque",
-                     "additional_properties": {}},
-                    {"type": "function_call", "name": "read_file", "call_id": "call_00_read",
-                     "arguments": '{"path": "/w/proj/parser.py"}',
-                     "additional_properties": {
-                         "_chrys_tool_kind": "filesystem.read",
-                         "_chrys_timing": {"started_at": "2026-08-31T08:03:00+00:00",
-                                           "finished_at": "2026-08-31T08:03:00.500000+00:00"},
-                     }},
-                    {"type": "function_call", "name": "zsh", "call_id": "call_01_sh",
-                     "arguments": '{"command": "pytest -q"}',
-                     "additional_properties": {"_chrys_tool_kind": "shell"}},
-                ], _icode_group(1, "tool_call", 534, "2026-08-31T08:03:00+00:00")),
-                # Chrys inserts turn markers that are not conversation messages.
-                _icode_msg("assistant", [], {"_chrys_kind": "turn", "_turn": 1}),
-                _icode_msg("tool", [
-                    {"type": "function_result", "call_id": "call_00_read",
-                     "result": "File: /w/proj/parser.py (440 lines)",
-                     "additional_properties": {}},
-                    {"type": "function_result", "call_id": "call_01_sh",
-                     "result": "", "exception": "CalledProcessError: exit 1",
-                     "additional_properties": {"failed": True, "tool_error_kind": "process"}},
-                ], _icode_group(1, "tool_call", 968, None)),
-                _icode_msg("assistant", [
-                    {"type": "function_call", "name": "explore_agent", "call_id": "call_02_explore",
-                     "arguments": '{"prompt": "map the loaders"}',
-                     "additional_properties": {"_chrys_tool_kind": "sub_agent"}},
-                ], _icode_group(2, "tool_call", 210, "2026-08-31T08:09:59+00:00")),
-                _icode_msg("tool", [
-                    {"type": "function_result", "call_id": "call_02_explore",
-                     "result": "explorer finished",
-                     "additional_properties": {
-                         "_chrys_tool_result_metadata": {"sub_agent_invocation_id": ICODE_CHILD_ID},
-                     }},
-                ], _icode_group(2, "tool_call", 90, None)),
-            ],
-            "last_usage": {"system_overhead_tokens": 21567},
-            "total_session_tokens": 296664,
-            "total_session_input_tokens": 293775,
-            "total_session_output_tokens": 2889,
-        },
-        "_chrys_export": {
-            "format": "chrys-expanded-session-v1",
-            "producer": {"name": "chrys", "version": "0.9.1"},
-            "complete_relative_to_persisted_data": True,
-            "compressed_contexts": [],
-        },
-        "_chrys_sub_agent_sessions": [child],
-    }
-
-
-class IcodeSyntheticExportTests(unittest.TestCase):
-    """ICode / Chrys expanded session: pairing, failures, sub-agent flattening."""
-
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.path = _write_json(self.tmp.name, "icode.json", icode_export())
-        self.raw = load_trajectory(self.path)
-        self.assertNotIn("_error", self.raw, self.raw.get("_error"))
-        self.steps = parse_steps(self.raw)
-        self.metrics = compute_metrics(self.steps, self.raw)
-
-    def test_detects_as_icode_not_opencode(self):
-        """ICode converts into an OpenCode-shaped ``info`` + ``messages`` dict.
-
-        If the second detection pass fell through to OpenCode the UI would
-        mislabel the product and format-specific rendering would change.
-        """
-        self.assertEqual(detect_format(icode_export()), "icode")
-        self.assertEqual(detect_format(self.raw), "icode")
-
-    def test_a_raw_session_without_the_export_marker_is_still_icode(self):
-        """Users load ``~/.chrys/sessions/<id>/session.json`` directly; that file
-        has ``meta`` + ``state.messages`` but no ``_chrys_export`` stamp."""
-        payload = icode_export()
-        payload.pop("_chrys_export")
-        payload.pop("_chrys_sub_agent_sessions")
-        self.assertEqual(detect_format(payload), "icode")
-
-    def test_turn_marker_messages_do_not_become_steps(self):
-        """``_chrys_kind: turn`` rows are bookkeeping, not assistant turns."""
-        self.assertEqual(_roles(self.steps)["user"], 2)  # parent + child prompt
-        self.assertEqual(
-            len([s for s in self.steps if s["role"] == "assistant" and not s["parts"]]), 0
-        )
-
-    def test_results_are_paired_onto_their_call_and_failures_stay_failures(self):
-        """Two results arrive in one ``tool`` message; both must find their call."""
-        by_id = {tc["tool_id"]: tc for tc in _tool_calls(self.steps)}
-        self.assertIn("call_00_read", by_id)
-        self.assertIn("call_01_sh", by_id)
-        self.assertEqual(by_id["call_00_read"]["status"], "completed")
-        self.assertEqual(by_id["call_01_sh"]["status"], "error")
-        self.assertGreaterEqual(self.metrics["tool_fail"], 1)
-
-    def test_json_string_arguments_are_parsed_into_tool_input(self):
-        """Chrys stores ``arguments`` as a JSON string."""
-        by_id = {tc["tool_id"]: tc for tc in _tool_calls(self.steps)}
-        self.assertEqual(by_id["call_00_read"]["input"].get("path"), "/w/proj/parser.py")
-        self.assertEqual(by_id["call_01_sh"]["input"].get("command"), "pytest -q")
-
-    def test_sub_agent_messages_are_flattened_and_attributed_to_the_child(self):
-        """A nested ``_chrys_sub_agent_sessions`` entry must appear as child steps.
-
-        The child's own id may be its invocation id or its session id, but it
-        must differ from the parent's and carry the parent link, or delegated
-        work gets billed to the parent's own agent lane.
-        """
-        child = [s for s in self.steps if s["is_sub_agent"]]
-        self.assertTrue(child, "nested sub-agent session was dropped")
-        self.assertTrue(all(s["parent_session_id"] == ICODE_SESSION_ID for s in child))
-        self.assertTrue(all(s["session_id"] and s["session_id"] != ICODE_SESSION_ID for s in child))
-        self.assertEqual(len({s["session_id"] for s in child}), 1)
-        self.assertEqual(self.raw["metadata"]["sub_agent_count"], 1)
-        self.assertIn("c-child-1", {tc["tool_id"] for tc in _tool_calls(self.steps)})
-
-    def test_session_token_totals_come_from_the_session_state(self):
-        self.assertEqual(self.raw["token_usage"]["total_tokens"], 296664)
-        _assert_token_accounting(self, self.steps, self.metrics)
-
-    def test_per_call_timing_is_read_from_chrys_timing(self):
-        """``additional_properties._chrys_timing`` carries each call's own window.
-
-        It was never read, so every ICode call was timed from its message
-        group's timestamp instead (or not at all). The window is authoritative
-        when present: here 500 ms between started_at and finished_at.
-        """
-        from agent_trajviz.insight.metrics import tool_call_duration_ms
-
-        by_id = {tc["tool_id"]: tc for tc in _tool_calls(self.steps)}
-        self.assertEqual(tool_call_duration_ms(by_id["call_00_read"]), 500)
-
-    def test_icode_tool_names_are_canonicalised(self):
-        """``read_file`` / ``zsh`` map onto the shared vocabulary like ``read`` / ``sh``."""
-        by_id = {tc["tool_id"]: tc for tc in _tool_calls(self.steps)}
-        self.assertEqual(by_id["call_00_read"]["tool_name"], "Read")
-        self.assertEqual(by_id["call_01_sh"]["tool_name"], "Bash")
-
-
-# --------------------------------------------------------------------------
 # Cursor
 # --------------------------------------------------------------------------
 
@@ -934,7 +716,6 @@ class FormatPrecedenceTests(unittest.TestCase):
 
     def test_each_synthesized_export_detects_as_its_own_format(self):
         self.assertEqual(detect_format(cursor_export()), "cursor")
-        self.assertEqual(detect_format(icode_export()), "icode")
         self.assertEqual(detect_format(dsh_parent_events()), "dsh")
         self.assertEqual(detect_format(pi_events()), "pi")
 
@@ -946,7 +727,6 @@ class FormatPrecedenceTests(unittest.TestCase):
         """The dropdown gate is the only guard against a forced mis-parse."""
         cases = [
             (cursor_export(), "cursor"),
-            (icode_export(), "icode"),
             (dsh_parent_events(), "dsh"),
             (pi_events(), "pi"),
             (opencode_export(), "opencode"),
@@ -967,7 +747,7 @@ class FormatPrecedenceTests(unittest.TestCase):
         """``FORMAT_LABELS`` is the single source of display names; a format
         missing from it renders as a bare key and breaks the mismatch gate."""
         self.assertEqual(set(FORMAT_LABELS), _OBJECT_FORMATS | _EVENT_FORMATS)
-        for payload in (cursor_export(), icode_export(), opencode_export(),
+        for payload in (cursor_export(), opencode_export(),
                         claude_code_export(), codearts_export()):
             self.assertIn(detect_format(payload), FORMAT_LABELS)
         for events in (dsh_parent_events(), pi_events(), codex_events()):

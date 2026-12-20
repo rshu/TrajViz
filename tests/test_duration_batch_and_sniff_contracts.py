@@ -1,4 +1,4 @@
-"""Three small contracts: duration-axis labelling, batch trust fields, ICode sniffing.
+"""Two small contracts: duration-axis labelling and batch trust fields.
 
 * The Tool Call Duration axis says it sums per-call time. Parallel calls each
   count there, while the "Tool time" chip is wall-clock (the union of the call
@@ -6,8 +6,6 @@
 * A batch report keeps each pair's formats, success-detection method and
   confidence: it summarises pairwise reports and must not be less informative
   than them about whether a comparison can be trusted.
-* The ICode export marker vouches for the dialect, not for the shape: a file
-  carrying it without ``state.messages`` is not claimed as ICode.
 """
 
 from __future__ import annotations
@@ -16,7 +14,6 @@ import unittest
 
 from agent_trajviz.converge.batch import BatchResult, build_batch_report
 from agent_trajviz.insight.charts.usage import build_tool_duration_chart
-from agent_trajviz.insight.formats.sniff import _looks_like_icode_object
 
 
 class DurationAxisTests(unittest.TestCase):
@@ -43,16 +40,6 @@ class BatchTrustFieldTests(unittest.TestCase):
         self.assertEqual(entry["outcome"]["reference_format"], "Claude Code")
         self.assertIn("heuristic", entry["outcome"]["success_detection"])
         self.assertEqual(entry["confidence"], report["confidence"])
-
-
-class IcodeSniffTests(unittest.TestCase):
-    MARK = {"_chrys_export": {"format": "chrys-expanded-session-v1"}}
-
-    def test_marker_alone_does_not_claim_a_file(self):
-        self.assertFalse(_looks_like_icode_object(dict(self.MARK, info={}, messages=[])))
-
-    def test_marker_with_icode_shape_is_claimed(self):
-        self.assertTrue(_looks_like_icode_object(dict(self.MARK, meta={}, state={"messages": []})))
 
 
 if __name__ == "__main__":

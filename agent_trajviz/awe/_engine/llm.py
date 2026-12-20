@@ -145,7 +145,10 @@ def chat(
                 "raw": resp,
             }
         except urllib.error.HTTPError as e:
-            body = e.read().decode("utf-8", "replace") if e.fp else ""
+            try:
+                body = e.read().decode("utf-8", "replace") if e.fp else ""
+            except (OSError, IncompleteRead):
+                body = ""
             # Model rejected structured output -> drop it and retry WITHOUT consuming
             # an attempt, so the plain-mode fallback holds even on the last try.
             if e.code == 400 and response_format is not None and ("response_format" in body or "json" in body.lower()):

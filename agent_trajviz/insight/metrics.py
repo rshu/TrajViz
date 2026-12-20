@@ -247,8 +247,7 @@ def tool_call_duration_ms(tc: dict) -> float | None:
        ``state.time.end``, the last genuine write (see
        :func:`_tool_call_part_window`).
     2. ``time_start``/``time_end`` — execution window (formats that stamp
-       run bounds: Claude Code, DSH, Cursor, ICode ``_chrys_timing``, and
-       OpenCode ``task`` children).
+       run bounds: Claude Code, DSH, Cursor, and OpenCode ``task`` children).
     3. ``duration_ms``, then ``metadata.totalDurationMs`` (Claude Code).
 
     Returns ``None`` when no usable timing exists. Shared by analytics,

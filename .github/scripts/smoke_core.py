@@ -19,7 +19,7 @@ import agent_trajviz as tv
 
 FIXTURES = Path(__file__).resolve().parents[2] / "tests" / "fixtures"
 RUNS = [FIXTURES / "otlp" / "manifest.json", FIXTURES / "codearts_minimal.json",
-        FIXTURES / "cursor_minimal.json", FIXTURES / "icode_minimal.json",
+        FIXTURES / "cursor_minimal.json", FIXTURES / "dsh_native_v4" / "root" / "session.v4.jsonl",
         *sorted((FIXTURES / "native_claude_code").glob("*.jsonl"))]
 
 

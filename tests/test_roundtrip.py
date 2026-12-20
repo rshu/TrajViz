@@ -20,7 +20,7 @@ import agent_trajviz as tv
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 RUNS = [FIXTURES / "native_claude_code" / "django__django-11477.jsonl",
         FIXTURES / "native_claude_code" / "astropy__astropy-13033.jsonl",
-        FIXTURES / "codearts_minimal.json", FIXTURES / "cursor_minimal.json", FIXTURES / "icode_minimal.json"]
+        FIXTURES / "codearts_minimal.json", FIXTURES / "cursor_minimal.json"]
 
 
 def _views(run: tv.Trajectory) -> dict:

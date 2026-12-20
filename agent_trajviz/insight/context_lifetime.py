@@ -23,7 +23,7 @@ _MAX_CHECKPOINTS = 40
 # Readers that turn every native compaction record they read into a
 # checkpoint step, a compaction part or a summary turn. CodeArts uses the
 # OpenCode reader. Tool-output pruning is checked separately.
-_MAPPED_COMPACTION_FORMATS = frozenset({"codearts", "icode", "opencode", "otlp", "pi"})
+_MAPPED_COMPACTION_FORMATS = frozenset({"codearts", "opencode", "otlp", "pi"})
 
 
 def _request_ref(record: Mapping[str, Any]) -> dict:
