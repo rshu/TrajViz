@@ -117,34 +117,45 @@ def build_report_html(
         return html_part
 
     theme_class = "tv-theme-dark" if dark else "tv-theme-light"
+    summary_inner = (
+        "<div class='tv-report-kpis'>"
+        + ov["kpi_html"]
+        + "</div>"
+        + (build_token_summary_html(session) if session.metrics.get("reported_usage") else "")
+        + issues_panel
+        + ov["session_detail"]
+    )
+    section_entries: list[tuple[str | None, str]] = [
+        ("Summary", _section("Summary", summary_inner)),
+        (None, charts(figures[:2])),
+        ("Deep dive", _section("Deep dive", _mixed_md_to_html(ov["metrics_text"]))),
+        ("Context utilization", _section("Context utilization", dg["diag_pressure_html"])),
+        (None, charts(figures[2:3])),
+        ("Tools", _section("Tools", _mixed_md_to_html(ov["behavior_text"]))),
+        (None, charts(figures[3:6])),
+        ("Agents", _section("Agents", ch["agent_cards_html"])),
+        (None, charts(figures[6:8])),
+        (
+            "Diagnostics",
+            _section("Diagnostics", dg["diag_summary_html"] + dg["diag_rootcause_html"]),
+        ),
+        (None, charts(figures[8:11])),
+        ("Hotspots", _section("Hotspots", _mixed_md_to_html(ov["hotspots_text"]))),
+        ("Per-message metrics", _section("Per-message metrics", _mixed_md_to_html(ov["per_message_text"]))),
+        (
+            "Patterns",
+            _section(
+                "Patterns",
+                "<h3>Recurring tool sequences</h3>" + pat_tool + "<h3>Failure patterns</h3>" + pat_fail + antipattern,
+            ),
+        ),
+    ]
+    toc_titles = [sec_title for sec_title, rendered in section_entries if sec_title and rendered]
+    toc_html = _toc_html(toc_titles)
     sections: list[str] = [
         _header_html(title, basename, fmt_label, generated, load_warnings_html(session)),
-        _section(
-            "Summary",
-            issues_panel
-            + ov["kpi_html"]
-            + (build_token_summary_html(session) if session.metrics.get("reported_usage") else "")
-            + ov["session_detail"],
-        ),
-        charts(figures[:2]),
-        _section("Deep dive", _mixed_md_to_html(ov["metrics_text"])),
-        _section("Context utilization", dg["diag_pressure_html"]),
-        charts(figures[2:3]),
-        _section("Tools", _mixed_md_to_html(ov["behavior_text"])),
-        charts(figures[3:6]),
-        _section("Agents", ch["agent_cards_html"]),
-        charts(figures[6:8]),
-        _section(
-            "Diagnostics",
-            dg["diag_summary_html"] + dg["diag_rootcause_html"],
-        ),
-        charts(figures[8:11]),
-        _section("Hotspots", _mixed_md_to_html(ov["hotspots_text"])),
-        _section("Per-message metrics", _mixed_md_to_html(ov["per_message_text"])),
-        _section(
-            "Patterns",
-            "<h3>Recurring tool sequences</h3>" + pat_tool + "<h3>Failure patterns</h3>" + pat_fail + antipattern,
-        ),
+        toc_html,
+        *(rendered for _, rendered in section_entries if rendered),
     ]
 
     body = "\n".join(s for s in sections if s)
@@ -297,8 +308,56 @@ body {
   border: 1px solid var(--ov-border, #dce3ef);
   border-radius: 14px;
   padding: 20px 24px;
-  margin-bottom: 24px;
+  margin-bottom: 16px;
   box-shadow: 0 1px 3px var(--ov-card-shadow, rgba(15, 23, 42, 0.04));
+}
+.tv-report-toc {
+  position: sticky;
+  top: 10px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 12px;
+  margin: 0 0 22px;
+  background: color-mix(in srgb, var(--ov-card, #ffffff) 92%, transparent);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid var(--ov-border, #dce3ef);
+  border-radius: 12px;
+  box-shadow: 0 2px 10px var(--ov-card-shadow, rgba(15, 23, 42, 0.05));
+}
+.tv-report-toc-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ov-muted);
+  margin-right: 4px;
+}
+.tv-report-toc a {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ov-muted);
+  text-decoration: none;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+.tv-report-toc a:hover {
+  background: var(--ov-link-hover-bg, #eef3ff);
+  color: var(--ov-accent, #1d4ed8);
+}
+.tv-report-kpis {
+  margin: 0 0 16px;
+}
+.tv-report .overview-issues-body {
+  max-height: none;
+  overflow-y: visible;
+  scrollbar-gutter: auto;
 }
 .tv-report-kicker {
   display: inline-block;
@@ -325,7 +384,7 @@ body {
   color: var(--ov-anomaly-text, #92400e);
   font-size: 13px;
 }
-.tv-section { margin: 28px 0; }
+.tv-section { scroll-margin-top: 64px; margin: 28px 0; }
 .tv-section h2 {
   font-size: 16px;
   font-weight: 700;
@@ -345,16 +404,22 @@ body {
   box-shadow: 0 1px 3px var(--ov-card-shadow, rgba(15, 23, 42, 0.04));
 }
 .tv-chart > h2 { margin-bottom: 10px; border-bottom: 0; padding-bottom: 0; font-size: 14px; color: var(--ov-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.tv-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  border: 1px solid var(--ov-border, #dce3ef);
+  border-radius: 10px;
+  margin: 10px 0 18px;
+  background: var(--ov-card, #ffffff);
+}
 .tv-md table {
   width: 100%;
   border-collapse: collapse;
   font-size: 13px;
   font-variant-numeric: tabular-nums;
-  margin: 10px 0 18px;
-  background: var(--ov-card, #ffffff);
-  border: 1px solid var(--ov-border, #dce3ef);
-  border-radius: 10px;
-  overflow: hidden;
+  margin: 0;
+  background: transparent;
 }
 .tv-md th, .tv-md td { border-bottom: 1px solid var(--ov-border, #dce3ef); padding: 8px 12px; text-align: left; }
 .tv-md th { background: var(--ov-table-header-bg, #f1f5f9); font-size: 11px; font-weight: 700; color: var(--ov-muted); text-transform: uppercase; letter-spacing: 0.04em; }
@@ -365,14 +430,30 @@ body {
 @media (max-width: 640px) {
   .tv-report { padding: 16px 12px 48px; }
   .tv-report > header { padding: 14px 16px; }
+  .tv-report-toc { position: static; }
   .tv-chart { padding: 12px; }
 }
 @media print {
   body { background: #ffffff; }
+  .tv-report-toc { display: none; }
   .tv-report > header, .tv-chart { box-shadow: none; break-inside: avoid; }
 }
 """
     return layout + "\n" + app
+
+
+def _toc_html(titles: list[str]) -> str:
+    if len(titles) < 2:
+        return ""
+    links = "".join(
+        f"<a href='#{html.escape(_slug(t))}'>{html.escape(t)}</a>"
+        for t in titles
+    )
+    return (
+        "<nav class='tv-report-toc' aria-label='Report sections'>"
+        "<span class='tv-report-toc-label'>Jump to</span>"
+        f"{links}</nav>"
+    )
 
 
 def _header_html(title: str, basename: str, fmt_label: str, generated: str, warnings_html: str) -> str:
@@ -500,7 +581,7 @@ def _md_table_to_html(block: list[str]) -> str:
     for row in body_rows:
         padded = row + [""] * (len(header) - len(row))
         rows.append("<tr>" + "".join(f"<td>{cell_html(c)}</td>" for c in padded[: len(header)]) + "</tr>")
-    return "<table><thead><tr>" + head + "</tr></thead><tbody>" + "".join(rows) + "</tbody></table>"
+    return "<div class='tv-table-wrap'><table><thead><tr>" + head + "</tr></thead><tbody>" + "".join(rows) + "</tbody></table></div>"
 
 
 def _code_span(match: re.Match[str]) -> str:

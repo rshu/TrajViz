@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import atexit
+import html
 import os
 import shutil
 import logging
@@ -14,7 +15,9 @@ from typing import Any
 
 import gradio as gr
 
+from ...i18n import paired_text
 from ...i18n.ui import language_selector
+from ...plugins import format_label
 
 from ..presenters.overview import load_warnings_html
 from ..report import ReportError, write_report_file
@@ -32,6 +35,9 @@ LOAD_BTN_ELEM_ID = "tv-load-btn"
 @dataclass
 class UploadRefs:
     upload_accordion: gr.Column
+    source_accordion: gr.Accordion
+    session_bar: gr.Row
+    session_bar_html: gr.HTML
     format_selector: gr.Dropdown
     file_upload: gr.File
     load_btn: gr.Button
@@ -46,6 +52,36 @@ class UploadRefs:
     library: Any = None
 
 
+def _session_bar_html(session: LoadedSession | None) -> str:
+    if session is None:
+        return ""
+    basename = os.path.basename(session.path or "") or "trajectory"
+    fmt = format_label(session.format) if session.format else ""
+    step_count = len(session.steps)
+    sub_agents = len((session.metrics or {}).get("agent_breakdown") or {})
+    agent_count = sub_agents + 1 if step_count else 0
+    pills: list[str] = []
+    if fmt:
+        pills.append(f"<span class='tv-session-pill tv-session-pill--fmt'>{html.escape(fmt)}</span>")
+    if step_count:
+        pills.append(
+            f"<span class='tv-session-pill'>"
+            f"{paired_text(f'{step_count:,} steps', f'{step_count:,} 步')}</span>"
+        )
+    if agent_count > 1:
+        pills.append(
+            f"<span class='tv-session-pill'>"
+            f"{paired_text(f'{agent_count} agents', f'{agent_count} 个智能体')}</span>"
+        )
+    return (
+        "<div class='tv-session-bar-inner'>"
+        "<span class='tv-session-dot' aria-hidden='true'></span>"
+        f"<span class='tv-session-name' title='{html.escape(basename)}'>{html.escape(basename)}</span>"
+        + "".join(pills)
+        + "</div>"
+    )
+
+
 def _input_fields() -> dict[str, Any]:
     with gr.Row(equal_height=False):
         format_selector = gr.Dropdown(
@@ -54,13 +90,13 @@ def _input_fields() -> dict[str, Any]:
             value="",
             interactive=True,
             scale=1,
-            min_width=140,
+            min_width=156,
         )
-        with gr.Column(scale=2, min_width=200):
+        with gr.Column(scale=2, min_width=220):
             file_upload = LocalArtifactUpload(
                 label="Trajectory (.json / .jsonl / .zstd / .zip)",
                 file_types=[".json", ".jsonl", ".zstd", ".zip"],
-                height=134,
+                height=124,
             )
             gr.Markdown(
                 "For subagents, include the session and its logs in one ZIP.",
@@ -72,26 +108,20 @@ def _input_fields() -> dict[str, Any]:
                     "Load Trajectory",
                     variant="primary",
                     size="sm",
-                    min_width=120,
+                    min_width=130,
+                    scale=0,
                     elem_id=LOAD_BTN_ELEM_ID,
-                )
-                export_btn = gr.DownloadButton(
-                    label="Export HTML",
-                    variant="secondary",
-                    size="sm",
-                    min_width=120,
-                    interactive=False,
                 )
         with gr.Column(scale=2, min_width=200):
             label_file_upload = LocalArtifactUpload(
                 label="Labels (optional)",
                 file_types=[".json"],
-                height=134,
+                height=124,
             )
             label_load_btn = gr.Button("Load Labels", variant="secondary", size="sm", min_width=120, scale=0)
 
     return dict(format_selector=format_selector, file_upload=file_upload, load_btn=load_btn,
-                export_btn=export_btn, label_file_upload=label_file_upload, label_load_btn=label_load_btn,
+                label_file_upload=label_file_upload, label_load_btn=label_load_btn,
                 session_selector=session_selector)
 
 
@@ -108,7 +138,23 @@ def layout(*, library_path: str | None = None) -> UploadRefs:
 
     library_refs = None
     with gr.Column(elem_classes=["upload-row"]) as upload_accordion:
-        with gr.Tabs(elem_id="trajectory-source-tabs") if library_path else nullcontext():
+        with gr.Row(visible=False, equal_height=False, elem_id="tv-loaded-session-bar",
+                    elem_classes=["tv-session-bar"]) as session_bar:
+            session_bar_html = gr.HTML("", elem_id="tv-session-bar-meta", elem_classes=["tv-session-meta"])
+            export_btn = gr.DownloadButton(
+                label="Export HTML",
+                variant="secondary",
+                size="sm",
+                min_width=124,
+                scale=0,
+                interactive=False,
+                elem_id="tv-export-html-btn",
+            )
+        with (
+            gr.Accordion("Load trajectory, labels & bundles", open=True,
+                         elem_id="tv-source-accordion", elem_classes=["tv-source-accordion"]) as source_accordion,
+            gr.Tabs(elem_id="trajectory-source-tabs") if library_path else nullcontext(),
+        ):
             with gr.Tab("Upload file") if library_path else nullcontext():
                 fields = _input_fields()
             if library_path:
@@ -122,6 +168,10 @@ def layout(*, library_path: str | None = None) -> UploadRefs:
 
     return UploadRefs(
         upload_accordion=upload_accordion,
+        source_accordion=source_accordion,
+        session_bar=session_bar,
+        session_bar_html=session_bar_html,
+        export_btn=export_btn,
         summary_area=summary_area,
         summary_banner=summary_banner,
         label_badge_html=label_badge_html,
@@ -136,6 +186,9 @@ def load_slots(refs: UploadRefs) -> dict:
     return {
         "summary_area": refs.summary_area,
         "upload_accordion": refs.upload_accordion,
+        "source_accordion": refs.source_accordion,
+        "session_bar": refs.session_bar,
+        "session_bar_html": refs.session_bar_html,
         "summary_banner": refs.summary_banner,
         "export_btn": refs.export_btn,
         "label_file_upload": refs.label_file_upload,
@@ -360,6 +413,9 @@ def pack_load(session: LoadedSession | None = None, *, dark: bool = False, banne
             **label_reset,
             "summary_area": gr.update(visible=has_banner),
             "upload_accordion": gr.update(),
+            "source_accordion": gr.update(open=True),
+            "session_bar": gr.update(visible=False),
+            "session_bar_html": "",
             "summary_banner": gr.update(value=f'<div class="summary-banner">{banner}</div>' if has_banner else "", visible=has_banner),
             "export_btn": export_off,
         }
@@ -373,6 +429,9 @@ def pack_load(session: LoadedSession | None = None, *, dark: bool = False, banne
         # Label callbacks reveal this parent when their own badge has content.
         "summary_area": gr.update(visible=bool(warnings.strip())),
         "upload_accordion": gr.update(),
+        "source_accordion": gr.update(open=False),
+        "session_bar": gr.update(visible=True),
+        "session_bar_html": _session_bar_html(session),
         "summary_banner": gr.update(value=f'<div class="summary-banner">{warnings}</div>' if warnings.strip() else "", visible=bool(warnings.strip())),
         "export_btn": export_off,
     }

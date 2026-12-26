@@ -50,6 +50,12 @@ CONVERGE_CSS = """
     --background-fill-primary: var(--cvg-card);
     --background-fill-secondary: #f8fafc;
     --border-color-primary: var(--cvg-border);
+    --color-accent: #1d4ed8;
+    --color-accent-soft: #eef2ff;
+    --checkbox-background-color-selected: #1d4ed8;
+    --checkbox-border-color-selected: #1d4ed8;
+    --checkbox-border-color-focus: #1d4ed8;
+    --input-border-color-focus: #1d4ed8;
     --button-primary-background-fill: #1d4ed8;
     --button-primary-background-fill-hover: #1e40af;
     --button-primary-border-color: #1d4ed8;
@@ -150,9 +156,23 @@ CONVERGE_CSS = """
     align-items: stretch !important;
     gap: 14px !important;
 }
+.cvg-input-card .cvg-ba-options {
+    align-items: center !important;
+    gap: 14px 20px !important;
+}
 .cvg-input-card .cvg-settings-col {
     justify-content: center;
     gap: 10px !important;
+}
+.cvg-manifest-guide {
+    margin-top: 4px !important;
+    border: 1px solid var(--cvg-border) !important;
+    border-radius: 10px !important;
+    background: var(--cvg-table-alt-bg) !important;
+}
+.gradio-container input[type="checkbox"],
+.gradio-container input[type="radio"] {
+    accent-color: #1d4ed8;
 }
 .cvg-input-card .cvg-action-row {
     justify-content: flex-start !important;
@@ -179,10 +199,109 @@ CONVERGE_CSS = """
 .gradio-container .cvg-report table th,
 .gradio-container .cvg-report table td {
     color: var(--body-text-color, var(--cvg-text));
+    border-left: 0 !important;
+    border-right: 0 !important;
+    border-top: 0 !important;
 }
 .cvg-report table th,
 .gradio-container .cvg-report table th {
     background: var(--background-fill-secondary, var(--cvg-table-header-bg));
+}
+.cvg-table-wrap {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    border: 1px solid var(--cvg-border);
+    border-radius: 10px;
+    margin: 0.65rem 0 1rem;
+    background: var(--block-background-fill, var(--cvg-card));
+}
+.cvg-table-wrap > table,
+.gradio-container .cvg-table-wrap table {
+    margin: 0 !important;
+    border: 0 !important;
+    font-variant-numeric: tabular-nums;
+}
+.gradio-container .cvg-table-wrap table tr {
+    border-top: 0 !important;
+}
+.cvg-table-wrap tbody tr:last-child td {
+    border-bottom: 0 !important;
+}
+.cvg-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+    margin: 0.75rem 0 1.25rem;
+}
+.cvg-kpi-card {
+    background: var(--background-fill-secondary, var(--cvg-table-alt-bg));
+    border: 1px solid var(--cvg-border);
+    border-radius: 10px;
+    padding: 12px 14px;
+    min-width: 0;
+}
+.cvg-kpi-label {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--cvg-muted);
+    margin-bottom: 4px;
+}
+.cvg-kpi-val {
+    font-size: 17px;
+    font-weight: 750;
+    color: var(--body-text-color, var(--cvg-text));
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.02em;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+}
+.cvg-kpi-sub {
+    font-size: 11.5px;
+    color: var(--cvg-muted);
+    margin-top: 4px;
+}
+.cvg-token-coverage {
+    margin: 0.5rem 0 1rem;
+    padding: 10px 14px;
+    border-radius: 8px;
+    background: var(--background-fill-secondary, var(--cvg-table-alt-bg));
+    border: 1px solid var(--cvg-border);
+    font-size: 12px;
+    color: var(--cvg-muted);
+    line-height: 1.5;
+}
+.cvg-token-coverage p {
+    margin: 2px 0;
+}
+.cvg-glossary {
+    margin: 0.25rem 0 1rem;
+    padding: 8px 12px;
+    border: 1px solid var(--cvg-border);
+    border-radius: 10px;
+    background: var(--background-fill-secondary, var(--cvg-table-alt-bg));
+    font-size: 12px;
+    color: var(--cvg-muted);
+}
+.cvg-glossary summary {
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--body-text-color, var(--cvg-text));
+    user-select: none;
+}
+.cvg-glossary-intro {
+    margin: 8px 0 6px;
+}
+.cvg-glossary-list {
+    margin: 0 0 2px 18px;
+    padding: 0;
+    line-height: 1.55;
+}
+.cvg-glossary-list li {
+    margin: 3px 0;
 }
 
 /* ── Report panel ───────────────────────────────────────────── */
@@ -338,11 +457,15 @@ CONVERGE_CSS = """
     font-size: 0.8rem;
     line-height: 1.4;
 }
+@media (max-width: 900px) {
+    .cvg-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 @media (max-width: 600px) {
-    .cvg-report { padding: 0.75rem; }
+    .cvg-report { padding: 0.85rem; }
+    .cvg-kpi-grid { grid-template-columns: 1fr; gap: 8px; }
     .cvg-outcome-table th, .cvg-outcome-table td,
     .cvg-milestone-table th, .cvg-milestone-table td,
-    .cvg-anchor-table th, .cvg-anchor-table td { padding: 0.35rem 0.5rem; }
+    .cvg-anchor-table th, .cvg-anchor-table td { padding: 0.4rem 0.55rem; }
 }
 
 """

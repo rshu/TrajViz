@@ -289,4 +289,9 @@ ZH_CN = {
     "Model breakdown": "模型分布",
     "Showing first {limit} of {total} steps ({truncated} truncated).": "显示 {total} 个步骤中的前 {limit} 个，其余 {truncated} 个已截断。",
     "Token counts are estimates from the logged text (about 4 characters per token): this export does not record the tokens the model was billed for.": "Token 数量根据日志文本估算（约每 4 个字符为 1 个 Token）。此导出未记录模型实际计费的 Token 数量。",
+    "Load trajectory, labels & bundles": "加载轨迹、标签与分析包",
+    "Investigation & review tools": "排查与复核工具",
+    "Review & configuration": "复核与配置",
+    "Provenance, evidence & replay exports": "来源、证据与回放导出",
+    "Inspect the loaded trajectory locally or explore saved evaluation results.": "在本地检查已加载的轨迹，或浏览已保存的评测结果。",
 }

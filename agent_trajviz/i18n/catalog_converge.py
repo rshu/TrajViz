@@ -155,4 +155,8 @@ ZH_CN = {
     "First Passing Validation": "首次通过验证",
     "First Passing<br>Validation": "首次通过<br>验证",
     "Last Recognized Edit": "最后识别到的编辑",
+    "Pattern definitions": "模式定义说明",
+    "Manifest JSON format": "清单 JSON 格式说明",
+    "Manifest JSON is an array of task objects. Relative paths resolve inside `--data-root`. The `anchor` field is optional.":
+        "清单 JSON 为任务对象数组，相对路径按 `--data-root` 解析，`anchor` 字段可选。",
 }

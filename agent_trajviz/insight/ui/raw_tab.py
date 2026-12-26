@@ -58,56 +58,62 @@ class RawRefs:
 
 def layout() -> RawRefs:
     with gr.TabItem("Raw Data"):
-        with gr.Accordion("Import details", open=False, elem_id="import-details"):
-            import_details = gr.HTML(import_report_status(), elem_id="import-report-details")
-            with gr.Row():
-                report_previous = gr.Button("Previous source members", size="sm", interactive=False, elem_id="import-report-prev")
-                report_page = gr.Number(label="Source-member page", value=1, minimum=1, maximum=1, precision=0,
-                                        interactive=False, elem_id="import-report-page")
-                report_go = gr.Button("Go to source-member page", size="sm", interactive=False, elem_id="import-report-go")
-                report_next = gr.Button("Next source members", size="sm", interactive=False, elem_id="import-report-next")
-            report_window = gr.State({})
-            with gr.Accordion("Import report JSON", open=False):
-                import_json = gr.Code(label="Import report JSON preview", language="json", value="", max_lines=20,
-                                      elem_id="import-report-json")
-                with gr.Row():
-                    report_prepare = gr.Button("Prepare full import report JSON", size="sm", interactive=False,
-                                               elem_id="raw-import-report-prepare")
-                    report_export = gr.DownloadButton("Download full import report JSON", size="sm", interactive=False,
-                                                      elem_id="raw-import-report-export")
-        with gr.Accordion("Field evidence", open=False, elem_id="field-evidence"):
-            evidence_summary = gr.HTML(evidence_status(), elem_id="field-evidence-summary")
-            with gr.Row(elem_id="field-evidence-controls"):
-                evidence_position = gr.Number(label="Step position (starts at 0)", value=0, minimum=0, precision=0,
-                                              interactive=True, elem_id="field-evidence-position")
-                evidence_button = gr.Button("Inspect field evidence", elem_id="field-evidence-inspect")
-            evidence_details = gr.HTML(evidence_status(), elem_id="field-evidence-details")
-            with gr.Accordion("Selected step evidence JSON", open=False):
-                evidence_json = gr.Code(label="Selected step evidence JSON", language="json", value="", max_lines=20,
-                                        elem_id="field-evidence-json")
-        with gr.Row():
+        with gr.Row(equal_height=False, elem_classes=["tv-tab-action-bar", "raw-export-bar"]):
             trajectory_prepare = gr.Button("Prepare complete trajectory JSON", interactive=False, size="sm", scale=0,
-                                           elem_id="raw-trajectory-prepare")
+                                           min_width=210, elem_id="raw-trajectory-prepare")
             trajectory_export = gr.DownloadButton(
                 label="Download complete trajectory JSON", interactive=False, size="sm", scale=0,
-                elem_id="raw-trajectory-export",
+                min_width=220, elem_id="raw-trajectory-export",
             )
-        gr.Markdown("Exports every normalized step and preserved source data. Keep the source file for its original bytes.")
-        with gr.Accordion("Masked replay", open=False, elem_id="masked-replay-panel"):
-            gr.Markdown("Keep steps, visible content, and available token counts in a portable replay. "
-                        "Timestamps are rebased and masking is heuristic. Review the result before sharing.")
-            with gr.Row():
-                masked_prepare = gr.Button("Prepare masked replay", interactive=False, size="sm",
-                                           elem_id="masked-replay-prepare")
-                masked_export = gr.DownloadButton("Download masked replay", interactive=False, size="sm",
-                                                  elem_id="masked-replay-export")
-            masked_status = gr.HTML("", elem_id="masked-replay-status")
+        gr.Markdown("Exports every normalized step and preserved source data. Keep the source file for its original bytes.",
+                    elem_classes=["raw-export-hint"])
         raw_json = gr.Code(
             label="Trajectory JSON preview",
             language="json",
             value="",
             max_lines=50,
         )
+        with gr.Column(elem_classes=["tv-secondary-tools"]):
+            gr.HTML(
+                "<div class='tv-sub-section-heading'>Provenance, evidence &amp; replay exports</div>",
+                elem_id="raw-tools-heading",
+            )
+            with gr.Accordion("Import details", open=False, elem_id="import-details"):
+                import_details = gr.HTML(import_report_status(), elem_id="import-report-details")
+                with gr.Row():
+                    report_previous = gr.Button("Previous source members", size="sm", interactive=False, elem_id="import-report-prev")
+                    report_page = gr.Number(label="Source-member page", value=1, minimum=1, maximum=1, precision=0,
+                                            interactive=False, elem_id="import-report-page")
+                    report_go = gr.Button("Go to source-member page", size="sm", interactive=False, elem_id="import-report-go")
+                    report_next = gr.Button("Next source members", size="sm", interactive=False, elem_id="import-report-next")
+                report_window = gr.State({})
+                with gr.Accordion("Import report JSON", open=False):
+                    import_json = gr.Code(label="Import report JSON preview", language="json", value="", max_lines=20,
+                                          elem_id="import-report-json")
+                    with gr.Row():
+                        report_prepare = gr.Button("Prepare full import report JSON", size="sm", interactive=False,
+                                                   elem_id="raw-import-report-prepare")
+                        report_export = gr.DownloadButton("Download full import report JSON", size="sm", interactive=False,
+                                                          elem_id="raw-import-report-export")
+            with gr.Accordion("Field evidence", open=False, elem_id="field-evidence"):
+                evidence_summary = gr.HTML(evidence_status(), elem_id="field-evidence-summary")
+                with gr.Row(elem_id="field-evidence-controls"):
+                    evidence_position = gr.Number(label="Step position (starts at 0)", value=0, minimum=0, precision=0,
+                                                  interactive=True, elem_id="field-evidence-position")
+                    evidence_button = gr.Button("Inspect field evidence", elem_id="field-evidence-inspect")
+                evidence_details = gr.HTML(evidence_status(), elem_id="field-evidence-details")
+                with gr.Accordion("Selected step evidence JSON", open=False):
+                    evidence_json = gr.Code(label="Selected step evidence JSON", language="json", value="", max_lines=20,
+                                            elem_id="field-evidence-json")
+            with gr.Accordion("Masked replay", open=False, elem_id="masked-replay-panel"):
+                gr.Markdown("Keep steps, visible content, and available token counts in a portable replay. "
+                            "Timestamps are rebased and masking is heuristic. Review the result before sharing.")
+                with gr.Row():
+                    masked_prepare = gr.Button("Prepare masked replay", interactive=False, size="sm",
+                                               elem_id="masked-replay-prepare")
+                    masked_export = gr.DownloadButton("Download masked replay", interactive=False, size="sm",
+                                                      elem_id="masked-replay-export")
+                masked_status = gr.HTML("", elem_id="masked-replay-status")
     return RawRefs(raw_json, import_details, import_json, evidence_summary, evidence_position,
                    evidence_button, evidence_details, evidence_json, trajectory_export, trajectory_prepare,
                    report_prepare, report_export, report_page, report_previous, report_next, report_go, report_window,

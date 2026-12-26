@@ -95,7 +95,7 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
         awe_preferences = awe_tab.preferences_browser_state() if allow_server_paths else None
         configured_library = library_path if allow_server_paths else None
         upload_refs = upload.layout(library_path=configured_library) if configured_library else upload.layout()
-        with upload_refs.upload_accordion:
+        with upload_refs.source_accordion:
             bundle_refs = analysis_bundle_panel.layout()
         live_refs = None
         if live_source is not None and allow_server_paths:
@@ -115,14 +115,19 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
             tasks = tasks_tab.layout()
             patterns = patterns_tab.layout()
             with gr.Tab("AWE", elem_id="awe-workspace"):
-                gr.Markdown("Inspect the loaded trajectory or explore saved evaluation results.")
-                # Gradio 6.14 can loop while measuring nested tab buttons.
-                # The native radio keeps both evidence sources accessible by keyboard.
-                awe_source = gr.Radio(
-                    [("Trajectory", "inspection"), ("Saved runs & evaluation", "saved")],
-                    value="inspection", label="AWE source", show_label=False,
-                    container=False, elem_id="awe-workspace-source",
-                )
+                with gr.Row(equal_height=False, elem_classes=["awe-workspace-header"]):
+                    # Gradio 6.14 can loop while measuring nested tab buttons.
+                    # The native radio keeps both evidence sources accessible by keyboard.
+                    awe_source = gr.Radio(
+                        [("Trajectory", "inspection"), ("Saved runs & evaluation", "saved")],
+                        value="inspection", label="AWE source", show_label=False,
+                        container=False, scale=0, min_width=280, elem_id="awe-workspace-source",
+                        elem_classes=["awe-source-segmented"],
+                    )
+                    gr.Markdown(
+                        "Inspect the loaded trajectory locally or explore saved evaluation results.",
+                        elem_classes=["awe-workspace-subtitle"],
+                    )
                 with gr.Column(elem_id="awe-trajectory-workspace") as trajectory_workspace:
                     inspection = trajectory_inspection.layout()
                     with (

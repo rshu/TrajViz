@@ -28,14 +28,14 @@ from .shared import SharedState, format_choices, safe_callback
 from .upload import UploadRefs
 
 _CMP_STATUS_PLACEHOLDER = (
-    "<div style='padding:2em;color:var(--ov-muted);text-align:center;font-size:14px;'>"
+    "<div class='tv-info-strip'>"
     f"{ui_text('Run group uses the Overview trajectory as the baseline when one is loaded.')}"
-    "<br>"
+    " · "
     f"{ui_text('Pairwise comparison uses the Overview trajectory as the compared trajectory and the upload as the reference.')}"
     "</div>"
 )
 _RG_SCORECARD_PLACEHOLDER = (
-    "<div style='padding:1em;color:var(--ov-muted);text-align:center;'>"
+    "<div style='padding:12px 14px;color:var(--ov-muted);text-align:center;font-size:13px;'>"
     f"{ui_text('Add at least one run alongside the Overview baseline, or upload at least two runs. Then click Build scorecard.')}</div>"
 )
 
@@ -102,19 +102,20 @@ def layout() -> ComparisonRefs:
                 "_Upload runs of the same task. If a trajectory is loaded in **Overview**, it is the **baseline**. "
                 "Otherwise, the first successfully loaded upload is the baseline._",
             )
-            with gr.Row(equal_height=True):
+            with gr.Row(equal_height=False):
                 rg_format_selector = gr.Dropdown(
                     label="Format hint",
                     choices=format_choices(),
                     value="",
                     interactive=True,
                     scale=1,
-                    min_width=140,
+                    min_width=155,
                 )
                 rg_file_upload = LocalArtifactUpload(
                     label="Comparison runs (.json / .jsonl / .zstd / .zip) — select one or more",
                     file_types=[".json", ".jsonl", ".zstd", ".zip"],
                     file_count="multiple",
+                    height=134,
                     scale=3,
                 )
             with gr.Row(equal_height=False):
@@ -133,23 +134,25 @@ def layout() -> ComparisonRefs:
             )
             rg_behavior_html = gr.HTML("")
         with gr.Accordion("Pairwise comparison", open=False, elem_classes=["per-message-acc"]):
-            with gr.Row(equal_height=True):
+            with gr.Row(equal_height=False):
                 cmp_format_selector = gr.Dropdown(
                     label="Format",
                     choices=format_choices(),
                     value="",
                     interactive=True,
                     scale=1,
-                    min_width=140,
+                    min_width=155,
                 )
                 cmp_file_upload = LocalArtifactUpload(
                     label="Reference Trajectory (.json / .jsonl / .zstd / .zip)",
                     file_types=[".json", ".jsonl", ".zstd", ".zip"],
+                    height=134,
                     scale=2,
                 )
                 cmp_anchor_upload = LocalArtifactUpload(
                     label="Anchor Patch (optional, .patch/.diff)",
                     file_types=[".patch", ".diff"],
+                    height=134,
                     scale=1,
                 )
             cmp_session_selector = gr.Dropdown(label="Reference captured session", choices=[], value=None,

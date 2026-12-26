@@ -60,14 +60,20 @@ class TasksRefs:
 
 def layout() -> TasksRefs:
     with gr.Tab("Tasks", elem_id="session-tasks"):
-        review = task_review.layout()
-        intents = task_intents_panel.layout()
-        repository = repository_evidence_panel.layout()
-        export = gr.DownloadButton(
-            label="Download task evidence JSON", interactive=False, size="sm", scale=0,
-            elem_id="session-tasks-export",
-        )
+        with gr.Row(equal_height=False, elem_classes=["tv-tab-action-bar"]):
+            export = gr.DownloadButton(
+                label="Download task evidence JSON", interactive=False, size="sm", scale=0,
+                elem_id="session-tasks-export",
+            )
         result = gr.HTML(_EMPTY, elem_id="session-tasks-report")
+        with gr.Column(elem_classes=["tv-secondary-tools"]):
+            gr.HTML(
+                "<div class='tv-sub-section-heading'>Review &amp; configuration</div>",
+                elem_id="tasks-tools-heading",
+            )
+            review = task_review.layout()
+            intents = task_intents_panel.layout()
+            repository = repository_evidence_panel.layout()
     return TasksRefs(result, export, review, repository, intents)
 
 

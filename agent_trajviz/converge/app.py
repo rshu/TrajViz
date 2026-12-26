@@ -35,8 +35,18 @@ logger = logging.getLogger(__name__)
 # Insight app: build_ui() is unstyled and every launcher spreads this.
 LAUNCH_PRESENTATION = presentation({
     "css": CONVERGE_CSS,
-    "theme": gr.themes.Soft(),
+    "theme": gr.themes.Default(primary_hue="blue", neutral_hue="slate"),
 })
+
+_MANIFEST_EXAMPLE_JSON = """\
+[
+  {
+    "task_id": "task-1",
+    "reference": "runs/reference_1.jsonl",
+    "compared": "runs/compared_1.jsonl",
+    "anchor": "patches/task_1.patch"
+  }
+]"""
 
 # Failures whose message describes the user's input rather than the program.
 _EXPECTED_ERRORS = (ValueError, OSError, TrajVizError)
@@ -277,7 +287,7 @@ def batch_report_html(manifest_upload, rate, fuzzy, *, data_root: str | os.PathL
     metrics = aggregate.get("metrics", {})
     if metrics:
         parts.append(f"<h3>{ui_text('Aggregate Metrics')}</h3>")
-        parts.append('<table class="cvg-outcome-table"><thead><tr>'
+        parts.append('<div class="cvg-table-wrap"><table class="cvg-outcome-table"><thead><tr>'
                      f'<th>{ui_text("Metric")}</th><th>{ui_text("Mean")}</th>'
                      f'<th>{ui_text("Median")}</th><th>P95</th></tr></thead><tbody>')
         for name, stats in metrics.items():
@@ -285,11 +295,11 @@ def batch_report_html(manifest_upload, rate, fuzzy, *, data_root: str | os.PathL
                          f"<td>{stats.get('mean', 0):.4f}</td>"
                          f"<td>{stats.get('median', 0):.4f}</td>"
                          f"<td>{stats.get('p95', 0):.4f}</td></tr>")
-        parts.append("</tbody></table>")
+        parts.append("</tbody></table></div>")
 
     if frequency:
         parts.append(f"<h3>{ui_text('Pattern Frequency')}</h3>")
-        parts.append('<table class="cvg-outcome-table"><thead><tr>'
+        parts.append('<div class="cvg-table-wrap"><table class="cvg-outcome-table"><thead><tr>'
                      f'<th>{ui_text("Pattern")}</th><th>{ui_text("Tasks")}</th>'
                      f'<th>{ui_text("Prevalence")}</th><th>{ui_text("Level")}</th></tr></thead><tbody>')
         for ptype, data in sorted(frequency.items(), key=lambda x: -x[1].get("count", 0)):
@@ -299,7 +309,7 @@ def batch_report_html(manifest_upload, rate, fuzzy, *, data_root: str | os.PathL
                          f"<td>{data.get('count', 0)}</td>"
                          f"<td>{data.get('prevalence', 0)*100:.0f}%</td>"
                          f"<td><span class='cvg-badge'>{ui_text(badge)}</span></td></tr>")
-        parts.append("</tbody></table>")
+        parts.append("</tbody></table></div>")
 
     parts.append("</div>")
     return "".join(parts)
@@ -354,7 +364,7 @@ def before_after_report_html(before_upload, after_upload, rate, fuzzy, *, data_r
     deltas = report.get("intervention_effect", {})
     if deltas:
         parts.append(f"<h3>{ui_text('Metric Deltas')}</h3>")
-        parts.append('<table class="cvg-outcome-table"><thead><tr>'
+        parts.append('<div class="cvg-table-wrap"><table class="cvg-outcome-table"><thead><tr>'
                      f'<th>{ui_text("Metric")}</th><th>{paired_text("Before", "干预前")}</th><th>{paired_text("After", "干预后")}</th>'
                      f'<th>{ui_text("Delta")}</th><th>{ui_text("Direction")}</th></tr></thead><tbody>')
         for name, d in deltas.items():
@@ -366,7 +376,7 @@ def before_after_report_html(before_upload, after_upload, rate, fuzzy, *, data_r
                 f'<td>{d["after_mean"]:.4f}</td>'
                 f'<td>{d["delta"]:+.4f}</td>'
                 f'<td style="color:{color};">{_direction_html(str(d["direction"]))}</td></tr>')
-        parts.append("</tbody></table>")
+        parts.append("</tbody></table></div>")
 
     parts.append("</div>")
     return "".join(parts)
@@ -455,6 +465,12 @@ def build_ui(*, data_root: str | os.PathLike | None = None) -> gr.Blocks:
                             batch_fuzzy = gr.Checkbox(label="Fuzzy Commands", value=False)
                     with gr.Row(elem_classes=["cvg-action-row"]):
                         batch_btn = gr.Button("Run Batch", variant="primary", scale=0, min_width=160)
+                    with gr.Accordion("Manifest JSON format", open=False, elem_classes=["cvg-manifest-guide"]):
+                        gr.Markdown(
+                            "Manifest JSON is an array of task objects. Relative paths resolve inside `--data-root`. "
+                            "The `anchor` field is optional."
+                        )
+                        gr.Code(value=_MANIFEST_EXAMPLE_JSON, language="json", show_label=False, interactive=False)
 
                 batch_report = gr.HTML(label="Batch Report")
 
@@ -477,11 +493,17 @@ def build_ui(*, data_root: str | os.PathLike | None = None) -> gr.Blocks:
                             file_types=[".json"],
                             height=124,
                         )
-                    with gr.Row(equal_height=False, elem_classes=["cvg-options-row"]):
-                        ba_token_rate = gr.Number(label="Token Rate", value=50.0, precision=1, scale=1)
-                        ba_fuzzy = gr.Checkbox(label="Fuzzy Commands", value=False, scale=1)
+                    with gr.Row(equal_height=False, elem_classes=["cvg-options-row", "cvg-ba-options"]):
+                        ba_token_rate = gr.Number(label="Token Rate", value=50.0, precision=1, scale=0, min_width=180)
+                        ba_fuzzy = gr.Checkbox(label="Fuzzy Commands", value=False, scale=0)
                     with gr.Row(elem_classes=["cvg-action-row"]):
                         ba_btn = gr.Button("Compare Before/After", variant="primary", scale=0, min_width=190)
+                    with gr.Accordion("Manifest JSON format", open=False, elem_classes=["cvg-manifest-guide"]):
+                        gr.Markdown(
+                            "Manifest JSON is an array of task objects. Relative paths resolve inside `--data-root`. "
+                            "The `anchor` field is optional."
+                        )
+                        gr.Code(value=_MANIFEST_EXAMPLE_JSON, language="json", show_label=False, interactive=False)
 
                 ba_report = gr.HTML(label="Intervention Report")
 

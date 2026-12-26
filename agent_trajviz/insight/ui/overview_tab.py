@@ -10,7 +10,7 @@ from dataclasses import dataclass
 import gradio as gr
 import plotly.graph_objects as go
 
-from ...i18n import text
+from ...i18n import paired_text, text
 from ..charts import build_context_pressure_chart, build_execution_gantt_chart
 from ..charts.gantt import GANTT_AXIS_SKIP_IDLE, GANTT_AXIS_WALLCLOCK
 from ..context_usage import (
@@ -57,6 +57,8 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class OverviewRefs:
+    empty_state_html: gr.HTML
+    loaded_body: gr.Column
     session_detail_html: gr.HTML
     overview_kpi_html: gr.HTML
     overview_section: gr.Radio
@@ -157,6 +159,48 @@ _LABEL_UPLOAD_HINT = (
 )
 
 
+_OVERVIEW_EMPTY_HTML = (
+    "<div class='tv-empty-hero'>"
+    "<div class='tv-empty-kicker'>"
+    + paired_text("Ready to inspect", "准备开始分析")
+    + "</div>"
+    "<h2 class='tv-empty-title'>"
+    + paired_text("Drop an agent trajectory above to explore the run", "在上方拖入智能体轨迹文件即可开始分析")
+    + "</h2>"
+    "<p class='tv-empty-sub'>"
+    + paired_text(
+        "TrajViz analyzes coding-agent runs locally: ranked issues, token and cache efficiency, "
+        "tool reliability, subagent delegation, step-by-step Workflow, and Prompt Evolution.",
+        "TrajViz 在本地分析编程智能体运行轨迹：问题排序、Token 与缓存效率、工具可靠性、子智能体委派、逐步工作流和提示词演化。",
+    )
+    + "</p>"
+    "<div class='tv-empty-grid'>"
+    "<div class='tv-empty-feature'>"
+    "<div class='tv-empty-feature-title'>" + paired_text("Health & Issues", "健康度与问题定位") + "</div>"
+    "<div class='tv-empty-feature-desc'>" + paired_text("One-glance KPIs, failure patterns, bottlenecks, and clickable step links.", "一览核心指标、失败模式、耗时瓶颈与可跳转的步骤链接。") + "</div>"
+    "</div>"
+    "<div class='tv-empty-feature'>"
+    "<div class='tv-empty-feature-title'>" + paired_text("Step-by-Step Workflow", "逐步工作流回溯") + "</div>"
+    "<div class='tv-empty-feature-desc'>" + paired_text("Filter by role, tools, errors, reasoning, or agent with a live detail inspector.", "按角色、工具、错误、推理或智能体筛选，并同步查看步骤详情。") + "</div>"
+    "</div>"
+    "<div class='tv-empty-feature'>"
+    "<div class='tv-empty-feature-title'>" + paired_text("Deep Diagnostics", "深度诊断与对比") + "</div>"
+    "<div class='tv-empty-feature-desc'>" + paired_text("Context pressure, task breakdown, AWE inspection, prompt diffs, and run comparisons.", "上下文压力、任务拆分、AWE 检查、提示词演化与多轮运行对比。") + "</div>"
+    "</div>"
+    "</div>"
+    "<div class='tv-empty-formats'>"
+    "<span class='tv-empty-formats-label'>" + paired_text("Supported formats:", "支持格式：") + "</span>"
+    "<span class='tv-format-pill'>Claude Code</span>"
+    "<span class='tv-format-pill'>Codex</span>"
+    "<span class='tv-format-pill'>OpenCode</span>"
+    "<span class='tv-format-pill'>DeepSeek Harness</span>"
+    "<span class='tv-format-pill'>OTLP / ATIF</span>"
+    "<span class='tv-format-pill'>.json · .jsonl · .zstd · .zip</span>"
+    "</div>"
+    "</div>"
+)
+
+
 def _resolve_overview_sections(refs: OverviewRefs) -> tuple[gr.Column, ...]:
     """The Columns named by `OVERVIEW_SECTIONS`, in nav order.
 
@@ -179,193 +223,197 @@ def _section_column(field: str, *, visible: bool = False) -> gr.Column:
 
 def layout(overview_kpi_html: gr.HTML) -> OverviewRefs:
     with gr.TabItem("Overview"):
-        # Debug hero: Issues first; KPI strip lives above the main Tabs.
-        issues_html = gr.HTML("")
-        # Judging sends trajectory excerpts (prompts, commands, file paths,
-        # tool output) to the configured LLM endpoint on this explicit action.
-        with gr.Row(elem_classes=["overview-actions-row"]):
-            suggest_fixes_btn = gr.Button(
-                "Suggest fixes with LLM (sends trajectory excerpts to the configured provider)",
-                size="sm",
-                variant="secondary",
-                scale=0,
-            )
-            export_issues_btn = gr.DownloadButton(
-                label="Export issues into JSON",
-                variant="secondary",
-                size="sm",
-                interactive=False,
-                scale=0,
-                min_width=160,
-            )
-        session_detail_html = gr.HTML("")
-
-        overview_section_names = OVERVIEW_SECTION_NAMES
-        with gr.Row(elem_classes=["overview-content-layout"]):
-            with gr.Column(scale=0, min_width=160, elem_classes=["overview-section-nav"]):
-                gr.HTML("<div class='overview-nav-title'>Contents</div>")
-                overview_section = gr.Radio(
-                    label="Overview sections",
-                    choices=overview_section_names,
-                    value="Summary",
-                    show_label=False,
-                    container=False,
-                    elem_classes=["overview-section-radio"],
+        empty_state_html = gr.HTML(_OVERVIEW_EMPTY_HTML, visible=True, elem_id="overview-empty-state")
+        with gr.Column(visible=False, elem_id="overview-loaded-body") as loaded_body:
+            # Debug hero: Issues first; KPI strip lives above the main Tabs.
+            issues_html = gr.HTML("")
+            # Judging sends trajectory excerpts (prompts, commands, file paths,
+            # tool output) to the configured LLM endpoint on this explicit action.
+            with gr.Row(elem_classes=["overview-actions-row"]):
+                suggest_fixes_btn = gr.Button(
+                    "Suggest fixes with LLM (sends trajectory excerpts to the configured provider)",
+                    size="sm",
+                    variant="secondary",
+                    scale=0,
                 )
+                export_issues_btn = gr.DownloadButton(
+                    label="Export issues into JSON",
+                    variant="secondary",
+                    size="sm",
+                    interactive=False,
+                    scale=0,
+                    min_width=160,
+                )
+            session_detail_html = gr.HTML("")
 
-            with gr.Column(scale=1, min_width=0, elem_classes=["overview-section-content"]):
-                with _section_column("performance_section", visible=True) as performance_section:
-                    gr.HTML(render_section_guide("performance_section"))
-                    usage_latency = usage_latency_panel.layout()
-                    token_summary_html = gr.HTML(
-                        "",
-                        elem_classes=["token-summary-wrap"],
-                    )
-                    with gr.Row(equal_height=True):
-                        token_chart = gr.Plot(
-                            show_label=False,
-                            label="Token Usage",
-                            elem_id="token-chart",
-                        )
-                        duration_chart = gr.Plot(
-                            show_label=False,
-                            label="Step Duration",
-                            elem_id="duration-chart",
-                        )
-                    token_step_html = gr.HTML(
-                        build_token_step_panel_html([]),
-                        elem_classes=["token-step-explain"],
-                    )
-                    with gr.Row(equal_height=True):
-                        gantt_chart = gr.Plot(
-                            show_label=False,
-                            label="Execution Timeline",
-                            elem_id="gantt-chart",
-                        )
-                    gantt_axis_mode = gr.Radio(
-                        label="Timeline axis",
-                        choices=[
-                            ("Compress idle gaps (default)", GANTT_AXIS_SKIP_IDLE),
-                            ("True wall-clock", GANTT_AXIS_WALLCLOCK),
-                        ],
-                        value=GANTT_AXIS_SKIP_IDLE,
-                        interactive=True,
-                    )
-
-                with _section_column("context_section") as context_section:
-                    gr.HTML(render_section_guide("context_section"))
-                    with gr.Row():
-                        diag_pressure_agent = gr.Dropdown(
-                            label="Agent",
-                            choices=[("All agents", PRESSURE_ALL_AGENTS)],
-                            value=PRESSURE_ALL_AGENTS,
-                            visible=False,
-                            interactive=True,
-                            scale=2,
-                        )
-                        diag_usage_snapshot = gr.Dropdown(
-                            label="Window snapshot",
-                            choices=[("Current window", SNAPSHOT_CURRENT)],
-                            value=SNAPSHOT_CURRENT,
-                            visible=False,
-                            interactive=True,
-                            scale=2,
-                        )
-                        diag_window_limit = gr.Number(
-                            label="Window limit (tokens)",
-                            info=f"Optional override. Empty uses detected capacity or a disclosed {DEFAULT_CONTEXT_WINDOW_LIMIT:,}-token assumption.",
-                            value=None,
-                            precision=0,
-                            minimum=1,
-                            step=1000,
-                            interactive=True,
-                            scale=1,
-                        )
-                    diag_pressure_html = gr.HTML("")
-                    diag_pressure_chart = gr.Plot(
+            overview_section_names = OVERVIEW_SECTION_NAMES
+            with gr.Row(elem_classes=["overview-content-layout"]):
+                with gr.Column(scale=0, min_width=160, elem_classes=["overview-section-nav"]):
+                    gr.HTML("<div class='overview-nav-title'>Contents</div>")
+                    overview_section = gr.Radio(
+                        label="Overview sections",
+                        choices=overview_section_names,
+                        value="Summary",
                         show_label=False,
-                        label="Context Window Pressure",
+                        container=False,
+                        elem_classes=["overview-section-radio"],
                     )
 
-                with _section_column("tools_section") as tools_section:
-                    gr.HTML(render_section_guide("tools_section"))
-                    behavior_md = gr.Markdown("", elem_classes=["tv-owned-markdown"])
-                    with gr.Row(equal_height=True):
-                        tool_chart = gr.Plot(show_label=False, label="Tool Call Frequency")
-                        tool_duration_chart = gr.Plot(
-                            show_label=False,
-                            label="Tool Call Duration",
-                            elem_id="tool-duration-chart",
+                with gr.Column(scale=1, min_width=0, elem_classes=["overview-section-content"]):
+                    with _section_column("performance_section", visible=True) as performance_section:
+                        gr.HTML(render_section_guide("performance_section"))
+                        usage_latency = usage_latency_panel.layout()
+                        token_summary_html = gr.HTML(
+                            "",
+                            elem_classes=["token-summary-wrap"],
                         )
-                    with gr.Row(equal_height=True):
-                        tool_outcome_chart = gr.Plot(
-                            show_label=False,
-                            label="Tool Outcome Timeline",
-                            elem_id="tool-outcome-chart",
+                        with gr.Row(equal_height=True):
+                            token_chart = gr.Plot(
+                                show_label=False,
+                                label="Token Usage",
+                                elem_id="token-chart",
+                            )
+                            duration_chart = gr.Plot(
+                                show_label=False,
+                                label="Step Duration",
+                                elem_id="duration-chart",
+                            )
+                        token_step_html = gr.HTML(
+                            build_token_step_panel_html([]),
+                            elem_classes=["token-step-explain"],
                         )
-                    with gr.Row(equal_height=True):
-                        skill_chart = gr.Plot(show_label=False, label="Skill Calls by Agent")
-                        gr.Column(scale=1)
-
-                with _section_column("agents_section") as agents_section:
-                    gr.HTML(render_section_guide("agents_section"))
-                    agent_summary_html = gr.HTML("")
-                    with gr.Row(equal_height=True):
-                        agent_swimlane_chart = gr.Plot(
-                            show_label=False,
-                            label="Agent Swimlane",
-                            elem_id="agent-swimlane-chart",
+                        with gr.Row(equal_height=True):
+                            gantt_chart = gr.Plot(
+                                show_label=False,
+                                label="Execution Timeline",
+                                elem_id="gantt-chart",
+                            )
+                        gantt_axis_mode = gr.Radio(
+                            label="Timeline axis",
+                            choices=[
+                                ("Compress idle gaps (default)", GANTT_AXIS_SKIP_IDLE),
+                                ("True wall-clock", GANTT_AXIS_WALLCLOCK),
+                            ],
+                            value=GANTT_AXIS_SKIP_IDLE,
+                            interactive=True,
                         )
-                    with gr.Row(equal_height=True):
-                        agent_token_chart = gr.Plot(show_label=False, label="Token Breakdown by Agent")
-                        gr.Column(scale=1)
 
-                with _section_column("diagnostics_section") as diagnostics_section:
-                    gr.HTML(render_section_guide("diagnostics_section"))
-                    workflow_observations = workflow_diagnostics_panel.layout()
-                    recommendations = recommendation_panel.layout()
-                    diag_summary_html = gr.HTML("")
-                    diag_file_chart = gr.Plot(
-                        show_label=False,
-                        label="File Interaction Timeline",
-                        elem_id="diag-file-chart",
-                        elem_classes=["resizable-chart"],
-                    )
-                    diag_rootcause_html = gr.HTML("")
-                    plan_timeline_chart = gr.Plot(show_label=False, label="Plan Progress Timeline", visible=False)
+                    with _section_column("context_section") as context_section:
+                        gr.HTML(render_section_guide("context_section"))
+                        with gr.Row():
+                            diag_pressure_agent = gr.Dropdown(
+                                label="Agent",
+                                choices=[("All agents", PRESSURE_ALL_AGENTS)],
+                                value=PRESSURE_ALL_AGENTS,
+                                visible=False,
+                                interactive=True,
+                                scale=2,
+                            )
+                            diag_usage_snapshot = gr.Dropdown(
+                                label="Window snapshot",
+                                choices=[("Current window", SNAPSHOT_CURRENT)],
+                                value=SNAPSHOT_CURRENT,
+                                visible=False,
+                                interactive=True,
+                                scale=2,
+                            )
+                            diag_window_limit = gr.Number(
+                                label="Window limit (tokens)",
+                                info=f"Optional override. Empty uses detected capacity or a disclosed {DEFAULT_CONTEXT_WINDOW_LIMIT:,}-token assumption.",
+                                value=None,
+                                precision=0,
+                                minimum=1,
+                                step=1000,
+                                interactive=True,
+                                scale=1,
+                            )
+                        diag_pressure_html = gr.HTML("")
+                        diag_pressure_chart = gr.Plot(
+                            show_label=False,
+                            label="Context Window Pressure",
+                        )
 
-                with _section_column("deep_dive_section") as deep_dive_section:
-                    gr.HTML(render_section_guide("deep_dive_section"))
-                    metrics_md = gr.Markdown("", elem_classes=["tv-owned-markdown"])
-                    hotspots_md = gr.Markdown("", elem_classes=["diagnostics-data-table", "tv-hotspot-prose"])
-                    per_message_md = gr.Markdown("", elem_classes=["diagnostics-data-table"])
+                    with _section_column("tools_section") as tools_section:
+                        gr.HTML(render_section_guide("tools_section"))
+                        behavior_md = gr.Markdown("", elem_classes=["tv-owned-markdown"])
+                        with gr.Row(equal_height=True):
+                            tool_chart = gr.Plot(show_label=False, label="Tool Call Frequency")
+                            tool_duration_chart = gr.Plot(
+                                show_label=False,
+                                label="Tool Call Duration",
+                                elem_id="tool-duration-chart",
+                            )
+                        with gr.Row(equal_height=True):
+                            tool_outcome_chart = gr.Plot(
+                                show_label=False,
+                                label="Tool Outcome Timeline",
+                                elem_id="tool-outcome-chart",
+                            )
+                        with gr.Row(equal_height=True):
+                            skill_chart = gr.Plot(show_label=False, label="Skill Calls by Agent")
+                            gr.Column(scale=1)
 
-                with _section_column("labels_section") as labels_section:
-                    gr.HTML(render_section_guide("labels_section"))
-                    label_status_html = gr.HTML(_LABEL_UPLOAD_HINT)
-                    label_review = label_review_panel.layout()
-                    with gr.Row(
-                        equal_height=True,
-                        visible=False,
-                        elem_classes=["overview-label-chart-row"],
-                    ) as label_charts_row1:
-                        label_phase_count_chart = gr.Plot(show_label=False, label="Phase Count Distribution")
-                        label_action_count_chart = gr.Plot(show_label=False, label="Action Count Distribution")
-                    with gr.Row(
-                        equal_height=True,
-                        visible=False,
-                        elem_classes=["overview-label-chart-row"],
-                    ) as label_charts_row2:
-                        label_phase_dur_chart = gr.Plot(show_label=False, label="Phase Duration Distribution")
-                        label_action_dur_chart = gr.Plot(show_label=False, label="Action Duration Distribution")
-                    with gr.Row(
-                        equal_height=True,
-                        visible=False,
-                        elem_classes=["overview-label-chart-row"],
-                    ) as label_timeline_row:
-                        label_timeline_chart = gr.Plot(show_label=False, label="Step Timeline")
+                    with _section_column("agents_section") as agents_section:
+                        gr.HTML(render_section_guide("agents_section"))
+                        agent_summary_html = gr.HTML("")
+                        with gr.Row(equal_height=True):
+                            agent_swimlane_chart = gr.Plot(
+                                show_label=False,
+                                label="Agent Swimlane",
+                                elem_id="agent-swimlane-chart",
+                            )
+                        with gr.Row(equal_height=True):
+                            agent_token_chart = gr.Plot(show_label=False, label="Token Breakdown by Agent")
+                            gr.Column(scale=1)
+
+                    with _section_column("diagnostics_section") as diagnostics_section:
+                        gr.HTML(render_section_guide("diagnostics_section"))
+                        workflow_observations = workflow_diagnostics_panel.layout()
+                        recommendations = recommendation_panel.layout()
+                        diag_summary_html = gr.HTML("")
+                        diag_file_chart = gr.Plot(
+                            show_label=False,
+                            label="File Interaction Timeline",
+                            elem_id="diag-file-chart",
+                            elem_classes=["resizable-chart"],
+                        )
+                        diag_rootcause_html = gr.HTML("")
+                        plan_timeline_chart = gr.Plot(show_label=False, label="Plan Progress Timeline", visible=False)
+
+                    with _section_column("deep_dive_section") as deep_dive_section:
+                        gr.HTML(render_section_guide("deep_dive_section"))
+                        metrics_md = gr.Markdown("", elem_classes=["tv-owned-markdown"])
+                        hotspots_md = gr.Markdown("", elem_classes=["diagnostics-data-table", "tv-hotspot-prose"])
+                        per_message_md = gr.Markdown("", elem_classes=["diagnostics-data-table"])
+
+                    with _section_column("labels_section") as labels_section:
+                        gr.HTML(render_section_guide("labels_section"))
+                        label_status_html = gr.HTML(_LABEL_UPLOAD_HINT)
+                        label_review = label_review_panel.layout()
+                        with gr.Row(
+                            equal_height=True,
+                            visible=False,
+                            elem_classes=["overview-label-chart-row"],
+                        ) as label_charts_row1:
+                            label_phase_count_chart = gr.Plot(show_label=False, label="Phase Count Distribution")
+                            label_action_count_chart = gr.Plot(show_label=False, label="Action Count Distribution")
+                        with gr.Row(
+                            equal_height=True,
+                            visible=False,
+                            elem_classes=["overview-label-chart-row"],
+                        ) as label_charts_row2:
+                            label_phase_dur_chart = gr.Plot(show_label=False, label="Phase Duration Distribution")
+                            label_action_dur_chart = gr.Plot(show_label=False, label="Action Duration Distribution")
+                        with gr.Row(
+                            equal_height=True,
+                            visible=False,
+                            elem_classes=["overview-label-chart-row"],
+                        ) as label_timeline_row:
+                            label_timeline_chart = gr.Plot(show_label=False, label="Step Timeline")
 
     return OverviewRefs(
+        empty_state_html=empty_state_html,
+        loaded_body=loaded_body,
         session_detail_html=session_detail_html,
         overview_kpi_html=overview_kpi_html,
         overview_section=overview_section,
@@ -428,6 +476,8 @@ def load_slots(refs: OverviewRefs) -> dict:
         **charges_panel.load_slots(refs.usage_latency.charges),
         **workflow_diagnostics_panel.load_slots(refs.workflow_observations),
         **recommendation_panel.load_slots(refs.recommendations),
+        "overview_empty_state": refs.empty_state_html,
+        "overview_loaded_body": refs.loaded_body,
         "overview_kpi_html": refs.overview_kpi_html,
         "session_detail_html": refs.session_detail_html,
         "issues_html": refs.issues_html,
@@ -491,6 +541,8 @@ def pack_load(session: LoadedSession | None = None, *, dark: bool = False, banne
     if session is None:
         return {
             **view_resets,
+            "overview_empty_state": gr.update(value=_OVERVIEW_EMPTY_HTML, visible=True),
+            "overview_loaded_body": gr.update(visible=False),
             "overview_kpi_html": gr.update(value="", visible=False),
             "session_detail_html": "",
             "issues_html": "",
@@ -537,6 +589,8 @@ def pack_load(session: LoadedSession | None = None, *, dark: bool = False, banne
     dg = build_diagnostics_outputs(session, dark=dark)
     return {
         **view_resets,
+        "overview_empty_state": gr.update(value="", visible=False),
+        "overview_loaded_body": gr.update(visible=True),
         "overview_kpi_html": gr.update(value=ov["kpi_html"], visible=True),
         "session_detail_html": ov["session_detail"],
         "issues_html": ov["issues_html"],
