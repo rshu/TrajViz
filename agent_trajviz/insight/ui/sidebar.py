@@ -76,7 +76,7 @@ def layout() -> SidebarRefs:
                     label="Analysis",
                     show_label=False,
                     height=380,
-                    resizable=True,
+                    resizable=False,
                     layout="panel",
                     placeholder=(
                         "Load a trajectory and choose Analyze trajectory, or ask a question below. "

@@ -487,17 +487,12 @@ class WorkflowRefs:
 def layout(wf_load_record: gr.HTML) -> WorkflowRefs:
     """Workflow tab components; *wf_load_record* comes from `new_load_record`, mounted outside the tab."""
     with gr.TabItem("Workflow"):
-        execution = execution_panel.layout()
-        review_notes = review_notes_panel.layout()
-        artifacts = artifacts_panel.layout()
-        review_extract = review_extract_panel.layout()
-        playback_panel.layout()
-        bookmarks = bookmarks_panel.layout()
-        with gr.Row(equal_height=True, elem_classes=["wf-toolbar"]):
-            wf_toc_toggle = gr.Button("TOC", variant="secondary", scale=0, min_width=50)
+        with gr.Row(equal_height=False, elem_classes=["wf-toolbar"]):
+            wf_toc_toggle = gr.Button("TOC", variant="secondary", size="sm", scale=0, min_width=56, elem_classes=["wf-toc-btn"])
             wf_view_mode = gr.Radio(
-                ["Cards", "Expanded"], value="Cards", label="View", scale=0, min_width=150,
+                ["Cards", "Expanded"], value="Cards", label="View", scale=0, min_width=168,
                 info="Expanded shows bounded step content inline",
+                elem_classes=["wf-view-mode"],
             )
             wf_filter_chips_html = gr.HTML(render_filter_chips(), elem_id="wf-filter-chips")
             wf_search = gr.Textbox(
@@ -510,16 +505,19 @@ def layout(wf_load_record: gr.HTML) -> WorkflowRefs:
         )
         navigation_request = gr.Textbox(value="", label="Workflow navigation request", visible=True, elem_id="wf-navigation-request")
         navigation_state = gr.State(None)
-        gr.HTML("<style>#wf-navigation-request{display:none!important}.toc-entry[type=button]{display:flex;width:100%;border:0;background:transparent;color:inherit;text-align:left;cursor:pointer}</style>")
         wf_count_html = gr.HTML("", elem_id="wf-window-count")
-        with gr.Row(elem_classes=["wf-navigation-controls"]):
-            previous_window = gr.Button("Previous window", interactive=False, min_width=100)
-            next_window = gr.Button("Next window", interactive=False, min_width=100)
-            previous_step = gr.Button("Previous step", interactive=False, min_width=100)
-            next_step = gr.Button("Next step", interactive=False, min_width=100)
-            reveal_step = gr.Button("Reveal selected step", interactive=False, min_width=120)
-            position = gr.Number(label="Workflow position", value=0, precision=0, minimum=0, min_width=100)
-            go = gr.Button("Go to step", min_width=100)
+        with gr.Row(equal_height=False, elem_classes=["wf-navigation-controls"]):
+            previous_window = gr.Button("Previous window", size="sm", interactive=False, scale=0, min_width=110)
+            next_window = gr.Button("Next window", size="sm", interactive=False, scale=0, min_width=96)
+            previous_step = gr.Button("Previous step", size="sm", interactive=False, scale=0, min_width=100)
+            next_step = gr.Button("Next step", size="sm", interactive=False, scale=0, min_width=88)
+            reveal_step = gr.Button("Reveal selected step", size="sm", interactive=False, scale=0, min_width=136)
+            position = gr.Number(
+                label="Workflow position", show_label=False, value=0, precision=0, minimum=0,
+                scale=0, min_width=88, container=False, elem_classes=["wf-position-input"],
+            )
+            go = gr.Button("Go to step", size="sm", variant="secondary", scale=0, min_width=90)
+        playback_panel.layout()
         with gr.Row(equal_height=False, elem_id="wf-window-layout"):
             with gr.Column(scale=0, min_width=178):
                 toc_html = gr.HTML("", elem_id="wf-toc-container")
@@ -529,6 +527,16 @@ def layout(wf_load_record: gr.HTML) -> WorkflowRefs:
                 detail_html = gr.HTML(DETAIL_PLACEHOLDER, elem_id="wf-detail-panel")
         # Small navigation response only; no hidden all-step content or source data.
         detail_store = gr.HTML("", elem_id="wf-detail-store")
+        with gr.Column(elem_classes=["wf-secondary-tools"]):
+            gr.HTML(
+                "<div class='tv-sub-section-heading'>Investigation &amp; review tools</div>",
+                elem_id="wf-tools-heading",
+            )
+            execution = execution_panel.layout()
+            bookmarks = bookmarks_panel.layout()
+            review_notes = review_notes_panel.layout()
+            artifacts = artifacts_panel.layout()
+            review_extract = review_extract_panel.layout()
     return WorkflowRefs(
         wf_toc_toggle, wf_view_mode, wf_filter_chips_html, wf_search, wf_filter_hidden,
         wf_count_html, toc_html, workflow_html, detail_html, detail_store,

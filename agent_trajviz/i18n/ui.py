@@ -163,11 +163,11 @@ def presentation(options: dict) -> dict:
     css = options.get("css", "") + """
     #tv-app-header {align-items:center; gap:16px; padding:4px 206px 12px 2px; margin-bottom:10px; border-bottom:1px solid var(--ov-border, #dce3ef); box-sizing:border-box;}
     #tv-app-header .tv-header {padding-right:0; margin-bottom:0;}
-    #tv-converge-header {align-items:center; gap:16px; padding:4px 2px 12px; margin-bottom:14px; border-bottom:1px solid var(--cvg-border, #dce3ef); box-sizing:border-box;}
+    #tv-converge-header {align-items:center; justify-content:space-between; gap:16px; padding:4px 2px 12px; margin-bottom:14px; border-bottom:1px solid var(--cvg-border, #dce3ef); box-sizing:border-box; width:100%; max-width:100%;}
     #tv-converge-header .tv-header {padding-right:0; margin-bottom:0;}
     #tv-app-header>.form,#tv-converge-header>.form {background:transparent!important;border:0!important;box-shadow:none!important;padding:0!important;flex:0 0 auto!important;width:auto!important;min-width:0!important;overflow:visible!important;}
-    #tv-app-header .app-title,#tv-converge-header .app-title {flex:1; min-width:180px;}
-    #tv-language-selector {width:fit-content!important;max-width:none!important;min-width:0!important;margin-left:auto;margin-bottom:0;padding:0!important;border:0!important;background:transparent!important;box-shadow:none!important;overflow:visible!important;}
+    #tv-app-header .app-title,#tv-converge-header .app-title {flex:1 1 0%!important; width:auto!important; min-width:0!important;}
+    #tv-language-selector {width:fit-content!important;max-width:none!important;min-width:0!important;margin-left:auto;margin-bottom:0;padding:0!important;border:0!important;background:transparent!important;box-shadow:none!important;overflow:visible!important;flex:0 0 auto!important;}
     #tv-language-selector .wrap {display:inline-flex;flex-wrap:nowrap;align-items:center;gap:2px;padding:3px;border-radius:999px;background:#e8eef7;border:1px solid #d5dfee;}
     #tv-language-selector label {position:relative;display:inline-flex;justify-content:center;align-items:center;min-width:40px;margin:0!important;padding:4px 11px!important;border:0!important;border-radius:999px;background:transparent!important;box-shadow:none!important;color:#475569!important;font-size:12px!important;font-weight:600;cursor:pointer;line-height:1.3;white-space:nowrap;transition:background-color 0.15s,color 0.15s,box-shadow 0.15s;}
     #tv-language-selector label:hover {color:#0f172a!important;}
@@ -178,9 +178,11 @@ def presentation(options: dict) -> dict:
     #analysis-sidebar.right:not(.open) .toggle-button[aria-label="AI 轨迹分析"]::after {content:"AI 轨迹分析";}
     @media(max-width:600px){
         #tv-app-header{padding:2px 176px 10px 0!important;flex-direction:row!important;align-items:center;gap:8px;flex-wrap:nowrap!important;}
-        #tv-app-header .app-title,#tv-converge-header .app-title{min-width:0;flex:1 1 auto;}
-        #tv-app-header>.form,#tv-converge-header>.form{width:auto!important;flex:0 0 auto!important;}
-        #tv-language-selector{width:fit-content!important;margin-bottom:0;}
+        #tv-converge-header{padding:2px 0 10px 0!important;flex-direction:row!important;align-items:center!important;justify-content:space-between!important;gap:8px;flex-wrap:nowrap!important;width:100%!important;max-width:100%!important;}
+        #tv-converge-header .tv-subtitle{display:none;}
+        #tv-app-header .app-title,#tv-converge-header .app-title{min-width:0!important;width:auto!important;flex:1 1 0%!important;}
+        #tv-app-header>.form,#tv-converge-header>.form,#tv-converge-header>.block:last-child{width:auto!important;flex:0 0 auto!important;min-width:0!important;}
+        #tv-language-selector{width:fit-content!important;margin-bottom:0;margin-left:auto;}
         #tv-language-selector label{min-width:34px;padding:4px 9px!important;font-size:11.5px!important;}
     }
     """

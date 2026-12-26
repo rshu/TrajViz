@@ -6,15 +6,17 @@ import gradio as gr
 from ...i18n import attrs, text
 
 CSS = """
-#wf-playback-controls{max-width:100%;overflow-wrap:anywhere;padding:8px 12px}
-#wf-playback-controls summary{font-weight:650;cursor:pointer}
+#wf-playback-controls{max-width:100%;overflow-wrap:anywhere;padding:8px 14px;background:var(--ov-card,#ffffff);border:1px solid var(--ov-border,#dce3ef);border-radius:10px;box-shadow:0 1px 2px rgba(15,23,42,0.03)}
+#wf-playback-controls summary{font-size:13px;font-weight:600;color:var(--ov-text,#0f172a);cursor:pointer;user-select:none}
+#wf-playback-controls p{margin:6px 0 0;font-size:12px;color:var(--ov-muted,#5b6473)}
 .wf-playback-row{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;margin-top:8px}
-.wf-playback-row label{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
-.wf-playback-row input[type=range]{min-width:92px;flex:1 1 160px}
-.wf-playback-row select{min-width:100px;max-width:100%}
-.wf-playback-row button{min-height:32px;padding:3px 9px}
-.wf-playback-row button:disabled{opacity:.55}
-.wf-playback-row [aria-disabled=true]{opacity:.55;pointer-events:none}
+.wf-playback-row label{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;color:var(--ov-muted,#5b6473)}
+.wf-playback-row input[type=range]{min-width:92px;flex:1 1 160px;accent-color:var(--ov-accent,#1d4ed8)}
+.wf-playback-row select{min-width:100px;max-width:100%;padding:4px 8px;border:1px solid var(--ov-border,#dce3ef);border-radius:6px;background:var(--ov-card,#ffffff);color:var(--ov-text,#0f172a);font-size:12px}
+.wf-playback-row button{min-height:32px;padding:4px 10px;border:1px solid var(--ov-border,#dce3ef);border-radius:6px;background:var(--ov-card,#ffffff);color:var(--ov-text,#0f172a);font-size:12px;font-weight:600;cursor:pointer}
+.wf-playback-row button:hover:not(:disabled){border-color:var(--ov-accent,#1d4ed8);color:var(--ov-accent,#1d4ed8)}
+.wf-playback-row button:disabled{opacity:.5;cursor:not-allowed}
+.wf-playback-row [aria-disabled=true]{opacity:.5;pointer-events:none}
 .wf-playback-row :focus-visible{outline:2px solid var(--ov-accent);outline-offset:2px}
 """
 

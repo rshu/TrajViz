@@ -82,7 +82,7 @@ def build_anchor_analysis_html(anchor_analysis: dict) -> str:
     ref_data = anchor_analysis.get("reference", {})
     cmp_data = anchor_analysis.get("compared", {})
 
-    parts.append('<table class="cvg-anchor-table">')
+    parts.append('<div class="cvg-table-wrap"><table class="cvg-anchor-table">')
     parts.append(f"<thead><tr><th>{ui_text('Metric')}</th><th>{ui_text('Reference')}</th>"
                  f"<th>{ui_text('Compared')}</th></tr></thead>")
     parts.append("<tbody>")
@@ -130,7 +130,7 @@ def build_anchor_analysis_html(anchor_analysis: dict) -> str:
                  f"<td>{ref_fw_str}</td>"
                  f"<td>{cmp_fw_str}</td></tr>")
 
-    parts.append("</tbody></table>")
+    parts.append("</tbody></table></div>")
 
     # Per-class recall breakdown (from write_recall_by_class in each agent's data)
     ref_by_class = ref_data.get("write_recall_by_class", {})
@@ -138,7 +138,7 @@ def build_anchor_analysis_html(anchor_analysis: dict) -> str:
     all_classes = sorted(set(ref_by_class.keys()) | set(cmp_by_class.keys()) | set(file_classes.keys()))
     if all_classes:
         parts.append(f"<h3>{ui_text('Per-Class Anchor Write Recall')}</h3>")
-        parts.append('<table class="cvg-anchor-table">')
+        parts.append('<div class="cvg-table-wrap"><table class="cvg-anchor-table">')
         parts.append(f"<thead><tr><th>{ui_text('File Class')}</th><th>{ui_text('Anchor Files')}</th>"
                      f"<th>{ui_text('Reference Recall')}</th><th>{ui_text('Compared Recall')}</th></tr></thead>")
         parts.append("<tbody>")
@@ -150,7 +150,7 @@ def build_anchor_analysis_html(anchor_analysis: dict) -> str:
                          f"<td>{anchor_count}</td>"
                          f"<td>{_anchor_rate(ref_recall)}</td>"
                          f"<td>{_anchor_rate(cmp_recall)}</td></tr>")
-        parts.append("</tbody></table>")
+        parts.append("</tbody></table></div>")
 
     parts.append("</div>")
     return "\n".join(parts)
@@ -181,9 +181,48 @@ def build_comparison_report_html(report: dict) -> str:
         title += f" &mdash; {task_id}"
     parts.append(f"<h2>{title}</h2>")
 
+    def _tokens(side, key):
+        value = outcome.get(key, 0)
+        bound = headline_token_bound(token_coverage[side]) if token_coverage else "complete"
+        if bound == "unrecorded":
+            return ui_text("N/A")
+        if bound == "lower_bound":
+            return f"≥ {value:,}"
+        return f"{value:,}"
+
+    token_title = "Known token subtotal" if token_coverage else "Total Tokens"
+
+    # ── At-a-glance comparison KPI strip ─────────────────────
+    if outcome:
+        ref_steps = outcome.get("reference_steps", 0)
+        cmp_steps = outcome.get("compared_steps", 0)
+        ref_tools = outcome.get("reference_tool_calls", 0)
+        cmp_tools = outcome.get("compared_tool_calls", 0)
+        extra_tokens = sum(
+            int(cost.get("tokens", 0) or 0)
+            for p in patterns
+            if isinstance(p, dict) and isinstance(cost := p.get("estimated_extra_cost"), dict)
+        )
+        parts.append(
+            "<div class='cvg-kpi-grid'>"
+            f"<div class='cvg-kpi-card'><div class='cvg-kpi-label'>{ui_text('Steps')}</div>"
+            f"<div class='cvg-kpi-val'>{_esc(ref_steps)} &rarr; {_esc(cmp_steps)}</div>"
+            f"<div class='cvg-kpi-sub'>{ui_text('Reference')} &rarr; {ui_text('Compared')}</div></div>"
+            f"<div class='cvg-kpi-card'><div class='cvg-kpi-label'>{ui_text(token_title)}</div>"
+            f"<div class='cvg-kpi-val'>{_tokens('reference', 'reference_tokens')} &rarr; {_tokens('compared', 'compared_tokens')}</div>"
+            f"<div class='cvg-kpi-sub'>{ui_text('Reference')} &rarr; {ui_text('Compared')}</div></div>"
+            f"<div class='cvg-kpi-card'><div class='cvg-kpi-label'>{ui_text('Total Tool Calls')}</div>"
+            f"<div class='cvg-kpi-val'>{_esc(ref_tools)} &rarr; {_esc(cmp_tools)}</div>"
+            f"<div class='cvg-kpi-sub'>{ui_text('Reference')} &rarr; {ui_text('Compared')}</div></div>"
+            f"<div class='cvg-kpi-card'><div class='cvg-kpi-label'>{ui_text('Divergence Patterns')}</div>"
+            f"<div class='cvg-kpi-val'>{len(patterns)}</div>"
+            f"<div class='cvg-kpi-sub'>{ui_text('Extra Tokens')}: {extra_tokens:,}</div></div>"
+            "</div>"
+        )
+
     # ── Outcome table ────────────────────────────────────────
     parts.append(f"<h2>{ui_text('Outcome')}</h2>")
-    parts.append('<table class="cvg-outcome-table">')
+    parts.append('<div class="cvg-table-wrap"><table class="cvg-outcome-table">')
 
     def _fmt_duration(secs):
         if secs is None:
@@ -212,16 +251,6 @@ def build_comparison_report_html(report: dict) -> str:
     parts.append(f"<tr><td>{ui_text('Steps')}</td>"
                  f"<td>{_esc(outcome.get('reference_steps', 0))}</td>"
                  f"<td>{_esc(outcome.get('compared_steps', 0))}</td></tr>")
-    def _tokens(side, key):
-        value = outcome.get(key, 0)
-        bound = headline_token_bound(token_coverage[side]) if token_coverage else "complete"
-        if bound == "unrecorded":
-            return ui_text("N/A")
-        if bound == "lower_bound":
-            return f"≥ {value:,}"
-        return f"{value:,}"
-
-    token_title = "Known token subtotal" if token_coverage else "Total Tokens"
     parts.append(f"<tr><td>{ui_text(token_title)}</td>"
                  f"<td>{_tokens('reference', 'reference_tokens')}</td>"
                  f"<td>{_tokens('compared', 'compared_tokens')}</td></tr>")
@@ -231,7 +260,7 @@ def build_comparison_report_html(report: dict) -> str:
     parts.append(f"<tr><td>{ui_text('Duration')}</td>"
                  f"<td>{_esc(_fmt_duration(outcome.get('reference_duration_s')))}</td>"
                  f"<td>{_esc(_fmt_duration(outcome.get('compared_duration_s')))}</td></tr>")
-    parts.append("</tbody></table>")
+    parts.append("</tbody></table></div>")
     if token_coverage:
         parts.append('<div class="cvg-token-coverage" role="note">')
         parts.append(f"<p>{ui_text('Headline step counts include all loaded source rows. Copied context is excluded from headline token and tool-call counts.')}</p>")
@@ -259,7 +288,7 @@ def build_comparison_report_html(report: dict) -> str:
             return f"#{int(v)}" if isinstance(v, (int, float)) else ui_text("N/A")
 
         parts.append(f"<h2>{ui_text('Milestones')}</h2>")
-        parts.append('<table class="cvg-milestone-table">')
+        parts.append('<div class="cvg-table-wrap"><table class="cvg-milestone-table">')
         parts.append(f"<thead><tr><th>{ui_text('Milestone')}</th>"
                      f"<th>{_esc(ref_filename)}</th>"
                      f"<th>{_esc(cmp_filename)}</th></tr></thead>")
@@ -270,11 +299,31 @@ def build_comparison_report_html(report: dict) -> str:
             parts.append(f"<tr><td>{shown_label}</td>"
                          f"<td>{_fmt_step(ref_ms.get(name))}</td>"
                          f"<td>{_fmt_step(cmp_ms.get(name))}</td></tr>")
-        parts.append("</tbody></table>")
+        parts.append("</tbody></table></div>")
 
     # ── Top divergence patterns ──────────────────────────────
     if patterns:
         parts.append(f"<h2>{ui_text('Divergence Patterns')}</h2>")
+        # Sort by token cost descending and lead with the data table.
+        sorted_patterns = sorted(
+            patterns,
+            key=lambda p: p.get("estimated_extra_cost", {}).get("tokens", 0),
+            reverse=True,
+        )
+        parts.append('<div class="cvg-table-wrap"><table class="cvg-outcome-table">')
+        parts.append(f"<thead><tr><th>{ui_text('Pattern')}</th><th>{ui_text('Steps')}</th>"
+                     f"<th>{ui_text('Extra Tokens')}</th><th>{ui_text('Evidence')}</th></tr></thead>")
+        parts.append("<tbody>")
+        for p in sorted_patterns:
+            ptype = label_html(p.get("type", "unknown"), PATTERN_LABELS)
+            steps = len(p.get("steps", []))
+            tokens = p.get("estimated_extra_cost", {}).get("tokens", 0)
+            evidence = "; ".join(p.get("evidence", [])[:3])
+            parts.append(
+                f"<tr><td>{ptype}</td><td>{steps}</td>"
+                f"<td>{tokens:,}</td><td>{_esc(evidence)}</td></tr>"
+            )
+        parts.append("</tbody></table></div>")
         _PATTERN_GLOSSARY = [
             ("dead_end_branch",
              "Agent started a line of work and later abandoned it without any surviving effect."),
@@ -294,36 +343,18 @@ def build_comparison_report_html(report: dict) -> str:
              "Ran tests/build/lint before the necessary edits were in place."),
         ]
         parts.append(
-            '<p style="font-size:12px;color:var(--ov-muted,#6b7280);margin:4px 0 10px;">'
+            "<details class='cvg-glossary'>"
+            f"<summary>{ui_text('Pattern definitions')}</summary>"
+            "<p class='cvg-glossary-intro'>"
             + ui_text('Each row is a cluster of unmatched compared-agent actions attributed to one pattern. '
-                      'Pattern meanings:') + '</p>'
+                      'Pattern meanings:')
+            + "</p><ul class='cvg-glossary-list'>"
         )
-        parts.append('<ul style="font-size:12px;color:var(--ov-muted,#6b7280);margin:0 0 12px 18px;padding:0;">')
         for name, desc in _PATTERN_GLOSSARY:
             parts.append(
-                f'<li style="margin:2px 0;"><b>{label_html(name, PATTERN_LABELS)}</b> &mdash; {ui_text(desc)}</li>'
+                f"<li><b>{label_html(name, PATTERN_LABELS)}</b> &mdash; {ui_text(desc)}</li>"
             )
-        parts.append('</ul>')
-        # Sort by token cost descending
-        sorted_patterns = sorted(
-            patterns,
-            key=lambda p: p.get("estimated_extra_cost", {}).get("tokens", 0),
-            reverse=True,
-        )
-        parts.append('<table class="cvg-outcome-table">')
-        parts.append(f"<thead><tr><th>{ui_text('Pattern')}</th><th>{ui_text('Steps')}</th>"
-                     f"<th>{ui_text('Extra Tokens')}</th><th>{ui_text('Evidence')}</th></tr></thead>")
-        parts.append("<tbody>")
-        for p in sorted_patterns:
-            ptype = label_html(p.get("type", "unknown"), PATTERN_LABELS)
-            steps = len(p.get("steps", []))
-            tokens = p.get("estimated_extra_cost", {}).get("tokens", 0)
-            evidence = "; ".join(p.get("evidence", [])[:3])
-            parts.append(
-                f"<tr><td>{ptype}</td><td>{steps}</td>"
-                f"<td>{tokens:,}</td><td>{_esc(evidence)}</td></tr>"
-            )
-        parts.append("</tbody></table>")
+        parts.append("</ul></details>")
 
     # ── Anchor analysis (external anchor mode only) ──────────
     # Brings the HTML report to parity with the CLI's anchor section.

@@ -28,16 +28,16 @@ class InspectionRefs:
 
 def layout() -> InspectionRefs:
     """Build the default AWE view; its only input is the shared loaded session."""
-    gr.Markdown(
-        "Inspect the session already loaded above. AWE runs locally on load; "
-        "no extra files or model connection are required."
-    )
-    run_btn = gr.Button("Inspect trajectory", variant="primary", size="sm", scale=0,
-                        elem_id="awe-inspect-trajectory")
-    status = gr.HTML("<div class='attr-banner-sub'>" + text('No trajectory loaded.') + '</div>')
-    with gr.Column(min_width=0) as optional_controls:
-        pass
+    with gr.Row(equal_height=False, elem_classes=["awe-inspect-bar"]):
+        run_btn = gr.Button("Inspect trajectory", variant="primary", size="sm", scale=0,
+                            min_width=140, elem_id="awe-inspect-trajectory")
+        status = gr.HTML(
+            "<div class='attr-banner-sub'>" + text('No trajectory loaded.') + "</div>",
+            elem_id="awe-inspect-status",
+        )
     result_html = gr.HTML(_EMPTY, elem_id="awe-inspection-result")
+    with gr.Column(min_width=0, elem_classes=["tv-secondary-tools"]) as optional_controls:
+        pass
     result = gr.State(None)
     return InspectionRefs(result_html, status, run_btn, result, optional_controls)
 
