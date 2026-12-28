@@ -7,13 +7,20 @@ change the public API (the names exported from `agent_trajviz`).
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-28
+
+### Added
+
+- Add a safe, offline OpenUI-Lang generative UI renderer in the AI Trajectory Analysis drawer (`Stack`, `Row`, `Card`, `Kpis`, `Callout`, `Bottleneck`, `Table`, `Recommendation`, `TagBlock`, `FollowUps`) with clickable Workflow step jumps (`#tv-step-N`), one-click follow-ups, multi-turn raw-source restoration, and automatic Markdown fallback.
+
 ### Removed
 
 - Remove support for the ICode / Chrys session format, along with its adapter, minimal fixture, tests, and documentation references.
 
 ### Changed
 
-- Redesign the Insight and Converge dashboards, Plotly charts (light and dark), and standalone HTML reports for clearer visual hierarchy, compact toolbars, tabbed Converge workflows, and responsive mobile layout.
+- Redesign the Insight and Converge dashboards, AI Trajectory Analysis drawer, Plotly charts (light and dark), and standalone HTML reports around an OpenUI-inspired design system: unified hairline KPI strips with sparklines and split/progress micro-visuals, single-row Workflow FilterBar and tinted `KeyValues` Detail Panel, Bento diagnostic chips, unified AWE/Tasks surfaces, Converge coverage-aware `DeltaBadge` pills, and responsive mobile layouts.
+- Focus `README.md` and update the architecture diagram.
 
 ### Fixed
 
@@ -788,7 +795,8 @@ First release as the `agent-trajviz` package.
   passwords, authorization headers and generated-looking values of
   secret-named assignments become `[REDACTED]`.
 
-[Unreleased]: https://github.com/rshu/TrajViz/compare/v0.8.3...HEAD
+[Unreleased]: https://github.com/rshu/TrajViz/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/rshu/TrajViz/compare/v0.8.3...v0.9.0
 [0.8.3]: https://github.com/rshu/TrajViz/compare/v0.8.2...v0.8.3
 [0.8.2]: https://github.com/rshu/TrajViz/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/rshu/TrajViz/compare/v0.8.0...v0.8.1
