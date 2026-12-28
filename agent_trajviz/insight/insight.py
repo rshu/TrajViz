@@ -307,6 +307,48 @@ def build_ui(*, allow_server_paths: bool = True, library_path: str | None = None
                         }
                     });
                 };
+                // OpenUI FollowUp & starter chip bridge: populate #analysis-input and submit.
+                window.tvAskAnalysis = function (question) {
+                    const text = String(question || '').trim();
+                    if (!text) return;
+                    const sidebar = document.querySelector('#analysis-sidebar');
+                    if (sidebar && !sidebar.classList.contains('open')) {
+                        sidebar.querySelector('.toggle-button')?.click();
+                    }
+                    document.getElementById('analysis-chat-tab-button')?.click();
+                    window.requestAnimationFrame(function () {
+                        if (!window.tvSetGradioText('#analysis-input', text)) return;
+                        const submitBtn = document.querySelector(
+                            '#analysis-input button.submit-button, #analysis-input button[aria-label="Submit"]'
+                        );
+                        if (submitBtn) {
+                            queueMicrotask(() => submitBtn.click());
+                        } else {
+                            const inp = document.querySelector('#analysis-input textarea, #analysis-input input');
+                            inp?.dispatchEvent(new KeyboardEvent('keydown', {
+                                key: 'Enter', code: 'Enter', bubbles: true, cancelable: true
+                            }));
+                        }
+                    });
+                };
+                if (!window.__tvAskLinkHandler) {
+                    window.__tvAskLinkHandler = function (e) {
+                        const a = e.target && e.target.closest
+                            ? e.target.closest("a[href^='#tv-ask-']") : null;
+                        if (!a) return;
+                        e.preventDefault();
+                        let prompt = '';
+                        if (a.getAttribute('data-tv-use-label') === '1') {
+                            const span = a.querySelector('span');
+                            prompt = (span ? span.textContent : a.textContent || '').trim();
+                        } else {
+                            const raw = (a.getAttribute('href') || '').slice('#tv-ask-'.length);
+                            try { prompt = decodeURIComponent(raw); } catch (_err) { prompt = raw; }
+                        }
+                        if (prompt) window.tvAskAnalysis(prompt);
+                    };
+                    document.addEventListener('click', window.__tvAskLinkHandler);
+                }
                 if (!window.__tvChartUiBound) {
                     window.__tvChartUiBound = true;
                     const ROW = __TV_ROW__, CHROME = __TV_CHROME__, MIN = __TV_MIN__;

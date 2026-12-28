@@ -44,6 +44,31 @@ def headline_token_bound(counters: Mapping[str, int]) -> str:
     return "lower_bound" if counters["partial"] or counters["missing"] else "complete"
 
 
+def _delta_badge_html(
+    ref_val: object,
+    cmp_val: object,
+    *,
+    good_when: str = "down",
+) -> str:
+    """Render an OpenUI-style signed percentage delta badge when comparable."""
+    if (
+        isinstance(ref_val, bool)
+        or isinstance(cmp_val, bool)
+        or not isinstance(ref_val, (int, float))
+        or not isinstance(cmp_val, (int, float))
+        or ref_val <= 0
+    ):
+        return ""
+    pct = (float(cmp_val) - float(ref_val)) / float(ref_val) * 100.0
+    if abs(pct) < 0.05:
+        return "<span class='cvg-delta cvg-delta-neutral'>0%</span>"
+    sign = "+" if pct > 0 else ""
+    text = f"{sign}{pct:.1f}%"
+    is_good = (pct < 0) if good_when == "down" else (pct > 0)
+    tone = "good" if is_good else "bad"
+    return f"<span class='cvg-delta cvg-delta-{tone}'>{text}</span>"
+
+
 def _anchor_rate(value: float | None, counts: str = "") -> str:
     return ui_text("N/A") if value is None else f"{value * 100:.1f}%{counts}"
 
@@ -203,18 +228,35 @@ def build_comparison_report_html(report: dict) -> str:
             for p in patterns
             if isinstance(p, dict) and isinstance(cost := p.get("estimated_extra_cost"), dict)
         )
+        steps_delta = _delta_badge_html(ref_steps, cmp_steps, good_when="down")
+        tools_delta = _delta_badge_html(ref_tools, cmp_tools, good_when="down")
+        ref_tok_bound = headline_token_bound(token_coverage["reference"]) if token_coverage else "complete"
+        cmp_tok_bound = headline_token_bound(token_coverage["compared"]) if token_coverage else "complete"
+        tokens_delta = (
+            _delta_badge_html(
+                outcome.get("reference_tokens"),
+                outcome.get("compared_tokens"),
+                good_when="down",
+            )
+            if ref_tok_bound == "complete" and cmp_tok_bound == "complete"
+            else ""
+        )
         parts.append(
             "<div class='cvg-kpi-grid'>"
-            f"<div class='cvg-kpi-card'><div class='cvg-kpi-label'>{ui_text('Steps')}</div>"
+            f"<div class='cvg-kpi-card'><div class='cvg-kpi-head'>"
+            f"<div class='cvg-kpi-label'>{ui_text('Steps')}</div>{steps_delta}</div>"
             f"<div class='cvg-kpi-val'>{_esc(ref_steps)} &rarr; {_esc(cmp_steps)}</div>"
             f"<div class='cvg-kpi-sub'>{ui_text('Reference')} &rarr; {ui_text('Compared')}</div></div>"
-            f"<div class='cvg-kpi-card'><div class='cvg-kpi-label'>{ui_text(token_title)}</div>"
+            f"<div class='cvg-kpi-card'><div class='cvg-kpi-head'>"
+            f"<div class='cvg-kpi-label'>{ui_text(token_title)}</div>{tokens_delta}</div>"
             f"<div class='cvg-kpi-val'>{_tokens('reference', 'reference_tokens')} &rarr; {_tokens('compared', 'compared_tokens')}</div>"
             f"<div class='cvg-kpi-sub'>{ui_text('Reference')} &rarr; {ui_text('Compared')}</div></div>"
-            f"<div class='cvg-kpi-card'><div class='cvg-kpi-label'>{ui_text('Total Tool Calls')}</div>"
+            f"<div class='cvg-kpi-card'><div class='cvg-kpi-head'>"
+            f"<div class='cvg-kpi-label'>{ui_text('Total Tool Calls')}</div>{tools_delta}</div>"
             f"<div class='cvg-kpi-val'>{_esc(ref_tools)} &rarr; {_esc(cmp_tools)}</div>"
             f"<div class='cvg-kpi-sub'>{ui_text('Reference')} &rarr; {ui_text('Compared')}</div></div>"
-            f"<div class='cvg-kpi-card'><div class='cvg-kpi-label'>{ui_text('Divergence Patterns')}</div>"
+            f"<div class='cvg-kpi-card'><div class='cvg-kpi-head'>"
+            f"<div class='cvg-kpi-label'>{ui_text('Divergence Patterns')}</div></div>"
             f"<div class='cvg-kpi-val'>{len(patterns)}</div>"
             f"<div class='cvg-kpi-sub'>{ui_text('Extra Tokens')}: {extra_tokens:,}</div></div>"
             "</div>"
@@ -310,7 +352,7 @@ def build_comparison_report_html(report: dict) -> str:
             key=lambda p: p.get("estimated_extra_cost", {}).get("tokens", 0),
             reverse=True,
         )
-        parts.append('<div class="cvg-table-wrap"><table class="cvg-outcome-table">')
+        parts.append('<div class="cvg-table-wrap"><table class="cvg-outcome-table cvg-patterns-table">')
         parts.append(f"<thead><tr><th>{ui_text('Pattern')}</th><th>{ui_text('Steps')}</th>"
                      f"<th>{ui_text('Extra Tokens')}</th><th>{ui_text('Evidence')}</th></tr></thead>")
         parts.append("<tbody>")
@@ -319,9 +361,10 @@ def build_comparison_report_html(report: dict) -> str:
             steps = len(p.get("steps", []))
             tokens = p.get("estimated_extra_cost", {}).get("tokens", 0)
             evidence = "; ".join(p.get("evidence", [])[:3])
+            ev_html = f"<code class='cvg-evidence-code'>{_esc(evidence)}</code>" if evidence else "—"
             parts.append(
                 f"<tr><td>{ptype}</td><td>{steps}</td>"
-                f"<td>{tokens:,}</td><td>{_esc(evidence)}</td></tr>"
+                f"<td>{tokens:,}</td><td>{ev_html}</td></tr>"
             )
         parts.append("</tbody></table></div>")
         _PATTERN_GLOSSARY = [

@@ -28,6 +28,7 @@ from .llm_config import (
     resolve_analysis_config,
     setup_help_text,
 )
+from .openui_genui import OPENUI_PROMPT_GUIDE, OPENUI_PROMPT_GUIDE_ZH
 from .loaders import FORMAT_LABELS, detect_format
 from .metrics import (
     build_message_metrics,
@@ -160,8 +161,12 @@ def system_prompt(language: str | None = None) -> str:
     """The analyst system prompt for *language* (default: ANALYZE_LANGUAGE, else English)."""
     lang = language or analysis_language()
     if is_chinese(lang):
-        return _ANALYST_ROLE + _REPORT_FORMAT_CHINESE
-    return _ANALYST_ROLE + _REPORT_FORMAT.replace("{LANGUAGE}", lang)
+        return _ANALYST_ROLE + _REPORT_FORMAT_CHINESE + OPENUI_PROMPT_GUIDE_ZH
+    return (
+        _ANALYST_ROLE
+        + _REPORT_FORMAT.replace("{LANGUAGE}", lang)
+        + OPENUI_PROMPT_GUIDE.replace("{LANGUAGE}", lang)
+    )
 
 
 #: The analyst system prompt in the default reply language.

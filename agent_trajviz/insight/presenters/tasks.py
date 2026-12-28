@@ -21,22 +21,23 @@ _STATUS = {
     "none": ("No recorded remaining work", "未记录剩余工作", "The session has no explicit follow-up to schedule.", "会话中没有明确可安排的后续工作。"),
 }
 _CSS = """<style>
-.session-tasks .task-nav{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}
-.session-tasks .task-nav a{display:inline-flex;align-items:center;gap:6px;padding:5px 9px;border:1px solid var(--ov-border,#cbd5e1);border-radius:6px;color:var(--ov-text,#192331);background:var(--ov-card,#f7f9fc);text-decoration:none}
-.session-tasks .task-nav a:hover,.session-tasks .task-nav a:focus-visible{border-color:#2563eb;outline:2px solid transparent;color:#1d4ed8}
+.session-tasks .task-nav{display:flex;flex-wrap:wrap;gap:6px;margin:14px 0}
+.session-tasks .task-nav a{display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border:1px solid var(--ov-border,#cbd5e1);border-radius:999px;font-size:12.5px;font-weight:550;font-variant-numeric:tabular-nums;color:var(--ov-text,#192331);background:var(--ov-card,#ffffff);text-decoration:none;transition:background-color 0.15s ease,border-color 0.15s ease,color 0.15s ease}
+.session-tasks .task-nav a:hover,.session-tasks .task-nav a:focus-visible{border-color:var(--ov-accent,#1d4ed8);background:color-mix(in srgb,var(--ov-accent,#1d4ed8) 6%,var(--ov-card,#ffffff));outline:2px solid transparent;color:var(--ov-accent,#1d4ed8)}
 .session-tasks article{scroll-margin-top:72px}
-.session-tasks .task-prompt{white-space:pre-wrap;font-weight:500}
-.session-tasks .task-ledger{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:10px}
-.session-tasks .task-ledger>div{border:1px solid var(--ov-border,#dbe3ed);border-radius:7px;padding:10px;background:var(--ov-card,#f7f9fc)}
-.session-tasks .task-outcomes{padding:9px 11px;border-left:3px solid #64748b;background:var(--ov-card,#f7f9fc);border-radius:4px;margin:10px 0}
+.session-tasks .task-prompt{white-space:pre-wrap;font-weight:500;line-height:1.55}
+.session-tasks .task-ledger{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:0;background:var(--ov-card,#ffffff);border:1px solid var(--ov-border,#dbe3ed);border-radius:14px;overflow:hidden;box-shadow:0 3px 8px -3px rgba(15,23,42,0.04)}
+.session-tasks .task-ledger>div{position:relative;border:0;border-radius:0;padding:13px 16px;background:transparent}
+.session-tasks .task-ledger>div+div::before{content:"";position:absolute;left:0;top:14px;bottom:14px;border-left:1px dotted color-mix(in srgb,var(--ov-text,#0f172a) 16%,transparent);pointer-events:none}
+.session-tasks .task-outcomes{padding:10px 14px;border:1px solid var(--ov-border,#dbe3ed);border-left:2.5px solid #64748b;background:color-mix(in srgb,var(--ov-text,#0f172a) 2%,var(--ov-card,#ffffff));border-radius:12px;margin:10px 0}
 .session-tasks .task-outcomes p{margin:3px 0}
 .session-tasks .task-evidence-row{margin:7px 0}
 .session-tasks .task-file-outcomes{display:block;font-size:12px;color:var(--ov-muted,#5b6473)}
 .session-tasks .task-topline{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}
-.session-tasks .task-topline a{font-size:12px;color:#1d4ed8}
-.session-tasks .task-coverage{font-size:12px;color:var(--ov-muted,#5b6473)}
+.session-tasks .task-topline a{font-size:12px;font-weight:550;color:var(--ov-accent,#1d4ed8)}
+.session-tasks .task-coverage{font-size:12px;color:var(--ov-muted,#5b6473);font-variant-numeric:tabular-nums}
 .session-tasks .task-usage{margin:8px 0}
-@media(max-width:600px){.session-tasks .task-ledger{grid-template-columns:1fr}.session-tasks .task-nav{gap:5px}.session-tasks .task-nav a{padding:6px 9px}}
+@media(max-width:600px){.session-tasks .task-ledger{grid-template-columns:1fr}.session-tasks .task-ledger>div+div::before{display:none}.session-tasks .task-ledger>div+div{border-top:1px dotted color-mix(in srgb,var(--ov-text,#0f172a) 16%,transparent)}.session-tasks .task-nav{gap:5px}.session-tasks .task-nav a{padding:6px 11px}}
 </style>"""
 
 

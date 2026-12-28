@@ -6,9 +6,11 @@ from dataclasses import dataclass
 
 import gradio as gr
 
+from ...i18n import paired_text
 from ..assistant import analyze_loaded_trajectory, answer_question
 from ..formatting import safe_chat_markdown
 from ..llm_config import AnalysisSettings, config_status_html, request_reply_language, resolve_session_settings
+from ..openui_genui import render_assistant_message, restore_raw_history
 from ..presenters.issues import issue_analysis_question_from_payload
 from . import settings as settings_ui
 from .shared import SharedState, is_latest_run
@@ -32,17 +34,48 @@ def _brief_text(brief: object) -> str:
 
 
 def _display_history(history) -> list:
-    """Chat history as shown: Markdown that cannot load images or run script.
+    """Chat history as shown: allowlisted OpenUI cards or sanitized Markdown.
 
-    Questions quote issue text taken from the trajectory, and replies may
-    follow instructions injected into it; the chat renders Markdown with raw
-    HTML, so every message passes through :func:`safe_chat_markdown`.
+    User turns always pass through :func:`safe_chat_markdown`. Assistant turns
+    compile valid OpenUI Lang blocks into strictly allowlisted HTML (with every
+    text leaf escaped) and fall back to :func:`safe_chat_markdown` otherwise.
     """
-    return [
-        {**message, "content": safe_chat_markdown(message["content"])}
-        if isinstance(message, dict) and isinstance(message.get("content"), str) else message
-        for message in history or []
-    ]
+    out = []
+    for message in history or []:
+        if isinstance(message, dict) and isinstance(message.get("content"), str):
+            rendered = (
+                render_assistant_message(message["content"])
+                if message.get("role") == "assistant"
+                else safe_chat_markdown(message["content"])
+            )
+            out.append({**message, "content": rendered})
+        else:
+            out.append(message)
+    return out
+
+
+_STARTER_PROMPTS: tuple[tuple[str, str], ...] = (
+    ("Summarize main bottlenecks", "总结主要性能瓶颈"),
+    ("Explain tool errors & recovery", "分析工具报错与恢复过程"),
+    ("Audit token & cache efficiency", "诊断 Token 与缓存效率"),
+    ("Review agent handoffs & waste", "审查智能体协作与无效步骤"),
+)
+
+
+def _starters_html() -> str:
+    """Compact OpenUI-style quick-start chips hidden via CSS once chat starts."""
+    chips = "".join(
+        "<a href='#tv-ask-label' class='analysis-starter-chip' data-tv-use-label='1'>"
+        f"<span>{paired_text(en, zh)}</span>"
+        "<span class='analysis-starter-arrow' aria-hidden='true'>&#8599;</span></a>"
+        for en, zh in _STARTER_PROMPTS
+    )
+    return (
+        "<div class='analysis-starters-wrap'>"
+        f"<div class='analysis-starters-label'>{paired_text('Quick prompts', '快捷提问')}</div>"
+        f"<div class='analysis-starters-grid'>{chips}</div>"
+        "</div>"
+    )
 
 
 def layout() -> SidebarRefs:
@@ -68,14 +101,20 @@ def layout() -> SidebarRefs:
         with gr.Tabs(elem_id="analysis-tabs"):
             with gr.Tab("Analysis", elem_id="analysis-chat-tab"):
                 analysis_status = gr.HTML(config_status_html(loaded_steps=0))
-                analysis_run = gr.Button(
-                    "Analyze trajectory", size="sm", variant="primary", elem_id="analysis-run",
-                )
+                with gr.Row(elem_classes=["analysis-action-bar"]):
+                    analysis_run = gr.Button(
+                        "Analyze trajectory", size="sm", variant="primary",
+                        elem_id="analysis-run", scale=3,
+                    )
+                    analysis_clear = gr.Button(
+                        "Clear chat", size="sm", variant="secondary",
+                        elem_id="analysis-clear", scale=0, min_width=92,
+                    )
                 analysis_chatbot = gr.Chatbot(
                     value=[],
                     label="Analysis",
                     show_label=False,
-                    height=380,
+                    height=460,
                     resizable=False,
                     layout="panel",
                     placeholder=(
@@ -86,7 +125,12 @@ def layout() -> SidebarRefs:
                     feedback_options=None,
                     elem_classes=["analysis-chatbot"],
                 )
-                with gr.Row():
+                gr.HTML(
+                    _starters_html(),
+                    elem_id="analysis-starters",
+                    elem_classes=["analysis-starters"],
+                )
+                with gr.Row(elem_classes=["analysis-composer-row"]):
                     analysis_input = gr.Textbox(
                         label="Question",
                         placeholder="e.g. What is the biggest performance bottleneck?",
@@ -95,7 +139,6 @@ def layout() -> SidebarRefs:
                         submit_btn=True,
                         elem_id="analysis-input",
                     )
-                analysis_clear = gr.Button("Clear chat", size="sm", variant="secondary")
             with gr.Tab("Settings", elem_id="analysis-settings-tab"):
                 settings_refs = settings_ui.layout(settings_preferences)
     return SidebarRefs(
@@ -205,8 +248,9 @@ def bind(refs: SidebarRefs, shared: SharedState, load_events, *, language: gr.Ra
         if not current(run, request):
             return skip(2)
         active = resolve_session_settings(settings)
+        raw_history = restore_raw_history(history)
         result = _display_history(answer_question(
-            question, history, brief, config=active.config,
+            question, raw_history, brief, config=active.config,
             language=request_reply_language(active.language, ui_language, reply_language),
         ))
         return (result, "") if current(run, request) else skip(2)
@@ -238,7 +282,7 @@ def bind(refs: SidebarRefs, shared: SharedState, load_events, *, language: gr.Ra
         question = issue_analysis_question_from_payload(rows, number)
         if question:
             hist = _display_history(answer_question(
-                question, hist, packed, config=active.config,
+                question, restore_raw_history(hist), packed, config=active.config,
                 language=request_reply_language(active.language, ui_language, reply_language),
             ))
         return (hist, packed, status, "") if current(run, request) else skip(4)
