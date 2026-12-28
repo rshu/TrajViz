@@ -161,33 +161,36 @@ def _metric_chip(label: str, value: str, *, wide: bool = False,
     label = ui_text(_display_text(label)) if localize_label else html.escape(_display_text(label))
     value = html.escape(_display_text(value))
     hint = ui_text(_display_text(hint)) if hint else ""
-    min_w = "140px" if wide else "100px"
-    border_left = ""
+    min_w = "140px" if wide else "118px"
+    accent_bar = ""
     bg = "var(--ov-chip-bg, #f8fafc)"
     border_color = "var(--ov-chip-border, #e2e8f0)"
     if verdict and verdict in _VERDICT_STYLES:
         color, bg, border_color = _VERDICT_STYLES[verdict]
-        border_left = f"border-left:3px solid {color};"
-    hint_html = (f"<span style='font-size:9px;color:var(--ov-chip-hint, #94a3b8);"
-                 f"margin-top:1px;'>{hint}</span>"
+        accent_bar = f"box-shadow:inset 3px 0 0 {color};"
+    hint_html = (f"<span style='font-size:10.5px;color:var(--ov-chip-hint, #94a3b8);margin-top:2px;'>{hint}</span>"
                  if hint else "")
     return (
-        f"<div style='display:inline-flex;flex-direction:column;background:{bg};"
-        f"border:1px solid {border_color};border-radius:8px;padding:6px 10px;"
-        f"min-width:{min_w};{border_left}'>"
-        f"<span style='font-size:10px;color:var(--ov-chip-label, #64748b);"
-        f"text-transform:uppercase;'>{label}</span>"
-        f"<span style='font-size:13px;color:var(--ov-chip-value, #1e293b);"
-        f"font-weight:500;'>{value}</span>"
+        f"<div style='display:inline-flex;flex-direction:column;justify-content:space-between;"
+        f"background:{bg};border:1px solid {border_color};border-radius:10px;padding:9px 11px;"
+        f"min-width:{min_w};font-variant-numeric:tabular-nums;{accent_bar}'>"
+        f"<span style='font-size:10.5px;font-weight:550;color:var(--ov-chip-label, #64748b);"
+        f"letter-spacing:0.02em;text-transform:uppercase;margin-bottom:3px;'>{label}</span>"
+        f"<span style='font-size:15px;color:var(--ov-chip-value, #1e293b);font-weight:650;'>{value}</span>"
         f"{hint_html}"
         f"</div>"
     )
 
 
 def _metric_grid(chips: list[str], title: str = "") -> str:
-    """Wrap chips in a flex-wrap grid with optional title."""
+    """Wrap chips in a responsive OpenUI Bento grid with optional title."""
     header = f"### {title}\n\n" if title else ""
-    return header + "<div style='display:flex;flex-wrap:wrap;gap:6px;'>" + "".join(chips) + "</div>\n"
+    return (
+        header
+        + "<div style='display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px;'>"
+        + "".join(chips)
+        + "</div>\n"
+    )
 
 
 _FINISH_LABELS = {

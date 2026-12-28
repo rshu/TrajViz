@@ -266,10 +266,10 @@ def _render_one_agent_card(a: dict, agent_hex: str, *, workflow_links: bool = Tr
     duration = "N/A" if a["total_duration_s"] is None else f"{a['total_duration_s']:.1f}s"
     errors = "N/A" if a["error_count"] is None else str(a["error_count"])
     return (
-        f"<div class='agent-card' title='{full_id}'"
-        f" style='border-left:4px solid {agent_hex};'>"
+        f"<div class='agent-card' title='{full_id}'>"
         f"<div class='agent-card-header'>"
-        f"<span class='agent-card-label' style='color:{agent_hex};'>{label}</span>"
+        f"<span class='agent-card-dot' style='background:{agent_hex};' aria-hidden='true'></span>"
+        f"<span class='agent-card-label'>{label}</span>"
         f"<span class='agent-card-steps'>{ui_text('{count} assistant step' if step_count == 1 else '{count} assistant steps', count=step_count)}</span>"
         f"</div>"
         f"{spawn_html}"
@@ -900,12 +900,12 @@ def _format_step_header(step: dict) -> str:
     if step.get("root") and step.get("root") != step.get("cwd"):
         rows.append(("Root", step["root"]))
 
-    # Banner
+    # Calm OpenUI tinted inspector header with crisp semantic accent + WCAG-verified badges
     banner = (
-        f"<div class='dp-header' style='{_filled_badge_style(border)}'>"
-        f"<span class='dp-badge' style='color:inherit;'>#{step['index']}</span>"
+        f"<div class='dp-header' style='background:{bg};color:var(--ov-text);border-left:3px solid {border};'>"
+        f"<span class='dp-badge' style='{_filled_badge_style(border)}'>#{step['index']}</span>"
         f"<span class='dp-badge' style='{role_style}'>{_card_label_html(workflow_role_label(step))}</span>"
-        f"{ui_text('Step {step}', step=step['index'])} &mdash; {_card_label_html(label)}"
+        f"<span class='dp-header-title'>{ui_text('Step {step}', step=step['index'])} &mdash; {_card_label_html(label)}</span>"
         f"{_copied_context_badge(step)}"
         f"</div>"
     )

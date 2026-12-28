@@ -112,24 +112,50 @@ def render_section_guide(section: str) -> str:
     )
 
 
-def _build_sparkline_svg(values: list[float], width: int = 100, height: int = 20) -> str:
-    """Generate a minimal inline SVG sparkline from a list of values."""
+def _build_sparkline_svg(
+    values: list[float],
+    width: int = 116,
+    height: int = 28,
+    *,
+    color: str = "#2563eb",
+    grad_id: str = "spark",
+) -> str:
+    """Generate an OpenUI-style inline SVG sparkline with area wash and terminal dot."""
     if not values or len(values) < 2:
         return ""
-    max_v = max(values) or 1
+    max_v = max(values)
     min_v = min(values)
-    range_v = max_v - min_v or 1
-    points = []
+    range_v = max_v - min_v
+    pad_x = 3.0
+    pad_y = 3.5
+    inner_w = max(1.0, width - pad_x * 2)
+    inner_h = max(1.0, height - pad_y * 2)
+    points: list[str] = []
+    last_x = pad_x
+    last_y = height / 2
     for i, v in enumerate(values):
-        x = round(i / (len(values) - 1) * width, 1)
-        y = round(height - (v - min_v) / range_v * (height - 2) - 1, 1)
+        x = round(pad_x + i / (len(values) - 1) * inner_w, 1)
+        if range_v == 0:
+            y = round(height / 2, 1)
+        else:
+            y = round(pad_y + (1.0 - (v - min_v) / range_v) * inner_h, 1)
         points.append(f"{x},{y}")
+        last_x, last_y = x, y
     polyline = " ".join(points)
+    safe_id = "ov-spark-" + "".join(ch for ch in grad_id.lower() if ch.isalnum())
+    area_points = f"{pad_x},{height} {polyline} {last_x},{height}"
     return (
         f"<div class='ov-kpi-sparkline'>"
-        f"<svg width='{width}' height='{height}' viewBox='0 0 {width} {height}'>"
-        f"<polyline points='{polyline}' fill='none' stroke='#3b82f6' stroke-width='1.5' "
+        f"<svg width='{width}' height='{height}' viewBox='0 0 {width} {height}' aria-hidden='true'>"
+        f"<defs><linearGradient id='{safe_id}' x1='0' x2='0' y1='0' y2='1'>"
+        f"<stop offset='0%' stop-color='{color}' stop-opacity='0.18'/>"
+        f"<stop offset='100%' stop-color='{color}' stop-opacity='0'/>"
+        f"</linearGradient></defs>"
+        f"<polygon points='{area_points}' fill='url(#{safe_id})'/>"
+        f"<polyline points='{polyline}' fill='none' stroke='{color}' stroke-width='1.85' "
         f"stroke-linecap='round' stroke-linejoin='round'/>"
+        f"<circle cx='{last_x}' cy='{last_y}' r='2.6' fill='{color}' "
+        f"stroke='var(--ov-card, #ffffff)' stroke-width='1.5'/>"
         f"</svg></div>"
     )
 
@@ -193,13 +219,42 @@ _ISSUE_KIND_LABELS = (
 )
 
 
+def _kpi_split_bar_html(items: list[tuple[str, int, str]]) -> str:
+    """Compact OpenUI-style horizontal segmented proportion bar for KPI breakdowns."""
+    positive = [(name, count, color) for name, count, color in items if count > 0]
+    if len(positive) < 2:
+        return ""
+    segments = "".join(
+        f"<span style='flex-grow:{count};background:{color};'></span>"
+        for _, count, color in positive
+    )
+    return f"<div class='ov-kpi-split-bar' aria-hidden='true'>{segments}</div>"
+
+
+def _kpi_progress_meter_html(rate: float | None, status: str) -> str:
+    """Compact OpenUI-style progress meter bar for percentage KPIs."""
+    if not isinstance(rate, (int, float)) or isinstance(rate, bool):
+        return ""
+    pct = max(0.0, min(100.0, float(rate)))
+    fill_color = {
+        "good": "var(--ov-success, #059669)",
+        "warn": "var(--ov-warn, #d97706)",
+        "bad": "var(--ov-bad, #dc2626)",
+    }.get(status, "var(--ov-accent, #1d4ed8)")
+    return (
+        "<div class='ov-kpi-meter-track' aria-hidden='true'>"
+        f"<div class='ov-kpi-meter-fill' style='width:{pct:.1f}%;background:{fill_color};'></div>"
+        "</div>"
+    )
+
+
 def _kpi_breakdown_html(
     items: list[tuple[str, int, str]],
     *,
     title: str,
     localize_names: bool = False,
 ) -> str:
-    """Color-coded swatch list used by Steps (agents) and Issues (kinds)."""
+    """Color-coded swatch list with a proportional split bar for Steps and Issues."""
     if not items:
         return ""
     rows: list[str] = []
@@ -213,8 +268,10 @@ def _kpi_breakdown_html(
             f"<span class='ov-kpi-breakdown-count'>{count}</span>"
             "</div>"
         )
+    split_bar = _kpi_split_bar_html(items)
     return (
         f"<div class='ov-kpi-breakdown' title='{html.escape(title)}'>"
+        + split_bar
         + "".join(rows)
         + "</div>"
     )
@@ -388,23 +445,27 @@ def build_overview_kpi_html(
     card_html = []
     for label, value, sub in cards:
         verdict_info = _verdict_map.get(label)
-        extra_style = ""
         title_attr = ""
         data_attr = ""
         jump_attr = ""
         extra_class = ""
         tool_detail = ""
+        status_shape = ""
+        status_code = ""
         if verdict_info:
-            status, detail = verdict_info
-            border_color = _status_colors.get(status, "#6b7280")
-            extra_style = f" style='border-left:4px solid {border_color};'"
+            status_code, detail = verdict_info
             title_attr = f" title='{html.escape(detail)}'"
             if label == "Tool Success":
-                template, args = _tool_verdict_text(status, detail, metrics)
+                template, args = _tool_verdict_text(status_code, detail, metrics)
                 if args or detail in {"No tool calls", "Tool outcomes were not recorded for every call"}:
                     title_attr = " " + ui_attrs(template, attribute="title", **args)
                     tool_detail = ui_text(template, **args)
-            data_attr = f" data-status='{html.escape(status)}'"
+            data_attr = f" data-status='{html.escape(status_code)}'"
+            if status_code in _status_colors:
+                status_shape = (
+                    f"<span class='ov-kpi-status-shape' data-status='{html.escape(status_code)}' "
+                    f"aria-hidden='true'></span>"
+                )
         if label == "Issues":
             extra_class = " ov-kpi-card--issues"
             jump_attr = (
@@ -420,7 +481,10 @@ def build_overview_kpi_html(
             help_attr = " " + ui_attrs(HELP_TEXT[help_key], attribute="data-help")
         sparkline = ""
         if label in sparkline_data:
-            sparkline = _build_sparkline_svg(sparkline_data[label])
+            spark_color = "#6155e8" if label == "Tokens" else "#2563eb"
+            sparkline = _build_sparkline_svg(
+                sparkline_data[label], color=spark_color, grad_id=label,
+            )
         sub_block = (
             f"<div class='ov-kpi-sub'>{sub}</div>" if sub else ""
         )
@@ -445,6 +509,16 @@ def build_overview_kpi_html(
                 f"<summary style='cursor:pointer;color:var(--ov-muted);'>{ui_text('Throughput details')}</summary>"
                 f"{detail_block}<p>{ui_text(methodology)}</p></details>"
             )
+        elif label == "Tool Success":
+            meter = _kpi_progress_meter_html(metrics.get("tool_success_rate"), status_code)
+            detail_html = ""
+            if verdict_info:
+                _, detail = verdict_info
+                detail_html = (
+                    f"<div class='ov-kpi-verdict-note' data-status='{html.escape(status_code)}'>"
+                    f"{tool_detail or _verdict_detail_html(detail)}</div>"
+                )
+            extra_line = meter + detail_html
         elif verdict_info and label != "Issues":
             status, detail = verdict_info
             vcolor = _status_colors.get(status, "#6b7280")
@@ -454,8 +528,11 @@ def build_overview_kpi_html(
             )
         value_html = ui_text("Unavailable") if label == "Wall-Clock" and value == "n/a" else html.escape(str(value))
         card_html.append(
-            f"<div class='ov-kpi-card{extra_class}'{extra_style}{title_attr}{data_attr}{jump_attr}>"
+            f"<div class='ov-kpi-card{extra_class}'{title_attr}{data_attr}{jump_attr}>"
+            f"<div class='ov-kpi-head'>"
             f"<div class='ov-kpi-label'{help_attr}>{ui_text(str(label))}</div>"
+            f"{status_shape}"
+            f"</div>"
             f"<div class='ov-kpi-value'>{value_html}</div>"
             f"{sub_block}"
             f"{extra_line}"

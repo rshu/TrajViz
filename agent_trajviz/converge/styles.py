@@ -127,11 +127,11 @@ CONVERGE_CSS = """
 .cvg-input-card {
     background: var(--cvg-card) !important;
     border: 1px solid var(--cvg-border) !important;
-    border-radius: 14px !important;
-    padding: 16px 18px !important;
+    border-radius: 16px !important;
+    padding: 18px 20px !important;
     margin-bottom: 16px !important;
     gap: 12px !important;
-    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04), 0 4px 14px rgba(15, 23, 42, 0.03) !important;
+    box-shadow: 0 3px 8px -3px rgba(15, 23, 42, 0.04), 0 1px 2px -2px rgba(15, 23, 42, 0.02) !important;
 }
 .cvg-input-card button[aria-dropeffect="copy"] {
     padding: 24px 12px 10px !important;
@@ -213,8 +213,8 @@ CONVERGE_CSS = """
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
     border: 1px solid var(--cvg-border);
-    border-radius: 10px;
-    margin: 0.65rem 0 1rem;
+    border-radius: 12px;
+    margin: 0.65rem 0 1.1rem;
     background: var(--block-background-fill, var(--cvg-card));
 }
 .cvg-table-wrap > table,
@@ -223,65 +223,130 @@ CONVERGE_CSS = """
     border: 0 !important;
     font-variant-numeric: tabular-nums;
 }
+.gradio-container .cvg-table-wrap table thead,
+.gradio-container .cvg-table-wrap table tbody,
 .gradio-container .cvg-table-wrap table tr {
+    border: 0 !important;
     border-top: 0 !important;
+    border-bottom: 0 !important;
+}
+.cvg-table-wrap tbody tr:hover td {
+    background: color-mix(in srgb, var(--cvg-accent) 4%, transparent);
 }
 .cvg-table-wrap tbody tr:last-child td {
     border-bottom: 0 !important;
 }
+.cvg-patterns-table tbody td:first-child {
+    font-weight: 600;
+    white-space: nowrap;
+}
+.cvg-evidence-code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+    padding: 2px 6px;
+    border-radius: 5px;
+    background: color-mix(in srgb, var(--cvg-text) 4%, transparent);
+    border: 1px solid color-mix(in srgb, var(--cvg-text) 8%, transparent);
+}
+/* OpenUI-inspired unified comparison KPI strip with dotted vertical dividers */
 .cvg-kpi-grid {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 12px;
+    gap: 0;
     margin: 0.75rem 0 1.25rem;
+    background: var(--block-background-fill, var(--cvg-card));
+    border: 1px solid var(--cvg-border);
+    border-radius: 14px;
+    box-shadow: 0 3px 8px -3px rgba(15, 23, 42, 0.04), 0 1px 2px -2px rgba(15, 23, 42, 0.02);
+    overflow: hidden;
 }
 .cvg-kpi-card {
-    background: var(--background-fill-secondary, var(--cvg-table-alt-bg));
-    border: 1px solid var(--cvg-border);
-    border-radius: 10px;
-    padding: 12px 14px;
+    position: relative;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    padding: 14px 16px;
     min-width: 0;
 }
+.cvg-kpi-card + .cvg-kpi-card::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 14px;
+    bottom: 14px;
+    border-left: 1px dotted color-mix(in srgb, var(--cvg-text) 16%, transparent);
+    pointer-events: none;
+}
+.cvg-kpi-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 6px;
+}
 .cvg-kpi-label {
-    font-size: 11px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
+    font-size: 12px;
+    font-weight: 550;
+    letter-spacing: -0.005em;
     color: var(--cvg-muted);
-    margin-bottom: 4px;
+    margin: 0;
+}
+.cvg-delta {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.4;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+.cvg-delta-good {
+    background: color-mix(in srgb, var(--cvg-success) 13%, transparent);
+    color: var(--cvg-success);
+}
+.cvg-delta-bad {
+    background: color-mix(in srgb, var(--cvg-bad) 13%, transparent);
+    color: var(--cvg-bad);
+}
+.cvg-delta-neutral {
+    background: color-mix(in srgb, var(--cvg-muted) 12%, transparent);
+    color: var(--cvg-muted);
 }
 .cvg-kpi-val {
-    font-size: 17px;
-    font-weight: 750;
+    font-size: 19px;
+    font-weight: 650;
     color: var(--body-text-color, var(--cvg-text));
     font-variant-numeric: tabular-nums;
     letter-spacing: -0.02em;
-    line-height: 1.25;
+    line-height: 1.2;
     overflow-wrap: anywhere;
 }
 .cvg-kpi-sub {
     font-size: 11.5px;
     color: var(--cvg-muted);
-    margin-top: 4px;
+    margin-top: 5px;
+    font-variant-numeric: tabular-nums;
 }
 .cvg-token-coverage {
-    margin: 0.5rem 0 1rem;
-    padding: 10px 14px;
-    border-radius: 8px;
+    margin: 0.5rem 0 1.1rem;
+    padding: 11px 15px;
+    border-radius: 12px;
     background: var(--background-fill-secondary, var(--cvg-table-alt-bg));
     border: 1px solid var(--cvg-border);
     font-size: 12px;
     color: var(--cvg-muted);
-    line-height: 1.5;
+    line-height: 1.55;
 }
 .cvg-token-coverage p {
     margin: 2px 0;
 }
 .cvg-glossary {
-    margin: 0.25rem 0 1rem;
-    padding: 8px 12px;
+    margin: 0.35rem 0 1rem;
+    padding: 9px 14px;
     border: 1px solid var(--cvg-border);
-    border-radius: 10px;
+    border-radius: 12px;
     background: var(--background-fill-secondary, var(--cvg-table-alt-bg));
     font-size: 12px;
     color: var(--cvg-muted);
@@ -313,23 +378,25 @@ CONVERGE_CSS = """
         'Noto Sans SC', 'Noto Sans CJK SC', sans-serif;
     background: var(--block-background-fill, var(--cvg-card));
     border: 1px solid var(--block-border-color, var(--cvg-border));
-    border-radius: 12px;
+    border-radius: 16px;
     padding: 1.5rem;
+    box-shadow: 0 3px 8px -3px rgba(15, 23, 42, 0.04), 0 1px 2px -2px rgba(15, 23, 42, 0.02);
     color: var(--body-text-color, var(--cvg-text));
     line-height: 1.6;
 }
 
 .cvg-report h2 {
-    font-size: 1.25rem;
-    font-weight: 600;
-    margin: 1.25rem 0 0.75rem;
+    font-size: 1.1rem;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+    margin: 1.35rem 0 0.75rem;
     color: var(--body-text-color, var(--cvg-text));
     border-bottom: 1px solid var(--cvg-border);
-    padding-bottom: 0.4rem;
+    padding-bottom: 0.45rem;
 }
 
 .cvg-report h3 {
-    font-size: 1rem;
+    font-size: 0.98rem;
     font-weight: 600;
     margin: 1rem 0 0.5rem;
     color: var(--body-text-color, var(--cvg-text));
@@ -346,13 +413,14 @@ CONVERGE_CSS = """
 .cvg-outcome-table th {
     background: var(--cvg-table-header-bg);
     font-weight: 600;
+    font-size: 0.78rem;
     text-align: left;
-    padding: 0.5rem 0.75rem;
-    border-bottom: 2px solid var(--cvg-border);
+    padding: 0.65rem 0.9rem;
+    border-bottom: 1px solid var(--cvg-border);
 }
 
 .cvg-outcome-table td {
-    padding: 0.5rem 0.75rem;
+    padding: 0.62rem 0.9rem;
     border-bottom: 1px solid var(--cvg-border);
 }
 
@@ -371,13 +439,14 @@ CONVERGE_CSS = """
 .cvg-milestone-table th {
     background: var(--cvg-table-header-bg);
     font-weight: 600;
+    font-size: 0.78rem;
     text-align: left;
-    padding: 0.5rem 0.75rem;
-    border-bottom: 2px solid var(--cvg-border);
+    padding: 0.65rem 0.9rem;
+    border-bottom: 1px solid var(--cvg-border);
 }
 
 .cvg-milestone-table td {
-    padding: 0.5rem 0.75rem;
+    padding: 0.62rem 0.9rem;
     border-bottom: 1px solid var(--cvg-border);
 }
 
@@ -389,8 +458,8 @@ CONVERGE_CSS = """
 .cvg-warning {
     background: var(--cvg-warning-bg);
     border: 1px solid var(--cvg-warning-border);
-    border-left: 4px solid var(--cvg-warning-border);
-    border-radius: 6px;
+    border-left: 2.5px solid var(--cvg-warning-border);
+    border-radius: 12px;
     padding: 0.75rem 1rem;
     margin: 0.5rem 0;
     color: var(--cvg-warning-text);
@@ -459,13 +528,21 @@ CONVERGE_CSS = """
 }
 @media (max-width: 900px) {
     .cvg-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .cvg-kpi-card:nth-child(odd)::before { display: none; }
+    .cvg-kpi-card:nth-child(n+3) {
+        border-top: 1px dotted color-mix(in srgb, var(--cvg-text) 16%, transparent);
+    }
 }
 @media (max-width: 600px) {
     .cvg-report { padding: 0.85rem; }
-    .cvg-kpi-grid { grid-template-columns: 1fr; gap: 8px; }
+    .cvg-kpi-grid { grid-template-columns: 1fr; }
+    .cvg-kpi-card::before { display: none; }
+    .cvg-kpi-card + .cvg-kpi-card {
+        border-top: 1px dotted color-mix(in srgb, var(--cvg-text) 16%, transparent);
+    }
     .cvg-outcome-table th, .cvg-outcome-table td,
     .cvg-milestone-table th, .cvg-milestone-table td,
-    .cvg-anchor-table th, .cvg-anchor-table td { padding: 0.4rem 0.55rem; }
+    .cvg-anchor-table th, .cvg-anchor-table td { padding: 0.45rem 0.6rem; }
 }
 
 """

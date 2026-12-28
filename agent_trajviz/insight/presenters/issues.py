@@ -744,7 +744,7 @@ def _issue_card(issue: OverviewIssue, number: int, *, workflow_links: bool = Tru
             f"{paired_text('Analyze issue with AI', 'AI 深入分析')}</button>"
         )
     return (
-        f"<div class='overview-issue-card' style='border-left-color:{border};'>"
+        f"<div class='overview-issue-card' style='--ov-edge:{border};border-left-color:{border};'>"
         f"<div class='overview-issue-head'>"
         f"<span class='overview-issue-index'>#{number}</span>"
         f"<span class='overview-issue-kind' style='color:{border};'>"
@@ -1094,7 +1094,7 @@ def _verdict_banner_html(
             f"最主要的一项：「{top_title_zh}」。{_issue_action_zh(top)}",
         )
     return (
-        f"<div class='ov-verdict' style='border-left-color:{color};'>"
+        f"<div class='ov-verdict' style='--ov-edge:{color};border-left-color:{color};'>"
         f"<div class='ov-verdict-head' style='color:{color};'>{head}</div>"
         f"<div class='ov-verdict-text'>{text}</div></div>"
     )
